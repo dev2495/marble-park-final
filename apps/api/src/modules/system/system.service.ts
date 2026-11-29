@@ -56,6 +56,7 @@ export class SystemService {
       website: settings.website,
       quotationTitle: settings.quotationTitle,
       documentTagline: settings.documentTagline,
+      selectionCoverImage: (settings as any).selectionCoverImage || '/brand/showroom-front.jpg',
       defaultTerms: settings.defaultTerms,
       bankDetails: settings.bankDetails,
       documentFooter: settings.documentFooter,
@@ -107,6 +108,10 @@ export class SystemService {
         website: input.website ?? current.website,
         quotationTitle: input.quotationTitle ?? current.quotationTitle,
         documentTagline: input.documentTagline ?? current.documentTagline,
+        // An empty value puts the showroom photo back.
+        selectionCoverImage: input.selectionCoverImage === undefined || input.selectionCoverImage === null
+          ? (current as any).selectionCoverImage || '/brand/showroom-front.jpg'
+          : String(input.selectionCoverImage).trim() || '/brand/showroom-front.jpg',
         defaultTerms: input.defaultTerms ?? current.defaultTerms,
         bankDetails: input.bankDetails ?? current.bankDetails,
         documentFooter: input.documentFooter ?? current.documentFooter,

@@ -6,6 +6,7 @@ import { customersByMobileKey, mobileKey } from '../common/phone';
 import { CustomersService } from '../customers/customers.service';
 import { ProductsService } from '../products/products.service';
 import { SystemService } from '../system/system.service';
+import { createOneOffProductTx, isOneOff, normalizeOneOffInput, type OneOffInput } from '../common/one-off';
 
 // Quick add saves the minimum a record needs to be used today and flags it.
 // The flag lives in existing JSON columns (tags / metadata / sourceRefs), so
@@ -79,7 +80,8 @@ export class FollowUpsService {
     return { existing: false, customer: { ...updated, phone: updated.mobile } };
   }
 
-  async quickAddProduct(input: { name: string; category: string; brand?: string; mrp: number; unit?: string; finish?: string; mediaUrl?: string }, actorUserId: string) {
+  async quickAddProduct(input: { name: string; category: string; brand?: string; mrp: number; unit?: string; finish?: string; mediaUrl?: string } & OneOffInput & { oneOff?: boolean }, actorUserId: string) {
+    if (input.oneOff) return this.quickAddOneOff(input, actorUserId);
     const name = String(input.name || '').trim();
     const category = String(input.category || '').trim();
     const mrp = Number(input.mrp);
@@ -114,6 +116,32 @@ export class FollowUpsService {
       data: { tags: Array.from(new Set([...asTags((product as any).tags), FOLLOW_UP_TAG])), sourceRefs: { ...asObject((product as any).sourceRefs), followUp: flag }, updatedAt: new Date() } as any,
     });
     await this.audit(actorUserId, 'product.quick_add', 'Product', product.id, `Quick-added SKU ${sku} ${name}`, { mrp, category });
+    return this.prisma.product.findUnique({ where: { id: product.id } });
+  }
+
+  /**
+   * Quick add in one-off mode: the item will not be restocked (a clearance piece, a
+   * single tile lot the customer asked for). Tiles are allowed here with size, pieces
+   * per box, sq ft per box and the MRP per sq ft, box or piece. The item starts with no
+   * stock; only a GRN or opening stock can add stock. Stores get a note to inward it.
+   */
+  private async quickAddOneOff(input: OneOffInput, actorUserId: string) {
+    const size = input.tileSizeId ? await this.prisma.tileSize.findUnique({ where: { id: String(input.tileSizeId) } }) : null;
+    if (input.tileSizeId && (!size || size.status !== 'active')) throw new BadRequestException('Choose an active tile size, or type the size.');
+    const spec = normalizeOneOffInput(input, size);
+    const media = input.mediaUrl ? await this.products.normalizeMediaInput({ primaryUrl: input.mediaUrl, gallery: [input.mediaUrl] }) : {};
+    const product = await this.prisma.$transaction(async (tx) => {
+      const created = await createOneOffProductTx(tx, spec, actorUserId, { source: 'quick_add', media });
+      await tx.notification.create({
+        data: {
+          id: ulid(), type: 'one_off_inward', title: 'One-off item to inward',
+          message: `${created.sku} ${created.name} was added from a quote with no stock. Inward it on a GRN when it arrives; waiting orders fill from it.`,
+          entityType: 'Product', entityId: created.id, targetRole: 'inventory_manager',
+          href: `/dashboard/procurement?view=receiving&search=${encodeURIComponent(created.sku)}`, metadata: { productId: created.id, sku: created.sku, actionLabel: 'Inward on GRN' },
+        },
+      });
+      return created;
+    });
     return this.prisma.product.findUnique({ where: { id: product.id } });
   }
 
@@ -252,11 +280,13 @@ export class FollowUpsService {
       items.push({ entityType: 'Customer', label: 'Customer', id: customer.id, name: customer.name, detail: customer.mobile, missing, flaggedAt: customer.updatedAt, href: '/dashboard/customers',
         values: { name: customer.name, mobile: customer.mobile, email: customer.email || '', city: customer.city || '', state: customer.state || '', siteAddress: customer.siteAddress || '', gstNo: customer.gstNo || '' } });
     }
+    const oneOffIds = (products as any[]).filter(isOneOff).map((product) => product.id);
+    const inwarded = new Set(oneOffIds.length ? (await this.prisma.inventoryLot.groupBy({ by: ['productId'], where: { productId: { in: oneOffIds } } })).map((row: any) => row.productId) : []);
     for (const product of products as any[]) {
       const media = asObject(product.media);
       const flag = asObject(asObject(product.sourceRefs).followUp);
-      const missing = [!product.hsnCode && 'HSN', !(media.primaryUrl || media.primary || (Array.isArray(media.gallery) && media.gallery.length)) && 'Photo', !product.brand && 'Brand', product.floorPriceInclusive == null && 'Floor price'].filter(Boolean);
-      items.push({ entityType: 'Product', label: 'SKU', id: product.id, name: product.name, detail: product.sku, missing, flaggedAt: flag.flaggedAt || product.updatedAt, flaggedByName: flag.flaggedByName || '', href: `/dashboard/master-data/products?search=${encodeURIComponent(product.sku)}`,
+      const missing = [isOneOff(product) && !inwarded.has(product.id) && 'Inward on a GRN', !product.hsnCode && 'HSN',!(media.primaryUrl || media.primary || (Array.isArray(media.gallery) && media.gallery.length)) && 'Photo', !product.brand && 'Brand', product.floorPriceInclusive == null && 'Floor price'].filter(Boolean);
+      items.push({ entityType: 'Product', label: isOneOff(product) ? 'One-off item' : 'SKU', id: product.id, name: product.name, detail: product.sku, missing, flaggedAt: flag.flaggedAt || product.updatedAt, flaggedByName: flag.flaggedByName || '', href: `/dashboard/master-data/products?search=${encodeURIComponent(product.sku)}`,
         values: { name: product.name, brand: product.brand || '', finish: product.finish || '', hsnCode: product.hsnCode || '', description: product.description || '', floorPriceInclusive: product.floorPriceInclusive == null ? '' : Number(product.floorPriceInclusive), defaultMrpInclusive: product.defaultMrpInclusive == null ? '' : Number(product.defaultMrpInclusive), photoUrl: media.primaryUrl || media.primary || (Array.isArray(media.gallery) ? (typeof media.gallery[0] === 'string' ? media.gallery[0] : media.gallery[0]?.url) : '') || '', category: product.category, unit: product.unit } });
     }
     for (const [entityType, config] of Object.entries(METADATA_TABLES)) {

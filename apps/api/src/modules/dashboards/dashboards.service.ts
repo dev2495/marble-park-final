@@ -235,8 +235,9 @@ export class DashboardsService {
       summary.totalQuantity += stock.onHand;
       summary.totalAvailable += stock.available;
       summary.totalReserved += stock.reserved;
-      const status = stockStatus({ everStocked: stockedBefore.has(balance.productId), onHand: stock.onHand, available: stock.available, threshold: stockThreshold(balance.product?.category, balance.lowStockThreshold, balance.reorderPoint) });
-      if (status === 'Running low' || status === 'Ran out') summary.lowStock++;
+      const status = stockStatus({ everStocked: stockedBefore.has(balance.productId), onHand: stock.onHand, available: stock.available, threshold: stockThreshold(balance.product?.category, balance.lowStockThreshold, balance.reorderPoint), lifecycle: balance.product?.lifecycle });
+      // A sold-out one-off item is not a stock problem: it will not be restocked.
+      if ((status === 'Running low' || status === 'Ran out') && balance.product?.lifecycle !== 'one_off') summary.lowStock++;
       if (status === 'Ran out') summary.outOfStock++;
       summary.totalValue += stock.onHandValue;
       if (stock.onHand > 0) {

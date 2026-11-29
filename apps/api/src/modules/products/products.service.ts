@@ -7,6 +7,7 @@ import { StoredImageService } from '../assets/stored-image.service';
 import { applyLotStockPostingTx } from '../common/lot-stock-posting';
 import { fillBackordersTx } from '../common/backorder-fill';
 import { tilePricingChoice } from '../common/tile-pricing-unit';
+import { makeProductRegularTx, oneOffStockReadings, sweepSoldOutOneOffs } from '../common/one-off';
 
 export interface CreateProductInput {
   sku: string;
@@ -1285,6 +1286,29 @@ export class ProductsService {
     return numberValue;
   }
 
+  async makeRegular(id: string, actorUserId: string, reason?: string) {
+    const note = String(reason || '').trim().slice(0, 300) || 'Will be restocked';
+    const { product } = await this.prisma.$transaction((tx) => makeProductRegularTx(tx, id, actorUserId, note));
+    return product;
+  }
+
+  async oneOffStock(productIds: string[]) {
+    const ids = Array.from(new Set((productIds || []).map((id) => String(id || '').trim()).filter(Boolean))).slice(0, 250);
+    if (!ids.length) return [];
+    const products = await this.prisma.product.findMany({ where: { id: { in: ids }, lifecycle: 'one_off' } as any });
+    const readings = await oneOffStockReadings(this.prisma, products);
+    return products.map((product: any) => ({ productId: product.id, sku: product.sku, name: product.name, status: product.status, ...readings.get(product.id) }));
+  }
+
+  async archiveSoldOutOneOffs(actorUserId?: string) {
+    return sweepSoldOutOneOffs(this.prisma, { actorUserId });
+  }
+
+  /** Same media rules as Product Master create, for callers that build the product row themselves (one-off items). */
+  async normalizeMediaInput(media: any) {
+    return this.normalizeMedia(media);
+  }
+
   private async normalizeMedia(media: any) {
     if (!media) return {};
     let candidate = media;
@@ -1341,8 +1365,10 @@ export class ProductsService {
     const pricingStatus = String(args?.status || 'missing').toLowerCase();
     if (!['all', 'ready', 'missing'].includes(pricingStatus)) throw new BadRequestException('Pricing status must be all, ready, or missing');
     const missingMrp = { OR: [{ defaultMrpInclusive: null }, { defaultMrpInclusive: { lte: 0 } }] };
+    // One-off items are left out of the readiness lists: they are priced once, when added.
+    const listed = { status: { not: 'archived' }, lifecycle: { not: 'one_off' } };
     const where: any = {
-      status: { not: 'archived' },
+      ...listed,
       ...(String(args?.brand || '').trim() ? { brand: String(args?.brand).trim() } : {}),
       ...(String(args?.category || '').trim() ? { category: String(args?.category).trim() } : {}),
       ...(pricingStatus === 'missing' ? missingMrp : {}),
@@ -1360,8 +1386,8 @@ export class ProductsService {
         ? [{ updatedAt: 'desc' }, { id: 'desc' }]
         : [{ sku: 'asc' }, { id: 'asc' }];
     const [totalActive, totalMissing, filtered, products] = await Promise.all([
-      this.prisma.product.count({ where: { status: { not: 'archived' } } }),
-      this.prisma.product.count({ where: { status: { not: 'archived' }, ...missingMrp } }),
+      this.prisma.product.count({ where: listed as any }),
+      this.prisma.product.count({ where: { ...listed, ...missingMrp } as any }),
       this.prisma.product.count({ where }),
       this.prisma.product.findMany({
         where, orderBy, skip, take,

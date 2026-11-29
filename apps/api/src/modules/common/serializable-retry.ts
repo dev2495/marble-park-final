@@ -12,7 +12,7 @@ export function isRetryableTransactionError(error: any): boolean {
   return /could not serialize|40001|deadlock detected|40P01/i.test(text);
 }
 
-export async function withSerializableRetry<T>(work: () => Promise<T>, attempts = 3): Promise<T> {
+export async function withSerializableRetry<T>(work: () => Promise<T>, attempts = 3, conflictMessage = 'Someone else saved a payment for this account at the same moment. Please try again.'): Promise<T> {
   let last: any;
   for (let attempt = 0; attempt < attempts; attempt += 1) {
     try {
@@ -24,7 +24,7 @@ export async function withSerializableRetry<T>(work: () => Promise<T>, attempts 
     }
   }
   if (isRetryableTransactionError(last)) {
-    throw new ConflictException('Someone else saved a payment for this account at the same moment. Please try again.');
+    throw new ConflictException(conflictMessage);
   }
   throw last;
 }

@@ -60,6 +60,8 @@ model AppSetting {
   invoiceGstSplitEnabled            Boolean  @default(false)
   /// When on, open quotes past their valid-until date become expired (sweep, on open) and cannot be sent, shared, followed up or ordered until re-dated. Off = no expiry rules.
   quoteExpiryEnabled                Boolean  @default(false)
+  /// Photo on page 1 of a selection quote (no prices) when the quote has no cover of its own.
+  selectionCoverImage               String   @default("/brand/showroom-front.jpg")
   updatedAt                         DateTime
 }
 
@@ -80,7 +82,7 @@ model AuditEvent {
 }
 
 model Customer {
-  id               String            @id
+  id               String                   @id
   name             String
   mobile           String
   email            String?
@@ -91,19 +93,44 @@ model Customer {
   city             String
   state            String?
   notes            String?
-  tags             Json              @default("[]")
-  createdAt        DateTime          @default(now())
+  tags             Json                     @default("[]")
+  createdAt        DateTime                 @default(now())
   updatedAt        DateTime
   leads            Lead[]
   quotes           Quote[]
   dispatchJobs     DispatchJob[]
   dispatchChallans DispatchChallan[]
   salesOrders      SalesOrder[]
+  billingProfiles  CustomerBillingProfile[]
 
   @@index([name])
   @@index([mobile])
   @@index([email])
   @@index([gstNo])
+}
+
+/// A name the customer bills in (their own, or a company of theirs). Quotes, orders and
+/// invoices keep a copy (billTo) so later edits never change a document already issued.
+model CustomerBillingProfile {
+  id         String    @id
+  customer   Customer  @relation(fields: [customerId], references: [id])
+  customerId String
+  name       String
+  /// GSTIN of this billing name. When set, the state is taken from its first two digits.
+  gstin      String?
+  address    String    @default("")
+  city       String    @default("")
+  state      String?
+  stateCode  String?
+  isDefault  Boolean   @default(false)
+  archivedAt DateTime?
+  createdBy  String
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime
+
+  @@index([customerId])
+  @@index([name])
+  @@index([gstin])
 }
 
 /// A customer who checked in from the showroom scan poster. Staff see it in
@@ -530,32 +557,32 @@ model LeadIntent {
 }
 
 model Notification {
-  id           String    @id
-  title        String
-  message      String
-  type         String
-  entityType   String?
-  entityId     String?
-  href         String?
-  targetUserId String?
-  targetRole   String?
-  metadata     Json      @default("{}")
-  readAt       DateTime?
-  createdAt    DateTime  @default(now())
-  taskKey      String?   @unique
-  category     String    @default("updates")
-  priority     String    @default("normal")
-  status       String    @default("open")
+  id               String                  @id
+  title            String
+  message          String
+  type             String
+  entityType       String?
+  entityId         String?
+  href             String?
+  targetUserId     String?
+  targetRole       String?
+  metadata         Json                    @default("{}")
+  readAt           DateTime?
+  createdAt        DateTime                @default(now())
+  taskKey          String?                 @unique
+  category         String                  @default("updates")
+  priority         String                  @default("normal")
+  status           String                  @default("open")
   targetPermission String?
-  assignedUserId String?
-  dueAt        DateTime?
-  resolvedAt   DateTime?
-  reconciledAt DateTime?
-  deliveredAt  DateTime?
-  deliveryAttempts Int   @default(0)
-  deliveryError String?
-  retryAt      DateTime?
-  recipients   NotificationRecipient[]
+  assignedUserId   String?
+  dueAt            DateTime?
+  resolvedAt       DateTime?
+  reconciledAt     DateTime?
+  deliveredAt      DateTime?
+  deliveryAttempts Int                     @default(0)
+  deliveryError    String?
+  retryAt          DateTime?
+  recipients       NotificationRecipient[]
 
   @@index([targetUserId])
   @@index([targetRole])
@@ -568,20 +595,21 @@ model Notification {
 
 model NotificationRecipient {
   notificationId String
-  userId String
-  notification Notification @relation(fields: [notificationId], references: [id], onDelete: Cascade)
-  readAt DateTime?
-  archivedAt DateTime?
-  snoozedUntil DateTime?
-  createdAt DateTime @default(now())
+  userId         String
+  notification   Notification @relation(fields: [notificationId], references: [id], onDelete: Cascade)
+  readAt         DateTime?
+  archivedAt     DateTime?
+  snoozedUntil   DateTime?
+  createdAt      DateTime     @default(now())
+
   @@id([notificationId, userId])
   @@index([userId, archivedAt, readAt])
 }
 
 model NotificationPreference {
-  userId String @id
-  muteUpdates Boolean @default(false)
-  updatedAt DateTime @updatedAt
+  userId      String   @id
+  muteUpdates Boolean  @default(false)
+  updatedAt   DateTime @updatedAt
 }
 
 model PasswordResetToken {
@@ -783,6 +811,8 @@ model Product {
   hsnCode              String?
   trackLots            Boolean                   @default(true)
   allowLoose           Boolean                   @default(false)
+  /// regular, or one_off: came in once and will not be restocked (no reorder, no alerts, no backorder; archived at zero).
+  lifecycle            String                    @default("regular")
   categoryMaster       ProductCategory?          @relation("ProductCategoryMaster", fields: [categoryId], references: [id])
   brandMaster          ProductBrand?             @relation("ProductBrandMaster", fields: [brandId], references: [id])
   finishMaster         ProductFinish?            @relation("ProductFinishMaster", fields: [finishId], references: [id])
@@ -825,6 +855,7 @@ model Product {
   @@index([status, defaultMrpInclusive])
   @@index([defaultNrpInclusive])
   @@index([priceRateBasis])
+  @@index([lifecycle, status])
 }
 
 /// Customer-facing reach of one product: public page views and showroom sticker scans.
@@ -983,6 +1014,8 @@ model Quote {
   lines               Json
   versions            Json
   quoteMeta           Json              @default("{}")
+  /// Who the quote is made out to when it is not the customer's own name: { profileId, name, gstin, address, city, state, stateCode }. Null = the customer.
+  billTo              Json?
   approval            Json?
   intentId            String?
   supersedesQuoteId   String?
@@ -1045,6 +1078,10 @@ model Reservation {
   locationId       String?
   quantity         Int
   status           String
+  /// A waiting quantity owed back to this order because its held stock was moved to another order. Filled first.
+  owed             Boolean          @default(false)
+  /// Trace of splits and moves: { splitFrom, movedFrom, movedTo, reason, ... }.
+  metadata         Json             @default("{}")
   createdAt        DateTime         @default(now())
   updatedAt        DateTime
   lotAllocations   LotReservation[]
@@ -1091,6 +1128,10 @@ model SalesOrder {
   lines              Json
   notes              String
   documents          Json             @default("{}")
+  /// Copy of the bill-to party, taken from the quote or chosen on a direct order. Null = the customer.
+  billTo             Json?
+  /// Deliver everything in one go: part challans are refused unless an owner overrides.
+  deliverComplete    Boolean          @default(false)
   createdAt          DateTime         @default(now())
   updatedAt          DateTime
   customer           Customer         @relation(fields: [customerId], references: [id])
@@ -1384,6 +1425,8 @@ model SalesInvoice {
   createdAt      DateTime             @default(now())
   updatedAt      DateTime
   metadata       Json                 @default("{}")
+  /// Frozen bill-to party at posting. The invoice prints and taxes from this, never from the live customer.
+  billTo         Json?
   lines          SalesInvoiceLine[]
   allocations    CustomerAllocation[]
 

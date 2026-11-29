@@ -1,6 +1,400 @@
 {
-  "generatedAt": "2026-11-26",
+  "generatedAt": "2026-11-29",
   "guides": [
+    {
+      "id": "whats-new-2026-11-29",
+      "title": "What’s new, 29 November 2026",
+      "duration": "8 min",
+      "href": "/dashboard/orders",
+      "roles": [
+        "Sales",
+        "Office",
+        "Inventory",
+        "Dispatch",
+        "Owner"
+      ],
+      "image": "/help/images/order-book-next-step.png",
+      "summary": "Stock that comes in now reaches waiting orders in part, every order has its own page with one next step, held stock can be moved or released with a reason, one-off items are easy to sell, orders and invoices can be made out to a customer’s company, and selection quotes open on the showroom photo. Prices, discount rules and approval limits are unchanged.",
+      "flow": [
+        "Stock reaches orders",
+        "Order page",
+        "Change an order",
+        "One-off items",
+        "Company billing",
+        "Selection quote"
+      ],
+      "steps": [
+        "Stock in: goods that come in are now given to a waiting order in part. If an order waits for 200 Box and 100 Box come in, it holds 100 Box and waits for 100 Box. Before, it got nothing until all 200 were free. Tiles are given in whole boxes. See “When stock comes in: part fills and who gets it first”.",
+        "Who gets stock first: the order the goods were bought for, then orders that were owed stock, then the earliest promise date, then the oldest order. It is no longer simply oldest first.",
+        "Pending Inward: the status words now say whether the order holds the goods, for example Goods in, order still waiting and Held for the order. See “Read the Pending Inward queue”.",
+        "Order page: every order has its own page with its lines, what is ready, picked, sent and waiting, tabs for Dispatch, Supply, Money and History, and one next step button. See “The order page and its next step”.",
+        "Order book: the Continue fulfilment button is gone. Each order shows its own next step, for example Pick 63 Box or Make challan, and the totals read in each unit, never boxes and pieces added together.",
+        "Reserve now: if free stock sits on the shelf while an order waits, the order shows Reserve … now. The owner presses Re-run stock allocation once on the order book after this release.",
+        "Dispatch: a line with some stock ready and some waiting reads Part ready, not Pending inward. Links from the order book open Dispatch on that order only.",
+        "Move, release, reduce: held stock can be moved to another order or released to the shelf, and one order line can be reduced or cancelled, each with a reason. Two new rights control this. See “Move, release, reduce or cancel a line”.",
+        "New order: when an item is short, Take N from SO/… lets a person with the right take held stock for the new order. Both the direct order and the order drawer of a quote also have Deliver complete only.",
+        "Deliver complete only: Dispatch cannot send a part challan on such an order unless the owner overrides it with a reason. A warning shows when one tile line is made of two batches. See “Deliver complete only, and the mixed-batch warning”.",
+        "One-off items: add a clearance item or a single tile lot from a quote (New SKU) or from a manual GRN (New one-off item). It gets an OO- code, is never reordered, and leaves search when sold out. See “One-off items”.",
+        "Company billing: save billing names with a GSTIN on the customer, pick one on the quote, order or direct order, and the invoice freezes it. See “Bill a customer’s company”.",
+        "Selection quotes (no prices) open on the showroom photo. The owner can change the photo in Settings. See “Selection quote cover”.",
+        "Inventory: the search box has its own row, so it no longer sits over the filters. The Held for list shows which orders hold an item’s stock.",
+        "Users: two new rights, Move or release held stock and Change an order after it is placed. They are given to the owner, admin and sales manager only."
+      ],
+      "checks": [
+        "Prices, discount rules and approval limits are unchanged.",
+        "Documents with no billing name print as before. Invoices already issued keep their numbers and their name. Only selection quotes (no prices) look different: they open on the showroom photo.",
+        "The two new rights are given to the owner, admin and sales manager only.",
+        "After the update the owner runs Re-run stock allocation once from the order book and notes which orders received stock."
+      ],
+      "related": [
+        "stock-comes-in",
+        "order-page",
+        "order-changes",
+        "deliver-complete",
+        "one-off-items",
+        "bill-to-company",
+        "selection-cover",
+        "pending-inward",
+        "users-settings"
+      ]
+    },
+    {
+      "id": "order-page",
+      "title": "The order page and its next step",
+      "duration": "8 min",
+      "href": "/dashboard/orders",
+      "roles": [
+        "Sales",
+        "Office",
+        "Dispatch",
+        "Owner"
+      ],
+      "image": "/help/images/order-page.png",
+      "summary": "Open any order from the order book to see everything about it on one page: what was ordered, what is ready, picked, sent, delivered and waiting, what it waits for, the money and the history. One button says what to do next.",
+      "flow": [
+        "Order book",
+        "Open order",
+        "Next step",
+        "Lines",
+        "Dispatch / Supply / Money / History"
+      ],
+      "examples": [
+        "Training data only: SO/2026/0269 for Shah Interiors Pvt Ltd, customer Devarsh Shah. 5 pc ordered, 3 pc ready and 2 pc waiting with no purchase order yet. The next step reads Pick 3 pc, with the text Waiting: no purchase order yet under it."
+      ],
+      "steps": [
+        "Open Orders and press the order number or Open order on a row. The order page also opens from the order numbers on the Dispatch screen and Pending Inward, from the quote’s list of orders, from Open order after a direct order, and from a notification about the order. A sales person can open only their own orders.",
+        "The top shows the order number, its status (for example partial ready), the customer, the quote or Direct sales order, and the sales person. If the order is made out to a company it also reads Bill to … Customer … .",
+        "The strip under it shows Status, Promise date, Payment, Advance / received, Order value and Balance due.",
+        "Lines: one row for each item, in the item’s own unit. Tiles read in boxes with the pieces beside them. The columns are Ordered, Ready (with the lot and the location), Picked, Sent, Delivered, Returned and Waiting. A waiting line says what it waits for, for example PO/2026/0012, ETA 2 Dec, or no purchase order yet.",
+        "The next step button at the top right is worked out from the order. Pick 63 Box opens Dispatch on this order only. Make challan opens the challan form. Send challan, Confirm delivery and Fix failed delivery open Dispatch. Raise PO goes to Procurement for the people who may buy. Collect ₹36,659 goes to the customer’s account. When everything is waiting on a purchase order there is no button, only the text, for example Waiting: PO/2026/0012, ETA 2 Dec.",
+        "Reserve now: if free stock sits on the shelf while the order waits, a button in warning colour comes first, for example Reserve 100 Box now. Press it. The stock goes by the usual order of filling, so an earlier order may get it first, and the message says where it went. The line has the same Reserve now button.",
+        "On a line, Pick opens Dispatch on this order. Change opens a menu to move stock, release it or reduce the line. See “Move, release, reduce or cancel a line”.",
+        "Header buttons: PDF; Bill to · Change and Deliver complete only for people who may change an order; Cancel order for the owner, admins and sales managers.",
+        "Tabs. Dispatch: pick lists, challans with their lines and transport, failed deliveries and returns. Supply: each purchase need, its purchase order and goods receipts, and where each receipt went (this order or another). Money: receipts, advance, invoices, credit notes and balance. History: every change on the order, newest first, with who, when and what. Use Everything, Stock, Dispatch, Supply, Money and Order to narrow it.",
+        "The order book: each row shows Ready, Waiting and Left to dispatch in each unit, for example 263 Box · 12 pc. The cards at the top (Ready to pick, Left to dispatch, Pending inward) read the same way. The filter Part ready lists orders where some stock is ready and some still waits.",
+        "A cancelled order shows Cancelled and has no next step."
+      ],
+      "checks": [
+        "Every quantity is in the line’s own unit. Boxes and pieces are never added together.",
+        "The page changes nothing by itself. Only its buttons do, and each one asks first.",
+        "A sales person sees only their own orders.",
+        "The History tab records who did each stock, dispatch, money and bill-to change."
+      ],
+      "related": [
+        "stock-comes-in",
+        "order-changes",
+        "deliver-complete",
+        "dispatch-return",
+        "pending-inward",
+        "cancel-order"
+      ]
+    },
+    {
+      "id": "stock-comes-in",
+      "title": "When stock comes in: part fills and who gets it first",
+      "duration": "8 min",
+      "href": "/dashboard/pending-inward",
+      "roles": [
+        "Inventory",
+        "Office",
+        "Owner",
+        "Sales",
+        "Dispatch"
+      ],
+      "image": "/help/images/order-page-history.png",
+      "summary": "Goods that come in are given to the orders waiting for them in the same save: in part if the stock is short, in whole boxes for tiles, and to the right order first. Pending Inward says honestly whether an order holds the goods.",
+      "flow": [
+        "Goods come in",
+        "Order bought for",
+        "Owed orders",
+        "Earliest promise",
+        "Oldest order",
+        "Free stock"
+      ],
+      "examples": [
+        "Training data only: SO/2026/0040 waits for 200 Box. A goods receipt brings in 100 Box. The order now holds 100 Box and still waits for 100 Box. Before this release it got nothing. A second receipt of 100 Box completes it. If 200 Box come in but 1 piece is marked damaged, the order holds 199 Box and waits for 1 Box."
+      ],
+      "steps": [
+        "Stock that comes in is offered to waiting orders in the same save. This happens for a goods receipt against a PO, a manual GRN, a stock count that finds more, approved opening stock, a customer return put back for resale, an approved increase, a received transfer, a display item returned to stock, goods back from a failed delivery, and stock freed by a cancelled order, a reduced line or a release.",
+        "A waiting order takes what is free, not all or nothing. 200 Box waiting and 100 Box in: it holds 100 Box and keeps waiting for 100 Box. The next stock that comes in completes it.",
+        "Tiles sold by the box get whole boxes. With 503 pieces free at 10 pieces a box, 50 Box go to the order and the 3 loose pieces stay free until they make another box. A part box is given only when it completes the order. A tile that may be sold loose, and items counted in pieces, can get any quantity.",
+        "When several orders wait for the item, the stock goes in this order: 1. the order the goods were bought for (the PO was raised from that order’s shortage); 2. orders that are owed stock because it was moved to another order; 3. the earliest promise date, with orders that have no promise date after them; 4. the oldest order.",
+        "Damaged pieces recorded on the receipt are not available, so they are not given to any order. Stock in transit, and stock in a location marked exclude from available stock, is never given either. Cancelled, closed and delivered orders are never filled.",
+        "When you make an order the same rule holds stock for it: free stock is reserved, whole boxes for tiles, and the rest waits with a purchase need.",
+        "Who is told: the order’s sales person gets Part of a backorder reserved or Backorder item reserved, and Dispatch gets Pending dispatch item ready. The order’s History says which receipt filled it and what still waits.",
+        "Where did the receipt go? Open the order’s Supply tab: each goods receipt lists Went to, with this order or another order. On Pending Inward a row can read Last receipt GRN/…: given to SO/… (20 Box) when part of a receipt reached another order first.",
+        "If the order still waits after goods came in, check three things: the stock went to an order that comes earlier in the list above; the goods were posted to a different item code; or the receipt location is not available for orders (inactive, in transit or excluded).",
+        "Reserve now: if stock is free while an order waits (for example it came in before this release), the order book and the order page show Reserve … now. Press it to run the same fill for that order.",
+        "Owner, once after this release: on Orders press Re-run stock allocation, then Re-run allocation. It checks every item that has orders waiting and reserves any free stock to them by the rule above. Stock already reserved is not moved. The message lists the orders that received stock: write it down. Only the owner and admin see this button."
+      ],
+      "checks": [
+        "A part fill only uses free stock. It never takes stock held for another order.",
+        "Stock already held for an order is moved only by Move stock to another order or Release to free stock, never by a receipt or by Re-run stock allocation.",
+        "The Supply tab of an order shows where each receipt went.",
+        "Goods never go to an order that is cancelled or delivered."
+      ],
+      "related": [
+        "pending-inward",
+        "procurement-inward",
+        "stock-rules",
+        "order-page",
+        "order-changes"
+      ]
+    },
+    {
+      "id": "order-changes",
+      "title": "Move, release, reduce or cancel a line, and take stock for a new order",
+      "duration": "10 min",
+      "href": "/dashboard/orders",
+      "roles": [
+        "Sales",
+        "Owner"
+      ],
+      "image": "/help/images/order-line-change-menu.png",
+      "summary": "Change an order after it is placed: move held stock to another order, put it back on the shelf, reduce or cancel one line, or take held stock for an order you are making. Each needs a right and a reason, and tells the other order’s sales person.",
+      "flow": [
+        "Order page",
+        "Change",
+        "Reason",
+        "Other order told",
+        "Owed order gets next stock"
+      ],
+      "examples": [
+        "Training data only: SO/2026/0040 for Best Paper Mills holds 50 Box of MP-T-300300-005 and its promise date is 27/11. A counter sale needs 20 Box today. A sales manager takes 20 Box from SO/2026/0040 and types a reason. SO/2026/0040 now holds 30 Box and waits for 20 Box, marked owed. The next stock that comes in goes to it first."
+      ],
+      "steps": [
+        "Who may do what: the owner, admins and sales managers have both rights. Move stock and Release need the right Move or release held stock. Reduce or cancel a line, Bill to · Change and Deliver complete only need the right Change an order after it is placed. Other staff do not see these buttons unless the owner gives them the right in Users.",
+        "Open the order page and press Change on a line. The menu offers Move stock to another order, Release to free stock and Reduce or cancel line. Move and release appear when the line holds at least one whole unit and the order is not cancelled, closed or delivered.",
+        "Only stock that is held and not on a pick list can move or be released. If part is on a pick list the message says, for example, 40 Box can move. 23 Box are on pick PK/2026/0031; cancel that pick first. Picked and packed stock, and stock on a challan that has not gone out, cannot move.",
+        "Move stock to another order: search for the order that waits for the same item and pick it. Only orders waiting for that item are listed. Enter the quantity (whole units, up to what is held and what the other order waits for), type the reason and press Move stock. The same lots move, so lot, shade and location do not change. The first order now waits for what moved, marked owed, and a purchase need is raised for it.",
+        "Release to free stock: enter the quantity and the reason, press Release stock. The stock goes back on the shelf and the line waits for it again. Other orders waiting for the item get it first by the usual rule; this line sits that run out so it does not take the stock straight back. What nobody waits for stays free.",
+        "The owed rule: an order that gave up stock to a move is owed it. Owed orders get the next stock that comes in before the earliest promise date and before older orders, after the order a receipt was bought for. A released line is not owed; it waits in the normal order.",
+        "Reduce or cancel line: enter the new quantity (0 cancels the line) and the reason. The window shows the line and order value before and after, and what happens to stock. Waiting quantity is removed first (ordinary waiting before owed), then held stock goes back on the shelf and on to other waiting orders. If the shortage is already on a purchase order, that quantity still arrives as free stock and the message says so.",
+        "A reduce is refused below what has already been sent, once an invoice covers the line (raise a credit note instead), while the stock is on a pick list (cancel the pick first), on a line that is already cancelled, and on a cancelled order.",
+        "After a reduce the order value, the line and the quote follow: the quote offers the quantity again under Order remaining. If the customer has paid more than the new order value, the message says so; refund it or keep it on their account. If it was the last open line, use Cancel order. If everything left is already sent, the order becomes dispatched or delivered.",
+        "To cancel the whole order use Cancel order, as before. See “Cancel an order and deal with its advance”.",
+        "Take from SO/… on a new order: on Direct sales order, or in the order drawer when you convert a quote, an amber box appears when an item is short. It reads for example MP-T-300300-005: ordering 2 pc. Free: 0 · Held for other orders: SO/2026/0269 Shah Interiors Pvt Ltd · Devarsh Shah (promise 30/11) 4 pc. 2 pc will wait for stock. People with the right also see the button Take 2 from SO/2026/0269. Others see the information only.",
+        "Press Take …, type the reason and press Take stock. Nothing moves yet. Undo beside the line cancels it. Press Create order: the order is made holding that stock, in one save. If anything fails, no order is made and nothing moves.",
+        "Who is told: the first order’s sales person and the owner get a notification with who moved what, the reason and that the promise date is at risk. The other order’s sales person is told too when it is a different person. The notification opens the order page. Both orders’ History tabs record it.",
+        "Held for: on Inventory, open an item row with its lot(s) button. Under the lots, Held for (not picked yet) lists the orders holding that item with promise date and quantity. It is read-only and shown to the stores role, the owner and everyone who can see orders. Moving is done on the order page."
+      ],
+      "checks": [
+        "A reason is required for every move, release, take, reduce and cancel line.",
+        "The same lots move, so batch, shade and location do not change.",
+        "Picked or packed stock never moves.",
+        "The order that gave up stock gets the next stock first, and its purchase need grows by the same quantity.",
+        "Two people moving the same stock at the same moment: one wins, the other is asked to refresh. A double click moves the stock once."
+      ],
+      "related": [
+        "order-page",
+        "stock-comes-in",
+        "cancel-order",
+        "deliver-complete",
+        "partial-order"
+      ]
+    },
+    {
+      "id": "deliver-complete",
+      "title": "Deliver complete only, and the mixed-batch warning",
+      "duration": "5 min",
+      "href": "/dashboard/dispatch",
+      "roles": [
+        "Dispatch",
+        "Sales",
+        "Owner"
+      ],
+      "image": "/help/images/deliver-complete-set.png",
+      "summary": "Mark an order Deliver complete only when the customer wants everything in one truck. Dispatch cannot then send a part challan unless the owner overrides it with a reason. Separately, a warning tells Dispatch when one tile line is made of two batches that may differ in shade.",
+      "flow": [
+        "Mark the order",
+        "Dispatch makes a challan",
+        "Refused if part is left behind",
+        "Owner override with reason",
+        "Batch warning"
+      ],
+      "steps": [
+        "Set it when you make the order: tick Deliver complete only (Send everything together. Part challans need an owner’s override.) on Direct sales order, or in the order drawer when you convert a quote. Orders without it are sent in parts as before.",
+        "Set or clear it later: on the order page press Deliver complete only. The button then reads Allow part delivery. Type a reason and confirm. It needs the right Change an order after it is placed. The order page shows a Deliver complete only tag.",
+        "On Dispatch, make the pick list and the challan as usual. The challan is refused when it would leave part of the order behind, which means stock still waiting for goods, or stock held for the order at this pick’s godown that this challan does not carry. The message reads SO/… is set to deliver complete only. Not ready: … Held here but not on this challan: … An owner can override. Only the parts that apply are shown.",
+        "Stock held for the order at another godown counts as covered. Two godowns mean two picks and two challans. Each godown’s challan only has to carry everything held at that godown, and no override is needed.",
+        "Owner override: after the refusal the owner or an admin sees Send this part anyway: reason (owner). Type why and press Create challan again. The challan is made and the order’s History records the part challan, what was not sent and the reason. A dispatch user who tries gets Only an owner can send part of it. Ask the owner, or wait until the whole order is ready.",
+        "When everything is ready the challan goes out as normal. No override is needed and nothing is recorded.",
+        "Batch warning: when one order line is made from two or more lots, for example two receipts, the pick list, the challan form and the order page line show a warning such as 2 batches: GRN/2026/0012-001 (shade A), GRN/2026/0019-002 (shade B). Check shades match before sending. It shows for tiles, and for any item whose lots record a shade or caliber.",
+        "The warning never blocks anything. Compare the boxes. If the shades differ, speak to the sales person before you send."
+      ],
+      "checks": [
+        "Deliver complete only changes nothing for orders that do not have it.",
+        "Only the owner or an admin can override, and a reason is required every time.",
+        "Every override appears in the order’s History.",
+        "The batch warning is a warning only."
+      ],
+      "related": [
+        "dispatch-return",
+        "challans-transport",
+        "order-page",
+        "order-changes",
+        "tile-boxes"
+      ]
+    },
+    {
+      "id": "bill-to-company",
+      "title": "Bill a customer’s company: billing names and bill-to",
+      "duration": "10 min",
+      "href": "/dashboard/customers",
+      "roles": [
+        "Sales",
+        "Office",
+        "Owner"
+      ],
+      "image": "/help/images/quote-bill-to-picker.png",
+      "summary": "The customer stays the person. The quote, order and invoice can be made out to their company. Save billing names with a GSTIN on the customer, pick one on the quote or order, and the invoice freezes it. The place of supply follows the company’s GSTIN.",
+      "flow": [
+        "Billing names on the customer",
+        "Bill to on the quote",
+        "Order",
+        "Invoice (frozen)",
+        "Receipt and statement"
+      ],
+      "examples": [
+        "Training data only: the customer is Devarsh Shah, found by his phone. He wants the quote and order made out to Shah Interiors Pvt Ltd, GSTIN 27AAKCS1234F1Z5. The quote reads Bill to Shah Interiors Pvt Ltd, the GSTIN and Kind attn: Devarsh Shah. His account, credit limit, follow-ups and statement stay his."
+      ],
+      "steps": [
+        "Save a billing name once: open Customers, find the customer and press Billing names (company, GSTIN) under their card, then Add. Enter Billing name (at least 2 letters), GSTIN (optional), Address and City. The state is read from the GSTIN. With no GSTIN choose the State. Tick Default billing name if new quotes and direct orders should start with it. Press Save.",
+        "A GSTIN has 15 characters and starts with the 2-digit state code, for example 24ABCDE1234F1Z5. A wrong one is refused with that message. A billing name of another customer is refused.",
+        "Edit a name with the pencil, press Default to make it the default, or archive it. An archived name is not offered on new documents (Show archived lists them). Documents already made out to a name keep the details they were issued with, so editing or archiving never changes them.",
+        "On a quote, the customer card shows Bill to with the customer’s name. Press Bill in another name, choose a saved name or Add a billing name and press Save and use, then save the quote. It then reads the company, its GSTIN and state, and Kind attn with the customer. Choose the customer’s own name to go back. A revision of the quote keeps the bill-to.",
+        "Convert to an order: the order drawer shows Bill to with Change. It starts as the quote’s name; changing it here changes this order only. Direct sales order has the same picker. Once a quote has an order, the quote says This quote has an order. Change it on the order.",
+        "On an order before its first invoice, the owner, admins and sales managers press Bill to · Change on the order page. Every change is recorded in History with the old and new name.",
+        "Invoice: when an invoice is made it copies the order’s bill-to and freezes it. Renaming the company or the customer later does not change an issued invoice. The order then says Already invoiced to <name> (INV/…). Raise a credit note to change it. If the invoice is voided, the lock lifts: change the Bill to, then invoice again.",
+        "GST: the place of supply follows the company. Its GSTIN decides the state. With no GSTIN, the state on the billing name is used, and with neither, the shop’s state. A company in the shop’s state gets CGST and SGST, a company in another state gets IGST. The split shows on the invoice when the owner has turned on Show GST split on invoices in Settings. The invoice carries the company name and GSTIN either way.",
+        "What each document prints. Quote: the company, GSTIN, address and Kind attn. Sales order: Order to the company with GSTIN and address, Contact: the customer, Deliver to: the site. Invoice: Bill to the company, Ship to the customer and site, and Place of supply when the split is on. Delivery challan: Dispatch to the customer, because the driver needs the person, with a small line Billed to: the company. Payment receipt: Received from the company with the customer in brackets. Customer statement: one statement for the customer, with a Billed as column only when a line was in another name.",
+        "Lists and search: the Quotes list, the order book and Customer Accounts show Company · Customer. Searching a billing name or its GSTIN finds the customer, their quotes and their orders.",
+        "The company is billed through the customer’s account: one credit limit, one balance, one statement. If the client wants separate credit for the company, make it a separate customer instead of a billing name.",
+        "Invoices issued before this release were given a frozen copy of the customer’s details when the update was installed, so a later rename of the customer no longer changes them."
+      ],
+      "checks": [
+        "The customer stays the contact: phone, follow-ups, credit and statement are the customer’s.",
+        "A GSTIN is checked, and the state always comes from it.",
+        "An issued invoice never changes its name. Use a credit note and a new invoice.",
+        "The bill-to of an order can change only before its first invoice that is not void, and only with the right Change an order after it is placed.",
+        "Documents with no billing name print exactly as before."
+      ],
+      "related": [
+        "payments-documents",
+        "settings-switches",
+        "tile-pricing",
+        "order-page",
+        "money-corrections"
+      ]
+    },
+    {
+      "id": "one-off-items",
+      "title": "One-off items: add from a quote or a GRN, sell, make regular",
+      "duration": "9 min",
+      "href": "/dashboard/quotes/new",
+      "roles": [
+        "Sales",
+        "Inventory",
+        "Owner"
+      ],
+      "image": "/help/images/one-off-tile-quick-add.png",
+      "summary": "A one-off item came in once and will not come again, for example a clearance basin or a single tile lot. It is a normal item with an OO- code, sold, reserved and dispatched like any other, but never reordered. Add it from a quote, or from a manual GRN when the goods are already here.",
+      "flow": [
+        "New SKU or New one-off item",
+        "OO- code",
+        "Inward on a GRN",
+        "Quote and order",
+        "Sold out leaves search",
+        "Make regular"
+      ],
+      "examples": [
+        "Training data only: a customer wants a clearance tile that is not in Product Master. Sales presses New SKU on the quote, switches on One-off item (won’t be restocked), picks Tiles, and enters size 600 x 1200 mm, 4 pieces per box, 8 sq ft per box and an MRP per sq ft. The item is saved as OO-2611-0001 with no stock. Stores are told to inward it. When it is received on a GRN, the order that waited for it is reserved."
+      ],
+      "steps": [
+        "From a quote, goods not here yet: in the quote screen press New SKU. In the window Quick add one-off item switch on One-off item (won’t be restocked). Enter Item name, Category, Brand (optional), MRP and Sold per, then press Add item. It gets an OO- code, for example OO-2611-0001, and no stock. Sales staff may add a one-off item. A regular item added with Quick add SKU (a QA- code) needs the Quick add new SKUs right and still refuses tiles.",
+        "Tiles are allowed in one-off mode. Choose the category Tiles and also enter Size (pick from the list or type it, for example 600 x 1200 mm), Pieces per box and Sq ft per box, and say whether the MRP is per Sq ft or per Box. A box MRP is saved per piece and the window shows the result. The tile then quotes and orders in boxes like a Tile Master tile.",
+        "Stores are told One-off item to inward, with a link to Procurement. The item is also in the Follow-up queue, with Inward on a GRN, HSN, Photo, Brand and Floor price listed as needed. An order for it waits until the goods are inwarded.",
+        "From a manual GRN, goods already here: open Procurement, Receiving, Manual GRN. Press New one-off item. Fill Item name, Category, Brand, the tile size, pieces and sq ft per box for tiles, MRP, the quantity (Boxes received and Loose pieces for tiles), the supplier rate, Damaged and Batch / shade. Post the GRN. The item, its lot and its stock are created together.",
+        "Stock block: once a one-off item has been inwarded, an order for more than is left is refused with Only 12 Box left. <name> is a one-off item and will not be restocked. Before its first inward an order may be placed and waits. The quote and order screens warn first: <name>: 20 Box asked, only 12 Box left. A quote may still be saved for more than is left.",
+        "Supplier can get more: under a refused order, the owner, admin or sales manager sees the button Supplier can get more. Confirm Make it a regular item. The item becomes regular and keeps its history. Place the order again: what is short waits and goes to purchase. Other staff see If the supplier can get more, ask the owner or the sales manager to mark it as a regular item.",
+        "In item search a one-off shows One-off · 12 Box left, or One-off · awaiting inward before its first GRN.",
+        "A one-off item raises no low-stock alert and no reorder suggestion, and is not on the website, the customer product pages or customer share links.",
+        "Sold out: when the last piece is sold, and nothing open still refers to it (no quote line left to order, no order still to send or waiting, no open pick), the item is archived automatically within about a minute and leaves item search. Its lots, quotes, orders and invoices stay.",
+        "Make regular: if it does come again, open the item in Product Master (Make regular beside Archive SKU) or in the Catalogue (the One-off item note has Make regular), confirm and type why if you wish. It becomes a normal item: it can be reordered, raises low-stock alerts and can appear on the website. An archived one-off is brought back to active. The owner, admins, sales managers and people with Product Master rights can do this.",
+        "Floor price: a quick-added item has no floor price. Until the owner sets one in Product Master (the Follow-up queue lists it), a low rate on that item is not sent for approval."
+      ],
+      "checks": [
+        "Quick add never creates stock. Only a GRN or opening stock does.",
+        "A regular item added with Quick add SKU is unchanged: a QA- code, and tiles still go through Tile Master.",
+        "A one-off item keeps its OO- code for ever, also after Make regular.",
+        "Archiving a sold-out item removes nothing: its history is kept."
+      ],
+      "related": [
+        "tile-pricing",
+        "procurement-inward",
+        "setup-master-data",
+        "stock-comes-in",
+        "partial-order"
+      ]
+    },
+    {
+      "id": "selection-cover",
+      "title": "Selection quote cover: the showroom photo and the Settings photo",
+      "duration": "4 min",
+      "href": "/dashboard/settings",
+      "roles": [
+        "Sales",
+        "Owner"
+      ],
+      "image": "/help/images/selection-quote-cover.png",
+      "summary": "A selection quote (no prices) now opens on the showroom photo instead of a grey block. The owner can change that photo in Settings. A photo uploaded for one quote still wins.",
+      "flow": [
+        "PDF type: Selection only",
+        "Quote’s own cover",
+        "Settings photo",
+        "Showroom photo"
+      ],
+      "steps": [
+        "Make a selection quote: in the quote screen set PDF type to Selection only. It shows items, codes and photos but no prices. Priced quotes (Show prices) and the order, invoice and challan PDFs are not changed.",
+        "Which photo is used, in this order: the quote’s own cover (open Terms, bank details and cover on the quote and upload one), then the customer’s own cover, then the Selection quote cover photo in Settings. Until the owner changes it, that is the showroom photo.",
+        "5 or more items: the photo fills the band on the cover page. When the showroom or Settings photo is used, the logo moves up beside the tagline so it does not cover the building.",
+        "1 to 4 items: there is no cover page. A photo banner runs across the top of page 1 above the header, and the item cards below are made a little shorter to fit.",
+        "If the quote has a bill-to, the cover reads the company: CLIENT NAME, GSTIN and KIND ATTN with the customer’s name.",
+        "Owner: open Settings, find Selection quote cover photo under Quotation defaults and press Upload photo (JPG, PNG or WebP, under 5 MB). Check the preview and press Save settings. Press Use showroom photo, then Save settings, to go back to the showroom photo.",
+        "Use a large photo, at least 2400 px wide. A small photo prints soft on paper. The shared quote link uses the same photo as the PDF."
+      ],
+      "checks": [
+        "Only selection quotes change. Priced quotes print exactly as before.",
+        "A cover uploaded for one quote is never replaced by the Settings photo.",
+        "The showroom photo that comes with this release is a stand-in, 588 × 390 pixels. Replace it in Settings with the original photo when you have it."
+      ],
+      "related": [
+        "crm-quote",
+        "users-settings",
+        "bill-to-company",
+        "tile-pricing"
+      ]
+    },
     {
       "id": "whats-new-2026-11-26",
       "title": "What’s new, 26 November 2026",
@@ -28,8 +422,8 @@
         "Quote screen: your typed work is kept on the device, you are warned before losing it, items show as stacked cards on a phone or tablet, a refused special rate shows its reason beside the field, and an advance records how it was paid. See “Quote screen: saved drafts, phone layout and entry checks”.",
         "Tiles: stock is counted in pieces, but slips, screens and documents read in boxes. See “How tiles read in boxes and pieces”.",
         "Dispatch: a challan now needs vehicle, driver and phone, or Customer pickup. You can cancel a challan, report a failed delivery, and delivering the last challan closes the order. See “Challans: transport, cancel, failed delivery and closing the order”.",
-        "Stock: any stock that comes in fills waiting orders, oldest first. Stock in transit is not available. A stock count can be rejected, and a closed month can be reopened by the owner. See “Stock rules: waiting orders, locations, counts and period close”.",
-        "Pending Inward: “All active” now means still waiting on a supplier, and delivered orders drop off. See “Read the Pending Inward queue”.",
+        "Stock: any stock that comes in fills waiting orders. On 26 November that was the oldest order first; the order of filling changed on 29 November, see “When stock comes in: part fills and who gets it first”. Stock in transit is not available. A stock count can be rejected, and a closed month can be reopened by the owner. See “Stock rules: waiting orders, locations, counts and period close”.",
+        "Pending Inward: “All active” now means the order is still waiting for goods, and delivered orders drop off. The status words changed again on 29 November. See “Read the Pending Inward queue”.",
         "Money: a credit note reduces its invoice, an advance stays with its order, an invoice or receipt can be voided by the owner or admin, and the customer statement takes dates. See “Credit notes, advances, voids and statements”.",
         "Settings: three new switches, all off. See “Three new settings, all off until you turn them on”.",
         "Accounts and access: changing your login email needs your current password, the last owner cannot be disabled, and the owner is told when backups are not leaving the server. See “Account safety, access messages and backups”.",
@@ -81,7 +475,8 @@
         "If the customer paid an advance, it stays posted. A green message says so and shows Open customer account. You can also open Customer Accounts, then the customer.",
         "In the customer’s account, the amber section Advance on cancelled order lists each receipt. Press Move to account to put the money on the customer’s account: it pays their oldest open bill and any rest is used on the next bill.",
         "Press Refund (owner and admin only) when the money goes back to the customer. Choose Paid back by, type a reason and press Record refund. It shows as money going out this month.",
-        "To cancel a whole quote, use Cancel quote on the quote. It cancels the quote’s orders under the same rules. It is refused while an advance is still posted on one of its orders: cancel the order first, then refund or move the advance, then cancel the quote."
+        "To cancel a whole quote, use Cancel quote on the quote. It cancels the quote’s orders under the same rules. It is refused while an advance is still posted on one of its orders: cancel the order first, then refund or move the advance, then cancel the quote.",
+        "Cancel order is on the order page too. To cancel only one line of an order, use Change, then Reduce or cancel line on the order page. See “Move, release, reduce or cancel a line”."
       ],
       "checks": [
         "A reason is required every time.",
@@ -92,7 +487,8 @@
       "related": [
         "quote-decisions",
         "money-corrections",
-        "partial-order"
+        "partial-order",
+        "order-changes"
       ]
     },
     {
@@ -203,7 +599,8 @@
         "Orders: the order book detail shows ordered, reserved, pending, dispatched and left in boxes. The table after a direct order reads for example 38 Box + 2 pc.",
         "The sales order PDF shows Qty, Sent and Bal in boxes. The invoice PDF shows for example 38 BOX / 342 pc, with the rate per piece. The invoice amount is the same as before.",
         "On the quote screen and the quote drawer a box-sold tile shows 38 Box in bold with the pieces beside it, and the order drawer says for example ordered 0 Box of 38 Box (342 pc). The quote PDF reads 38 BOX / 342 pc.",
-        "Pending Inward and Procurement still count in pieces. Other products read exactly as before."
+        "Pending Inward and Procurement still count in pieces. Other products read exactly as before.",
+        "The order book and the order page read each unit on its own: Ready to pick, Left to dispatch and Pending inward show for example 263 Box · 12 pc, never boxes and pieces added into one number. The Dispatch chips Ready, Inward and Left read the same way. Tiles sold by the box are reserved and filled in whole boxes."
       ],
       "checks": [
         "Only the way quantities read has changed. Stock, prices, rates, GST and totals are the same.",
@@ -246,7 +643,8 @@
         "A challan that is already on an invoice cannot be cancelled. Void that invoice first in Customer Accounts, then cancel the challan. A challan that has been dispatched cannot be cancelled directly: report Delivery failed first.",
         "Confirm delivery with the OTP as before. When the last challan of an order is delivered, the order is marked delivered and leaves every queue: Dispatch, the order book’s Left to dispatch, its dispatch task in the work inbox, and Pending Inward. Payment is not touched.",
         "An order sent in two challans stays under Left to dispatch after the first one is delivered.",
-        "Dispatch shows 10 orders at a time. Press Show more orders for the rest."
+        "Dispatch shows 10 orders at a time. Press Show more orders for the rest.",
+        "On an order set to Deliver complete only, Create challan can be refused when part of the order would be left behind. See “Deliver complete only, and the mixed-batch warning”."
       ],
       "checks": [
         "A reason is required for cancel and for a failed delivery.",
@@ -256,7 +654,8 @@
       "related": [
         "dispatch-return",
         "tile-boxes",
-        "pending-inward"
+        "pending-inward",
+        "deliver-complete"
       ]
     },
     {
@@ -276,25 +675,28 @@
         "Close or reopen period"
       ],
       "steps": [
-        "Stock that comes in fills waiting orders on its own, oldest order first. This happens for a goods receipt, a stock count that finds more, approved opening stock, a customer return put back for resale, an approved increase, a received transfer, a display item returned to stock, and goods back from a failed delivery.",
-        "An order is filled whole or it keeps waiting. If the oldest waiting order needs more than is free, it is skipped and the next one is looked at. Cancelled, closed and delivered orders are never filled.",
+        "Stock that comes in fills waiting orders on its own. This happens for a goods receipt, a stock count that finds more, approved opening stock, a customer return put back for resale, an approved increase, a received transfer, a display item returned to stock, goods back from a failed delivery, and stock freed by a cancelled order, a reduced line or a release.",
+        "A waiting order takes what is free, in part. If it needs 200 Box and 100 Box are free, it holds 100 Box and waits for 100 Box. Tiles sold by the box get whole boxes. When several orders wait, the order the goods were bought for goes first, then orders that were owed stock, then the earliest promise date, then the oldest order. Cancelled, closed and delivered orders are never filled. See “When stock comes in: part fills and who gets it first”.",
         "Stock in transit is not available. When a transfer is dispatched, the quantity leaves available stock at once and shows under hold. When the transfer is received it becomes available again and waiting orders are filled.",
         "A stock location marked exclude from available stock never counts as available, and nothing can be reserved there.",
         "Physical stock count: if stock moved after you counted, the system refuses to approve. Open the count, press Reject count, type a reason of at least 5 characters and count again. Nothing is posted by a rejected count.",
         "Period close: open Stock Control and use the close desk. Choose Monthly or Financial year. Only periods that have ended can close, and the month shown by default is last month. The current month is refused.",
         "After a period is closed, a goods receipt dated inside it is refused, and so is moving a receipt date in or out of it.",
         "To correct a closed period, the owner or an admin presses Reopen on that period, types a reason and presses Reopen period. Post what you need, then close it again. A stock count dated in the period is included when you close again.",
-        "Items counted in whole pieces refuse a fraction in receipts, counts, transfers, opening stock and pick, pack and challan quantities. Enter a whole number."
+        "Items counted in whole pieces refuse a fraction in receipts, counts, transfers, opening stock and pick, pack and challan quantities. Enter a whole number.",
+        "Owner: after the 29 November release, press Re-run stock allocation once on the order book. It reserves free stock to orders that were left waiting, by the same rule, and lists which orders received stock. Stock already reserved is not moved."
       ],
       "checks": [
         "Reopening a period is recorded with the person and the reason.",
         "A rejected count never changes stock.",
-        "Only the owner or an admin can reopen a period."
+        "Only the owner or an admin can reopen a period.",
+        "Stock held for an order is moved only by Move stock to another order or Release to free stock, never by a receipt."
       ],
       "related": [
         "inventory-control",
         "pending-inward",
-        "challans-transport"
+        "challans-transport",
+        "stock-comes-in"
       ]
     },
     {
@@ -308,7 +710,7 @@
         "Owner",
         "Sales"
       ],
-      "summary": "Pending Inward lists what customers are waiting for. The default view shows only what is still waiting on a supplier, and orders drop off once they are delivered.",
+      "summary": "Pending Inward lists what customers are waiting for. The status says whether the order holds the goods. The default view shows only rows where the order is still waiting for goods, and orders drop off once they are delivered.",
       "flow": [
         "Order short of stock",
         "Ordered from supplier",
@@ -317,25 +719,28 @@
         "Closed"
       ],
       "steps": [
-        "Open Pending Inward. The status filter starts on All active (waiting on supplier). That means items not yet ordered, ordered but not here, or part received. It no longer lists everything ever raised.",
-        "Not ordered yet: the shortage is known but no purchase order exists.",
-        "PO ordered: a purchase order exists and the goods have not arrived.",
-        "Part received: some of the quantity has come in.",
-        "Received, waiting to dispatch: the goods are in, the order is not yet dispatched.",
-        "Stock set aside, waiting to dispatch: the goods are held for that order.",
+        "Open Pending Inward. The status filter starts on All active (order still waiting for goods). That means rows that are Not on a PO yet, On PO, not in yet, or Goods in, order still waiting. Other rows stay hidden until you choose a status, or Every row.",
+        "Not on a PO yet: the shortage is known but no purchase order exists.",
+        "On PO, not in yet: a purchase order exists and the goods have not arrived.",
+        "Goods in, order still waiting: goods have come in, but the order does not hold all it needs. Part of it may have gone to another order that comes earlier, or only part has arrived. The row never says received while the order still waits.",
+        "Received as free stock (no order waiting): the goods came in and no order is waiting for them, so they are on the shelf for anyone.",
+        "Held for the order, waiting to dispatch: the goods are reserved for that order and it is not delivered yet.",
         "Closed (delivered): the order was delivered, so its need is closed. Delivered orders drop off the default view and show here and under the filter.",
         "Cancelled: the need was cancelled. Choose a status to see its rows, and sort by Priority, Oldest first, SKU A–Z, Quantity high–low or ETA soonest.",
-        "Items are counted in pieces here, as in Procurement."
+        "Needed counts the whole quantity, including what already came in. Received shows what came in. When some came in and some is still missing, the row adds for example 40 still to buy (not on a PO yet) or 40 still to come (on a PO). Needed and Received count pieces here, as in Procurement.",
+        "Under the quantity, Order holds 100 BOX · waits 100 BOX is read from the order itself, in the order’s own unit. A line Last receipt GRN/…: given to SO/… (20 Box) says part of that receipt reached another order first. The order number opens the order page."
       ],
       "checks": [
         "All active never includes received, allocated, closed or cancelled rows.",
         "Receiving goods for an already delivered order does not bring it back.",
-        "The same status words appear on the Procurement demand tab."
+        "The same status words appear on the Procurement demand tab.",
+        "A row says Goods in, order still waiting, not received, until the order really holds the goods."
       ],
       "related": [
         "procurement-inward",
         "stock-rules",
-        "challans-transport"
+        "challans-transport",
+        "stock-comes-in"
       ]
     },
     {
@@ -363,6 +768,7 @@
         "An advance stays with its order. Money received against an order with no invoice yet waits on that order. When the order is invoiced, its own advance is used first, then money on the customer’s account, then credit notes. It does not pay another order’s invoice.",
         "A receipt recorded with no order goes to the customer’s oldest open invoice.",
         "Void an invoice (owner and admin only): in Customer Accounts open the customer, find the invoice and press Void invoice, type a reason and press Void invoice. It stays on record marked void, payments applied to it become unused credit, and the dispatched goods can be invoiced again. The invoice PDF reads VOID TAX INVOICE.",
+        "If an invoice was made out to the wrong billing name, void it, change the order’s Bill to on the order page, and invoice again. While an invoice that is not void exists, the bill-to is locked.",
         "A void is refused when a credit note is applied to the invoice or goods were returned against it.",
         "Void a receipt (owner and admin only): press Void receipt on the receipt, type a reason and confirm. The money comes off the customer’s account and off any invoice it paid, which become due again.",
         "Customer statement: in the customer’s account open Statement. Pick From and To dates, or leave them empty for the whole account. It shows the opening balance, each entry with a running balance and the closing balance, 50 entries to a page. Statement PDF uses the same dates.",
@@ -377,7 +783,8 @@
       "related": [
         "cancel-order",
         "payments-documents",
-        "dispatch-return"
+        "dispatch-return",
+        "bill-to-company"
       ]
     },
     {
@@ -398,7 +805,7 @@
       "steps": [
         "Open Settings and find Invoices and numbering. Documents already made keep their numbers and layout whatever you choose.",
         "Document numbers restart: Every 1 January is how it works today, with numbers like INV/2026/0001. Every 1 April follows the Indian financial year, with numbers like INV/2026-27/0001.",
-        "Show GST split on invoices: when on, an invoice shows CGST and SGST for a customer in our state, IGST for other states, the HSN code on each line and the place of supply. An order without GST prints as a Bill of Supply instead of a Tax Invoice. Off means invoices print as they do today.",
+        "Show GST split on invoices: when on, an invoice shows CGST and SGST for a buyer in our state, IGST for other states, the HSN code on each line and the place of supply. The buyer is whoever the invoice is made out to: when it has a billing name, the company’s GSTIN decides the state. An order without GST prints as a Bill of Supply instead of a Tax Invoice. Off means invoices print as they do today.",
         "Expire quotes after their valid-until date: when on, an open quote past its Valid until date is marked expired and cannot be sent, shared or ordered until a new date is saved. Quotes that already have an order never expire. Off means quotes stay open.",
         "Press Save settings."
       ],
@@ -409,7 +816,8 @@
       "related": [
         "users-settings",
         "quote-decisions",
-        "money-corrections"
+        "money-corrections",
+        "bill-to-company"
       ]
     },
     {
@@ -565,7 +973,8 @@
         "Floor price is optional and routes any lower negotiated price for approval. Actual cost is not entered on a quote; owner/admin users see the weighted received-lot cost where it exists.",
         "Add supplier, legacy, barcode or showroom codes as aliases instead of renaming the warehouse SKU.",
         "Record opening stock or a PO/manual GRN against the variant to create exact lots; for tiles enter boxes plus optional loose pieces, batch, shade, caliber and grade.",
-        "Register a display as a separate asset. Choose a source lot only when physical stock is consumed, then print the display label."
+        "Register a display as a separate asset. Choose a source lot only when physical stock is consumed, then print the display label.",
+        "A one-off item (OO- code) shows a note on its Product Master and Catalogue page, with Make regular if it does come again. See “One-off items”."
       ],
       "checks": [
         "Design and size are reusable catalogue masters; Product-backed variant is the only stock identity.",
@@ -579,7 +988,8 @@
       "related": [
         "tile-pricing",
         "procurement-inward",
-        "labels-lots"
+        "labels-lots",
+        "one-off-items"
       ]
     },
     {
@@ -614,7 +1024,9 @@
         "If authorised, enter the special discount as % or ₹. It applies to NRP, not back to MRP.",
         "After all items are ready, enter the optional whole-quote discount as % or ₹. It is allocated proportionally so PDF, register and Sales Order use one reconciled total.",
         "Use Tab to move through fields, / to focus product search, Cmd/Ctrl+S to save draft, Cmd/Ctrl+Enter to validate, and Esc to close a scan panel.",
-        "Review the billed quantity, physical boxes, read-only MRP, final selling price, GST and final quote value before saving."
+        "Review the billed quantity, physical boxes, read-only MRP, final selling price, GST and final quote value before saving.",
+        "An item that is not in Product Master: press New SKU. For a regular item use Quick add SKU (a QA- code, needs the Quick add new SKUs right, no tiles). For a clearance piece or a single tile lot switch on One-off item (won’t be restocked): it gets an OO- code, tiles are allowed, and it has no stock until stores inward it. See “One-off items”.",
+        "To make the quote out to the customer’s company, use Bill to on the customer card and choose Bill in another name. See “Bill a customer’s company”."
       ],
       "checks": [
         "MRP is required in Product Master. It is an entered reference price, not a ceiling: NRP and the final rate may be above it.",
@@ -624,14 +1036,17 @@
         "Items counted in whole pieces, boxes or bags refuse a fraction. Tile area may have decimals and the boxes are rounded up. Tiles read in boxes on slips and documents; see How tiles read in boxes and pieces.",
         "The customer PDF shows only MRP, final selling price and total; it never shows NRP, floor, cost or savings.",
         "The Quote Register, PDF and Sales Order conversion must show the same governed total.",
-        "Orders, reservations and dispatch always use the physical inventory quantity shown."
+        "Orders, reservations and dispatch always use the physical inventory quantity shown.",
+        "A one-off item shows One-off · 12 Box left in search. A quote may be saved for more than is left; the order will be refused. A quick-added or one-off item has no floor price until the owner sets one."
       ],
       "related": [
         "crm-quote",
         "partial-order",
         "setup-master-data",
         "quote-decisions",
-        "tile-boxes"
+        "tile-boxes",
+        "one-off-items",
+        "bill-to-company"
       ]
     },
     {
@@ -663,7 +1078,8 @@
         "Add an optional whole-quote discount only after all line prices are reviewed.",
         "The Tile & Chemical or CP & Sanitary served-brand footer and printable logo identity are snapshotted automatically from global Settings; sales cannot override them inside the quote.",
         "Save a new revision when commercial lines must change after discussion.",
-        "Download the priced quotation or selection-only PDF and mark it sent."
+        "Download the priced quotation or selection-only PDF and mark it sent.",
+        "A selection-only PDF (PDF type: Selection only) opens on the showroom photo unless the quote has a cover of its own. If the customer bills in a company name, choose it under Bill to on the quote. See “Selection quote cover” and “Bill a customer’s company”."
       ],
       "checks": [
         "Every line must reference an active Product Master SKU.",
@@ -676,7 +1092,9 @@
         "partial-order",
         "payments-documents",
         "quote-decisions",
-        "quote-screen-drafts"
+        "quote-screen-drafts",
+        "selection-cover",
+        "bill-to-company"
       ]
     },
     {
@@ -794,16 +1212,18 @@
         "Open the accepted quote and review Fulfilment.",
         "Enter the quantity confirmed now for each line.",
         "Choose cash or credit and record advance or terms. When you enter an advance, choose How the advance was paid (Paid in cash, Paid by UPI, Paid by card, Bank transfer, NEFT, RTGS, Cheque or Other).",
+        "In the order drawer, Bill to shows who the order is made out to, with Change (see “Bill a customer’s company”). Tick Deliver complete only if the customer wants everything in one truck. If an item is short, an amber box shows what is free and which orders hold it, and people with the right see Take N from SO/… (see “Move, release, reduce or cancel a line”).",
         "Quantities must be whole numbers for items counted in whole pieces or boxes; a fraction is refused.",
         "Create the sales order; remaining quote quantities stay available.",
-        "Review reserved and backordered quantities.",
+        "A one-off item that has been inwarded cannot be ordered for more than is left: the order is refused with the quantity left, and the owner or sales manager can press Supplier can get more. See “One-off items”.",
+        "Review reserved and backordered quantities. Stock is reserved for the order as far as it is free: a tile sold by the box gets whole boxes, and the rest waits with a purchase need. The order number in the quote’s list of orders opens the order page.",
         "Close the remainder only when the customer cancels it, with a reason.",
         "To cancel one order, open Orders and press Cancel order. See Cancel an order and deal with its advance."
       ],
       "checks": [
         "Selections cannot exceed remaining quote quantity.",
         "Each conversion is idempotent and creates its own dispatch job.",
-        "Shortages automatically create purchase demand.",
+        "Shortages of regular items automatically create purchase demand. A one-off item that has been inwarded is refused beyond its stock.",
         "If you revise a quote after ordering, only the difference is ordered.",
         "Cancelling an order frees its stock; any advance is refunded or moved to the customer’s account, never lost."
       ],
@@ -812,7 +1232,9 @@
         "dispatch-return",
         "payments-documents",
         "cancel-order",
-        "quote-decisions"
+        "quote-decisions",
+        "order-page",
+        "order-changes"
       ]
     },
     {
@@ -848,8 +1270,10 @@
         "The owner/admin Delayed Cost queue is permanent. It includes both not-yet-received and already-received missing-cost lines, accepts whichever verified rates are available today, and posts a zero-quantity audit-ledger event when a received lot cost is finalized.",
         "Use the searchable selectors with typing, Arrow keys and Enter; Escape closes the list. High-volume PO and GRN registers remain server-paged.",
         "After posting, open History and use Create labels on the GRN. It hands the exact accepted lines and lots to the Physical Identity Desk without reposting stock.",
-        "Review exact lots, Pending Inward and stock reconciliation. The form clears after success. Stock you receive fills waiting orders on its own, oldest first, so a customer who was waiting is reserved the moment the goods are posted.",
-        "Pending Inward starts on All active (waiting on supplier): items not yet ordered, ordered and not here, or part received. Delivered orders drop off. A goods receipt dated in a closed month is refused until the owner reopens that month."
+        "Review exact lots, Pending Inward and stock reconciliation. The form clears after success. Stock you receive is given to waiting orders on its own, in the same save: the order the PO was bought for first, and in part if the stock is not enough. See “When stock comes in: part fills and who gets it first”. A purchase need says Held for the order only when the order really holds the goods. If the stock went to another order first, it says Goods in, order still waiting.",
+        "Pending Inward and the Demand tab use the same status words and start on All active (order still waiting for goods): Not on a PO yet, On PO, not in yet, Goods in, order still waiting. Delivered orders drop off. A goods receipt dated in a closed month is refused until the owner reopens that month.",
+        "Manual GRN for goods that are not in Product Master and will not come again: press New one-off item on the manual GRN, fill the item and the quantity, and post. The item, its lot and its stock are created together. See “One-off items”.",
+        "If part of an order is filled from other stock before a PO is raised, its purchase need drops to what still waits, so a PO from it buys only that. A need already on a PO keeps its quantity: the goods still come, and what that order no longer needs goes to the next waiting order."
       ],
       "checks": [
         "Never add live stock directly to balances.",
@@ -861,14 +1285,17 @@
         "Boxes and loose pieces convert to base pieces with an immutable snapshot.",
         "Damaged quantity is isolated from available stock.",
         "Every inward retains supplier, PO/manual reason, GRN, variant, lot, location, actor and source links.",
-        "Quantities are whole numbers; a fraction is refused."
+        "Quantities are whole numbers; a fraction is refused.",
+        "A PO receipt is offered first to the order the PO was bought for."
       ],
       "related": [
         "labels-lots",
         "partial-order",
         "inventory-control",
         "pending-inward",
-        "stock-rules"
+        "stock-rules",
+        "one-off-items",
+        "stock-comes-in"
       ]
     },
     {
@@ -985,8 +1412,11 @@
         "Return / balance"
       ],
       "steps": [
-        "Open the order’s dispatch job and review ready, backordered and already dispatched quantities. Tiles read in boxes, for example 38 Box (342 pc).",
+        "Open the order’s dispatch job and review ready, backordered and already dispatched quantities. Tiles read in boxes, for example 38 Box (342 pc). From the order book or the order page, Pick 63 Box or Make challan opens Dispatch on that order only (a bar says Showing one order, with Open order page and Show all orders), takes you to its card, and for Make challan opens the challan form when its pick is complete. The order numbers on this screen open the order page.",
+        "In the register, a line with some stock ready and some still waiting reads Part ready, and its next action is Pick what is ready. Pending inward now means nothing is ready at all. The status filter has Part ready, and the chips Ready, Inward and Left read in each unit, for example 263 Box · 12 pc.",
         "Choose Pick from location. It starts on the location holding the most reserved stock not yet picked. Select the exact lot and quantity to pick, then press Create pick list.",
+        "If the order is set to Deliver complete only, Create challan is refused when it would leave part of the order behind. Only the owner or an admin can send the part, with a reason. See “Deliver complete only, and the mixed-batch warning”.",
+        "If an order’s stock sits in two godowns, that is two picks and two challans. The order page shows where each part is held. A warning shows on the pick list and on the challan form when one tile line is made of two batches: check the shades match before sending.",
         "Confirm pack quantities and press Create challan. Enter Vehicle number, Driver name and Driver phone, or choose Customer pickup. A part box typed by hand is refused for a tile sold by the box.",
         "Until the challan is dispatched you can press Transport details to correct it, or Cancel challan if nothing has left the store.",
         "Repeat later for remaining items; do not create another sales order.",
@@ -998,14 +1428,17 @@
         "Cannot pick more than available or ordered balance.",
         "Every challan is partial-safe.",
         "A return must reference the original dispatch line and restores the correct lot when saleable.",
-        "A challan on an open invoice cannot be cancelled until the invoice is voided."
+        "A challan on an open invoice cannot be cancelled until the invoice is voided.",
+        "On a Deliver complete only order, a challan cannot leave part of the order behind without an owner’s override."
       ],
       "related": [
         "partial-order",
         "labels-lots",
         "inventory-control",
         "challans-transport",
-        "tile-boxes"
+        "tile-boxes",
+        "deliver-complete",
+        "order-page"
       ]
     },
     {
@@ -1034,19 +1467,22 @@
         "Review payment status and remaining balance.",
         "Open Document Center for quote PDF, sales order PDF and generated records.",
         "In Customer Accounts, search with Find customer, mobile or city and move between pages of 25. Open a customer and use Statement with From and To dates for a statement.",
-        "The owner or an admin can press Void invoice or Void receipt with a reason. A credit note from a return reduces its invoice. See Credit notes, advances, voids and statements."
+        "The owner or an admin can press Void invoice or Void receipt with a reason. A credit note from a return reduces its invoice. See Credit notes, advances, voids and statements.",
+        "Invoices are made out to the order’s bill-to, copied when the invoice is posted and frozen. The invoice shows Bill to with the company name, GSTIN and address, and Ship to with the customer and site when it is another name. A receipt reads Received from the company with the customer in brackets when the money was for an order in another name. The customer statement stays one statement for the customer, with a Billed as column when a line was in another name. See “Bill a customer’s company”."
       ],
       "checks": [
         "Receipt posting is idempotent.",
         "Amount cannot exceed the order balance.",
-        "Credit orders remain visible until settled."
+        "Credit orders remain visible until settled.",
+        "An issued invoice never changes if the customer or a billing name is edited later."
       ],
       "related": [
         "partial-order",
         "reports-audit",
         "crm-quote",
         "money-corrections",
-        "cancel-order"
+        "cancel-order",
+        "bill-to-company"
       ]
     },
     {
@@ -1281,7 +1717,9 @@
         "Apply an override only when the standard role needs a documented exception.",
         "Test the user’s navigation and one allowed action.",
         "Deactivate departed users instead of reusing accounts; deactivation revokes their active sessions. The last active owner or admin cannot be disabled, deleted or changed to another role.",
-        "In Settings, Invoices and numbering holds three switches that are off until you turn them on. See Three new settings, all off until you turn them on."
+        "In Settings, Invoices and numbering holds three switches that are off until you turn them on. See Three new settings, all off until you turn them on.",
+        "Two rights are new, in the group Fulfilment & money: Move or release held stock (release stock held for an order, or move it to another order; the first order is told and gets the next stock first) and Change an order after it is placed (reduce or cancel one order line, change the bill-to name before invoicing, set deliver complete only). Both are marked high risk. They are given to the owner, admin and sales manager by default and to nobody else. Give one to another person only as an override you have decided on.",
+        "In Settings, under Quotation defaults, Selection quote cover photo is the photo on page 1 of selection quotes (no prices) that have no photo of their own. Press Upload photo, check the preview and press Save settings, or press Use showroom photo to go back. See “Selection quote cover”."
       ],
       "checks": [
         "Never share the owner login.",
@@ -1295,7 +1733,9 @@
         "crm-quote",
         "dispatch-return",
         "settings-switches",
-        "account-access"
+        "account-access",
+        "order-changes",
+        "selection-cover"
       ]
     }
   ]

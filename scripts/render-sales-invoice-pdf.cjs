@@ -2,6 +2,7 @@
 const kit = require('./lib/finance-pdf-kit.cjs');
 const { React, Document, Page, Text, View, renderToBuffer, styles: s, money, date, embeddedImage, fetchGql, header } = kit;
 const { formatBoxQuantity } = require('../packages/pricing-contract/box-quantity');
+const { documentParty } = require('../packages/pricing-contract/document-party');
 
 // A boxed tile is billed in pieces (rate per piece, amount unchanged); it reads
 // in boxes like the order: "38 BOX" with "380 pc" beneath.
@@ -45,11 +46,16 @@ async function main() {
       : split.interState
         ? [e(View, { key: 'igst', style: smallTotal }, e(Text, null, 'IGST'), e(Text, null, money(split.igst)))]
         : [e(View, { key: 'cgst', style: smallTotal }, e(Text, null, 'CGST'), e(Text, null, money(split.cgst))), e(View, { key: 'sgst', style: smallTotal }, e(Text, null, 'SGST'), e(Text, null, money(split.sgst)))];
+  // Bill to: the copy frozen on the invoice when it was posted (older invoices: the customer).
+  // In another name (a company of the customer's), the goods still ship to the person's site.
+  const party = documentParty(invoice, invoice.customer || {});
+  const billTo = party.billTo;
+  const site = [invoice.customer?.siteAddress, invoice.customer?.city].filter(Boolean).join(', ');
   const hsnById = new Map(((split && split.lines) || []).map((row) => [row.id, row.hsnCode]));
   const document = e(Document, null, e(Page, { size: 'A4', style: s.page },
     e(View, { style: s.rule }), header(e, settings, title, invoice.invoiceNumber, requestUrl),
     e(View, { style: s.panels },
-      e(View, { style: s.panel }, e(Text, { style: s.label }, 'Bill to'), e(Text, { style: s.value }, invoice.customer?.name || 'Customer'), e(Text, { style: s.small }, [invoice.customer?.siteAddress, invoice.customer?.city].filter(Boolean).join(', ')), invoice.customer?.gstNo ? e(Text, { style: s.small }, `GSTIN ${invoice.customer.gstNo}`) : null, split && split.placeOfSupply ? e(Text, { style: s.small }, `Place of supply: ${split.placeOfSupply} (${split.placeOfSupplyCode})`) : null),
+      e(View, { style: s.panel }, e(Text, { style: s.label }, 'Bill to'), e(Text, { style: s.value }, billTo.name || 'Customer'), e(Text, { style: s.small }, [billTo.address, billTo.city].filter(Boolean).join(', ')), billTo.gstin ? e(Text, { style: s.small }, `GSTIN ${billTo.gstin}`) : null, party.isOtherName && !billTo.gstin && billTo.state ? e(Text, { style: s.small }, `State: ${billTo.state}`) : null, party.isOtherName ? e(Text, { style: s.small }, `Ship to: ${[party.contact.name, site].filter(Boolean).join(', ')}${party.contact.mobile ? ` · ${party.contact.mobile}` : ''}`) : null, split && split.placeOfSupply ? e(Text, { style: s.small }, `Place of supply: ${split.placeOfSupply} (${split.placeOfSupplyCode})`) : null),
       e(View, { style: s.panel }, e(Text, { style: s.label }, 'Order / dispatch'), e(Text, { style: s.value }, invoice.salesOrder?.orderNumber || '-'), e(Text, { style: s.small }, `Invoice date: ${date(invoice.issueDate)}`), e(Text, { style: s.small }, `Due date: ${date(invoice.dueDate)}`), invoice.status === 'void' ? e(Text, { style: s.small }, `Voided: ${date(invoice.voidedAt)}${invoice.metadata?.voidReason ? ` · ${invoice.metadata.voidReason}` : ''}`) : null),
     ),
     e(View, { style: s.table },

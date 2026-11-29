@@ -12,6 +12,7 @@ import { useBusyAction } from '@/hooks/use-busy-action';
 import { useUnsavedChanges } from '@/hooks/use-unsaved-changes';
 import { Skeleton } from '@/components/ui/skeleton';
 import { StatusPill } from '@/components/ui/status-pill';
+import { HeldForList } from '../orders/_components/held-for';
 
 const ME = gql`
   query InventoryPageMe {
@@ -270,8 +271,8 @@ export default function InventoryPage() {
       ) : null}
 
       <section className="mp-card rounded-r5 border border-[var(--line)] p-4 shadow-sm lg:p-5">
-        <div className="flex flex-col gap-4 xl:flex-row xl:items-center">
-          <div className="relative min-w-0 flex-1">
+        <div className="flex flex-col gap-4">
+          <div className="relative w-full">
             <Search className="absolute left-4 top-1/2 h-5 w-5 -translate-y-1/2 text-[var(--ink-5)]" />
             <input value={search} onChange={(event) => resetPage(() => setSearch(event.target.value))} placeholder="Search SKU, internal code, product or brand" aria-label="Search inventory" className="h-12 w-full rounded-2xl border border-[var(--line)] bg-[var(--surface)] pl-12 pr-4 text-sm font-semibold text-[var(--ink)] outline-none focus:border-[var(--brand-500)] focus:ring-4 focus:ring-[var(--ring)]" />
           </div>
@@ -313,6 +314,7 @@ export default function InventoryPage() {
               <button type="button" aria-expanded={Boolean(expanded[row.id])} onClick={() => setExpanded((current) => ({ ...current, [row.id]: !current[row.id] }))} className="inline-flex items-center text-xs font-black uppercase text-[var(--brand-700)]">{row.lots?.length || 0} lot(s)<ChevronDown className={`ml-1 h-4 w-4 transition ${expanded[row.id] ? 'rotate-180' : ''}`} /></button>
             </div>
             {expanded[row.id] ? <div className="mt-3 grid gap-2 md:grid-cols-2 xl:grid-cols-3">{(row.lots || []).map((lot: any) => <div key={lot.id} className="rounded-xl border border-[var(--line)] bg-[var(--muted)] p-3"><div className="flex justify-between gap-2"><p className="text-xs font-black text-[var(--ink)]">{lot.lotNumber}</p><span className="text-xs font-black uppercase text-[var(--ink-4)]">{statusLabel(lot.qualityStatus)}</span></div><p className="mt-1 text-xs font-semibold text-[var(--ink-5)]">Received {lot.receivedAt ? new Date(lot.receivedAt).toLocaleDateString('en-IN') : '—'}{canViewCost ? ` · Cost ${money(lot.unitCost)}` : ''}</p>{(lot.locations || []).map((place: any) => <div key={place.id} className="mt-2 flex justify-between border-t border-[var(--line)] pt-2 text-xs"><span className="font-bold">{place.locationName || place.locationCode}</span><span className="font-black">{qty(place.available)} available · {qty(place.reserved)} reserved</span></div>)}{Number(lot.unitCost || 0) <= 0 && canCorrectCost ? (costEditorLotId === lot.id ? <div className="mt-3 space-y-2 border-t border-amber-200 pt-3"><input aria-label="Corrected unit cost" type="number" min="0.01" step="0.01" value={costCorrection.unitCost} onChange={(event) => setCostCorrection({ ...costCorrection, unitCost: event.target.value })} placeholder="Verified unit cost ₹" data-needs-value className="h-9 w-full rounded-lg border border-amber-300 bg-white px-3 text-xs"/><input aria-label="Cost correction reason" value={costCorrection.reason} onChange={(event) => setCostCorrection({ ...costCorrection, reason: event.target.value })} placeholder="Source document / correction reason" className="h-9 w-full rounded-lg border border-amber-300 bg-white px-3 text-xs"/><div className="flex gap-2"><button type="button" disabled={costCorrectionState.loading || isBusy('lot-cost') || Number(costCorrection.unitCost) <= 0 || costCorrection.reason.trim().length < 8} onClick={() => void runBusy('lot-cost', () => correctMissingCost({ variables: { id: lot.id, unitCost: Number(costCorrection.unitCost), reason: costCorrection.reason.trim() } }))} className="rounded-lg bg-amber-800 px-3 py-2 text-xs font-black uppercase text-white disabled:opacity-40">Save verified cost</button><button type="button" onClick={() => setCostEditorLotId('')} className="text-xs font-black uppercase text-[var(--ink-4)]">Cancel</button></div></div> : <button type="button" onClick={() => { setCostEditorLotId(lot.id); setCostCorrection({ unitCost: '', reason: '' }); }} className="mt-3 text-xs font-black uppercase text-amber-800 underline">Record missing cost</button>) : null}</div>)}</div> : null}
+            {expanded[row.id] && Number(row.reserved || 0) > 0 ? <HeldForList productId={row.product?.id || row.productId} /> : null}
           </article>)}
         </div>
         {tower.nextCursor ? <div className="border-t border-[var(--line)] p-4 text-center"><button type="button" disabled={loading} onClick={loadMore} className="rounded-xl border border-[var(--line)] bg-[var(--surface)] px-4 py-2 text-xs font-black uppercase tracking-wider text-[var(--brand-700)] disabled:opacity-50">{loading ? 'Loading...' : 'Load more balances'}</button></div> : null}

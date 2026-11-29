@@ -23,6 +23,7 @@ class UpdateSettingsInput {
   @Field({ nullable: true }) website?: string;
   @Field({ nullable: true }) quotationTitle?: string;
   @Field({ nullable: true }) documentTagline?: string;
+  @Field({ nullable: true }) selectionCoverImage?: string;
   @Field({ nullable: true }) defaultTerms?: string;
   @Field({ nullable: true }) bankDetails?: string;
   @Field({ nullable: true }) documentFooter?: string;

@@ -25,6 +25,7 @@ const { groupQuoteLines, requestedQuantityLabel } = require('@marble-park/pricin
 const { Document, Page, Text, View, StyleSheet, Image, renderToBuffer } = require('@react-pdf/renderer');
 const { PRICING_VERSION, priceQuoteLines } = require('@marble-park/pricing-contract');
 const { formatBoxQuantity } = require('@marble-park/pricing-contract/box-quantity');
+const { documentParty } = require('@marble-park/pricing-contract/document-party');
 
 // A tile quote line counts boxes; for a boxed tile (N pieces a box) it reads
 // "38 BOX" with "380 pc" beneath. Priced quantity and rate are untouched.
@@ -71,6 +72,9 @@ const styles = StyleSheet.create({
   coverHero: { position: 'absolute', top: 60, left: 0, right: 0, height: 460, objectFit: 'cover' },
   coverBrandWordmark: { position: 'absolute', top: 80, left: 28, right: 28, fontSize: 64, fontWeight: 900, letterSpacing: 4, color: '#ffffff', textAlign: 'center', textShadow: '0 2px 8px rgba(0,0,0,0.45)' },
   coverIdentity: { position: 'absolute', top: 82, left: 28, width: 124, height: 152, backgroundColor: '#ffffff', borderWidth: 1, borderColor: colors.line, padding: 8, alignItems: 'center', justifyContent: 'center' },
+  // Showroom photo as the cover: the logo sits up beside the tagline, so the building stays clear.
+  coverTaglineBeside: { right: 90, top: 26 },
+  coverLogoBeside: { position: 'absolute', top: 8, right: 28, width: 46, height: 46, objectFit: 'contain' },
   coverIdentityLogo: { width: 108, height: 136, objectFit: 'contain' },
   coverQuotationTab: { position: 'absolute', left: '20%', right: '20%', bottom: 195, backgroundColor: colors.charcoal, paddingVertical: 12, paddingHorizontal: 28, borderRadius: 0 },
   coverQuotationText: { fontSize: 26, fontWeight: 900, color: '#ffffff', textAlign: 'center', letterSpacing: 4 },
@@ -79,6 +83,8 @@ const styles = StyleSheet.create({
   coverRibbonCol: { flexDirection: 'column', gap: 8 },
   coverRibbonLine: { fontSize: 11.5, color: '#ffffff' },
   coverRibbonStrong: { fontWeight: 800 },
+  compactBanner: { marginTop: -18, marginLeft: -22, marginRight: -22, marginBottom: 10, height: 205, backgroundColor: colors.line },
+  compactBannerImage: { width: '100%', height: 205, objectFit: 'cover', objectPosition: '50% 56%' },
   // ---- Selection cards page ----
   areaPageHeader: { fontSize: 14, fontWeight: 900, color: colors.redAccent, letterSpacing: 1.6, textTransform: 'uppercase', marginBottom: 14 },
   cardGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 18 },
@@ -90,6 +96,8 @@ const styles = StyleSheet.create({
   cardLabelValueBlack: { color: colors.ink, fontWeight: 700 },
   cardImageWrap: { marginTop: 10, height: 220, backgroundColor: colors.cream, borderWidth: 1, borderColor: colors.line, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
   cardImageWrapCompact: { marginTop: 5, height: 138 },
+  cardImageWrapTight: { height: 112 }, // 1-4 item page with the photo banner above
+
   cardImage: { width: '100%', height: '100%', objectFit: 'cover' },
   cardImagePlaceholder: { fontSize: 9.5, color: colors.tan, textAlign: 'center' },
   // ---- Priced quote layout (kept compact) ----
@@ -282,6 +290,33 @@ async function pdfReadyImage(content, declaredMime) {
   }
 }
 
+const SHOWROOM_PHOTO = '/brand/showroom-front.jpg';
+
+function isSelectionQuote(quote) {
+  return quote?.displayMode === 'selection' || safeJson(quote?.quoteMeta, {}).layout === 'selection';
+}
+
+// The photo a selection quote opens on: the quote's own cover first (a cover chosen for one
+// project wins), then the customer's, then the Settings photo, then the showroom photo.
+// `showroom` is true for the last two: the logo then moves so it does not cover the building.
+function selectionCover(quote, quoteMeta, settings, requestUrl) {
+  const own = buildAbsoluteUrl(quoteMeta.coverImage || quote.coverImage || (quote.customer && quote.customer.coverImage), requestUrl);
+  if (own) return { url: own, showroom: false };
+  // Not hydrated at all (undefined) falls back to the showroom file; hydrated-but-unreadable (null) shows no photo.
+  const fallback = settings && settings.selectionCoverImage !== undefined ? settings.selectionCoverImage : SHOWROOM_PHOTO;
+  return { url: buildAbsoluteUrl(fallback, requestUrl), showroom: true };
+}
+
+// The name a quote is made out to when it has its own bill-to (a company, not the person).
+// null when it has none, so every document then prints exactly what it printed before.
+function quoteBillTo(quote) {
+  const party = documentParty(quote, quote.customer);
+  return party.billTo.source === 'document' ? party : null;
+}
+function billToAddress(party) {
+  return [party.billTo.address, party.billTo.city].filter(Boolean).join(', ');
+}
+
 async function hydrateImages(payload, requestUrl, apiUrl) {
   const cache = new Map();
   const toDataUri = async (raw) => {
@@ -319,6 +354,12 @@ async function hydrateImages(payload, requestUrl, apiUrl) {
 
   const settings = { ...(payload.settings || {}) };
   settings.logoUrl = await toDataUri(settings.logoUrl || '/brand/marble-park-logo.png');
+  // Selection quotes open on a photo: the Settings one, else the showroom. Read it here so the
+  // child process never has to fetch a relative path. null means no photo could be read.
+  if (isSelectionQuote(payload.quote)) {
+    settings.selectionCoverImage = (await toDataUri(settings.selectionCoverImage || SHOWROOM_PHOTO))
+      || (settings.selectionCoverImage ? await toDataUri(SHOWROOM_PHOTO) : null);
+  }
   const brands = await Promise.all(asArray(payload.brands).map(async (brand) => ({
     ...brand,
     metadata: { ...safeJson(brand.metadata, {}), logoUrl: await toDataUri(safeJson(brand.metadata, {}).logoUrl) },
@@ -541,7 +582,7 @@ async function fetchQuote(id, apiUrl) {
   const query = `query QuoteForPdf($id: ID!) {
     quote(id: $id) {
       id quoteNumber quoteType title projectName validUntil createdAt versionNumber
-      lines quoteMeta displayMode discountPercent notes
+      lines quoteMeta displayMode discountPercent notes billTo
       architectId architectName architect
       customer owner lead approval
     }
@@ -600,10 +641,12 @@ function documentTitle(settings) {
 
 function CoverPage({ quote, settings, requestUrl, quoteMeta }) {
   const e = React.createElement;
-  const heroUrl = buildAbsoluteUrl(quoteMeta.coverImage || quote.coverImage || (quote.customer && quote.customer.coverImage), requestUrl);
+  const cover = selectionCover(quote, quoteMeta, settings, requestUrl);
+  const heroUrl = cover.url;
+  const party = quoteBillTo(quote);
   const company = (settings && settings.companyName) || quoteMeta.companyName || 'MARBLE PARK';
   const companyLogo = buildAbsoluteUrl((settings && settings.logoUrl) || '/brand/marble-park-logo.png', requestUrl);
-  const customerName = quote.customer?.name || 'Premium Client';
+  const customerName = party ? party.billTo.name : (quote.customer?.name || 'Premium Client');
   const customerMobile = quote.customer?.mobile || quote.customer?.phone || '';
   const architect = quote.architectName || quote.architect?.name || quoteMeta.architectName || quote.customer?.architectName || '';
   const sales = quote.owner?.name || quoteMeta.preparedBy || 'Marble Park Team';
@@ -613,13 +656,15 @@ function CoverPage({ quote, settings, requestUrl, quoteMeta }) {
 
   return e(Page, { size: 'A4', style: styles.coverPage },
     // Tagline
-    e(Text, { style: styles.coverTagline }, tagline),
+    e(Text, { style: [styles.coverTagline, cover.showroom && companyLogo ? styles.coverTaglineBeside : null] }, tagline),
     // Hero block: image fills band, OR a tinted placeholder
     heroUrl
       ? e(Image, { src: heroUrl, style: styles.coverHero })
       : e(View, { style: styles.coverHeroBg }),
     companyLogo
-      ? e(View, { style: styles.coverIdentity }, e(Image, { src: companyLogo, style: styles.coverIdentityLogo }))
+      ? (cover.showroom
+        ? e(Image, { src: companyLogo, style: styles.coverLogoBeside })
+        : e(View, { style: styles.coverIdentity }, e(Image, { src: companyLogo, style: styles.coverIdentityLogo })))
       : e(Text, { style: styles.coverBrandWordmark }, String(company).toUpperCase()),
     // Quotation-family pill
     e(View, { style: styles.coverQuotationTab },
@@ -633,6 +678,18 @@ function CoverPage({ quote, settings, requestUrl, quoteMeta }) {
             e(Text, { style: styles.coverRibbonStrong }, 'CLIENT NAME :- '),
             customerName,
           ),
+          party && party.isOtherName && party.billTo.gstin
+            ? e(Text, { style: styles.coverRibbonLine },
+                e(Text, { style: styles.coverRibbonStrong }, 'GSTIN :- '),
+                party.billTo.gstin,
+              )
+            : null,
+          party && party.isOtherName
+            ? e(Text, { style: styles.coverRibbonLine },
+                e(Text, { style: styles.coverRibbonStrong }, 'KIND ATTN :- '),
+                party.contact.name,
+              )
+            : null,
           customerMobile
             ? e(Text, { style: styles.coverRibbonLine },
                 e(Text, { style: styles.coverRibbonStrong }, 'MOBILE NO :- '),
@@ -674,7 +731,7 @@ function CoverPage({ quote, settings, requestUrl, quoteMeta }) {
  * from the user's sample. Kept on a 2-column grid so 4 cards fit per page on
  * portrait A4 (with the area title above).
  */
-function SelectionCard({ row, requestUrl, brands, compact = false }) {
+function SelectionCard({ row, requestUrl, brands, compact = false, tight = false }) {
   const e = React.createElement;
   const utilize = row.area || row.room || 'General Selection';
   const size = row.tileSize || row.size || row.dimensions || (row.unit && row.qty ? `${row.qty} ${row.unit}` : '—');
@@ -699,7 +756,7 @@ function SelectionCard({ row, requestUrl, brands, compact = false }) {
       e(Text, { style: styles.cardLabelValueBlack }, finishFor(row)),
     ) : null,
     identityCodes ? e(Text, { style: styles.meta, hyphenationCallback: codeBreaks }, identityCodes) : null,
-    e(View, { style: [styles.cardImageWrap, compact ? styles.cardImageWrapCompact : null] },
+    e(View, { style: [styles.cardImageWrap, compact ? styles.cardImageWrapCompact : null, tight ? styles.cardImageWrapTight : null] },
       src
         ? e(Image, { src, style: styles.cardImage })
         : e(Text, { style: styles.cardImagePlaceholder }, 'Image not available'),
@@ -715,7 +772,11 @@ function CompactSelectionDocument({ payload, requestUrl }) {
   const rows = asArray(quote.lines);
   const companyLogo = buildAbsoluteUrl(settings.logoUrl || '/brand/marble-park-logo.png', requestUrl);
   const terms = quoteTerms(quoteMeta, settings, 'Selections remain subject to final stock, commercial terms and lot verification.');
+  const party = quoteBillTo(quote);
+  const banner = selectionCover(quote, quoteMeta, settings, requestUrl).url;
   return e(Page, { size: 'A4', style: [styles.pagePadded, styles.pageCompact] },
+    // Photo across the top of page 1. The cards below shrink to fit, never this.
+    banner ? e(View, { style: styles.compactBanner }, e(Image, { src: banner, style: styles.compactBannerImage })) : null,
     e(View, { style: styles.compactSelectionHeader },
       e(View, { style: { flexDirection: 'row', alignItems: 'center', gap: 9 } },
         companyLogo ? e(Image, { src: companyLogo, style: { width: 44, height: 44, objectFit: 'contain' } }) : null,
@@ -725,14 +786,21 @@ function CompactSelectionDocument({ payload, requestUrl }) {
         ),
       ),
       e(Text, { style: styles.compactSelectionMeta }, [
-        quote.customer?.name || 'Premium Client',
+        ...(party
+          ? [
+              party.billTo.name,
+              party.billTo.gstin ? `GSTIN ${party.billTo.gstin}` : '',
+              billToAddress(party),
+              party.isOtherName ? `Kind attn: ${[party.contact.name, party.contact.mobile].filter(Boolean).join(' · ')}` : '',
+            ]
+          : [quote.customer?.name || 'Premium Client']),
         quote.projectName || quote.title || '',
         fmtDate(quote.createdAt),
         `Prepared by ${preparedByName(quote, quoteMeta)}`,
       ].filter(Boolean).join('\n')),
     ),
     e(View, { style: styles.cardGrid },
-      ...rows.map((row, index) => e(SelectionCard, { key: row.sku || row.tileCode || index, row, requestUrl, brands: payload.brands, compact: true })),
+      ...rows.map((row, index) => e(SelectionCard, { key: row.sku || row.tileCode || index, row, requestUrl, brands: payload.brands, compact: true, tight: Boolean(banner) })),
     ),
     e(Text, { style: styles.compactSelectionTerms }, terms),
     e(View, { style: styles.footer },
@@ -960,6 +1028,7 @@ function PricedDocumentBody(payload, requestUrl) {
     ? 'Selections can be revised area-wise before final order confirmation.'
     : rawRemarks;
   const companyLogo = buildAbsoluteUrl(settings.logoUrl || '/brand/marble-park-logo.png', requestUrl);
+  const billParty = quoteBillTo(quote);
   const contactLine = [settings.companyAddress, settings.gstNumber ? `GSTIN ${settings.gstNumber}` : '', settings.supportPhone, settings.supportEmail].filter(Boolean).join(' · ');
 
   return e(Page, { size: 'A4', style: [styles.page, compact ? styles.pageCompact : null] },
@@ -981,8 +1050,10 @@ function PricedDocumentBody(payload, requestUrl) {
     e(View, { style: [styles.panels, compact ? styles.panelsCompact : null] },
       e(View, { style: [styles.panel, compact ? styles.panelCompact : null] },
         e(Text, { style: styles.label }, 'Quotation To'),
-        e(Text, { style: styles.value }, quote.customer?.name || 'Premium Client'),
-        e(Text, { style: styles.text }, quote.customer?.siteAddress || quote.customer?.city || 'Site address pending'),
+        e(Text, { style: styles.value }, billParty ? billParty.billTo.name : (quote.customer?.name || 'Premium Client')),
+        billParty && billParty.billTo.gstin ? e(Text, { style: styles.text }, `GSTIN: ${billParty.billTo.gstin}`) : null,
+        e(Text, { style: styles.text }, (billParty && billToAddress(billParty)) || quote.customer?.siteAddress || quote.customer?.city || 'Site address pending'),
+        billParty && billParty.isOtherName ? e(Text, { style: styles.text }, `Kind attn: ${[billParty.contact.name, billParty.contact.mobile].filter(Boolean).join(' · ')}`) : null,
         (quote.architectName || quote.architect?.name || quoteMeta.architectName || quote.customer?.architectName)
           ? e(Text, { style: styles.text }, `Architect: ${quote.architectName || quote.architect?.name || quoteMeta.architectName || quote.customer?.architectName}`)
           : null,

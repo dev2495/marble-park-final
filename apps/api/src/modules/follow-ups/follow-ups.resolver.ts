@@ -1,4 +1,4 @@
-import { Args, Context, Field, Float, ID, InputType, Mutation, Query, Resolver } from '@nestjs/graphql';
+import { Args, Context, Field, Float, ID, InputType, Int, Mutation, Query, Resolver } from '@nestjs/graphql';
 import { GraphQLJSON } from 'graphql-scalars';
 import { PrismaService } from '../prisma/prisma.service';
 import { GraphqlRequestContext, requireAnyPermission, requirePermission, requireRoles } from '../auth/session-context';
@@ -22,6 +22,16 @@ export class QuickAddProductInput {
   @Field({ nullable: true }) unit?: string;
   @Field({ nullable: true }) finish?: string;
   @Field({ nullable: true }) mediaUrl?: string;
+  /** One-off item (won't be restocked). Tiles are allowed in this mode with the tile fields below. */
+  @Field({ nullable: true }) oneOff?: boolean;
+  @Field({ nullable: true }) tileSizeId?: string;
+  /** Size as typed, e.g. "600 x 1200 mm", when no Tile Size master row is picked. */
+  @Field({ nullable: true }) size?: string;
+  @Field(() => Int, { nullable: true }) piecesPerBox?: number;
+  @Field(() => Float, { nullable: true }) sqftPerBox?: number;
+  /** Tiles: the MRP entered is per SQFT, BOX or PC. */
+  @Field({ nullable: true }) mrpPer?: string;
+  @Field({ nullable: true }) hsnCode?: string;
 }
 
 @InputType()
@@ -51,7 +61,8 @@ export class FollowUpsResolver {
   // so product managers complete HSN, photo and floor price later.
   @Mutation(() => GraphQLJSON)
   async quickAddProduct(@Args('input') input: QuickAddProductInput, @Context() ctx: GraphqlRequestContext) {
-    const user = await requirePermission(this.prisma, ctx, 'quick_add.sku');
+    // A one-off item has no stock until a GRN, so sales staff who build quotes may add one too.
+    const user = await requirePermission(this.prisma, ctx, 'quick_add.sku', input.oneOff ? ['sales'] : []);
     return this.followUps.quickAddProduct(input, user.id);
   }
 

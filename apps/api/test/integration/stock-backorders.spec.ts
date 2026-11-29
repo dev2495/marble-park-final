@@ -11,8 +11,9 @@ describe('stock: waiting orders get the stock that comes in', () => {
   const held = async (orderId: string) => (await h.prisma.reservation.findMany({ where: { salesOrderId: orderId, status: 'reserved' } })).reduce((t, r) => t + r.quantity, 0);
   const waiting = async (orderId: string) => (await h.prisma.reservation.findMany({ where: { salesOrderId: orderId, status: 'backordered' } })).reduce((t, r) => t + r.quantity, 0);
 
-  // Scenario 1, widened: oldest first, dead orders skipped, a backorder too big is passed over.
-  it('goods receipt fills waiting orders oldest first, skips cancelled and closed orders, and moves past one too big', async () => {
+  // Scenario 1, widened: oldest first, dead orders skipped. Since 29 Nov 2026 (decision 2) a backorder
+  // bigger than the stock takes what is free instead of being passed over (stock-partial-fill.spec.ts).
+  it('goods receipt fills waiting orders oldest first, skips cancelled and closed orders, and part-fills one too big', async () => {
     const w = await h.world(admin, { stock: 0 });
     const dead = await w.directOrder({ qty: 20 });
     const closed = await w.directOrder({ qty: 2 });
@@ -30,14 +31,14 @@ describe('stock: waiting orders get the stock that comes in', () => {
     expect(await held(dead.id)).toBe(0);
     expect(await held(closed.id)).toBe(0);
     expect(await waiting(closed.id)).toBe(2); // untouched
-    expect(await held(big.id)).toBe(0);       // 15 > 10: waits whole
-    expect(await waiting(big.id)).toBe(15);
-    expect(await held(live.id)).toBe(5);
-    expect(await held(later.id)).toBe(4);     // behind the big one, still filled
-    expect(await line(live.id)).toMatchObject({ reservedQuantity: 5, backorderedQuantity: 0 });
-    expect(await line(later.id)).toMatchObject({ reservedQuantity: 4, backorderedQuantity: 0 });
-    expect(await line(big.id)).toMatchObject({ reservedQuantity: 0, backorderedQuantity: 15 });
-    expect(await expectStockBooksAgree(h, w.product.id)).toMatchObject({ onHand: 10, reserved: 9, available: 1 });
+    expect(await held(big.id)).toBe(10);      // 15 > 10: the oldest live order takes all 10
+    expect(await waiting(big.id)).toBe(5);
+    expect(await held(live.id)).toBe(0);      // nothing left for the orders behind it
+    expect(await held(later.id)).toBe(0);
+    expect(await line(live.id)).toMatchObject({ reservedQuantity: 0, backorderedQuantity: 5 });
+    expect(await line(later.id)).toMatchObject({ reservedQuantity: 0, backorderedQuantity: 4 });
+    expect(await line(big.id)).toMatchObject({ reservedQuantity: 10, backorderedQuantity: 5, status: 'partial_ready' });
+    expect(await expectStockBooksAgree(h, w.product.id)).toMatchObject({ onHand: 10, reserved: 10, available: 0 });
   });
 
   // Scenario 13: customer return (resell) fills a waiting backorder in the same save.

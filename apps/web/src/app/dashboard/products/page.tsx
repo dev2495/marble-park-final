@@ -13,11 +13,12 @@ import { ProductImageFrame } from '@/components/product-image-frame';
 import { useDebouncedValue } from '@/hooks/use-debounced-value';
 import { mediaUrls, thumbnailUrl } from '@/lib/media';
 import { CreateShareModal, CustomerLinkPanel, CustomerLinksModal, MAX_SHARE_PRODUCTS, PickToggle, ShareBar } from './customer-sharing';
+import { MakeRegularButton } from '@/components/quick-add/one-off';
 
 const PRODUCT_FIELDS = `
   id sku internalCode name category brand finish dimensions unit purchaseUom salesUom
   piecesPerPack coveragePerPack defaultMrpInclusive defaultNrpInclusive priceRateBasis priceUom
-  taxClass status media description
+  taxClass status media description lifecycle
 `;
 
 const GET_PRODUCTS = gql`
@@ -263,7 +264,12 @@ function ProductDialog({ product, onClose, onOpen, picked, canPick, onTogglePick
               <Button asChild size="lg"><Link href={`/dashboard/quotes/new?product=${encodeURIComponent(product.id)}`}><FileText className="mr-2 h-4 w-4" />Start a quote with this</Link></Button>
               <Button asChild size="lg" variant="outline"><Link href={`/dashboard/master-data/${isTile ? 'tiles' : 'products'}`}>Open in {isTile ? 'Tile Master' : 'Product Master'}</Link></Button>
             </div>
-            {product.status === 'active' ? <CustomerLinkPanel key={product.id} productId={product.id} productName={name} picked={picked} canPick={canPick} onTogglePick={onTogglePick} /> : null}
+            {product.lifecycle === 'one_off' ? (
+              <div className="rounded-lg border border-[var(--warning)]/40 bg-[var(--warning-bg)] p-3 text-sm text-[var(--warning)]">
+                <p><b>One-off item.</b> It came in once and will not be restocked, so it has no customer page or share link. Use Make regular if it does come again.</p>
+                <div className="mt-2"><MakeRegularButton key={product.id} productId={product.id} sku={product.internalCode || product.sku} onDone={() => window.location.reload()} /></div>
+              </div>
+            ) : product.status === 'active' ? <CustomerLinkPanel key={product.id} productId={product.id} productName={name} picked={picked} canPick={canPick} onTogglePick={onTogglePick} /> : null}
           </div>
         </div>
 

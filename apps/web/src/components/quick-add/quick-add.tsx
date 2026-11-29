@@ -16,7 +16,7 @@ const CUSTOMER_CHECK = gql`query QuickCustomerCheck($phone: String, $name: Strin
 const QUICK_ADD_CUSTOMER = gql`mutation QuickAddCustomer($input: QuickAddCustomerInput!) { quickAddCustomer(input: $input) }`;
 const QUICK_ADD_PRODUCT = gql`mutation QuickAddProduct($input: QuickAddProductInput!) { quickAddProduct(input: $input) }`;
 const QUICK_ADD_MASTER = gql`mutation QuickAddMaster($kind: String!, $input: QuickAddMasterInput!) { quickAddMaster(kind: $kind, input: $input) }`;
-const SKU_SETUP = gql`query QuickSkuSetup { masterProductCategories(status: "active") masterProductBrands(status: "active") }`;
+const SKU_SETUP = gql`query QuickSkuSetup { masterProductCategories(status: "active") masterProductBrands(status: "active") tileSizes(status: "active") }`;
 const UPLOAD = gql`mutation QuickSkuPhoto($filename: String!, $contentBase64: String!, $scope: String) { uploadStoredAsset(filename: $filename, contentBase64: $contentBase64, scope: $scope) { result } }`;
 
 export const FOLLOW_UP_TAG = 'follow-up';
@@ -225,14 +225,34 @@ export function QuickSkuDialog({ open, onClose, initialName, family, onCreated }
   const [photo, setPhoto] = useState<File | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  // One-off: came in once and will not be restocked. Tiles are allowed in this mode.
+  const [oneOff, setOneOff] = useState(false);
+  const [tileSize, setTileSize] = useState('');
+  const [piecesPerBox, setPiecesPerBox] = useState('');
+  const [sqftPerBox, setSqftPerBox] = useState('');
+  const [mrpPer, setMrpPer] = useState<'SQFT' | 'BOX'>('SQFT');
   const [quickAdd] = useMutation(QUICK_ADD_PRODUCT);
   const [upload] = useMutation(UPLOAD);
   useEffect(() => { if (open) { setName(initialName || ''); setError(''); setPhoto(null); } }, [open, initialName]);
   const categories = useMemo(() => (data?.masterProductCategories || [])
     .map((row: any) => String(row.name))
-    .filter((value: string) => value.toLowerCase() !== 'tiles')
-    .filter((value: string) => !family || (family === 'tile' ? value.toLowerCase() === 'chemicals' : value.toLowerCase() !== 'chemicals')), [data, family]);
-  useEffect(() => { if (open && !category && categories.length) setCategory(categories[0]); }, [open, category, categories]);
+    .filter((value: string) => oneOff || value.toLowerCase() !== 'tiles')
+    .filter((value: string) => !family || (family === 'tile' ? ['chemicals', 'tiles'].includes(value.toLowerCase()) : !['chemicals', 'tiles'].includes(value.toLowerCase()))), [data, family, oneOff]);
+  useEffect(() => { if (open && categories.length && !categories.includes(category)) setCategory(categories[0]); }, [open, category, categories]);
+  const sizes: any[] = useMemo(() => data?.tileSizes || [], [data]);
+  const pickedSize = useMemo(() => sizes.find((row: any) => String(row.name).trim().toLowerCase() === tileSize.trim().toLowerCase()) || null, [sizes, tileSize]);
+  // A size picked from Tile Size master fills its pieces and coverage; they can still be changed.
+  useEffect(() => {
+    if (!pickedSize) return;
+    const pieces = Number(pickedSize.pcsPerBox || 0);
+    if (pieces > 0) setPiecesPerBox(String(pieces));
+    const coverage = Number(pickedSize.areaPerPieceSqFt || 0) > 0 && pieces > 0 ? Number(pickedSize.areaPerPieceSqFt) * pieces : Number(pickedSize.areaPerBoxSqFt || 0);
+    if (coverage > 0) setSqftPerBox(String(Math.round(coverage * 100) / 100));
+  }, [pickedSize]);
+  const switchOneOff = (next: boolean) => {
+    setOneOff(next);
+    if (next && family === 'tile') setCategory((data?.masterProductCategories || []).map((row: any) => String(row.name)).find((value: string) => value.toLowerCase() === 'tiles') || category);
+  };
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     setError('');
@@ -243,7 +263,8 @@ export function QuickSkuDialog({ open, onClose, initialName, family, onCreated }
         if (!['image/jpeg', 'image/png', 'image/webp'].includes(photo.type) || photo.size > 5 * 1024 * 1024) throw new Error('Use a JPG, PNG or WebP photo under 5 MB.');
         mediaUrl = (await upload({ variables: { filename: photo.name, contentBase64: await fileBase64(photo), scope: 'product-image' } })).data?.uploadStoredAsset?.result?.publicUrl;
       }
-      const product = (await quickAdd({ variables: { input: { name: name.trim(), category, brand: brand.trim() || undefined, mrp: Number(mrp), unit: category.toLowerCase() === 'chemicals' ? chemicalUnit : unit, mediaUrl } } })).data?.quickAddProduct;
+      const tileFields = oneOff && isTile ? { size: tileSize.trim(), tileSizeId: pickedSize?.id || undefined, piecesPerBox: Number(piecesPerBox), sqftPerBox: Number(sqftPerBox), mrpPer } : {};
+      const product = (await quickAdd({ variables: { input: { name: name.trim(), category, brand: brand.trim() || undefined, mrp: Number(mrp), unit: isTile ? 'BOX' : category.toLowerCase() === 'chemicals' ? chemicalUnit : unit, mediaUrl, ...(oneOff ? { oneOff: true } : {}), ...tileFields } } })).data?.quickAddProduct;
       if (!product?.id) throw new Error('The item could not be saved.');
       onCreated(product);
     } catch (err) {
@@ -253,9 +274,28 @@ export function QuickSkuDialog({ open, onClose, initialName, family, onCreated }
     }
   };
   const chemical = category.toLowerCase() === 'chemicals';
+  const isTile = oneOff && category.toLowerCase() === 'tiles';
+  // Tiles are priced per piece or per sq ft (as Tile Master does): a box MRP is stored per piece, rounded to 2 decimals (same as normalizeOneOffInput).
+  const boxMrpNote = (() => {
+    const pieces = Number(piecesPerBox);
+    const entered = Number(mrp);
+    if (!isTile || mrpPer !== 'BOX' || !Number.isInteger(pieces) || pieces <= 0 || !(entered > 0)) return '';
+    const round2 = (value: number) => Math.round((value + Number.EPSILON) * 100) / 100;
+    const perPiece = round2(entered / pieces);
+    if (!(perPiece > 0)) return 'This MRP is too small to price one piece.';
+    return `Saved as ₹${perPiece.toFixed(2)} a piece. One box of ${pieces} will quote at ₹${round2(perPiece * pieces).toFixed(2)}.`;
+  })();
+  const priceUnit = isTile ? (mrpPer === 'SQFT' ? 'sq ft' : 'box') : chemical ? chemicalUnit.toLowerCase() : unit.toLowerCase();
   return (
-    <Modal open={open} onClose={onClose} title="Quick add SKU" subtitle="For a new arrival that is not in Product Master yet.">
+    <Modal open={open} onClose={onClose} title={oneOff ? 'Quick add one-off item' : 'Quick add SKU'} subtitle="For a new arrival that is not in Product Master yet.">
       <form id="quick-sku" onSubmit={submit} className="space-y-3">
+        <label className={cn('flex cursor-pointer items-start gap-3 rounded-lg border px-3 py-2.5', oneOff ? 'border-[var(--brand-400)] bg-[var(--brand-50)]' : 'border-[var(--line)]')}>
+          <input type="checkbox" role="switch" aria-checked={oneOff} checked={oneOff} onChange={(event) => switchOneOff(event.target.checked)} className="mt-0.5 h-4 w-4 accent-[var(--brand-600)]" />
+          <span className="min-w-0 text-xs text-[var(--ink-3)]">
+            <b className="block text-sm text-[var(--ink)]">One-off item (won&apos;t be restocked)</b>
+            A clearance piece or a single lot. It gets an OO- code, is never reordered, is not shown on the website, and leaves search once sold.
+          </span>
+        </label>
         <Field label="Item name"><input required minLength={2} value={name} onChange={(event) => setName(event.target.value)} className={inputClass} /></Field>
         <div className="grid gap-3 sm:grid-cols-2">
           <Field label="Category">
@@ -268,16 +308,38 @@ export function QuickSkuDialog({ open, onClose, initialName, family, onCreated }
             <datalist id="quick-sku-brands">{(data?.masterProductBrands || []).map((row: any) => <option key={row.id} value={row.name} />)}</datalist>
           </Field>
         </div>
+        {isTile ? (
+          <div className="grid gap-3 sm:grid-cols-3">
+            <Field label="Size" hint={pickedSize ? 'From Tile Size master' : 'Pick from the list or type it'}>
+              <input required list="quick-sku-tile-sizes" value={tileSize} onChange={(event) => setTileSize(event.target.value)} placeholder="600 x 1200 mm" className={inputClass} />
+              <datalist id="quick-sku-tile-sizes">{sizes.map((row: any) => <option key={row.id} value={row.name} />)}</datalist>
+            </Field>
+            <Field label="Pieces per box"><input required type="number" min="1" step="1" inputMode="numeric" value={piecesPerBox} onChange={(event) => setPiecesPerBox(event.target.value)} className={inputClass} /></Field>
+            <Field label="Sq ft per box"><input required type="number" min="0.01" step="0.01" inputMode="decimal" value={sqftPerBox} onChange={(event) => setSqftPerBox(event.target.value)} className={inputClass} /></Field>
+          </div>
+        ) : null}
         <div className="grid gap-3 sm:grid-cols-3">
-          <Field label={`MRP ₹ per ${chemical ? chemicalUnit.toLowerCase() : unit.toLowerCase()}`} hint="Before GST, as on Product Master"><input required type="number" min="1" step="0.01" value={mrp} onChange={(event) => setMrp(event.target.value)} className={inputClass} /></Field>
-          <Field label="Sold per">
-            <select value={chemical ? chemicalUnit : unit} onChange={(event) => (chemical ? setChemicalUnit(event.target.value) : setUnit(event.target.value))} className={inputClass}>
-              {chemical ? [['KG', 'KG · loose by weight'], ['BAG', 'BAG · sealed bag']].map(([value, label]) => <option key={value} value={value}>{label}</option>) : ['PC', 'SET', 'BOX'].map((value) => <option key={value}>{value}</option>)}
-            </select>
-          </Field>
+          <Field label={`MRP ₹ per ${priceUnit}`} hint="Before GST, as on Product Master"><input required type="number" min="1" step="0.01" value={mrp} onChange={(event) => setMrp(event.target.value)} className={inputClass} /></Field>
+          {isTile ? (
+            <Field label="MRP is per">
+              <select value={mrpPer} onChange={(event) => setMrpPer(event.target.value as 'SQFT' | 'BOX')} className={inputClass}>
+                <option value="SQFT">Sq ft</option>
+                <option value="BOX">Box</option>
+              </select>
+            </Field>
+          ) : (
+            <Field label="Sold per">
+              <select value={chemical ? chemicalUnit : unit} onChange={(event) => (chemical ? setChemicalUnit(event.target.value) : setUnit(event.target.value))} className={inputClass}>
+                {chemical ? [['KG', 'KG · loose by weight'], ['BAG', 'BAG · sealed bag']].map(([value, label]) => <option key={value} value={value}>{label}</option>) : ['PC', 'SET', 'BOX'].map((value) => <option key={value}>{value}</option>)}
+              </select>
+            </Field>
+          )}
           <Field label="Photo (optional)"><input type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => setPhoto(event.target.files?.[0] || null)} className="pt-2 text-xs" /></Field>
         </div>
-        <LaterNote>Saved to Product Master with a QA- code and this MRP. HSN, floor price and the rest are listed in the Follow-up queue. Tiles need size and box coverage, so add them from Tile Master.</LaterNote>
+        {boxMrpNote ? <p role="status" className="text-xs font-semibold text-[var(--ink-3)]">{boxMrpNote}</p> : null}
+        {oneOff
+          ? <LaterNote>Saved with an OO- code and no stock. Stores are told to inward it on a GRN, and an order for it waits until then. After that, an order for more than is left is refused.</LaterNote>
+          : <LaterNote>Saved to Product Master with a QA- code and this MRP. HSN, floor price and the rest are listed in the Follow-up queue. Tiles need size and box coverage, so add them from Tile Master, or switch on One-off for a single lot.</LaterNote>}
         {error ? <p role="alert" className="text-xs font-semibold text-[var(--danger)]">{error}</p> : null}
         <div className="flex justify-end gap-2 pt-1">
           <button type="button" onClick={onClose} className={secondaryButton}>Cancel</button>

@@ -1,6 +1,7 @@
 /* eslint-disable */
 const kit = require('./lib/finance-pdf-kit.cjs');
 const { React, Document, Page, Text, View, renderToBuffer, styles: s, money, date, embeddedImage, fetchGql, header } = kit;
+const { documentParty } = require('../packages/pricing-contract/document-party');
 
 async function main() {
   const [, , id, requestUrl, apiUrl] = process.argv;
@@ -9,11 +10,14 @@ async function main() {
   const payment = data.customerPayment; if (!payment) throw new Error('Receipt not found');
   const settings = data.documentSettings?.data || {}; settings.logoUrl = await embeddedImage(settings.logoUrl || '/brand/marble-park-logo.png', requestUrl, apiUrl);
   const e = React.createElement;
+  // "Received from ABC Interiors Pvt Ltd (Devarsh)" when the money was for a document in another name.
+  const party = documentParty({ billTo: payment.billTo }, payment.customer || {});
+  const receivedFrom = party.isOtherName ? `${party.billTo.name} (${party.contact.name})` : (party.contact.name || 'Customer');
   const c1 = { width: '42%', fontSize: 8 }, c2 = { width: '30%', fontSize: 8 }, c3 = { width: '28%', fontSize: 8, textAlign: 'right' };
   const document = e(Document, null, e(Page, { size: 'A4', style: s.page },
     e(View, { style: s.rule }), header(e, settings, payment.status === 'void' ? 'VOID RECEIPT' : 'PAYMENT RECEIPT', payment.receiptNumber, requestUrl),
     e(View, { style: s.panels },
-      e(View, { style: s.panel }, e(Text, { style: s.label }, 'Received from'), e(Text, { style: s.value }, payment.customer?.name || 'Customer'), e(Text, { style: s.small }, payment.customer?.mobile || ''), e(Text, { style: s.small }, payment.customer?.siteAddress || '')),
+      e(View, { style: s.panel }, e(Text, { style: s.label }, 'Received from'), e(Text, { style: s.value }, receivedFrom), party.isOtherName && party.billTo.gstin ? e(Text, { style: s.small }, `GSTIN ${party.billTo.gstin}`) : null, e(Text, { style: s.small }, payment.customer?.mobile || ''), e(Text, { style: s.small }, payment.customer?.siteAddress || '')),
       e(View, { style: s.panel }, e(Text, { style: s.label }, 'Payment detail'), e(Text, { style: s.value }, money(payment.amount)), e(Text, { style: s.small }, `${String(payment.paymentMode || '').toUpperCase()} · ${payment.moneyAccount || 'bank'}`), e(Text, { style: s.small }, `Received: ${date(payment.receivedAt)}`), payment.reference ? e(Text, { style: s.small }, `Ref: ${payment.reference}`) : null),
     ),
     e(View, { style: s.table }, e(View, { style: [s.tr, s.th] }, e(Text, { style: c1 }, 'ALLOCATED TO'), e(Text, { style: c2 }, 'INVOICE'), e(Text, { style: c3 }, 'AMOUNT')),

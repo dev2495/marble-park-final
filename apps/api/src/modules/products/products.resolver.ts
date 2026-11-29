@@ -69,6 +69,8 @@ export class ProductOutput {
   @Field(() => Number, { nullable: true }) coveragePerPack?: number;
   @Field({ nullable: true }) hsnCode?: string;
   @Field({ nullable: true }) allowLoose?: boolean;
+  /** regular, or one_off (came in once, will not be restocked). */
+  @Field({ nullable: true }) lifecycle?: string;
 
   @Field(() => GraphQLISODateTime, { nullable: true })
   updatedAt?: Date;
@@ -616,6 +618,35 @@ export class ProductsResolver {
   ) {
     const user = await requirePermission(this.prisma, ctx, 'products.manage');
     return this.products.update(id, input as any, user.id);
+  }
+
+  /**
+   * One-off item to regular item: it does come again, or (at order time) "Supplier can
+   * get more". Keeps all history. Product managers, and the owner and sales manager who
+   * take that call while placing an order.
+   */
+  @Mutation(() => ProductOutput)
+  async makeProductRegular(
+    @Args('id', { type: () => ID }) id: string,
+    @Context() ctx: GraphqlRequestContext,
+    @Args('reason', { nullable: true }) reason?: string,
+  ) {
+    const user = await requirePermission(this.prisma, ctx, 'products.manage', ['owner', 'sales_manager']);
+    return this.products.makeRegular(id, user.id, reason);
+  }
+
+  /** What is left of the one-off items among these ids ("One-off · 12 Box left"); regular items are left out. */
+  @Query(() => [GraphQLJSON])
+  async oneOffStock(@Args('productIds', { type: () => [ID] }) productIds: string[], @Context() ctx: GraphqlRequestContext) {
+    await requireSession(this.prisma, ctx);
+    return this.products.oneOffStock(productIds);
+  }
+
+  /** Archives one-off items that are sold out with nothing open on them. The worker runs the same sweep every minute. */
+  @Mutation(() => GraphQLJSON)
+  async archiveSoldOutOneOffItems(@Context() ctx: GraphqlRequestContext) {
+    const user = await requirePermission(this.prisma, ctx, 'inventory.manage');
+    return this.products.archiveSoldOutOneOffs(user.id);
   }
 
   @Mutation(() => ProductOutput)

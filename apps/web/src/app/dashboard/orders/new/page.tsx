@@ -12,12 +12,15 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { QueryErrorBanner } from '@/components/query-state';
 import { CustomerPicker } from '@/components/quick-add/quick-add';
+import { OneOffBadge, OneOffShortageNote, SupplierCanGetMore, oneOffShortages, useOneOffStock } from '@/components/quick-add/one-off';
 import { maskedMobile } from '@/lib/customer-display';
 import { describeApolloError } from '@/lib/apollo-errors';
 import { useBusyAction } from '@/hooks/use-busy-action';
 import { useLocalDraft } from '@/hooks/use-local-draft';
 import { useUnsavedChanges } from '@/hooks/use-unsaved-changes';
 import { EmptyState } from '@/components/ui/empty-state';
+import { BillToPicker, billToInput, type BillToValue } from '@/components/bill-to/bill-to-picker';
+import { TakeFromStock, takeFromInput, type TakeFromRow } from '../_components/take-from-stock';
 import { formatSellingQuantity } from '@marble-park/pricing-contract/box-quantity';
 import {
   DEFAULT_AREA, isTileLine, lineFromProduct, lineIssues, money, mrpUom, patchLine, priceLines, pricingBasis,
@@ -63,7 +66,16 @@ export default function DirectSalesOrderPage() {
   const [promisedDate, setPromisedDate] = useState(() => localDate(1));
   const [notes, setNotes] = useState('');
   const [created, setCreated] = useState<any>(null);
+  // Who the order is made out to, for the customer it was chosen for (null = the customer's own name).
+  const [billToChoice, setBillToChoice] = useState<{ customerId: string; value: BillToValue }>({ customerId: '', value: null });
+  const billTo: BillToValue = customer?.id && billToChoice.customerId === customer.id ? billToChoice.value : null;
   const [validation, setValidation] = useState('');
+  // Deliver complete only, and held stock taken from other orders when an item is short.
+  const [deliverComplete, setDeliverComplete] = useState(false);
+  const [takes, setTakes] = useState<TakeFromRow[]>([]);
+  const [takeReason, setTakeReason] = useState('');
+  // A refused one-off order offers "Supplier can get more".
+  const [orderError, setOrderError] = useState<unknown>(null);
   const [adding, setAdding] = useState('');
   const orderKey = useRef<{ signature: string; key: string } | null>(null);
 
@@ -102,12 +114,13 @@ export default function DirectSalesOrderPage() {
   // Unsaved work: warn before leaving, and keep a copy on this device in case the page is lost.
   const hasWork = lines.length > 0 || Boolean(customer) || notes.trim() !== '' || advanceAmount !== '';
   useUnsavedChanges(hasWork, 'This order has not been created yet. Leave and lose what you entered?');
-  const draftValue = useMemo(() => ({ customer, ownerId, lines, taxMode, paymentMode, advanceAmount, paymentTerms, promisedDate, notes }), [advanceAmount, customer, lines, notes, ownerId, paymentMode, paymentTerms, promisedDate, taxMode]);
+  const draftValue = useMemo(() => ({ customer, ownerId, lines, taxMode, paymentMode, advanceAmount, paymentTerms, promisedDate, notes, billTo }), [advanceAmount, billTo, customer, lines, notes, ownerId, paymentMode, paymentTerms, promisedDate, taxMode]);
   const draft = useLocalDraft('direct-order:new', draftValue, { enabled: hasWork });
   const applyDraft = () => {
     const saved = draft.restored;
     if (!saved) return;
     setCustomer(saved.customer ?? null); if (saved.ownerId) setOwnerId(saved.ownerId);
+    setBillToChoice({ customerId: saved.customer?.id || '', value: saved.billTo || null });
     setLines(Array.isArray(saved.lines) ? saved.lines : []);
     setTaxMode(saved.taxMode === 'non_gst' ? 'non_gst' : 'gst'); setPaymentMode(saved.paymentMode === 'credit' ? 'credit' : 'cash');
     setAdvanceAmount(saved.advanceAmount || ''); setPaymentTerms(saved.paymentTerms || 'Cash on order'); if (saved.promisedDate) setPromisedDate(saved.promisedDate); setNotes(saved.notes || '');
@@ -129,7 +142,7 @@ export default function DirectSalesOrderPage() {
 
   const submit = () => { void busyAction.run('create-order', createOrder).catch(() => undefined); };
   const createOrder = async () => {
-    setValidation('');
+    setValidation(''); setOrderError(null);
     if (!customer?.id) return setValidation('Choose the customer.');
     if (!ownerId) return setValidation('Choose the sales person responsible for this order.');
     if (!lines.length) return setValidation('Add at least one product.');
@@ -145,7 +158,10 @@ export default function DirectSalesOrderPage() {
         paymentTerms, notes,
         promisedDate: promisedDate ? new Date(`${promisedDate}T18:00:00`).toISOString() : undefined,
         taxMode,
+        billTo: billToInput(billTo),
         lines: serializeLines(lines, rowByKey, taxMode, 'PERCENT', 0, 'EXCLUSIVE'),
+        deliverComplete,
+        ...(takeFromInput(takes.filter((take) => lines.some((line) => line.productId === take.productId))) ? { takeFrom: takeFromInput(takes.filter((take) => lines.some((line) => line.productId === take.productId))), takeFromReason: takeReason } : {}),
       };
       // One safety key per filled-in form: pressing Create again after a slow or lost reply
       // returns the same order instead of making a second one. A changed form gets a new key.
@@ -155,14 +171,19 @@ export default function DirectSalesOrderPage() {
       orderKey.current = null;
       draft.clear();
       setCreated(result.data?.createDirectSalesOrder);
-      setCustomer(null); setLines([]); setAdvanceAmount(''); setNotes(''); setPaymentMode('cash'); setTaxMode('gst'); setPaymentTerms('Cash on order'); setPromisedDate(localDate(1));
+      setDeliverComplete(false); setTakes([]); setTakeReason('');
+      setCustomer(null); setBillToChoice({ customerId: '', value: null }); setLines([]); setAdvanceAmount(''); setNotes(''); setPaymentMode('cash'); setTaxMode('gst'); setPaymentTerms('Cash on order'); setPromisedDate(localDate(1));
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (error) {
       setValidation(describeApolloError(error, 'CreateDirectSalesOrder').message);
+      setOrderError(error);
     }
   };
 
   const results: any[] = search.data?.globalSearch?.products || [];
+  // One-off items: what is left, and lines asking for more than that (the order would be refused).
+  const oneOffStock = useOneOffStock(lines.map((line) => line.productId));
+  const oneOffShort = useMemo(() => oneOffShortages(lines, oneOffStock.byId), [lines, oneOffStock.byId]);
 
   return <div className="space-y-5 pb-12">
     {setup.error || search.error ? <QueryErrorBanner error={(setup.error || search.error)!} /> : null}
@@ -206,6 +227,7 @@ export default function DirectSalesOrderPage() {
               <button type="button" onClick={() => setPickerOpen(true)} className="mt-1.5 flex h-10 w-full items-center gap-2 rounded-lg border border-dashed border-[var(--line-strong)] px-3 text-sm font-semibold text-[var(--brand-700)] hover:bg-[var(--surface-2)]"><UserRound className="h-4 w-4"/>Find by phone or name, or add new</button>
             )}
           </div>
+          {customer?.id ? <BillToPicker customer={customer} value={billTo} onChange={(value) => setBillToChoice({ customerId: customer.id, value })} preselectDefault /> : null}
           <label className={label}>Sales person
             <select value={ownerId} onChange={(event) => setOwnerId(event.target.value)} className={field}>
               <option value="">Choose sales person</option>
@@ -243,6 +265,10 @@ export default function DirectSalesOrderPage() {
           )}
           <label className={label}>Payment terms<Input className="mt-1.5" value={paymentTerms} onChange={(event) => setPaymentTerms(event.target.value)}/></label>
           <label className={label}>Promised date<Input className="mt-1.5" type="date" min={localDate(0)} value={promisedDate} onChange={(event) => setPromisedDate(event.target.value)}/></label>
+          <label className="flex items-start gap-2 rounded-lg border border-[var(--line)] px-3 py-2 text-sm normal-case tracking-normal">
+            <input type="checkbox" checked={deliverComplete} onChange={(event) => setDeliverComplete(event.target.checked)} className="mt-0.5 h-4 w-4" />
+            <span><b className="text-[var(--ink)]">Deliver complete only</b><span className="block text-xs font-normal text-[var(--ink-4)]">Send everything together. Part challans need an owner&apos;s override.</span></span>
+          </label>
           <label className={label}>Notes<textarea value={notes} onChange={(event) => setNotes(event.target.value)} className="mt-1.5 min-h-20 w-full rounded-lg border border-[var(--line)] bg-[var(--surface)] p-3 text-sm normal-case tracking-normal text-[var(--ink)]" placeholder="Delivery or site instructions"/></label>
         </div>
       </div>
@@ -257,18 +283,21 @@ export default function DirectSalesOrderPage() {
                 const inactive = String(product.status || 'active').toLowerCase() !== 'active';
                 const mrp = Number(product.defaultMrpInclusive || 0);
                 return <button key={product.id} type="button" disabled={inactive || adding === product.id} onClick={() => add(product)} className="flex w-full items-center justify-between gap-3 p-3 text-left hover:bg-[var(--surface-2)] disabled:cursor-not-allowed disabled:opacity-50">
-                  <span className="min-w-0"><b className="block truncate text-sm text-[var(--ink)]">{product.internalCode || product.sku} · {product.name}</b><span className="block truncate text-xs text-[var(--ink-4)]">{[product.brand, product.category, product.finish].filter(Boolean).join(' · ')}{inactive ? ' · inactive' : ''}</span></span>
+                  <span className="min-w-0"><b className="block truncate text-sm text-[var(--ink)]">{product.internalCode || product.sku} · {product.name}</b><span className="block truncate text-xs text-[var(--ink-4)]">{[product.brand, product.category, product.finish].filter(Boolean).join(' · ')}{inactive ? ' · inactive' : ''}</span>{product.oneOff ? <OneOffBadge reading={product.oneOff} className="mt-0.5" /> : null}</span>
                   <span className="flex shrink-0 items-center gap-3 text-right text-xs">{mrp > 0 ? <span><b className="block text-[var(--ink)]">{money(mrp)}</b><span className="text-[var(--ink-4)]">MRP / {unitLabel(product.priceUom || product.salesUom || product.unit).toLowerCase()}</span></span> : <span className="font-semibold text-[var(--warning)]">MRP missing</span>}<PackagePlus className="h-5 w-5 text-[var(--brand-700)]"/></span>
                 </button>;
               })}
           </div> : null}
+          {oneOffShort.length ? <div className="mt-2"><OneOffShortageNote shortages={oneOffShort} saving="order" /></div> : null}
         </div>
 
         {!lines.length ? <EmptyState icon={PackagePlus} className="rounded-r5 border border-dashed border-[var(--line-strong)]" title="No products on this order yet" description="Search above to add products to this order." /> : null}
         {lines.map((line) => <OrderLine key={line._k} line={line} row={rowByKey.get(line._k)} issues={issuesByKey.get(line._k) || []} canPassFloor={canPassFloor} withGst={withGst} onChange={(patch) => update(line._k, patch)} onRemove={() => setLines((rows) => rows.filter((row) => row._k !== line._k))} />)}
 
+        <TakeFromStock items={lines.map((line: any) => ({ productId: String(line.productId || ''), sku: String(line.sku || ''), quantity: Number(line.qty ?? line.quantity ?? 0) }))} value={takes} onChange={setTakes} reason={takeReason} onReasonChange={setTakeReason} disabled={busyAction.isBusy()} />
         {belowFloor.length && canPassFloor ? <p className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900"><AlertTriangle className="mt-0.5 h-4 w-4 shrink-0"/>{belowFloor.length} line{belowFloor.length === 1 ? ' is' : 's are'} below the floor rate. Creating the order records your approval.</p> : null}
         {validation ? <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm font-semibold text-red-800">{validation}</p> : null}
+        {validation && orderError ? <SupplierCanGetMore error={orderError} onDone={(message) => { setOrderError(null); setValidation(message); void oneOffStock.refetch(); }} /> : null}
         <Button className="w-full" size="lg" disabled={state.loading || busyAction.isBusy() || !lines.length} loading={busyAction.isBusy('create-order')} onClick={submit}><IndianRupee className="mr-2 h-5 w-5"/>{state.loading ? 'Creating order…' : `Create order · ${money(totals.total)}`}</Button>
       </div>
     </section>
@@ -361,7 +390,7 @@ function CreatedOrder({ order }: { order: any }) {
       <div className="flex flex-wrap gap-2">
         <Button asChild variant="outline"><a href={`/api/pdf/order/${order.id}`} target="_blank" rel="noreferrer">Open PDF</a></Button>
         {waitingTotal > 0 ? <Button asChild variant="outline"><Link href={`/dashboard/pending-inward?search=${encodeURIComponent(order.orderNumber || '')}`}>Pending inward</Link></Button> : null}
-        <Button asChild><Link href={`/dashboard/orders?search=${encodeURIComponent(order.orderNumber || '')}`}>Open order</Link></Button>
+        <Button asChild><Link href={order.id ? `/dashboard/orders/${order.id}` : `/dashboard/orders?search=${encodeURIComponent(order.orderNumber || '')}`}>Open order</Link></Button>
       </div>
     </div>
     {detail.loading && !full ? <p className="mt-3 text-sm">Checking stock…</p> : lines.length ? <div className="mt-3 overflow-x-auto rounded-lg border border-emerald-200 bg-white/70">

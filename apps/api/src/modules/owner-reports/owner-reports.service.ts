@@ -139,7 +139,7 @@ export class OwnerReportsService {
   // ---- Stock ----
   private async loadStock(filters: ReportFilters, viewer: Viewer) {
     const [products, balances, lotRows, ledger, policies, samples]: any[] = await Promise.all([
-      this.prisma.product.findMany({ where: { status: 'active' }, select: { id: true, sku: true, internalCode: true, name: true, brand: true, category: true, finish: true, dimensions: true, defaultMrpInclusive: true, media: true, tileDesignMaster: { select: { name: true } }, baseUom: true, unit: true, salesUom: true, priceUom: true, piecesPerPack: true, coveragePerPack: true } }),
+      this.prisma.product.findMany({ where: { status: 'active' }, select: { id: true, sku: true, internalCode: true, name: true, brand: true, category: true, finish: true, dimensions: true, defaultMrpInclusive: true, media: true, tileDesignMaster: { select: { name: true } }, baseUom: true, unit: true, salesUom: true, priceUom: true, piecesPerPack: true, coveragePerPack: true, lifecycle: true } }),
       this.prisma.inventoryBalance.findMany({ select: { productId: true, lowStockThreshold: true, reorderPoint: true } }),
       (this.prisma as any).inventoryLotBalance.findMany({ where: { lot: { status: 'active' }, ...(filters.locationId ? { locationId: filters.locationId } : {}) }, include: { lot: { select: { id: true, productId: true, lotNumber: true, unitCost: true, receivedAt: true, sourceType: true } }, location: { select: { id: true, name: true, code: true } } } }),
       (this.prisma as any).inventoryLotLedgerEntry.findMany({ where: { direction: 'out', createdAt: { gte: new Date(Date.now() - 400 * DAY) } }, select: { productId: true, quantity: true, createdAt: true, type: true }, take: 50000 }),
@@ -173,7 +173,7 @@ export class OwnerReportsService {
     const items = Array.from(stock.values()).filter((item) => (!brand || item.brand === brand) && (!category || item.category === category)).map((item) => {
       const balance = balanceBy.get(item.id);
       const threshold = stockThreshold(item.category, balance?.lowStockThreshold, Math.max(n(balance?.reorderPoint), policyBy.get(item.id) || 0));
-      const status = stockStatus({ everStocked: item.everStocked, onHand: item.onHand, available: item.available, threshold });
+      const status = stockStatus({ everStocked: item.everStocked, onHand: item.onHand, available: item.available, threshold, lifecycle: item.lifecycle });
       const avgDay = item.out30 / 30;
       const since = item.lastOut || item.firstReceived;
       return {
@@ -553,9 +553,11 @@ export class OwnerReportsService {
     const rows = list.map((item: any) => {
       const asked = lastAsked.get(item.id) || null;
       const inStock = age(item.firstReceived);
-      const suggestion = !item.isSample ? 'Put a piece on display' : (inStock || 0) > 90 ? 'Promote / offer to architects' : 'Watch';
+      const oneOff = item.lifecycle === 'one_off';
+      // One-off items stay in this list, tagged: they are exactly what the showroom wants to clear.
+      const suggestion = oneOff ? 'Clear it: one-off, will not be restocked' : !item.isSample ? 'Put a piece on display' : (inStock || 0) > 90 ? 'Promote / offer to architects' : 'Watch';
       return {
-        id: item.id, sku: item.code, name: String(item.name || '').trim() || item.code, brand: item.brand, cat: item.category, size: item.dimensions || '',
+        id: item.id, sku: item.code, name: String(item.name || '').trim() || item.code, brand: item.brand, cat: item.category, kind: oneOff ? 'One-off' : 'Regular', oneOff, size: item.dimensions || '',
         onHand: item.onHand, available: item.available, valueMrp: round(item.valueMrp), cost: item.valueCost,
         lastAsked: asked ? dateLabel(asked.when) : 'Never', how: asked ? asked.how : 'No quote, intent, order or scan', notAsked: asked ? age(asked.when) : null,
         lastReceived: item.lastReceived ? dateLabel(item.lastReceived) : '', inStock, lastOut: item.lastOut ? dateLabel(item.lastOut) : 'Never',
@@ -591,7 +593,7 @@ export class OwnerReportsService {
       table: {
         title: `In stock, not asked for in ${days} days`, exportName: `not-asked-${days}-days`,
         columns: [
-          { key: 'sku', label: 'Code', mono: true }, { key: 'name', label: 'Product', sub: 'brand' }, { key: 'cat', label: 'Category' }, { key: 'size', label: 'Size' },
+          { key: 'sku', label: 'Code', mono: true }, { key: 'name', label: 'Product', sub: 'brand' }, { key: 'cat', label: 'Category' }, { key: 'kind', label: 'Item', kind: 'chip' }, { key: 'size', label: 'Size' },
           { key: 'onHand', label: 'On hand', kind: 'num' }, { key: 'available', label: 'Available', kind: 'num' }, { key: 'valueMrp', label: 'Value at MRP', kind: 'inr' }, ...(viewer.canCost ? [{ key: 'cost', label: 'At cost', kind: 'inr' }] : []),
           { key: 'lastAsked', label: 'Last asked', sub: 'how' }, { key: 'notAsked', label: 'Days not asked', kind: 'num' }, { key: 'lastReceived', label: 'Last received' }, { key: 'inStock', label: 'Days in stock', kind: 'num' },
           { key: 'lastOut', label: 'Last went out' }, { key: 'display', label: 'On display' }, { key: 'suggestion', label: 'Suggested' },

@@ -5,6 +5,13 @@ import { PrismaService } from '../prisma/prisma.service';
 import { brandedLabelQrDataUrl } from '../common/branded-label-qr';
 import { parseLabelCode } from '../common/label-code';
 
+// One-off items (came in once, will not be restocked) are hidden from the website,
+// share links and showroom scans by default (decision 5). Staff screens still show them.
+const ON_WEBSITE = { status: 'active', lifecycle: { not: 'one_off' } };
+function onWebsite(product: any) {
+  return product?.status === 'active' && product?.lifecycle !== 'one_off';
+}
+
 // Crockford base32: no I, L, O or U, so tokens read back unambiguously.
 const TOKEN_ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
 const PRODUCT_TOKEN_LENGTH = 14;
@@ -180,13 +187,13 @@ export class PublicCatalogueService {
     });
     const order = [{ name: 'asc' as const }, { id: 'asc' as const }];
     if (product.tileDesignId) {
-      add(await this.prisma.product.findMany({ where: { tileDesignId: product.tileDesignId, status: 'active', id: { not: product.id } }, include: productInclude, orderBy: [{ dimensions: 'asc' }, { finish: 'asc' }], take: SIMILAR_LIMIT }), 'design');
+      add(await this.prisma.product.findMany({ where: { tileDesignId: product.tileDesignId, ...ON_WEBSITE, id: { not: product.id } } as any, include: productInclude, orderBy: [{ dimensions: 'asc' }, { finish: 'asc' }], take: SIMILAR_LIMIT }), 'design');
     }
     if (picked.length < SIMILAR_LIMIT && product.brand) {
-      add(await this.prisma.product.findMany({ where: { category: product.category, brand: product.brand, status: 'active', id: { notIn: [...seen] } }, include: productInclude, orderBy: order, take: SIMILAR_LIMIT }), 'brand');
+      add(await this.prisma.product.findMany({ where: { category: product.category, brand: product.brand, ...ON_WEBSITE, id: { notIn: [...seen] } } as any, include: productInclude, orderBy: order, take: SIMILAR_LIMIT }), 'brand');
     }
     if (picked.length < SIMILAR_LIMIT && product.category) {
-      add(await this.prisma.product.findMany({ where: { category: product.category, status: 'active', id: { notIn: [...seen] } }, include: productInclude, orderBy: order, take: SIMILAR_LIMIT }), 'category');
+      add(await this.prisma.product.findMany({ where: { category: product.category, ...ON_WEBSITE, id: { notIn: [...seen] } } as any, include: productInclude, orderBy: order, take: SIMILAR_LIMIT }), 'category');
     }
     return this.ensureProductTokens(picked);
   }
@@ -205,7 +212,7 @@ export class PublicCatalogueService {
     if (!config.enabled) return this.disabled(config.showroom);
     const token = cleanToken(tokenInput, PRODUCT_TOKEN_LENGTH);
     const product: any = token ? await this.prisma.product.findUnique({ where: { publicToken: token } as any, include: productInclude }) : null;
-    if (!product || product.status !== 'active') return { enabled: true, showroom: config.showroom, product: null, similar: [] };
+    if (!product || !onWebsite(product)) return { enabled: true, showroom: config.showroom, product: null, similar: [] };
     const similar = await this.similarProducts(product);
     await this.bumpStat(product.id, 'views');
     return {
@@ -227,8 +234,8 @@ export class PublicCatalogueService {
     const linked = raw.match(/\/p\/([0-9A-Za-z]{14})(?:[/?#]|$)/);
     if (linked) {
       const token = cleanToken(linked[1], PRODUCT_TOKEN_LENGTH);
-      const product: any = token ? await this.prisma.product.findUnique({ where: { publicToken: token } as any, select: { id: true, status: true, publicToken: true } as any }) : null;
-      if (product?.status === 'active') {
+      const product: any = token ? await this.prisma.product.findUnique({ where: { publicToken: token } as any, select: { id: true, status: true, publicToken: true, lifecycle: true } as any }) : null;
+      if (product && onWebsite(product)) {
         await this.recordVisitScan(visitToken, product.id);
         return { enabled: true, found: true, token: product.publicToken };
       }
@@ -241,6 +248,7 @@ export class PublicCatalogueService {
     const product = instance?.status === 'active' ? instance.product || instance.displaySample?.product : null;
     if (!product) return { enabled: true, found: false, message: 'We could not match this code to a product. Try another sticker or ask our showroom team.' };
     if (product.status !== 'active') return { enabled: true, found: false, message: 'This product is no longer in our range. Ask our team for similar designs.' };
+    if (!onWebsite(product)) return { enabled: true, found: false, message: 'This piece is not listed online. Please ask our showroom team about it.' };
     await this.ensureProductTokens([product]);
     await this.bumpStat(product.id, 'qrScans');
     await this.recordVisitScan(visitToken, product.id);
@@ -271,7 +279,7 @@ export class PublicCatalogueService {
     if (!share) return { enabled: true, showroom: config.showroom, share: null, status: 'not_found', products: [] };
     if (share.revokedAt || share.expiresAt <= now) return { enabled: true, showroom: config.showroom, share: null, status: 'expired', products: [] };
     const ids = Array.isArray(share.productIds) ? share.productIds.map(String) : [];
-    const rows = await this.prisma.product.findMany({ where: { id: { in: ids }, status: 'active' }, include: productInclude });
+    const rows = await this.prisma.product.findMany({ where: { id: { in: ids }, ...ON_WEBSITE } as any, include: productInclude });
     const byId = new Map(rows.map((row: any) => [row.id, row]));
     const ordered = ids.map((id: string) => byId.get(id)).filter(Boolean);
     await this.ensureProductTokens(ordered);
@@ -295,9 +303,10 @@ export class PublicCatalogueService {
 
   async productCustomerLink(productId: string) {
     const config = await this.settings();
-    const product: any = await this.prisma.product.findUnique({ where: { id: productId }, select: { id: true, status: true, publicToken: true, publicStat: true } as any });
+    const product: any = await this.prisma.product.findUnique({ where: { id: productId }, select: { id: true, status: true, publicToken: true, publicStat: true, lifecycle: true } as any });
     if (!product) throw new NotFoundException('Product not found');
     if (product.status !== 'active') throw new BadRequestException('Only active products can be shared with customers');
+    if (!onWebsite(product)) throw new BadRequestException('One-off items are not shown on the website. Make it a regular item first to share its page.');
     await this.ensureProductTokens([product]);
     const url = this.publicUrl(config.baseUrl, `/p/${product.publicToken}`);
     return {
@@ -320,8 +329,10 @@ export class PublicCatalogueService {
     const ids = Array.from(new Set((input.productIds || []).map((id) => String(id || '').trim()).filter(Boolean)));
     if (!ids.length) throw new BadRequestException('Pick at least one product to share');
     if (ids.length > MAX_SHARE_PRODUCTS) throw new BadRequestException(`A share link can hold up to ${MAX_SHARE_PRODUCTS} products`);
-    const active = await this.prisma.product.findMany({ where: { id: { in: ids }, status: 'active' }, select: { id: true } });
+    const active = await this.prisma.product.findMany({ where: { id: { in: ids }, status: 'active' }, select: { id: true, sku: true, lifecycle: true } as any }) as any[];
     if (active.length !== ids.length) throw new BadRequestException('One or more picked products are no longer active');
+    const hidden = active.filter((row) => !onWebsite({ ...row, status: 'active' }));
+    if (hidden.length) throw new BadRequestException(`${hidden.map((row) => row.sku).join(', ')} ${hidden.length === 1 ? 'is a one-off item' : 'are one-off items'}, not shown on the website. Remove ${hidden.length === 1 ? 'it' : 'them'} from the share.`);
     const days = Math.min(Math.max(Math.trunc(Number(input.expiresInDays || 30)), 1), 180);
     const title = String(input.title || '').trim().slice(0, 120) || 'Products picked for you';
     const note = String(input.note || '').trim().slice(0, 600);

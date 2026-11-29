@@ -34,7 +34,9 @@ export type PermissionKey =
   | 'follow_ups.manage'
   | 'quick_add.sku'
   | 'quick_add.masters'
-  | 'pricing.manage';
+  | 'pricing.manage'
+  | 'reservations.move'
+  | 'orders.amend';
 
 export const PERMISSION_KEYS: PermissionKey[] = [
   'users.manage',
@@ -73,6 +75,8 @@ export const PERMISSION_KEYS: PermissionKey[] = [
   'quick_add.sku',
   'quick_add.masters',
   'pricing.manage',
+  'reservations.move',
+  'orders.amend',
 ];
 
 const ALL_PERMISSIONS = [...PERMISSION_KEYS];
@@ -91,6 +95,8 @@ export const ROLE_PERMISSIONS: Record<string, PermissionKey[]> = {
     'documents.view',
     'documents.manage',
     'quotes.manage',
+    'reservations.move',
+    'orders.amend',
   ],
   sales: ['documents.view', 'documents.manage', 'reports.sales'],
   inventory_manager: [
@@ -171,6 +177,8 @@ export const PERMISSION_CATALOG: PermissionInfo[] = [
   { key: 'stock_counts.manage', group: 'Stock & labels', label: 'Stock counts', description: 'Run and approve stock counts.' },
   { key: 'procurement.manage', group: 'Buying & receiving', label: 'Purchase orders', description: 'Raise and manage purchase orders and demands.' },
   { key: 'goods_receipts.manage', group: 'Buying & receiving', label: 'Goods receipts (GRN)', description: 'Receive stock against purchase orders.' },
+  { key: 'reservations.move', group: 'Fulfilment & money', label: 'Move or release held stock', description: 'Release stock held for an order, or move it to another order. The first order is told and gets the next stock first.', risk: 'high' },
+  { key: 'orders.amend', group: 'Fulfilment & money', label: 'Change an order after it is placed', description: 'Reduce or cancel one order line, change the bill-to name before invoicing, set deliver-complete-only.', risk: 'high' },
   { key: 'dispatch.manage', group: 'Fulfilment & money', label: 'Dispatch and challans', description: 'Pick, pack and dispatch orders.' },
   { key: 'returns.manage', group: 'Fulfilment & money', label: 'Returns', description: 'Accept returns and issue credit notes.' },
   { key: 'payments.manage', group: 'Fulfilment & money', label: 'Payments and receivables', description: 'Record payments and manage customer accounts.', risk: 'high' },

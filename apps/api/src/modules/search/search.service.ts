@@ -3,6 +3,8 @@ import { PrismaService } from '../prisma/prisma.service';
 import type { SessionUser } from '../auth/session-context';
 import { customersByMobileKey, maskedMobile, mobileKey } from '../common/phone';
 import { matchRank, numberVariants, phoneDigits, searchTokens } from './search-match';
+import { ONE_OFF, oneOffStockReadings } from '../common/one-off';
+import { documentParty } from '@marble-park/pricing-contract/document-party';
 
 export type SearchItem = { id: string; kind: string; title: string; subtitle?: string; meta?: string; href: string; rank: number; when?: string | null };
 export type SearchGroup = { key: string; label: string; items: SearchItem[]; moreHref?: string };
@@ -36,23 +38,28 @@ export class SearchService {
     const q = String(query || '').trim();
     if (q.length < 1) return [];
     const normalized = q.toUpperCase();
-    return this.prisma.product.findMany({
+    const rows = await this.prisma.product.findMany({
       where: {
         OR: [
           { name: ci(q) }, { sku: ci(q) }, { internalCode: ci(q) }, { brand: ci(q) },
           { aliases: { some: { normalizedValue: { contains: normalized }, status: 'active' } } },
         ],
-      },
+        // A sold-out one-off item is archived by the sweep and leaves item search.
+        NOT: { lifecycle: ONE_OFF, status: { not: 'active' } },
+      } as any,
       select: {
         id: true, sku: true, internalCode: true, name: true, category: true, brand: true, finish: true,
         dimensions: true, unit: true, baseUom: true, purchaseUom: true, salesUom: true,
         piecesPerPack: true, coveragePerPack: true, allowLoose: true, media: true, status: true,
         defaultMrpInclusive: true, defaultNrpInclusive: true, priceRateBasis: true, priceUom: true,
-        mrpSource: true, pricingEffectiveFrom: true, pricingVersion: true,
-      },
+        mrpSource: true, pricingEffectiveFrom: true, pricingVersion: true, lifecycle: true,
+      } as any,
       orderBy: [{ internalCode: 'asc' }, { name: 'asc' }],
       take: 20,
-    });
+    }) as any[];
+    // One-off items carry what is left, for the "One-off · 12 Box left" badge.
+    const oneOff = await oneOffStockReadings(this.prisma, rows);
+    return rows.map((row) => (oneOff.has(row.id) ? { ...row, oneOff: oneOff.get(row.id) } : row));
   }
 
   /** Header search: every record a person can open, grouped, best match first. */
@@ -129,14 +136,23 @@ export class SearchService {
     if (ctx.phoneCustomerIds.length) extra.push({ id: { in: ctx.phoneCustomerIds } });
     else if (ctx.digits) extra.push({ mobile: { contains: ctx.digits } });
     const rows = await this.prisma.customer.findMany({
-      where: this.tokenWhere(ctx.tokens, (t) => [{ name: ci(t) }, { email: ci(t) }, { city: ci(t) }, { gstNo: ci(t.replace(/\s+/g, '')) }, { architectName: ci(t) }, { siteAddress: ci(t) }], extra),
-      select: { id: true, name: true, mobile: true, city: true, gstNo: true, updatedAt: true }, take: FETCH, orderBy: { updatedAt: 'desc' },
+      // A company name or GSTIN the customer bills in finds the customer too.
+      where: this.tokenWhere(ctx.tokens, (t) => [{ name: ci(t) }, { email: ci(t) }, { city: ci(t) }, { gstNo: ci(t.replace(/\s+/g, '')) }, { architectName: ci(t) }, { siteAddress: ci(t) }, ...this.billingNameFields(t)], extra),
+      select: { id: true, name: true, mobile: true, city: true, gstNo: true, updatedAt: true, billingProfiles: { select: { name: true, gstin: true } } }, take: FETCH, orderBy: { updatedAt: 'desc' },
     });
-    return this.finish('customers', 'Customers', rows.map((row) => ({
-      id: row.id, kind: 'customer', title: row.name, subtitle: join(maskedMobile(row.mobile), row.city, row.gstNo ? `GST ${row.gstNo}` : ''),
-      href: `/dashboard/customers?search=${encodeURIComponent(mobileKey(row.mobile) || row.name)}`,
-      rank: Math.max(matchRank(ctx.query, [row.name, row.gstNo]), ctx.phoneCustomerIds.includes(row.id) ? 100 : 0), when: row.updatedAt.toISOString(),
-    })), `/dashboard/customers?search=${encodeURIComponent(ctx.query)}`);
+    return this.finish('customers', 'Customers', rows.map((row) => {
+      const billedAs = row.billingProfiles.find((profile) => matchRank(ctx.query, [profile.name, profile.gstin]) > 0 || ctx.tokens.every((t: string) => `${profile.name} ${profile.gstin || ''}`.toLowerCase().includes(t.toLowerCase())));
+      return {
+        id: row.id, kind: 'customer', title: row.name, subtitle: join(maskedMobile(row.mobile), row.city, row.gstNo ? `GST ${row.gstNo}` : '', billedAs ? `Bills as ${billedAs.name}` : ''),
+        href: `/dashboard/customers?search=${encodeURIComponent(mobileKey(row.mobile) || row.name)}`,
+        rank: Math.max(matchRank(ctx.query, [row.name, row.gstNo, ...row.billingProfiles.flatMap((profile) => [profile.name, profile.gstin])]), ctx.phoneCustomerIds.includes(row.id) ? 100 : 0), when: row.updatedAt.toISOString(),
+      };
+    }), `/dashboard/customers?search=${encodeURIComponent(ctx.query)}`);
+  }
+
+  /** Billing names (company name or GSTIN) saved on a customer. */
+  private billingNameFields(token: string) {
+    return [{ billingProfiles: { some: { name: ci(token) } } }, { billingProfiles: { some: { gstin: ci(token.replace(/\s+/g, '')) } } }];
   }
 
   private async quotes(ctx: any) {
@@ -144,10 +160,10 @@ export class SearchService {
     const seeAll = privileged(user) || user.role === 'office_staff' || (user.effectivePermissions as string[]).includes('quotes.manage');
     const rows: any[] = await this.numberFirst(ctx, 'quoteNumber', seeAll ? {} : { ownerId: user.id }, (where) => this.prisma.quote.findMany({
       where, take: FETCH, orderBy: { updatedAt: 'desc' },
-      select: { id: true, quoteNumber: true, status: true, commercialTotal: true, updatedAt: true, supersededByQuoteId: true, projectName: true, customer: { select: { name: true, mobile: true } } },
-    } as any) as any, this.tokenWhere(ctx.tokens, (t) => [{ quoteNumber: ci(t) }, { title: ci(t) }, { projectName: ci(t) }, { architectName: ci(t) }, { customer: { name: ci(t) } }], this.customerFilter(ctx)));
+      select: { id: true, quoteNumber: true, status: true, commercialTotal: true, updatedAt: true, supersededByQuoteId: true, projectName: true, billTo: true, customer: { select: { name: true, mobile: true } } },
+    } as any) as any, this.tokenWhere(ctx.tokens, (t) => [{ quoteNumber: ci(t) }, { title: ci(t) }, { projectName: ci(t) }, { architectName: ci(t) }, { customer: { name: ci(t) } }, { customer: { OR: this.billingNameFields(t) } }], this.customerFilter(ctx)));
     return this.finish('quotes', 'Quotes', rows.map((row) => ({
-      id: row.id, kind: 'quote', title: row.quoteNumber, subtitle: join(row.customer?.name, maskedMobile(row.customer?.mobile), row.projectName),
+      id: row.id, kind: 'quote', title: row.quoteNumber, subtitle: join(documentParty(row, row.customer).label, maskedMobile(row.customer?.mobile), row.projectName),
       meta: join(row.supersededByQuoteId ? 'replaced' : words(row.status), money(row.commercialTotal)), href: `/dashboard/quotes/${row.id}`,
       rank: matchRank(ctx.query, [row.quoteNumber]) + (row.supersededByQuoteId ? -5 : 0), when: row.updatedAt.toISOString(),
     })), `/dashboard/quotes?search=${encodeURIComponent(ctx.query)}`);
@@ -158,11 +174,11 @@ export class SearchService {
     const seeAll = privileged(user) || ['office_staff', 'dispatch_ops'].includes(user.role);
     const rows: any[] = await this.numberFirst(ctx, 'orderNumber', seeAll ? {} : { ownerId: user.id }, (where) => this.prisma.salesOrder.findMany({
       where, take: FETCH, orderBy: { createdAt: 'desc' },
-      select: { id: true, orderNumber: true, status: true, totalAmount: true, createdAt: true, customer: { select: { name: true, mobile: true } } },
-    }) as any, this.tokenWhere(ctx.tokens, (t) => [{ orderNumber: ci(t) }, { customer: { name: ci(t) } }], this.customerFilter(ctx)));
+      select: { id: true, orderNumber: true, status: true, totalAmount: true, createdAt: true, billTo: true, customer: { select: { name: true, mobile: true } } },
+    }) as any, this.tokenWhere(ctx.tokens, (t) => [{ orderNumber: ci(t) }, { customer: { name: ci(t) } }, { customer: { OR: this.billingNameFields(t) } }], this.customerFilter(ctx)));
     return this.finish('orders', 'Sales orders', rows.map((row) => ({
-      id: row.id, kind: 'order', title: row.orderNumber, subtitle: join(row.customer?.name, maskedMobile(row.customer?.mobile)), meta: join(words(row.status), money(row.totalAmount)),
-      href: `/dashboard/orders?search=${encodeURIComponent(row.orderNumber)}`, rank: matchRank(ctx.query, [row.orderNumber]), when: row.createdAt.toISOString(),
+      id: row.id, kind: 'order', title: row.orderNumber, subtitle: join(documentParty(row, row.customer).label, maskedMobile(row.customer?.mobile)), meta: join(words(row.status), money(row.totalAmount)),
+      href: `/dashboard/orders/${row.id}`, rank: matchRank(ctx.query, [row.orderNumber]), when: row.createdAt.toISOString(),
     })), `/dashboard/orders?search=${encodeURIComponent(ctx.query)}`);
   }
 

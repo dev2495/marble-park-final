@@ -4,6 +4,7 @@
 // statement that adds up (opening balance, date range, every entry paged).
 
 import { gql, useMutation, useQuery } from '@apollo/client';
+import Link from 'next/link';
 import { useRef, useState } from 'react';
 import { AlertTriangle, FileText, Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -132,7 +133,7 @@ export function CancelledOrderAdvances({ account, canRefund, onDone }: { account
   return <section className="mt-5 overflow-hidden rounded-lg border border-amber-200">
     <div className="border-b border-amber-200 bg-amber-50 px-4 py-3"><h3 className="font-bold text-[var(--ink)]">Advance on cancelled order</h3><p className="mt-1 text-xs text-[var(--ink-3)]">This money was paid for an order that was later cancelled. Pay it back, or keep it on the customer&apos;s account to pay their oldest open bill.</p></div>
     <div className="divide-y divide-[var(--line)]">{rows.map((row) => <div key={row.paymentId} className="flex flex-wrap items-center justify-between gap-3 p-4">
-      <div><p className="font-bold text-[var(--ink)]">{row.receiptNumber} · order {row.orderNumber}</p><p className="mt-1 text-xs text-[var(--ink-4)]">{String(row.paymentMode || '').toUpperCase()} · received {date(row.receivedAt)}{row.cancelReason ? ` · cancelled: ${row.cancelReason}` : ''}</p></div>
+      <div><p className="font-bold text-[var(--ink)]">{row.receiptNumber} · order {row.salesOrderId ? <Link href={`/dashboard/orders/${row.salesOrderId}`} className="text-[var(--brand-700)] hover:underline">{row.orderNumber}</Link> : row.orderNumber}</p><p className="mt-1 text-xs text-[var(--ink-4)]">{String(row.paymentMode || '').toUpperCase()} · received {date(row.receivedAt)}{row.cancelReason ? ` · cancelled: ${row.cancelReason}` : ''}</p></div>
       <div className="flex items-center gap-2"><p className="font-bold tabular-nums text-[var(--ink)]">{money(row.unappliedAmount)}</p>
         <Button type="button" size="sm" variant="outline" onClick={() => open('move', row)}>Move to account</Button>
         {canRefund ? <Button type="button" size="sm" variant="outline" onClick={() => open('refund', row)}>Refund</Button> : null}

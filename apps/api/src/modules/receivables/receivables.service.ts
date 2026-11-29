@@ -5,6 +5,7 @@ import { nextDocumentNumber } from '../common/sequence';
 import { PrismaService } from '../prisma/prisma.service';
 import { stockFactor, tileBoxReading } from '../common/stock-units';
 import { invoiceGstSplit } from './gst-split';
+import { billToSnapshot, documentParty } from '@marble-park/pricing-contract/document-party';
 import { receivablePosition } from './receivable-position';
 import { withSerializableRetry } from '../common/serializable-retry';
 
@@ -262,8 +263,11 @@ export class ReceivablesService {
     const quote = invoice.quoteId ? await this.prisma.quote.findUnique({ where: { id: invoice.quoteId }, select: { quoteMeta: true } }).catch(() => null) : null;
     const withoutGst = (order as any)?.documents?.taxMode === 'non_gst' || (quote as any)?.quoteMeta?.taxMode === 'non_gst'
       || (lines.length > 0 && lines.every((line: any) => Number(line.taxRate || 0) === 0 && Number(line.taxAmount || 0) === 0));
-    const gstSplit = invoiceGstSplit({ enabled: Boolean((settings as any)?.invoiceGstSplitEnabled), companyGstin: settings?.gstNumber, customer, withoutGst, lines });
-    return { ...invoice, lines, customer, salesOrder: order, gstSplit };
+    // Made out to the invoice's own frozen copy (the customer for an invoice without one); the
+    // place of supply follows that party, so a company GSTIN in another state gives IGST.
+    const party = documentParty(invoice, customer);
+    const gstSplit = invoiceGstSplit({ enabled: Boolean((settings as any)?.invoiceGstSplitEnabled), companyGstin: settings?.gstNumber, customer: { gstNo: party.billTo.gstin, state: party.billTo.state }, withoutGst, lines });
+    return { ...invoice, lines, customer, salesOrder: order, gstSplit, party };
   }
 
   async invoiceableOrders(args?: { take?: number }) {
@@ -292,6 +296,7 @@ export class ReceivablesService {
         salesOrderId,
         orderNumber: order?.orderNumber || salesOrderId,
         customer: customerById.get(order?.customerId) || null,
+        billToLabel: documentParty(order || {}, customerById.get(order?.customerId)).label,
         paymentTerms: order?.paymentTerms || '',
         lineCount: rows.length,
         dispatchLineIds: rows.map((row) => row.id),
@@ -381,10 +386,13 @@ export class ReceivablesService {
       const terms = String(order.paymentTerms || profile?.defaultPaymentTerms || '');
       const dueDate = asDate(input.dueDate) || new Date(now.getTime() + paymentDays(terms) * 86400000);
       const invoiceNumber = await this.nextNumber(tx, 'sales_invoice', 'INV', 'salesInvoice', 'invoiceNumber', now);
+      // Who the invoice is made out to, copied from the order now and frozen for ever.
+      const billToCustomer = await tx.customer.findUnique({ where: { id: order.customerId } });
+      const billTo = billToSnapshot(order, billToCustomer);
       const invoice = await tx.salesInvoice.create({
         data: {
           id: ulid(), invoiceNumber, idempotencyKey: input.idempotencyKey || null, salesOrderId: order.id, quoteId: order.quoteId,
-          customerId: order.customerId, status: totalAmount <= 0 ? 'paid' : 'posted', issueDate: now, dueDate,
+          customerId: order.customerId, billTo: billTo as any, status: totalAmount <= 0 ? 'paid' : 'posted', issueDate: now, dueDate,
           taxableValue, taxAmount, totalAmount, openAmount: totalAmount, paymentTerms: terms, notes: String(input.notes || ''),
           createdBy: actorUserId, postedAt: now, updatedAt: now,
           metadata: { dispatchLineIds: computed.map((row: any) => row.dispatchLineId), challanIds: [...new Set(computed.map((row: any) => row.metadata.dispatchChallanId).filter(Boolean))] },
@@ -765,8 +773,25 @@ export class ReceivablesService {
     const orderIds = Array.from(new Set((invoices as any[]).map((row) => row.salesOrderId).filter(Boolean))) as string[];
     const orders = orderIds.length ? await this.prisma.salesOrder.findMany({ where: { id: { in: orderIds } }, select: { id: true, orderNumber: true } }) : [];
     const orderNumberById = new Map((orders as any[]).map((row) => [row.id, row.orderNumber]));
-    const invoiceById = new Map((invoices as any[]).map((row) => [row.id, { ...row, orderNumber: orderNumberById.get(row.salesOrderId) || null }]));
-    return { ...payment, customer, allocations: allocations.map((row: any) => ({ ...row, invoice: invoiceById.get(row.salesInvoiceId) || null })) };
+    const invoiceById = new Map((invoices as any[]).map((row) => [row.id, { ...row, orderNumber: orderNumberById.get(row.salesOrderId) || null, billToLabel: documentParty(row, customer).label }]));
+    const billTo = await this.paymentBillTo(payment, customer, allocations as any[], invoices as any[]);
+    return { ...payment, customer, billTo, party: documentParty({ billTo }, customer), allocations: allocations.map((row: any) => ({ ...row, invoice: invoiceById.get(row.salesInvoiceId) || null })) };
+  }
+
+  /**
+   * The name a receipt was received from: the order's bill-to when the money came for an
+   * order, else the one name every invoice it paid was made out to, else the customer (null).
+   */
+  private async paymentBillTo(payment: any, customer: any, allocations: any[], invoices: any[]) {
+    const other = (doc: any) => { const party = documentParty(doc, customer); return party.isOtherName ? party.billTo : null; };
+    if (payment.salesOrderId) {
+      const order = await this.prisma.salesOrder.findUnique({ where: { id: payment.salesOrderId }, select: { billTo: true } });
+      return order ? other(order) : null;
+    }
+    const posted = new Set(allocations.filter((row) => row.status === ACTIVE_ALLOCATION).map((row) => row.salesInvoiceId));
+    const names = invoices.filter((row) => posted.has(row.id)).map(other);
+    if (!names.length || names.some((row) => !row)) return null;
+    return names.every((row) => row!.name === names[0]!.name) ? names[0] : null;
   }
 
   async salesInvoice(id: string) {
@@ -811,7 +836,9 @@ export class ReceivablesService {
     return {
       customer, profile: profile || { creditLimit: 0, defaultPaymentTerms: '', creditHold: false, holdReason: '' },
       summary: { debit: roundMoney(debit), credit: roundMoney(credit), balance: roundMoney(debit - credit), openInvoices: roundMoney(invoices.filter((row: any) => ACTIVE_INVOICE.includes(row.status)).reduce((sum: number, row: any) => sum + Number(row.openAmount || 0), 0)), unallocatedCredit: roundMoney(payments.filter((row: any) => row.status === 'posted').reduce((sum: number, row: any) => sum + Number(row.unappliedAmount || 0), 0) + creditNotes.reduce((sum: number, row: any) => sum + Number(row.unappliedAmount || 0), 0)), aging: Object.fromEntries(Object.entries(aging).map(([key, value]) => [key, roundMoney(value)])) },
-      invoices, payments, creditNotes, salesOrders, cancelledOrderAdvances, ledger: ledger.map((entry: any) => ({ ...entry, sourceLabel: sourceLabel(entry.sourceType) })), tasks,
+      invoices: (invoices as any[]).map((row) => ({ ...row, billToLabel: documentParty(row, customer).label })),
+      payments: await this.withPaymentLabels(payments as any[], customer),
+      creditNotes, salesOrders: (salesOrders as any[]).map((row) => ({ ...row, billToLabel: documentParty(row, customer).label })), cancelledOrderAdvances, ledger: ledger.map((entry: any) => ({ ...entry, sourceLabel: sourceLabel(entry.sourceType) })), tasks,
     };
   }
 
@@ -852,15 +879,49 @@ export class ReceivablesService {
     const debit = p(within._sum.debit); const credit = p(within._sum.credit);
     let running = opening + (beforePage as any[]).reduce((sum, row) => sum + p(row.debit) - p(row.credit), 0);
     const pageOpening = running;
+    const billedAs = await this.statementBilledAs(entries as any[], customer);
     const rows = entries.map((entry: any) => {
       running += p(entry.debit) - p(entry.credit);
-      return { ...entry, sourceLabel: sourceLabel(entry.sourceType), runningBalance: running / 100 };
+      return { ...entry, sourceLabel: sourceLabel(entry.sourceType), runningBalance: running / 100, billedAs: billedAs.get(entry.id) || null };
     });
     return {
       customer, from: from ? from.toISOString() : null, to: to ? to.toISOString() : null,
       openingBalance: opening / 100, totalDebit: debit / 100, totalCredit: credit / 100, closingBalance: (opening + debit - credit) / 100,
       pageOpeningBalance: pageOpening / 100, entries: rows, total, skip, take,
     };
+  }
+
+  /** Receipts against an order read "Received from <the order's bill-to>". */
+  private async withPaymentLabels(payments: any[], customer: any) {
+    const orderIds = Array.from(new Set(payments.map((row) => row.salesOrderId).filter(Boolean))) as string[];
+    const orders = orderIds.length ? await this.prisma.salesOrder.findMany({ where: { id: { in: orderIds } }, select: { id: true, billTo: true } }) : [];
+    const orderById = new Map((orders as any[]).map((row) => [row.id, row]));
+    return payments.map((row) => ({ ...row, billToLabel: documentParty(orderById.get(row.salesOrderId) || {}, customer).label }));
+  }
+
+  /**
+   * "Billed as" per statement entry: the other name an invoice was made out to, or the order's
+   * bill-to for a receipt taken against an order. Absent when it is the customer's own name.
+   */
+  private async statementBilledAs(entries: any[], customer: any) {
+    const result = new Map<string, string>();
+    const invoiceIds = entries.filter((row) => row.sourceType === 'SalesInvoice').map((row) => row.sourceId);
+    const paymentIds = entries.filter((row) => row.sourceType === 'CustomerPayment').map((row) => row.sourceId);
+    const [invoices, payments] = await Promise.all([
+      invoiceIds.length ? this.prisma.salesInvoice.findMany({ where: { id: { in: invoiceIds } }, select: { id: true, billTo: true } }) : [],
+      paymentIds.length ? this.prisma.customerPayment.findMany({ where: { id: { in: paymentIds }, salesOrderId: { not: null } }, select: { id: true, salesOrderId: true } }) : [],
+    ]);
+    const orderIds = Array.from(new Set((payments as any[]).map((row) => row.salesOrderId)));
+    const orders = orderIds.length ? await this.prisma.salesOrder.findMany({ where: { id: { in: orderIds } }, select: { id: true, billTo: true } }) : [];
+    const nameOf = (doc: any) => { const party = documentParty(doc, customer); return party.isOtherName ? party.billTo.name : null; };
+    const invoiceName = new Map((invoices as any[]).map((row) => [row.id, nameOf(row)]));
+    const orderName = new Map((orders as any[]).map((row) => [row.id, nameOf(row)]));
+    const paymentName = new Map((payments as any[]).map((row) => [row.id, orderName.get(row.salesOrderId) || null]));
+    for (const entry of entries) {
+      const name = entry.sourceType === 'SalesInvoice' ? invoiceName.get(entry.sourceId) : entry.sourceType === 'CustomerPayment' ? paymentName.get(entry.sourceId) : null;
+      if (name) result.set(entry.id, name);
+    }
+    return result;
   }
 
   /** Quantity sent and returned per order line, in the order's selling unit (boxes for boxed tiles). */
@@ -946,7 +1007,7 @@ export class ReceivablesService {
       },
       accounts,
       accountsTotal: allAccounts.length,
-      collectionQueue: (invoices as any[]).filter((invoice) => Number(invoice.openAmount || 0) > 0).map((invoice) => ({ ...invoice, customer: customerById.get(invoice.customerId) || null, overdueDays: invoice.dueDate ? Math.max(0, Math.floor((now.getTime() - new Date(invoice.dueDate).getTime()) / 86400000)) : 0 })).sort((a, b) => b.overdueDays - a.overdueDays || Number(b.openAmount) - Number(a.openAmount)).slice(0, take),
+      collectionQueue: (invoices as any[]).filter((invoice) => Number(invoice.openAmount || 0) > 0).map((invoice) => ({ ...invoice, customer: customerById.get(invoice.customerId) || null, billToLabel: documentParty(invoice, customerById.get(invoice.customerId)).label, overdueDays: invoice.dueDate ? Math.max(0, Math.floor((now.getTime() - new Date(invoice.dueDate).getTime()) / 86400000)) : 0 })).sort((a, b) => b.overdueDays - a.overdueDays || Number(b.openAmount) - Number(a.openAmount)).slice(0, take),
       tasks: tasks.map((task: any) => ({ ...task, customer: customerById.get(task.customerId) || null })),
     };
   }

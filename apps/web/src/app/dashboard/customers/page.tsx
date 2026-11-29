@@ -12,6 +12,7 @@ import { useUnsavedChanges } from '@/hooks/use-unsaved-changes';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Field } from '@/components/ui/field';
 import { Skeleton } from '@/components/ui/skeleton';
+import { BillingNames } from '@/components/bill-to/billing-names';
 
 const GET_CUSTOMERS = gql`
   query Customers($search: String, $skip: Float, $take: Float) {
@@ -41,6 +42,7 @@ export default function CustomersPage() {
   const [overrideReason, setOverrideReason] = useState('');
   const [role, setRole] = useState<string>('');
   const [page, setPage] = useState(0);
+  const [billingFor, setBillingFor] = useState<string | null>(null);
   const pageSize = 24;
   const { data, loading, error, refetch } = useQuery(GET_CUSTOMERS, { variables: { search: search || undefined, skip: page * pageSize, take: pageSize + 1 }, fetchPolicy: 'cache-and-network' });
   const [createCustomer, { loading: creating, error: createError }] = useMutation(CREATE_CUSTOMER);
@@ -205,6 +207,14 @@ export default function CustomersPage() {
               {(customer.phone || customer.mobile) && <p className="flex items-center gap-3"><Phone className="h-4 w-4 text-[#2563eb]" />{customer.phone || customer.mobile}</p>}
               {customer.email && <p className="flex items-center gap-3"><Mail className="h-4 w-4 text-[#2563eb]" />{customer.email}</p>}
               {(customer.city || customer.siteAddress) && <p className="flex items-start gap-3"><MapPin className="mt-0.5 h-4 w-4 text-[#2563eb]" />{[customer.siteAddress, customer.city].filter(Boolean).join(', ')}</p>}
+            </div>
+            <div className="mt-4 border-t border-[var(--line)] pt-3">
+              {billingFor === customer.id
+                ? <BillingNames customer={customer} />
+                : null}
+              <button type="button" onClick={() => setBillingFor((current) => current === customer.id ? null : customer.id)} aria-expanded={billingFor === customer.id} className="mt-2 text-xs font-semibold text-[var(--brand-700)] hover:underline">
+                {billingFor === customer.id ? 'Close billing names' : 'Billing names (company, GSTIN)'}
+              </button>
             </div>
           </article>
         ))}

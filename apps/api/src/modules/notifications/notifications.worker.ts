@@ -4,6 +4,7 @@ import { ModuleRef } from '@nestjs/core';
 import { PrismaService } from '../prisma/prisma.service';
 import { effectivePermissionsForUser } from '../auth/rbac';
 import { computeStockAlertState } from '../inventory/stock-alerts';
+import { sweepSoldOutOneOffs } from '../common/one-off';
 
 type Work = {
   title: string; message: string; entityType: string; entityId: string; href: string;
@@ -193,7 +194,8 @@ export class NotificationsWorker implements OnModuleInit, OnModuleDestroy {
           { OR: [{ onHand: { gt: 0 } }, { reserved: { gt: 0 } }, { product: { inventoryLots: { some: {} } } }] },
         ] }, { product: true }, 'work_stock', r => {
           const state = computeStockAlertState(r.available, r.lowStockThreshold, r.criticalStockThreshold);
-          if (!['warning','critical'].includes(state) || r.product.status !== 'active') return null;
+          // One-off items are never reordered: no low-stock task for them.
+          if (!['warning','critical'].includes(state) || r.product.status !== 'active' || r.product.lifecycle === 'one_off') return null;
           return { title: state === 'critical' ? 'Critical stock shortage' : 'Low stock: review replenishment',
             message: `${r.product.sku} · ${r.available} available. Review existing inward orders before purchasing.`, entityType: 'Product', entityId: r.productId,
             targetPermission: 'procurement.manage', priority: state === 'critical' ? 'high' : 'normal',
@@ -222,6 +224,10 @@ export class NotificationsWorker implements OnModuleInit, OnModuleDestroy {
           const sweep = quotes && (quotes.expireOverdueQuotes || quotes.sweepExpiredQuotes);
           if (typeof sweep === 'function') await sweep.call(quotes);
         } });
+        // Sold-out one-off items are archived here, once a minute under the worker lease (one
+        // replica at a time). Each item is re-checked in its own Serializable transaction, so a
+        // GRN, quote or order that touches it at the same moment wins and the item stays.
+        defs.push({ name: 'one_off_sweep', run: async () => { await sweepSoldOutOneOffs(this.prisma); } });
         // Run the sources one after another from where the last pass stopped, within the time budget.
         const startedAt = Date.now();
         const total = defs.length;

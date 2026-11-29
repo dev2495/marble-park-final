@@ -46,6 +46,17 @@ export class DispatchOutput {
   // Read only: when the job or challan was made (the dispatch dashboard's 7-day chart).
   @Field(() => Date, { nullable: true })
   createdAt?: Date;
+
+  // createChallan only: order lines carrying two or more batches ({ salesOrderLineId, sku, lots, text }). A warning, never a refusal.
+  @Field(() => GraphQLJSON, { nullable: true })
+  batchWarnings?: any;
+}
+
+@InputType()
+export class DeliverCompleteOverrideInput {
+  @TextLimit(500)
+  @Field(() => String, { description: 'Why part of a deliver-complete-only order is sent now. Owner or admin only.' })
+  reason!: string;
 }
 
 @InputType()
@@ -108,6 +119,9 @@ export class CreateChallanInput {
 
   @Field(() => String, { nullable: true })
   pickListId?: string;
+
+  @Field(() => DeliverCompleteOverrideInput, { nullable: true, description: 'Send part of a deliver-complete-only order anyway (owner or admin).' })
+  overrideDeliverComplete?: DeliverCompleteOverrideInput;
 }
 
 @InputType()
@@ -161,9 +175,13 @@ export class DispatchResolver {
   }
 
   @Query(() => [GraphQLJSON])
-  async dispatchQueue(@Args('status', { type: () => String, nullable: true }) status: string | undefined, @Context() ctx: GraphqlRequestContext) {
+  async dispatchQueue(
+    @Args('status', { type: () => String, nullable: true }) status: string | undefined,
+    @Args('salesOrderId', { type: () => ID, nullable: true }) salesOrderId: string | undefined,
+    @Context() ctx: GraphqlRequestContext,
+  ) {
     await requireSession(this.prisma, ctx);
-    return this.dispatch.dispatchQueue({ status });
+    return this.dispatch.dispatchQueue({ status, salesOrderId: salesOrderId || undefined });
   }
 
   @Query(() => GraphQLJSON)
@@ -234,7 +252,7 @@ export class DispatchResolver {
   @Mutation(() => DispatchOutput)
   async createChallan(@Args('input') input: CreateChallanInput, @Context() ctx: GraphqlRequestContext) {
     const user = await requirePermission(this.prisma, ctx, 'dispatch.manage');
-    return this.dispatch.createChallan(input as any, user.id);
+    return this.dispatch.createChallan(input as any, user.id, user.role);
   }
 
   // Same access as creating and moving challans.

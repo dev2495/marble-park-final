@@ -31,6 +31,7 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { Skeleton } from "@/components/ui/skeleton";
 import { StatusPill } from "@/components/ui/status-pill";
 import { ChallanReasonDialog, TransportDialog, UPDATE_CHALLAN_TRANSPORT, transportFromChallan, transportSummary } from "./challan-actions";
+import { BatchWarningList, DeliverCompleteOverride, isDeliverCompleteRefusal } from "../orders/_components/dispatch-checks";
 import { formatBoxQuantity, formatSellingQuantity, refusesPartBox } from "@marble-park/pricing-contract/box-quantity";
 
 // Pick lines count stock in base units: pieces for a tile sold by the box.
@@ -54,8 +55,8 @@ function lineStockLabel(quantity: unknown, line: any) {
 }
 
 const DATA = gql`
-  query DispatchWorkbench($search: String, $status: String, $brand: String, $category: String, $locationId: String, $sort: String, $cursor: String, $take: Float) {
-    dispatchQueue
+  query DispatchWorkbench($salesOrderId: ID, $search: String, $status: String, $brand: String, $category: String, $locationId: String, $sort: String, $cursor: String, $take: Float) {
+    dispatchQueue(salesOrderId: $salesOrderId)
     pickLists(take: 120)
     stockLocations(status: "active")
     productCategories
@@ -112,7 +113,37 @@ const stages = [
 
 export default function DispatchPage() {
   const [registerSearch, setRegisterSearch] = useState("");
-  useEffect(() => { setRegisterSearch(new URLSearchParams(window.location.search).get('search') || ''); }, []);
+  // From the order page and the order book: ?order=<salesOrderId> shows that one order,
+  // &action=pick or &action=challan takes you to the pick or opens the challan form for it.
+  const [orderFilter, setOrderFilter] = useState("");
+  const [pendingAction, setPendingAction] = useState("");
+  useEffect(() => {
+    const query = new URLSearchParams(window.location.search);
+    setRegisterSearch(query.get('search') || '');
+    setOrderFilter(query.get('order') || '');
+    setPendingAction(query.get('action') || '');
+  }, []);
+  const showOneOrder = (salesOrderId: string, action = '') => {
+    setOrderFilter(salesOrderId);
+    setPendingAction(action);
+    setRegisterSearch('');
+    setRegisterCursor('');
+    const url = new URL(window.location.href);
+    url.searchParams.set('order', salesOrderId);
+    if (action) url.searchParams.set('action', action); else url.searchParams.delete('action');
+    url.searchParams.delete('search');
+    window.history.replaceState(null, '', url.toString());
+    window.scrollTo({ top: 0 });
+  };
+  const showAllOrders = () => {
+    setOrderFilter('');
+    setPendingAction('');
+    setRegisterCursor('');
+    const url = new URL(window.location.href);
+    url.searchParams.delete('order');
+    url.searchParams.delete('action');
+    window.history.replaceState(null, '', url.toString());
+  };
   const [registerStatus, setRegisterStatus] = useState("");
   const [registerBrand, setRegisterBrand] = useState("");
   const [registerCategory, setRegisterCategory] = useState("");
@@ -141,11 +172,16 @@ export default function DispatchPage() {
   const guard = (key: string, fn: (...args: any[]) => Promise<any>) => (...args: any[]) => runAction(key, () => fn(...args)).catch(() => undefined);
   // Transport form for a new challan ({ job, pick, specialLines }) or for correcting one ({ challan }).
   const [transportFor, setTransportFor] = useState<{ job: any; pick?: any; specialLines?: any[]; challan?: any } | null>(null);
+  // "Deliver complete only" orders: the owner's reason for sending a part anyway (after the server refuses it).
+  const [overrideReason, setOverrideReason] = useState("");
   const [reasonFor, setReasonFor] = useState<{ challan: any; kind: "cancel" | "failed" } | null>(null);
   const [updateTransport, transportState] = useMutation(UPDATE_CHALLAN_TRANSPORT, { onCompleted: () => refetch() });
   const { data, error, loading, refetch } = useQuery(DATA, {
     variables: {
-      search: deferredRegisterSearch || undefined,
+      // With ?order=<id> the work queue loads that order's jobs, however old (not just the latest 80).
+      salesOrderId: orderFilter || undefined,
+      // One order is asked for by its id (the register matches it exactly); otherwise the typed search.
+      search: orderFilter || deferredRegisterSearch || undefined,
       status: registerStatus || undefined,
       brand: registerBrand || undefined,
       category: registerCategory || undefined,
@@ -203,10 +239,11 @@ export default function DispatchPage() {
     () =>
       jobs.filter(
         (job: any) =>
-          job.status !== "delivered" ||
-          job.lines?.some((line: any) => Number(line.remainingQty) > 0),
+          (job.status !== "delivered" ||
+            job.lines?.some((line: any) => Number(line.remainingQty) > 0)) &&
+          (!orderFilter || job.salesOrderId === orderFilter),
       ),
-    [jobs],
+    [jobs, orderFilter],
   );
   const busy =
     createPickState.loading ||
@@ -255,6 +292,25 @@ export default function DispatchPage() {
     );
   }
 
+  // Arriving with ?order=...&action=...: once the order's work card is loaded, take the user to it.
+  useEffect(() => {
+    if (!orderFilter || !pendingAction || firstLoad) return;
+    const job = activeJobs.find((row: any) => row.salesOrderId === orderFilter);
+    setPendingAction("");
+    if (!job) return;
+    if (pendingAction === "challan") {
+      const pick = pickFor(job);
+      const specialReady = (job.lines || []).filter((line: any) => line.specialOrder && line.salesOrderLineId && Number(line.dispatchableQty) > 0);
+      if (pick && pick.status === "completed") setTransportFor({ job, pick });
+      else if (specialReady.length) setTransportFor({ job, specialLines: specialReady });
+    }
+    window.requestAnimationFrame(() => {
+      document.getElementById(`dispatch-job-${job.id}`)?.scrollIntoView({ block: "start", behavior: "smooth" });
+      if (pendingAction === "pick") (document.getElementById(`dispatch-pick-${job.id}`) as HTMLElement | null)?.focus();
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [orderFilter, pendingAction, firstLoad, activeJobs, picks]);
+
   async function actPick(pick: any, action: string) {
     let input: any = undefined;
     if (action === "pick")
@@ -285,7 +341,7 @@ export default function DispatchPage() {
     <div className="space-y-5 pb-10">
       <TransportDialog
         open={Boolean(transportFor)}
-        onOpenChange={(open) => { if (!open) setTransportFor(null); }}
+        onOpenChange={(open) => { if (!open) { setTransportFor(null); setOverrideReason(""); } }}
         title={transportFor?.challan ? `Transport for ${transportFor.challan.challanNumber}` : "Create challan"}
         confirmLabel={transportFor?.challan ? "Save transport" : "Create challan"}
         initial={transportFor?.challan ? transportFromChallan(transportFor.challan) : undefined}
@@ -304,6 +360,7 @@ export default function DispatchPage() {
                     pickListId: target.pick?.id,
                     ...values,
                     driverPhone: values.driverPhone || undefined,
+                    ...(overrideReason.trim() && isDeliverCompleteRefusal(challanState.error?.message) ? { overrideDeliverComplete: { reason: overrideReason.trim() } } : {}),
                     packages: 1,
                     lines: target.specialLines?.length
                       ? JSON.stringify(target.specialLines.map((line: any) => ({ salesOrderLineId: line.salesOrderLineId, dispatchQty: Number(line.dispatchableQty) })))
@@ -313,14 +370,17 @@ export default function DispatchPage() {
               }));
             }
             setTransportFor(null);
+            setOverrideReason("");
           } catch {
             // Shown in the error banner at the top of the page.
           }
         }}
       >
+        {!transportFor?.challan && transportFor?.job?.salesOrderId ? <BatchWarningList salesOrderId={transportFor.job.salesOrderId} pickListId={transportFor.pick?.id} /> : null}
         {transportState.error || challanState.error ? (
           <p role="alert" className="text-sm font-semibold text-[var(--danger-fg)]">{(transportState.error || challanState.error)?.message}</p>
         ) : null}
+        {!transportFor?.challan ? <DeliverCompleteOverride errorMessage={challanState.error?.message} value={overrideReason} onChange={setOverrideReason} /> : null}
       </TransportDialog>
       <ChallanReasonDialog
         challan={reasonFor?.challan || null}
@@ -377,11 +437,20 @@ export default function DispatchPage() {
             <p className="mt-1 max-w-3xl text-sm font-semibold leading-6 text-[var(--ink-4)]">This register is line-level and paginated. It reconciles each sales-order line to its reservation, inward demand, pick and dispatch quantities.</p>
           </div>
           <div className="flex flex-wrap gap-2 text-xs font-black uppercase tracking-wider text-[var(--ink-4)]">
-            <span className="rounded-xl bg-emerald-50 px-3 py-2 text-emerald-800">Ready {reservedRegister.summary?.readyToPick || 0}</span>
-            <span className="rounded-xl bg-amber-50 px-3 py-2 text-amber-900">Inward {reservedRegister.summary?.pendingInward || 0}</span>
-            <span className="rounded-xl bg-blue-50 px-3 py-2 text-blue-800">Left {reservedRegister.summary?.leftToDispatch || 0}</span>
+            <span className="rounded-xl bg-emerald-50 px-3 py-2 text-emerald-800">Ready {reservedRegister.summary?.unitText?.readyToPick ?? (reservedRegister.summary?.readyToPick || 0)}</span>
+            <span className="rounded-xl bg-amber-50 px-3 py-2 text-amber-900">Inward {reservedRegister.summary?.unitText?.pendingInward ?? (reservedRegister.summary?.pendingInward || 0)}</span>
+            <span className="rounded-xl bg-blue-50 px-3 py-2 text-blue-800">Left {reservedRegister.summary?.unitText?.leftToDispatch ?? (reservedRegister.summary?.leftToDispatch || 0)}</span>
           </div>
         </div>
+        {orderFilter ? (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--line)] bg-[var(--brand-50)] px-4 py-3 text-sm font-semibold text-[var(--ink-2)]">
+            <span>
+              Showing one order{reservedRows[0]?.order?.orderNumber ? `: ${reservedRows[0].order.orderNumber}` : ""}.{" "}
+              <Link href={`/dashboard/orders/${orderFilter}`} className="font-black text-[var(--brand-700)] underline">Open order page</Link>
+            </span>
+            <button type="button" onClick={showAllOrders} className="inline-flex min-h-9 items-center rounded-lg border border-[var(--line)] bg-[var(--surface)] px-3 text-xs font-black uppercase">Show all orders</button>
+          </div>
+        ) : null}
         <div className="grid gap-2 border-b border-[var(--line)] bg-[var(--muted)] p-4 sm:grid-cols-2 xl:grid-cols-7">
           <label className="relative min-w-0 flex-1">
             <span className="sr-only">Search reserved dispatch lines</span>
@@ -393,6 +462,7 @@ export default function DispatchPage() {
             <select value={registerStatus} onChange={(event) => { setRegisterStatus(event.target.value); setRegisterCursor(""); }} aria-label="Filter reserved dispatch status" className="h-10 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 text-sm font-bold text-[var(--ink)]">
               <option value="">All line states</option>
               <option value="ready_to_pick">Ready to pick</option>
+              <option value="partial_ready">Part ready</option>
               <option value="pending_inward">Pending inward</option>
               <option value="partial_dispatch">Partially dispatched</option>
               <option value="needs_reservation">Needs reservation</option>
@@ -408,7 +478,7 @@ export default function DispatchPage() {
           <button type="button" onClick={exportRegister} className="inline-flex h-10 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--surface)] text-xs font-black uppercase"><Download className="mr-2 h-4 w-4" />CSV</button>
         </div>
         <div className="divide-y divide-[var(--line)]">
-          {reservedRows.length ? reservedRows.map((row: any) => <article key={row.id} className="p-4 lg:p-5"><div className="grid gap-4 lg:grid-cols-[1fr_1.3fr_1fr_1.2fr_auto] lg:items-center"><div><p className="font-black text-[var(--ink)]">{row.order?.orderNumber || row.salesOrderId}</p><p className="text-xs font-semibold text-[var(--ink-4)]">{row.customer?.name || 'Customer'}{row.customer?.city ? ` · ${row.customer.city}` : ''}</p></div><div><p className="truncate font-bold text-[var(--ink)]">{row.name}</p><p className="text-xs font-semibold uppercase tracking-wider text-[var(--ink-4)]">{row.sku} · {row.brand || 'Unbranded'}</p></div><div className="grid grid-cols-3 gap-2 text-center"><div><p className="font-black">{sellingQtyLabel(row.orderedQuantity, row)}</p><p className="text-xs font-black uppercase text-[var(--ink-5)]">Ordered</p></div><div><p className="font-black text-blue-700">{sellingQtyLabel(row.reservedQuantity, row)}</p><p className="text-xs font-black uppercase text-[var(--ink-5)]">Reserved</p></div><div><p className="font-black text-amber-800">{sellingQtyLabel(row.leftToDispatch, row)}</p><p className="text-xs font-black uppercase text-[var(--ink-5)]">Left</p></div></div><div><StatusPill tone={row.status === 'ready_to_pick' ? 'success' : row.status === 'pending_inward' ? 'warning' : 'neutral'}>{String(row.nextAction || row.status).replaceAll('_', ' ')}</StatusPill></div><div className="flex gap-2"><Button asChild size="sm"><Link href={row.nextActionHref || '/dashboard/dispatch'}><ExternalLink className="mr-2 h-3.5 w-3.5" />Act</Link></Button><button type="button" aria-expanded={Boolean(expandedLine[row.id])} onClick={() => setExpandedLine((current) => ({ ...current, [row.id]: !current[row.id] }))} aria-label="Show line details" className="min-h-11 min-w-11 rounded-lg border border-[var(--line)] px-2"><ChevronDown className={`h-4 w-4 ${expandedLine[row.id] ? 'rotate-180' : ''}`} /></button></div></div>{expandedLine[row.id] ? <div className="mt-4 grid gap-3 border-t border-[var(--line)] pt-4 md:grid-cols-3"><div><p className="text-xs font-black uppercase text-[var(--ink-5)]">Lot reservations</p>{(row.lotAllocations || []).map((lot: any) => <p key={lot.id} className="mt-1 text-xs font-bold">{lot.lot?.lotNumber || lot.lotId} · {lot.location?.name || lot.locationId} · {lineStockLabel(lot.quantity, row)}</p>)}</div><div><p className="text-xs font-black uppercase text-[var(--ink-5)]">Open picks</p><p className="mt-1 text-xs font-bold">{(row.openPickLines || []).length} active pick line(s)</p></div><div><p className="text-xs font-black uppercase text-[var(--ink-5)]">Dispatch history</p><p className="mt-1 text-xs font-bold">{(row.dispatchLines || []).length} dispatch line(s) · {sellingQtyLabel(row.dispatchedQuantity, row)} sent</p></div></div> : null}</article>) : firstLoad ? <div className="space-y-3 p-5" aria-busy="true"><Skeleton className="h-16 w-full" /><Skeleton className="h-16 w-full" /><Skeleton className="h-16 w-full" /></div> : error ? <EmptyState title="Could not load the dispatch register" description="Check your connection and try again." action={<Button size="sm" variant="outline" onClick={() => refetch()}>Try again</Button>} /> : <div className="px-5 py-12 text-center text-sm font-semibold text-[var(--ink-4)]">No reserved or outstanding lines match this view.</div>}
+          {reservedRows.length ? reservedRows.map((row: any) => <article key={row.id} className="p-4 lg:p-5"><div className="grid gap-4 lg:grid-cols-[1fr_1.3fr_1fr_1.2fr_auto] lg:items-center"><div><p className="font-black text-[var(--ink)]">{row.salesOrderId ? <Link href={`/dashboard/orders/${row.salesOrderId}`} className="hover:underline">{row.order?.orderNumber || row.salesOrderId}</Link> : (row.order?.orderNumber || row.salesOrderId)}</p><p className="text-xs font-semibold text-[var(--ink-4)]">{row.customer?.name || 'Customer'}{row.customer?.city ? ` · ${row.customer.city}` : ''}</p></div><div><p className="truncate font-bold text-[var(--ink)]">{row.name}</p><p className="text-xs font-semibold uppercase tracking-wider text-[var(--ink-4)]">{row.sku} · {row.brand || 'Unbranded'}</p></div><div className="grid grid-cols-3 gap-2 text-center"><div><p className="font-black">{sellingQtyLabel(row.orderedQuantity, row)}</p><p className="text-xs font-black uppercase text-[var(--ink-5)]">Ordered</p></div><div><p className="font-black text-blue-700">{sellingQtyLabel(row.reservedQuantity, row)}</p><p className="text-xs font-black uppercase text-[var(--ink-5)]">Reserved</p></div><div><p className="font-black text-amber-800">{sellingQtyLabel(row.leftToDispatch, row)}</p><p className="text-xs font-black uppercase text-[var(--ink-5)]">Left</p></div></div><div><StatusPill tone={row.status === 'ready_to_pick' ? 'success' : row.status === 'partial_ready' ? 'info' : row.status === 'pending_inward' ? 'warning' : 'neutral'}>{row.status === 'partial_ready' ? `Part ready: ${sellingQtyLabel(row.readyToPick, row)} can go now` : String(row.nextAction || row.status).replaceAll('_', ' ')}</StatusPill>{row.status === 'partial_ready' ? <p className="mt-1 text-xs font-semibold text-[var(--ink-4)]">{sellingQtyLabel(row.backorderedQuantity, row)} still waiting{row.purchaseDemand?.status ? ` (${String(row.purchaseDemand.status).replaceAll('_', ' ')})` : ''}</p> : null}</div><div className="flex gap-2">{row.status === 'pending_inward' || !row.salesOrderId ? <Button asChild size="sm"><Link href={row.nextActionHref || '/dashboard/dispatch'}><ExternalLink className="mr-2 h-3.5 w-3.5" />Act</Link></Button> : <Button size="sm" onClick={() => showOneOrder(row.salesOrderId, ['ready_to_pick', 'partial_ready'].includes(row.status) ? 'pick' : '')}><ExternalLink className="mr-2 h-3.5 w-3.5" />Act</Button>}<button type="button" aria-expanded={Boolean(expandedLine[row.id])} onClick={() => setExpandedLine((current) => ({ ...current, [row.id]: !current[row.id] }))} aria-label="Show line details" className="min-h-11 min-w-11 rounded-lg border border-[var(--line)] px-2"><ChevronDown className={`h-4 w-4 ${expandedLine[row.id] ? 'rotate-180' : ''}`} /></button></div></div>{expandedLine[row.id] ? <div className="mt-4 grid gap-3 border-t border-[var(--line)] pt-4 md:grid-cols-3"><div><p className="text-xs font-black uppercase text-[var(--ink-5)]">Lot reservations</p>{(row.lotAllocations || []).map((lot: any) => <p key={lot.id} className="mt-1 text-xs font-bold">{lot.lot?.lotNumber || lot.lotId} · {lot.location?.name || lot.locationId} · {lineStockLabel(lot.quantity, row)}</p>)}</div><div><p className="text-xs font-black uppercase text-[var(--ink-5)]">Open picks</p><p className="mt-1 text-xs font-bold">{(row.openPickLines || []).length} active pick line(s)</p></div><div><p className="text-xs font-black uppercase text-[var(--ink-5)]">Dispatch history</p><p className="mt-1 text-xs font-bold">{(row.dispatchLines || []).length} dispatch line(s) · {sellingQtyLabel(row.dispatchedQuantity, row)} sent</p></div></div> : null}</article>) : firstLoad ? <div className="space-y-3 p-5" aria-busy="true"><Skeleton className="h-16 w-full" /><Skeleton className="h-16 w-full" /><Skeleton className="h-16 w-full" /></div> : error ? <EmptyState title="Could not load the dispatch register" description="Check your connection and try again." action={<Button size="sm" variant="outline" onClick={() => refetch()}>Try again</Button>} /> : <div className="px-5 py-12 text-center text-sm font-semibold text-[var(--ink-4)]">No reserved or outstanding lines match this view.</div>}
         </div>
         {reservedRegister.nextCursor ? <div className="border-t border-[var(--line)] p-3 text-center"><button type="button" onClick={() => setRegisterCursor(reservedRegister.nextCursor)} className="rounded-xl border border-[var(--line)] bg-[var(--surface)] px-4 py-2 text-xs font-black uppercase tracking-wider text-[var(--brand-700)]">Load more lines</button></div> : null}
       </section>
@@ -431,11 +501,17 @@ export default function DispatchPage() {
             (line: any) => line.status === "pending_inward",
           );
           return (
-            <article key={job.id} className="mp-panel overflow-hidden">
+            <article key={job.id} id={`dispatch-job-${job.id}`} className={`mp-panel scroll-mt-4 overflow-hidden ${orderFilter ? "ring-2 ring-[var(--brand-500)]" : ""}`}>
               <div className="flex flex-col justify-between gap-3 border-b border-[var(--line)] p-4 sm:flex-row sm:items-start">
                 <div>
                   <p className="text-xs font-semibold text-[var(--ink-4)]">
-                    {job.salesOrder?.orderNumber || job.quote?.quoteNumber}
+                    {job.salesOrderId ? (
+                      <Link href={`/dashboard/orders/${job.salesOrderId}`} className="font-black text-[var(--brand-700)] hover:underline">
+                        {job.salesOrder?.orderNumber || job.quote?.quoteNumber}
+                      </Link>
+                    ) : (
+                      job.salesOrder?.orderNumber || job.quote?.quoteNumber
+                    )}
                   </p>
                   <h2 className="mt-1 text-lg font-semibold text-[var(--ink)]">
                     {job.customer?.name || "Customer"}
@@ -528,6 +604,7 @@ export default function DispatchPage() {
                         ))}
                       </select>
                       <Button
+                        id={`dispatch-pick-${job.id}`}
                         disabled={busy || !ready.length || !job.salesOrderId}
                         onClick={() =>
                           guard("create-pick", createPick)({
@@ -562,6 +639,7 @@ export default function DispatchPage() {
                           {pick.location?.code} ·{" "}
                           {pick.status.replace("_", " ")}
                         </p>
+                        <BatchWarningList salesOrderId={job.salesOrderId} pickListId={pick.id} className="mt-2" />
                       </div>
                       <div className="flex flex-wrap gap-2">
                         {pick.status === "ready" ? (
@@ -927,7 +1005,9 @@ export default function DispatchPage() {
                 No open fulfilment work
               </p>
               <p className="mt-1 text-sm text-[var(--ink-4)]">
-                Converted sales orders will appear here.
+                {orderFilter
+                  ? "This order has no open dispatch card: it may be fully sent, cancelled, or older than the latest 80 jobs. Its lines are in the register above."
+                  : "Converted sales orders will appear here."}
               </p>
             </div>
           </div>

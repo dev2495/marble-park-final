@@ -49,6 +49,35 @@ export async function expectStockBooksAgree(h: Harness, productId: string): Prom
   return product;
 }
 
+/**
+ * Purchase demands agree with what an order line still waits for (rule in common/demand-status.ts):
+ * the sum of its live demands that are NOT on a PO (quantity − received) equals its waiting quantity
+ * that no open PO covers. A waiting row whose own demand is on a PO is covered up to what that PO
+ * still brings. Checks every line of an order when given an order id. Returns the numbers per line.
+ */
+export async function expectDemandsAgree(h: Harness, o: { salesOrderLineId?: string; salesOrderId?: string }) {
+  const lineIds = o.salesOrderLineId ? [o.salesOrderLineId] : (await orderLines(h, String(o.salesOrderId))).map((line) => line.id);
+  const out: Array<{ salesOrderLineId: string; waiting: number; coveredByPo: number; notOnPoNeed: number }> = [];
+  for (const salesOrderLineId of lineIds) {
+    const rows = await h.prisma.reservation.findMany({ where: { salesOrderLineId } });
+    const demands = rows.length
+      ? await h.prisma.purchaseDemand.findMany({ where: { sourceReservationId: { in: rows.map((row) => row.id) }, status: { in: ['open', 'ordered', 'partial_received'] } } })
+      : [];
+    const onPo = (d: any) => d.status === 'ordered' || n(d.orderedQuantity) > n(d.receivedQuantity);
+    const still = (d: any) => Math.max(0, n(d.quantity) - n(d.receivedQuantity));
+    const waitingRows = rows.filter((row) => row.status === 'backordered' && n(row.quantity) > 0);
+    const waiting = waitingRows.reduce((t, row) => t + n(row.quantity), 0);
+    const coveredByPo = waitingRows.reduce((t, row) => {
+      const demand = demands.find((d) => d.sourceReservationId === row.id && onPo(d));
+      return t + (demand ? Math.min(n(row.quantity), still(demand)) : 0);
+    }, 0);
+    const notOnPoNeed = demands.filter((d) => !onPo(d)).reduce((t, d) => t + still(d), 0);
+    expect({ salesOrderLineId, notOnPoNeed }).toEqual({ salesOrderLineId, notOnPoNeed: waiting - coveredByPo });
+    out.push({ salesOrderLineId, waiting, coveredByPo, notOnPoNeed });
+  }
+  return out;
+}
+
 /** Lot balance row(s) of a product at a location. */
 export async function lotsAt(h: Harness, productId: string, locationId: string) {
   return h.prisma.inventoryLotBalance.findMany({ where: { lot: { productId }, locationId }, include: { lot: true }, orderBy: { id: 'asc' } });

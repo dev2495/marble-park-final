@@ -2,6 +2,7 @@
 const React = require('react');
 const { Document, Page, Text, View, StyleSheet, Image, renderToBuffer } = require('@react-pdf/renderer');
 const { formatSellingQuantity } = require('../packages/pricing-contract/box-quantity');
+const { documentParty } = require('../packages/pricing-contract/document-party');
 
 // Long codes have no spaces; a hair-space break point after each separator
 // (and inside very long runs) lets them wrap inside their column.
@@ -350,6 +351,27 @@ function buildDocument(payload, requestUrl) {
   const balance = Math.max(0, Number(order.totalAmount || subtotal) - advance);
   const companyName = settings?.companyName || 'Marble Park';
   const support = [settings?.supportPhone, settings?.supportEmail].filter(Boolean).join(' | ');
+  // Made out to the order's bill-to (a company of the customer's) when it has one; the
+  // person stays the contact and the goods still go to the site. No bill-to: as before.
+  const party = documentParty(order, customer || {});
+  const billed = party.billTo.source === 'document' ? party.billTo : null;
+  const site = [customer?.siteAddress || customer?.address, customer?.city].filter(Boolean).join(', ');
+  const orderToPanel = billed
+    ? e(View, { style: styles.panel },
+      e(Text, { style: styles.label }, 'Order to'),
+      e(Text, { style: styles.value }, billed.name),
+      billed.gstin ? e(Text, { style: styles.small }, `GSTIN ${billed.gstin}`) : null,
+      billed.address ? e(Text, { style: styles.small }, billed.address) : null,
+      [billed.city, billed.state].filter(Boolean).length ? e(Text, { style: styles.small }, [billed.city, billed.state].filter(Boolean).join(', ')) : null,
+      e(Text, { style: [styles.small, { marginTop: 5 }] }, `Contact: ${[party.contact.name, party.contact.mobile].filter(Boolean).join(' · ')}`),
+      site ? e(Text, { style: styles.small }, `Deliver to: ${site}`) : null,
+    )
+    : e(View, { style: styles.panel },
+      e(Text, { style: styles.label }, 'Order to'),
+      e(Text, { style: styles.value }, party.billTo.name || 'Customer'),
+      e(Text, { style: styles.small }, customer?.siteAddress || customer?.address || ''),
+      e(Text, { style: styles.small }, [customer?.city, customer?.state].filter(Boolean).join(', ')),
+    );
 
   const row = (line) => {
     const product = productMap.get(line.productId);
@@ -412,12 +434,7 @@ function buildDocument(payload, requestUrl) {
         ),
       ),
       e(View, { style: styles.panelGrid },
-        e(View, { style: styles.panel },
-          e(Text, { style: styles.label }, 'Order to'),
-          e(Text, { style: styles.value }, customer?.name || 'Customer'),
-          e(Text, { style: styles.small }, customer?.siteAddress || customer?.address || ''),
-          e(Text, { style: styles.small }, [customer?.city, customer?.state].filter(Boolean).join(', ')),
-        ),
+        orderToPanel,
         e(View, { style: styles.panel },
           e(Text, { style: styles.label }, 'Reference'),
           e(Text, { style: styles.value }, order.orderNumber),

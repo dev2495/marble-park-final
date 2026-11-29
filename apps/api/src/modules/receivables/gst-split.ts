@@ -1,6 +1,6 @@
 // Settings > "Show GST split on invoices" (off by default, waiting for the accountant).
-// When on, an invoice shows CGST + SGST for a customer in the company's state and
-// IGST for any other state, the HSN code on each line, and a bill without GST is
+// When on, an invoice shows CGST + SGST for a buyer in the company's state and
+// IGST for any other state (the buyer is the invoice's bill-to party: its GSTIN, else its state), the HSN code on each line, and a bill without GST is
 // titled "BILL OF SUPPLY". When off, the invoice prints exactly as before.
 
 const STATE_CODES: Record<string, string> = {
@@ -51,6 +51,7 @@ export type InvoiceGstSplit = {
 export function invoiceGstSplit(args: {
   enabled: boolean;
   companyGstin?: string | null;
+  /** The party the invoice is made out to (documentParty(invoice).billTo): its GSTIN and state. */
   customer?: { gstNo?: string | null; state?: string | null } | null;
   withoutGst: boolean;
   lines: Array<{ id: string; taxAmount?: unknown; hsnCode?: string | null }>;

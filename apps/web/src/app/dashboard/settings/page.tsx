@@ -52,6 +52,8 @@ const UPDATE_STOCK_LOCATION = gql`
   }
 `;
 
+const SHOWROOM_PHOTO = '/brand/showroom-front.jpg';
+
 const defaults = {
   companyName: 'Marble Park',
   logoUrl: '/brand/marble-park-logo.png',
@@ -60,6 +62,7 @@ const defaults = {
   website: '',
   quotationTitle: 'PROFORMA / QUOTATION',
   documentTagline: 'Premium bath, tile and surface selections for considered spaces.',
+  selectionCoverImage: SHOWROOM_PHOTO,
   defaultTerms: '1. Freight and labour are extra and subject to applicable GST.\n2. Payment is 100% advance unless otherwise agreed in writing.\n3. Goods once sold cannot be returned except through an approved return.\n4. Confirmed orders cannot be cancelled without written approval.\n5. Tile spacers must be used as recommended by the manufacturer.\n6. Product images are references and may vary from the supplied product.',
   bankDetails: 'Account name: Marble Park\nBank: IDFC Bank\nAccount no.: 10033526350\nIFSC: IDFB0042441\nBranch: Vapi - 396195, Gujarat',
   documentFooter: 'Thank you for choosing Marble Park. Product availability, shade and batch are confirmed at order stage.',
@@ -197,6 +200,8 @@ export default function SettingsPage() {
   const [browserOrigin, setBrowserOrigin] = useState('');
   const [uploadingLogo, setUploadingLogo] = useState(false);
   const [logoMessage, setLogoMessage] = useState('');
+  const [uploadingCover, setUploadingCover] = useState(false);
+  const [coverMessage, setCoverMessage] = useState('');
   const [brandMessage, setBrandMessage] = useState('');
   const [uploadingBrandId, setUploadingBrandId] = useState('');
 
@@ -228,6 +233,7 @@ export default function SettingsPage() {
           website: form.website || '',
           quotationTitle: form.quotationTitle || defaults.quotationTitle,
           documentTagline: form.documentTagline || '',
+          selectionCoverImage: form.selectionCoverImage || SHOWROOM_PHOTO,
           defaultTerms: form.defaultTerms || '',
           bankDetails: form.bankDetails || '',
           documentFooter: form.documentFooter || '',
@@ -268,6 +274,24 @@ export default function SettingsPage() {
       setLogoMessage(uploadError.message || 'Logo upload failed.');
     } finally {
       setUploadingLogo(false);
+    }
+  }
+
+  async function handleCoverUpload(file?: File) {
+    if (!file) return;
+    setCoverMessage('');
+    setUploadingCover(true);
+    try {
+      if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type) || file.size <= 0 || file.size > 5 * 1024 * 1024) throw new Error('Use a JPG, PNG or WebP photo smaller than 5 MB.');
+      const result = await uploadCompanyLogo({ variables: { filename: file.name, contentBase64: await fileBase64(file), scope: 'company-logo' } });
+      const url = result.data?.uploadStoredAsset?.result?.publicUrl;
+      if (!url) throw new Error('The upload did not return a photo URL.');
+      setForm((current: any) => ({ ...current, selectionCoverImage: url }));
+      setCoverMessage('Photo uploaded. Save settings to use it on selection quotes.');
+    } catch (uploadError: any) {
+      setCoverMessage(uploadError.message || 'Photo upload failed.');
+    } finally {
+      setUploadingCover(false);
     }
   }
 
@@ -439,6 +463,21 @@ export default function SettingsPage() {
             <Field label="Document tagline"><Input value={form.documentTagline || ''} onChange={(e) => setForm({ ...form, documentTagline: e.target.value })} /></Field>
             <Field label="Default terms"><textarea value={form.defaultTerms || ''} onChange={(e) => setForm({ ...form, defaultTerms: e.target.value })} className="min-h-32 w-full rounded-md border border-[var(--line)] bg-[var(--surface)] px-3 py-2 text-sm leading-6 text-[var(--ink)] outline-none focus:border-[var(--brand-400)]" placeholder="Freight, payment, return, cancellation and image-reference terms" /></Field>
             <Field label="Bank details"><textarea value={form.bankDetails || ''} onChange={(e) => setForm({ ...form, bankDetails: e.target.value })} className="min-h-32 w-full rounded-md border border-[var(--line)] bg-[var(--surface)] px-3 py-2 text-sm leading-6 text-[var(--ink)] outline-none focus:border-[var(--brand-400)]" placeholder="Bank, account number, IFSC and branch" /></Field>
+            <Field label="Selection quote cover photo" helper="Shown on page 1 of selection quotes (no prices) that have no photo of their own. A photo uploaded on one quote wins over this one." className="lg:col-span-2">
+              <div className="grid gap-3 sm:grid-cols-[14rem_minmax(0,1fr)]">
+                <div className="grid h-36 place-items-center overflow-hidden rounded-md border border-[var(--line)] bg-[var(--surface-2,var(--surface))]">
+                  {form.selectionCoverImage ? <img src={form.selectionCoverImage} alt="Selection quote cover photo preview" className="h-full w-full object-cover" /> : <ImagePlus className="h-6 w-6 text-[var(--ink-5)]" />}
+                </div>
+                <div className="flex flex-wrap content-start items-start gap-2">
+                  <label className="inline-flex cursor-pointer items-center gap-2 rounded-md border border-[var(--line)] px-3 py-2 text-xs font-semibold text-[var(--ink-2)]">
+                    {uploadingCover ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Upload className="h-3.5 w-3.5" />}{uploadingCover ? 'Uploading' : 'Upload photo'}
+                    <input type="file" accept="image/jpeg,image/png,image/webp" className="hidden" disabled={uploadingCover} onChange={(event) => handleCoverUpload(event.target.files?.[0])} />
+                  </label>
+                  <button type="button" className="inline-flex items-center rounded-md border border-[var(--line)] px-3 py-2 text-xs font-semibold text-[var(--ink-2)] disabled:opacity-50" disabled={(form.selectionCoverImage || SHOWROOM_PHOTO) === SHOWROOM_PHOTO} onClick={() => { setForm({ ...form, selectionCoverImage: SHOWROOM_PHOTO }); setCoverMessage('Showroom photo selected. Save settings to apply it.'); }}>Use showroom photo</button>
+                  {coverMessage ? <p className="w-full text-xs font-semibold text-[var(--ink-3)]">{coverMessage}</p> : null}
+                </div>
+              </div>
+            </Field>
             <Field label="Document footer" className="lg:col-span-2"><Input value={form.documentFooter || ''} onChange={(e) => setForm({ ...form, documentFooter: e.target.value })} placeholder="Thank you for choosing Marble Park." /></Field>
           </div>
         </div>

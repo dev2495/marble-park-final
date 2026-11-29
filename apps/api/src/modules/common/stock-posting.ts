@@ -405,8 +405,25 @@ export async function syncSalesOrderLinesForQuoteTx(tx: Tx, quoteId: string) {
     const legacyReservations = linkedReservations.length || salesOrders.length !== 1
       ? linkedReservations
       : (reservations as any[]).filter((reservation) => !reservation.salesOrderId);
-    const reservedByProduct = bucketReservationQty(legacyReservations, 'reserved');
-    const backorderedByProduct = bucketReservationQty(legacyReservations, 'backordered');
+    // A reservation that names its order line counts on that line only (the same item in two rooms is
+    // two lines, and move, release and a PO bought for one room work by line). Only legacy rows with no
+    // order line of this order are handed out by item, in line order.
+    const orderLineRows = await tx.salesOrderLine.findMany({ where: { salesOrderId: salesOrder.id }, select: { id: true } }).catch(() => []);
+    const orderLineIds = new Set((orderLineRows as any[]).map((row) => row.id));
+    const byLine = new Map<string, { reserved: number; backordered: number }>();
+    const unlinked: any[] = [];
+    for (const reservation of legacyReservations) {
+      if (reservation.salesOrderLineId && orderLineIds.has(reservation.salesOrderLineId)) {
+        if (reservation.status !== 'reserved' && reservation.status !== 'backordered') continue;
+        const entry = byLine.get(reservation.salesOrderLineId) || { reserved: 0, backordered: 0 };
+        entry[reservation.status as 'reserved' | 'backordered'] += Number(reservation.quantity || 0);
+        byLine.set(reservation.salesOrderLineId, entry);
+      } else {
+        unlinked.push(reservation);
+      }
+    }
+    const reservedByProduct = bucketReservationQty(unlinked, 'reserved');
+    const backorderedByProduct = bucketReservationQty(unlinked, 'backordered');
     const lines = normalizeJsonLines(salesOrder.lines || quote.lines);
 
     for (const [index, line] of lines.entries()) {
@@ -428,9 +445,10 @@ export async function syncSalesOrderLinesForQuoteTx(tx: Tx, quoteId: string) {
       }).catch(() => null);
 
       const factor = productId ? (factorByProduct.get(productId) || 1) : 1;
-      const reservedBase = productId ? takeFromBucket(reservedByProduct, productId, orderedQuantity * factor) : 0;
+      const own = (existing && byLine.get(existing.id)) || { reserved: 0, backordered: 0 };
+      const reservedBase = productId ? own.reserved + takeFromBucket(reservedByProduct, productId, Math.max(0, orderedQuantity * factor - own.reserved)) : 0;
       const reservedQuantity = productId ? Math.min(orderedQuantity, Math.floor(reservedBase / factor + 1e-9)) : Number(existing?.reservedQuantity || 0);
-      const backorderedBase = productId ? takeFromBucket(backorderedByProduct, productId, Math.max(0, orderedQuantity * factor - reservedBase)) : 0;
+      const backorderedBase = productId ? own.backordered + takeFromBucket(backorderedByProduct, productId, Math.max(0, orderedQuantity * factor - reservedBase - own.backordered)) : 0;
       const backorderedQuantity = productId
         ? Math.min(Math.max(0, orderedQuantity - reservedQuantity), Math.ceil(backorderedBase / factor - 1e-9))
         : Number(existing?.backorderedQuantity ?? orderedQuantity);

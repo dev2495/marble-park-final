@@ -36,6 +36,7 @@ import { useUnsavedChanges } from "@/hooks/use-unsaved-changes";
 import { Skeleton } from "@/components/ui/skeleton";
 import { StatusPill } from "@/components/ui/status-pill";
 import { ScrollTable } from "@/components/dashboard/scroll-table";
+import { AddOneOffGrnRow, OneOffGrnRows, newOneOffGrnRow, oneOffGrnPayload, oneOffGrnRowReady, type OneOffGrnRow } from "@/components/quick-add/one-off-grn";
 
 const DATA = gql`
   query ProcurementSuite(
@@ -165,6 +166,16 @@ function hasPendingPoRate(po: any) {
 function isPendingPoLineRate(line: any) {
   return !["complete", "captured"].includes(String(line?.costStatus || "")) || Number(line?.unitCost || 0) <= 0 || Number(line?.netUnitCost || 0) <= 0;
 }
+// Purchase-demand words: whether the ORDER holds the goods (same as Pending inward).
+const DEMAND_STATUS_LABEL: Record<string, string> = {
+  open: "Not on a PO yet",
+  ordered: "On PO, not in yet",
+  partial_received: "Goods in, order still waiting",
+  allocated: "Held for the order",
+  received: "Received as free stock",
+  closed: "Closed (delivered)",
+  cancelled: "Cancelled",
+};
 function statusTone(status: string): "success" | "info" | "danger" | "warning" {
   return status === "received" || status === "allocated" || status === "closed"
     ? "success"
@@ -377,7 +388,7 @@ export default function ProcurementSuitePage() {
     directLines.every((line: any) => enteredBaseQuantity(line) > 0);
   const manualLinesReady =
     manualLines.length > 0 &&
-    manualLines.every((line: any) => enteredBaseQuantity(line) > 0);
+    manualLines.every((line: any) => enteredBaseQuantity(line) > 0 && oneOffGrnRowReady(line));
   const demandLinesReady = selectedDemand.length > 0;
   const selectedReceiptLines = (activePo?.lines || []).filter(
     (line: any) => receivedBaseQuantity(line, receiveRows[line.id] || {}) > 0,
@@ -460,6 +471,8 @@ export default function ProcurementSuitePage() {
     );
   }
   function linePayload(line: any, canEnterRate: boolean) {
+    // "+ New one-off item" row of a manual GRN: the item is created by the same GRN.
+    if (line.newOneOff) return oneOffGrnPayload(line, canEnterRate);
     const tile = String(line.category || "").toLowerCase() === "tiles";
     const cost = canEnterRate && line.enteredUnitCost !== "" ? {
       enteredUnitCost: Number(line.enteredUnitCost),
@@ -821,11 +834,11 @@ export default function ProcurementSuitePage() {
               setSort={setDSort}
               statuses={[
                 ["all", "All waiting on supplier"],
-                ["open", "Open"],
-                ["ordered", "Ordered"],
-                ["partial_received", "Partial"],
-                ["received", "Received, waiting to dispatch"],
-                ["allocated", "Stock set aside, waiting to dispatch"],
+                ["open", DEMAND_STATUS_LABEL.open],
+                ["ordered", DEMAND_STATUS_LABEL.ordered],
+                ["partial_received", DEMAND_STATUS_LABEL.partial_received],
+                ["received", DEMAND_STATUS_LABEL.received],
+                ["allocated", DEMAND_STATUS_LABEL.allocated],
                 ["closed", "Closed (delivered)"],
                 ["cancelled", "Cancelled"],
               ]}
@@ -1004,11 +1017,16 @@ export default function ProcurementSuitePage() {
                         {row.quantity} {row.unit}
                         <p className="text-xs text-[var(--ink-4)]">
                           Received {row.receivedQuantity || 0}
+                          {Number(row.receivedQuantity || 0) > 0 &&
+                          Number(row.stillToComeQuantity || 0) > 0 &&
+                          ["open", "ordered", "partial_received"].includes(row.status)
+                            ? ` · ${row.stillToComeQuantity} ${row.onPurchaseOrder ? "still to come" : "still to buy"}`
+                            : ""}
                         </p>
                       </td>
                       <td>
                         <StatusPill tone={statusTone(row.status)}>
-                          {row.status.replaceAll("_", " ")}
+                          {DEMAND_STATUS_LABEL[row.status] || row.status.replaceAll("_", " ")}
                         </StatusPill>
                         <p className="mt-1 text-xs">
                           {row.expectedDate
@@ -1394,10 +1412,19 @@ export default function ProcurementSuitePage() {
                 products={products}
                 onAdd={(p: any) => addProduct(p, "manual")}
               />
+              <div className="mt-2 flex flex-wrap items-center gap-2">
+                <AddOneOffGrnRow onAdd={() => setManualLines((rows) => [...rows, newOneOffGrnRow()])} />
+                <span className="text-xs text-[var(--ink-4)]">Not in Product Master and will not come again? Add it here; it is created with this GRN.</span>
+              </div>
               <LineEditor
-                rows={manualLines}
+                rows={manualLines.filter((line: any) => !line.newOneOff)}
                 setRows={setManualLines}
                 mode="manual"
+                canViewCost={canEnterManualRate}
+              />
+              <OneOffGrnRows
+                rows={manualLines.filter((line: any) => line.newOneOff) as OneOffGrnRow[]}
+                setRows={setManualLines}
                 canViewCost={canEnterManualRate}
               />
               <div className="mt-4">
@@ -2165,8 +2192,8 @@ function ListToolbar({
   setDateTo,
 }: any) {
   return (
-    <div className="flex flex-col gap-3 border-b border-[var(--line)] p-4 lg:flex-row lg:items-center">
-      <label className="relative min-w-0 flex-1">
+    <div className="flex flex-col flex-wrap gap-3 border-b border-[var(--line)] p-4 lg:flex-row lg:flex-wrap lg:items-center">
+      <label className="relative min-w-[min(16rem,100%)] flex-1">
         <Search className="absolute left-3 top-3 h-4 w-4 text-[var(--ink-4)]" />
         <Input
           className="pl-9"

@@ -22,9 +22,11 @@ export function stockThreshold(category: unknown, lowStockThreshold: unknown, re
   return Math.max(base, Number(reorderPoint || 0));
 }
 
-export function stockStatus(input: { everStocked: boolean; onHand: number; available: number; threshold: number }): StockStatus {
+/** A one-off item (lifecycle one_off) is never "running low": it will not be restocked, it simply sells out. */
+export function stockStatus(input: { everStocked: boolean; onHand: number; available: number; threshold: number; lifecycle?: string | null }): StockStatus {
   if (!input.everStocked) return 'Catalogue only';
   if (input.onHand <= 0) return 'Ran out';
+  if (input.lifecycle === 'one_off') return 'Healthy';
   if (input.threshold > 0 && input.available <= input.threshold) return 'Running low';
   return 'Healthy';
 }

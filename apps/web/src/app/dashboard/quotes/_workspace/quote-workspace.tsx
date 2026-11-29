@@ -23,9 +23,13 @@ import { QueryErrorBanner } from '@/components/query-state';
 import { PhysicalQrScanner } from '@/components/physical-qr-scanner';
 import { ScanProductSelector } from '@/components/scan-product-selector';
 import { ArchitectPicker, CustomerPicker, Field, Modal, QuickSkuDialog, inputClass, isFollowUp, primaryButton, secondaryButton } from '@/components/quick-add/quick-add';
+import { OneOffBadge, OneOffShortageNote, SupplierCanGetMore, oneOffShortages, useOneOffStock } from '@/components/quick-add/one-off';
 import { describeApolloError } from '@/lib/apollo-errors';
 import { quoteLineKey as sharedQuoteLineKey } from '@marble-park/pricing-contract/quote-line-key';
 import { formatSellingQuantity } from '@marble-park/pricing-contract/box-quantity';
+import { documentParty } from '@marble-park/pricing-contract/document-party';
+import { BillToPicker, billToFromDocument, billToInput, type BillToValue } from '@/components/bill-to/bill-to-picker';
+import { TakeFromStock, takeFromInput, type TakeFromRow } from '@/app/dashboard/orders/_components/take-from-stock';
 import { cn, statusLabel } from '@/lib/utils';
 import {
   AREA_SUGGESTIONS, DEFAULT_AREA, baseQuoteNumber, commercialFingerprint, draftNumber, isTileLine, lineChanges, lineFromProduct, lineIssues, lineKey, money, patchLine,
@@ -71,7 +75,7 @@ const QUOTE = gql`
   query QuoteWorkspaceQuote($id: ID!) {
     quote(id: $id) {
       id quoteNumber title projectName status approvalStatus discountPercent displayMode quoteType createdAt updatedAt validUntil sentAt confirmedAt notes lines quoteMeta
-      customer owner lead approval coverImage leadId customerId ownerId
+      customer owner lead approval coverImage leadId customerId ownerId billTo
       versionNumber supersedesQuoteId supersededByQuoteId intentId architectId architectName architect pricingVersion pricingStatus commercialTotal versions
     }
   }
@@ -166,6 +170,9 @@ export function QuoteWorkspace({ quoteId }: { quoteId?: string }) {
   const [quoteType, setQuoteType] = useState<QuoteType>('cp_sanitary');
   const quoteTypeLocked = useRef(false);
   const [customer, setCustomer] = useState<any>(null);
+  // Who the quote is made out to (null = the customer); saved with the quote's own save.
+  const [billTo, setBillTo] = useState<BillToValue>(null);
+  const [billToBaseline, setBillToBaseline] = useState('null');
   const [ownerId, setOwnerId] = useState('');
   const [architect, setArchitect] = useState<any>(null);
   const [projectName, setProjectName] = useState('');
@@ -368,7 +375,18 @@ export function QuoteWorkspace({ quoteId }: { quoteId?: string }) {
   const expired = quote?.status === 'expired';
   const fingerprint = useMemo(() => commercialFingerprint(lines, taxMode, discountType, discountValue), [discountType, discountValue, lines, taxMode]);
   const commercialDirty = !isNew && fingerprint !== baselineFingerprint;
-  const settingsDirty = !isNew && currentSettings !== baselineSettings;
+  const quoteBillToKey = JSON.stringify(billToFromDocument(quote?.billTo));
+  useEffect(() => {
+    if (isNew || !quote) return;
+    setBillTo(billToFromDocument(quote.billTo));
+    setBillToBaseline(quoteBillToKey);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isNew, quote?.id, quoteBillToKey, reloadTick]);
+  // A new quote starts in the chosen customer's own name.
+  const customerIdForBillTo = customer?.id || '';
+  useEffect(() => { if (isNew) setBillTo(null); }, [isNew, customerIdForBillTo]);
+  const billToDirty = !isNew && JSON.stringify(billTo) !== billToBaseline;
+  const settingsDirty = !isNew && (currentSettings !== baselineSettings || billToDirty);
   const mode: Mode = isNew ? 'new'
     : closedStatus ? 'closed'
       : commercialLocked ? (reviseOrdered ? 'reviseOrdered' : 'locked')
@@ -384,8 +402,8 @@ export function QuoteWorkspace({ quoteId }: { quoteId?: string }) {
   useDocumentTitle(quote?.quoteNumber ? `Quote ${quote.quoteNumber}` : null);
   const draftBase = quote ? `${quote.quoteNumber}:${quote.versionNumber}:${quote.status}` : 'new';
   const draftValue = useMemo(() => ({
-    base: draftBase, quoteType, lines, customer, ownerId, architect, projectName, validUntil, displayMode, taxMode, discountType, discountValue, remarks, terms, bankDetails, coverImage, tagline, extraAreas,
-  }), [architect, bankDetails, coverImage, customer, discountType, discountValue, displayMode, draftBase, extraAreas, lines, ownerId, projectName, quoteType, remarks, tagline, taxMode, terms, validUntil]);
+    base: draftBase, quoteType, lines, customer, ownerId, architect, projectName, validUntil, displayMode, taxMode, discountType, discountValue, remarks, terms, bankDetails, coverImage, tagline, extraAreas, billTo,
+  }), [architect, bankDetails, billTo, coverImage, customer, discountType, discountValue, displayMode, draftBase, extraAreas, lines, ownerId, projectName, quoteType, remarks, tagline, taxMode, terms, validUntil]);
   const draft = useLocalDraft(isNew ? 'quote:new' : `quote:${quoteId}`, draftValue, { enabled: hasWork && !leaving && canEditLines });
   const applyDraft = () => {
     const saved = draft.restored;
@@ -396,6 +414,8 @@ export function QuoteWorkspace({ quoteId }: { quoteId?: string }) {
     setArchitect(saved.architect ?? null); setProjectName(saved.projectName || ''); setValidUntil(saved.validUntil || isoDate(null)); setDisplayMode(saved.displayMode === 'selection' ? 'selection' : 'priced');
     setTaxMode(saved.taxMode === 'non_gst' ? 'non_gst' : 'gst'); setDiscountType(saved.discountType === 'FIXED_AMOUNT' ? 'FIXED_AMOUNT' : 'PERCENT'); setDiscountValue(saved.discountValue || '');
     setRemarks(saved.remarks || ''); setTerms(saved.terms || ''); setBankDetails(saved.bankDetails || ''); setCoverImage(saved.coverImage || ''); setTagline(saved.tagline || ''); setExtraAreas(Array.isArray(saved.extraAreas) ? saved.extraAreas : []);
+    // Drafts saved before bill-to was kept have no billTo: leave the current one.
+    if (saved && Object.prototype.hasOwnProperty.call(saved, 'billTo')) setBillTo(billToFromDocument(saved.billTo));
     draft.dismissRestored();
   };
   const versionNumber = Number(quote?.versionNumber || 1);
@@ -464,6 +484,9 @@ export function QuoteWorkspace({ quoteId }: { quoteId?: string }) {
   const searchQuery = useQuery(SEARCH, { variables: { query: debounced }, skip: debounced.length < 2 });
   const results = useMemo(() => (searchQuery.data?.globalSearch?.products || []).filter((product: any) => activeLines.length === 0 && !quoteTypeLocked.current && isNew ? true : quoteTypeForProduct(product) === quoteType).slice(0, 8), [activeLines.length, isNew, quoteType, searchQuery.data?.globalSearch?.products]);
   const otherFamilyOnly = debounced.length >= 2 && !searchQuery.loading && (searchQuery.data?.globalSearch?.products || []).length > 0 && results.length === 0;
+  // One-off items on this quote: what is left, and lines that ask for more (the quote may still be saved).
+  const oneOffStock = useOneOffStock(activeLines.map((line) => line.productId));
+  const oneOffShort = useMemo(() => oneOffShortages(activeLines, oneOffStock.byId), [activeLines, oneOffStock.byId]);
 
   // ---------- line actions ----------
   const addProduct = (product: any, area = targetArea) => {
@@ -638,6 +661,7 @@ export function QuoteWorkspace({ quoteId }: { quoteId?: string }) {
         ...commonInput(),
         customerId: customer.id,
         ownerId,
+        billTo: billToInput(billTo),
         architectId: architect?.id || undefined,
         title: projectName || (quoteType === 'tile' ? 'Tile & chemical quotation' : 'CP & sanitary quotation'),
         saveAsDraft: asDraft,
@@ -661,6 +685,7 @@ export function QuoteWorkspace({ quoteId }: { quoteId?: string }) {
         expectedUpdatedAt: quote.updatedAt || undefined,
         saveAsDraft: asDraft,
         coverImage,
+        ...(billToDirty ? { billTo: billToInput(billTo) } : {}),
         quoteMeta: buildMeta(true),
         lines: serializeLines(activeLines, rowByKey, taxMode, discountType, discountValue),
       } } });
@@ -677,6 +702,7 @@ export function QuoteWorkspace({ quoteId }: { quoteId?: string }) {
     void run('UpdateQuote', async () => {
       await updateQuote({ variables: { id: quote.id, input: {
         expectedUpdatedAt: quote.updatedAt || undefined,
+        ...(billToDirty ? { billTo: billToInput(billTo) } : {}),
         architectId: architect?.id || '',
         projectName,
         validUntil: validUntil ? new Date(`${validUntil}T23:59:59`).toISOString() : undefined,
@@ -843,6 +869,12 @@ export function QuoteWorkspace({ quoteId }: { quoteId?: string }) {
             <span className="hidden xl:contents">{headerActions}</span>
             <span className="contents xl:hidden">{phoneHeaderActions}</span>
           </div>
+          {customer?.id ? (
+            <div className="w-full sm:max-w-md">
+              <BillToPicker customer={customer} value={billTo} onChange={setBillTo} disabled={busy} preselectDefault={isNew}
+                lockedReason={commercialLocked ? 'This quote has an order. Change it on the order.' : mode === 'closed' ? 'This quote is closed.' : null} />
+            </div>
+          ) : null}
         </div>
       </section>
 
@@ -928,7 +960,7 @@ export function QuoteWorkspace({ quoteId }: { quoteId?: string }) {
                       <button key={product.id} type="button" role="option" aria-selected={index === searchIndex} onMouseDown={(event) => event.preventDefault()} onMouseEnter={() => setSearchIndex(index)} onClick={() => { if (addProduct(product)) { setSearch(''); setResultsOpen(false); } }}
                         className={cn('grid w-full grid-cols-[2.75rem_1fr_auto] items-center gap-3 border-b border-[var(--line)] px-3 py-2 text-left', index === searchIndex ? 'bg-[var(--bg-soft)]' : '')}>
                         <ProductImageFrame src={productImage(product.media) || '/catalogue-art/faucet.svg'} alt="" className="h-11 w-11 rounded-md" imageClassName="p-1" />
-                        <span className="min-w-0"><b className="block truncate text-sm text-[var(--ink)]">{product.name}</b><span className="block truncate text-xs text-[var(--ink-4)]"><span className="font-mono">{product.internalCode || product.sku}</span> · {product.brand || product.category}{onQuote.length ? ` · already in ${onQuote.join(', ')}` : ''}</span></span>
+                        <span className="min-w-0"><b className="block truncate text-sm text-[var(--ink)]">{product.name}</b><span className="block truncate text-xs text-[var(--ink-4)]"><span className="font-mono">{product.internalCode || product.sku}</span> · {product.brand || product.category}{onQuote.length ? ` · already in ${onQuote.join(', ')}` : ''}</span>{product.oneOff ? <OneOffBadge reading={product.oneOff} className="mt-0.5" /> : null}</span>
                         <span className="text-right text-xs">{Number(product.defaultMrpInclusive || 0) > 0 ? <><b className="block text-[var(--ink)]">{money(product.defaultMrpInclusive)}</b><span className="text-[var(--ink-4)]">MRP / {String(product.priceUom || product.salesUom || product.unit || 'pc').toLowerCase()}</span></> : <span className="font-semibold text-[var(--warning)]">MRP missing</span>}</span>
                       </button>
                     );
@@ -939,6 +971,7 @@ export function QuoteWorkspace({ quoteId }: { quoteId?: string }) {
                 </div>
               ) : null}
               {scanOpen ? <div className="mt-2 rounded-lg border border-[var(--line)] bg-[var(--surface-2)] p-2"><PhysicalQrScanner compact busy={scanState.loading} onDetected={scanToQuote} /></div> : null}
+              {oneOffShort.length ? <div className="mt-2"><OneOffShortageNote shortages={oneOffShort} saving="quote" /></div> : null}
               {scanResult ? <div className="mt-2"><ScanProductSelector result={scanResult} busy={scanState.loading} existingProductIds={activeLines.filter((line) => line.area === targetArea).map((line) => line.productId)} primaryLabel={`Add to ${targetArea}`} onPrimary={addScanned} onDismiss={() => setScanResult(null)} /></div> : null}
             </div>
           ) : null}
@@ -1577,8 +1610,28 @@ function OrderDrawer({ open, onClose, quote, fulfillment, onDone }: { open: bool
   const [key, setKey] = useState('');
   const [error, setError] = useState('');
   const [result, setResult] = useState<any>(null);
+  // A refused one-off order offers "Supplier can get more".
+  const [orderError, setOrderError] = useState<unknown>(null);
   const [createOrder, orderState] = useMutation(CREATE_ORDER);
   const [closeRemainder, closeState] = useMutation(CLOSE_REMAINDER);
+  // The order is made out to the quote's bill-to; Change here sets it for this order only.
+  const quoteBillTo = billToFromDocument(quote.billTo);
+  const [orderBillTo, setOrderBillTo] = useState<BillToValue>(quoteBillTo);
+  const [changingBillTo, setChangingBillTo] = useState(false);
+  const orderParty = documentParty({ billTo: orderBillTo }, quote.customer || {});
+  // Deliver complete only, and held stock taken from other orders when an item is short.
+  const [deliverComplete, setDeliverComplete] = useState(false);
+  const [takes, setTakes] = useState<TakeFromRow[]>([]);
+  const [takeReason, setTakeReason] = useState('');
+  useEffect(() => {
+    if (!open) return;
+    setDeliverComplete(false); setTakes([]); setTakeReason('');
+  }, [open, quote.id]);
+  useEffect(() => {
+    if (!open) return;
+    setOrderBillTo(billToFromDocument(quote.billTo)); setChangingBillTo(false);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, quote.id]);
   useEffect(() => {
     if (!open) return;
     setError(''); setResult(null);
@@ -1595,19 +1648,21 @@ function OrderDrawer({ open, onClose, quote, fulfillment, onDone }: { open: bool
     return map.set(line.sku, entry);
   }, new Map<string, { order: number; rooms: number }>());
   const selected = lines.map((line: any) => ({ quoteLineId: line.id, quantity: Number(quantities[line.id] || 0) })).filter((line: any) => line.quantity > 0);
+  const lineProductId = (line: any) => String(line.metadata?.snapshot?.productId || (String(line.lineKey || '').startsWith('product:') ? String(line.lineKey).split(':')[1] : '') || '');
+  const shortItems = lines.map((line: any) => ({ productId: lineProductId(line), sku: line.sku, quantity: Number(quantities[line.id] || 0) })).filter((item: any) => item.productId && item.quantity > 0);
   const submit = async () => {
     if (orderState.loading) return;
-    setError('');
+    setError(''); setOrderError(null);
     const fraction = lines.find((line: any) => !Number.isInteger(Number(quantities[line.id] || 0)));
     if (fraction) { setError(`${fraction.name}: whole numbers only. This item is counted in whole ${wholeUnitWord(fraction.unit)}.`); return; }
     const idempotencyKey = key || (globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random()}`);
     setKey(idempotencyKey);
     try {
-      const order = (await createOrder({ variables: { input: { quoteId: quote.id, paymentMode, advanceAmount: Number(advance || 0), advancePaymentMode: paymentMode === 'cash' && Number(advance || 0) > 0 ? advanceMode : undefined, paymentTerms: paymentTerms || undefined, promisedDate: promisedDate || undefined, idempotencyKey, lines: JSON.stringify(selected), notes: 'Created from quote workspace' } } })).data?.createSalesOrderFromQuote;
+      const order = (await createOrder({ variables: { input: { quoteId: quote.id, paymentMode, advanceAmount: Number(advance || 0), advancePaymentMode: paymentMode === 'cash' && Number(advance || 0) > 0 ? advanceMode : undefined, paymentTerms: paymentTerms || undefined, promisedDate: promisedDate || undefined, idempotencyKey, lines: JSON.stringify(selected), notes: 'Created from quote workspace', ...(JSON.stringify(orderBillTo) !== JSON.stringify(quoteBillTo) ? { billTo: billToInput(orderBillTo) } : {}), deliverComplete, ...(takeFromInput(takes) ? { takeFrom: takeFromInput(takes), takeFromReason: takeReason } : {}) } } })).data?.createSalesOrderFromQuote;
       setResult(order);
       setKey('');
       await onDone(`Sales order ${order?.orderNumber} created from ${quote.quoteNumber}.`);
-    } catch (err) { setError(errorText(err, 'CreateSalesOrderFromQuote')); }
+    } catch (err) { setError(errorText(err, 'CreateSalesOrderFromQuote')); setOrderError(err); }
   };
   return (
     <Modal open={open} onClose={onClose} width="max-w-2xl" title={(fulfillment?.orders || []).length ? 'Order remaining items' : 'Convert to sales order'} subtitle={`${quote.quoteNumber} · confirmed by ${quote.quoteMeta?.confirmedByName || quote.owner?.name || '—'}. Choose the quantities being ordered now; the rest stays on the quote.`}
@@ -1615,6 +1670,15 @@ function OrderDrawer({ open, onClose, quote, fulfillment, onDone }: { open: bool
       <div className="space-y-4">
         {result ? <div className="rounded-lg bg-[var(--success-bg)] p-3 text-sm font-semibold text-[var(--success)]">Sales order {result.orderNumber} created. <a className="underline" href={result.documents?.salesOrderPdfUrl || `/api/pdf/order/${result.id}`} target="_blank" rel="noreferrer">Open its PDF</a></div> : null}
         {error ? <p role="alert" className="rounded-lg bg-[var(--warning-bg)] p-3 text-sm font-medium text-[var(--warning)]">{error}</p> : null}
+        {error && orderError ? <SupplierCanGetMore error={orderError} onDone={(message) => { setOrderError(null); setError(''); setResult(null); setKey(''); setError(message); }} /> : null}
+        {changingBillTo && quote.customer?.id ? (
+          <BillToPicker customer={quote.customer} value={orderBillTo} onChange={setOrderBillTo} disabled={orderState.loading} />
+        ) : (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--line)] px-3 py-2 text-sm">
+            <span className="min-w-0"><span className="text-xs font-bold uppercase tracking-wider text-[var(--ink-4)]">Bill to </span><b className="text-[var(--ink)]">{orderParty.billTo.name}</b>{orderParty.isOtherName ? <span className="text-[var(--ink-4)]">{orderParty.billTo.gstin ? ` · GSTIN ${orderParty.billTo.gstin}` : ''} · Kind attn: {orderParty.contact.name}</span> : <span className="text-[var(--ink-4)]"> (customer)</span>}</span>
+            <button type="button" onClick={() => setChangingBillTo(true)} className="text-xs font-semibold text-[var(--brand-700)] hover:underline">Change</button>
+          </div>
+        )}
         <div className="max-h-72 space-y-1 overflow-y-auto">
           {lines.map((line: any) => (
             <label key={line.id} className="grid grid-cols-[1fr_6rem] items-center gap-3 rounded-lg border border-[var(--line)] px-3 py-2">
@@ -1626,6 +1690,11 @@ function OrderDrawer({ open, onClose, quote, fulfillment, onDone }: { open: bool
           ))}
           {!lines.length ? <p className="text-sm text-[var(--ink-4)]">Nothing left to order on this quote.</p> : null}
         </div>
+        {open ? <TakeFromStock items={shortItems} value={takes} onChange={setTakes} reason={takeReason} onReasonChange={setTakeReason} disabled={orderState.loading} /> : null}
+        <label className="flex items-start gap-2 rounded-lg border border-[var(--line)] px-3 py-2 text-sm">
+          <input type="checkbox" checked={deliverComplete} onChange={(event) => setDeliverComplete(event.target.checked)} className="mt-0.5 h-4 w-4" />
+          <span><b className="text-[var(--ink)]">Deliver complete only</b><span className="block text-xs text-[var(--ink-4)]">Send everything together. Part challans need an owner&apos;s override.</span></span>
+        </label>
         <div className="grid gap-3 sm:grid-cols-2">
           <Field label="Payment"><select value={paymentMode} onChange={(event) => setPaymentMode(event.target.value)} className={inputClass}><option value="cash">Cash</option><option value="credit">Credit</option></select></Field>
           {paymentMode === 'cash' ? <Field label="Advance / paid ₹"><input type="number" min={0} value={advance} onChange={(event) => setAdvance(event.target.value)} className={inputClass} placeholder="0" />{Number(advance || 0) > 0 ? <select aria-label="How the advance was paid" value={advanceMode} onChange={(event) => setAdvanceMode(event.target.value)} className={cn(inputClass, 'mt-2')}>{[['cash', 'Paid in cash'], ['upi', 'Paid by UPI'], ['card', 'Paid by card'], ['bank_transfer', 'Bank transfer'], ['neft', 'NEFT'], ['rtgs', 'RTGS'], ['cheque', 'Cheque'], ['other', 'Other']].map(([value, text]) => <option key={value} value={value}>{text}</option>)}</select> : null}</Field> : <div />}
@@ -1635,7 +1704,7 @@ function OrderDrawer({ open, onClose, quote, fulfillment, onDone }: { open: bool
         {(fulfillment?.orders || []).length ? (
           <div className="border-t border-[var(--line)] pt-3">
             <p className="text-xs font-bold uppercase tracking-wider text-[var(--ink-4)]">Orders from this quote</p>
-            {fulfillment.orders.map((order: any) => <div key={order.id} className="mt-1 flex justify-between text-sm"><a className="font-semibold underline" href={`/api/pdf/order/${order.id}`} target="_blank" rel="noreferrer">{order.orderNumber}</a><span className="text-[var(--ink-4)]">{statusLabel(order.status)}</span><b className="tabular-nums">{money(order.totalAmount)}</b></div>)}
+            {fulfillment.orders.map((order: any) => <div key={order.id} className="mt-1 flex justify-between text-sm"><Link className="font-semibold underline" href={`/dashboard/orders/${order.id}`}>{order.orderNumber}</Link><span className="text-[var(--ink-4)]">{statusLabel(order.status)}</span><b className="tabular-nums">{money(order.totalAmount)}</b></div>)}
             <div className="mt-3 flex gap-2">
               <input aria-label="Reason to close what is left" value={closeReason} onChange={(event) => { setCloseReason(event.target.value); setConfirmClose(false); }} placeholder="Reason to close what is left" className={cn(inputClass, 'h-10')} />
               <button type="button" disabled={closeState.loading || !closeReason.trim() || !lines.some((line: any) => Number(line.remaining || 0) > 0)} onClick={async () => {

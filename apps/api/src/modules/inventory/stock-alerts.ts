@@ -89,8 +89,10 @@ export async function evaluateStockAlertTransitionsTx(
 
   const product = await tx.product.findUnique({
     where: { id: productId },
-    select: { id: true, sku: true, name: true },
+    select: { id: true, sku: true, name: true, lifecycle: true },
   }).catch(() => null);
+  // One-off items are never reordered, so they never raise a low-stock alert.
+  if (product?.lifecycle === 'one_off') return;
   const sku = product?.sku || productId;
   const name = product?.name || 'SKU';
   const available = Math.max(0, Math.trunc(Number(args.nextAvailable || 0)));

@@ -31,6 +31,8 @@ import { HealthController } from './health.controller';
 import { SearchModule } from './modules/search/search.module';
 import { FollowUpsModule } from './modules/follow-ups/follow-ups.module';
 import { AssetsModule } from './modules/assets/assets.module';
+import { FulfilmentModule } from './modules/fulfilment/fulfilment.module';
+import { BillingPartiesModule } from './modules/billing-parties/billing-parties.module';
 
 @Module({
   imports: [
@@ -108,6 +110,8 @@ import { AssetsModule } from './modules/assets/assets.module';
     ReceivablesModule,
     ReportingModule,
     FollowUpsModule,
+    FulfilmentModule,
+    BillingPartiesModule,
   ],
   controllers: [HealthController],
 })

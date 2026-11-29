@@ -1,18 +1,21 @@
 'use client';
 
-import { useDeferredValue, useEffect, useState } from 'react';
+import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
-import { gql, useMutation, useQuery } from '@apollo/client';
+import { gql, useApolloClient, useMutation, useQuery } from '@apollo/client';
 import { useBusyAction } from '@/hooks/use-busy-action';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { Button } from '@/components/ui/button';
 import { describeApolloError } from '@/lib/apollo-errors';
-import { AlertTriangle, Bookmark, ChevronDown, Download, IndianRupee, PackageCheck, PackageOpen, Plus, Receipt, RotateCcw, Search, Truck, WalletCards } from 'lucide-react';
+import { AlertTriangle, Bookmark, ChevronDown, Download, IndianRupee, PackageCheck, PackageOpen, Plus, Receipt, RefreshCw, RotateCcw, Search, Truck, WalletCards } from 'lucide-react';
 import { QueryErrorBanner } from '@/components/query-state';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Skeleton } from '@/components/ui/skeleton';
 import { StatusPill, type StatusTone } from '@/components/ui/status-pill';
-import { formatSellingQuantity } from '@marble-park/pricing-contract/box-quantity';
+import { documentParty } from '@marble-park/pricing-contract/document-party';
+import { CANCEL_ROLES, CancelOrderDialog } from './_components/cancel-order-dialog';
+import { NextStepAction, reserveNowText, type FreeStockRow, type NextStep } from './_components/next-step';
+import { money, qtyText } from './_components/order-format';
 
 const CONTROL_TOWER = gql`
   query SalesOrderControlTower($search: String, $fulfillmentStatus: String, $paymentMode: String, $range: String, $brand: String, $category: String, $locationId: String, $promisedRisk: String, $completeness: String, $sort: String, $cursor: String, $take: Float) {
@@ -21,27 +24,15 @@ const CONTROL_TOWER = gql`
 `;
 const FILTERS = gql`query OrderControlFilters { productCategories productBrands stockLocations(status: "active") }`;
 const ME = gql`query OrderBookMe { me { id role } }`;
-const CANCEL_ORDER = gql`mutation CancelSalesOrder($id: ID!, $reason: String!) { cancelSalesOrder(id: $id, reason: $reason) }`;
-// Same roles as Cancel quote on the API.
-const CANCEL_ROLES = ['admin', 'owner', 'sales_manager'];
-
-function money(value: number) {
-  return `₹${Math.round(Number(value || 0)).toLocaleString('en-IN')}`;
-}
+const NEXT_STEPS = gql`query OrderBookNextSteps($orderIds: [ID!]!) { orderNextSteps(orderIds: $orderIds) }`;
+// Waiting lines that could be filled from free stock right now, for the orders on screen (one query).
+const FREE_STOCK = gql`query OrderBookFreeStock($salesOrderIds: [ID!], $take: Int) { waitingOrdersWithFreeStock(salesOrderIds: $salesOrderIds, take: $take) }`;
+const RERUN = gql`mutation OrderBookRerun($salesOrderId: ID) { rerunStockAllocation(salesOrderId: $salesOrderId) }`;
+// Re-running the allocation for every item: owner and admin only (the API checks the right too).
+const RERUN_ROLES = ['admin', 'owner'];
 
 function qty(value: number) {
   return Math.round(Number(value || 0)).toLocaleString('en-IN');
-}
-
-// Order lines count boxes for a boxed tile: "38 Box", a broken box as "37 Box + 5 pc".
-function boxLabel(value: unknown, line: any) {
-  return formatSellingQuantity(value, boxInfo(line)).label;
-}
-function boxInfo(line: any) {
-  return { piecesPerUnit: Number(line?.piecesPerUnit || 1), orderUnit: line?.unit, unit: line?.unit || 'PC', piecesPerBox: line?.piecesPerBox, soldBy: line?.soldBy };
-}
-function readsInBoxes(line: any) {
-  return formatSellingQuantity(1, boxInfo(line)).isBoxed;
 }
 
 function statusLabel(value: string) {
@@ -60,6 +51,7 @@ function statusTone(value: string): StatusTone {
 const statusFilters = [
   ['all', 'All orders'],
   ['ready_to_pick', 'Ready to pick'],
+  ['partial_ready', 'Part ready'],
   ['pending_inward', 'Pending inward'],
   ['partial_dispatch', 'Partially dispatched'],
   ['left_to_dispatch', 'Left to dispatch'],
@@ -89,27 +81,43 @@ export default function OrdersPage() {
   });
   const { data: filterData, error: filterError } = useQuery(FILTERS);
   const { data: meData } = useQuery(ME);
-  const canCancel = CANCEL_ROLES.includes(String(meData?.me?.role || ''));
-  const [cancelOrder] = useMutation(CANCEL_ORDER);
+  const role = String(meData?.me?.role || '');
+  const canCancel = CANCEL_ROLES.includes(role);
+  const canRerun = RERUN_ROLES.includes(role);
   const busy = useBusyAction();
   const [cancelling, setCancelling] = useState<any>(null);
-  const [cancelReason, setCancelReason] = useState('');
-  const [cancelError, setCancelError] = useState('');
   const [notice, setNotice] = useState('');
   const [noticeHref, setNoticeHref] = useState('');
-  const confirmCancel = () => busy.run('cancel-order', async () => {
-    setCancelError('');
+  const [confirmingRerun, setConfirmingRerun] = useState(false);
+  const [runAllocation] = useMutation(RERUN);
+  const apollo = useApolloClient();
+  // One next step per order, read from the server for the orders on screen.
+  const [steps, setStepsState] = useState<Record<string, NextStep>>({});
+  const asked = useRef(new Set<string>());
+  const setSteps = (next: Record<string, NextStep> | ((current: Record<string, NextStep>) => Record<string, NextStep>)) => {
+    // Clearing the steps (after an action) lets every order on screen ask again.
+    if (typeof next === 'object' && !Object.keys(next).length) asked.current.clear();
+    setStepsState(next);
+  };
+  const onScreenIds = useMemo(() => Array.from(new Set(items.map((row: any) => String(row.id || '')).filter(Boolean))).sort(), [items]);
+  const { data: freeData, refetch: refetchFree } = useQuery(FREE_STOCK, { variables: { salesOrderIds: onScreenIds, take: 200 }, skip: !onScreenIds.length, errorPolicy: 'ignore', fetchPolicy: 'cache-and-network' });
+  const freeRows: FreeStockRow[] = Array.isArray(freeData?.waitingOrdersWithFreeStock) ? freeData.waitingOrdersWithFreeStock : [];
+  const [reserving, setReserving] = useState('');
+  const runFill = (salesOrderId?: string) => busy.run('rerun-allocation', async () => {
+    setNotice(''); setNoticeHref(''); setReserving(salesOrderId || '*');
     try {
-      const result = (await cancelOrder({ variables: { id: cancelling.id, reason: cancelReason.trim() } })).data?.cancelSalesOrder;
-      const advance = Number(result?.advance?.amount || 0);
-      const onPo = (result?.demandsOnPurchaseOrder || []).length;
-      setNotice(`${cancelling.orderNumber} cancelled. Held stock is free again${result?.pickListIds?.length ? ', its pick list is cancelled' : ''}${result?.challanIds?.length ? ' and pending challans are cancelled' : ''}.${onPo ? ` ${onPo} item${onPo === 1 ? ' is' : 's are'} already on a purchase order and will arrive as free stock.` : ''}${advance > 0 ? ` Advance of ${money(advance)} is still held for this customer. Choose to refund it or move it to their account.` : ''}`);
-      setNoticeHref(advance > 0 && cancelling.customerId ? `/dashboard/payments?customerId=${encodeURIComponent(cancelling.customerId)}` : '');
-      setCancelling(null); setCancelReason('');
-      setCursor(''); setItems([]);
-      await refetch();
+      const result = (await runAllocation({ variables: { salesOrderId: salesOrderId || undefined } })).data?.rerunStockAllocation;
+      const filled: any[] = Array.isArray(result?.filled) ? result.filled : [];
+      const part = (row: any) => `${Number(Number(row.quantity || 0).toFixed(2)).toLocaleString('en-IN')} ${String(row.unit || '').toLowerCase() === 'box' ? 'Box' : String(row.unit || 'pc').toLowerCase()} of ${row.sku} for ${row.orderNumber}`;
+      setNotice(filled.length
+        ? `Stock allocation re-run: reserved ${filled.slice(0, 8).map(part).join('; ')}${filled.length > 8 ? ` and ${filled.length - 8} more` : ''}. ${Number(result?.checkedProducts || 0)} item${Number(result?.checkedProducts || 0) === 1 ? '' : 's'} checked.`
+        : `Stock allocation re-run: nothing could be reserved right now. ${Number(result?.checkedProducts || 0)} item${Number(result?.checkedProducts || 0) === 1 ? '' : 's'} checked.`);
+      setSteps({}); setCursor(''); setItems([]);
+      await Promise.all([refetch(), refetchFree().catch(() => undefined)]);
     } catch (failure) {
-      setCancelError(describeApolloError(failure, 'CancelSalesOrder').message);
+      setNotice(describeApolloError(failure, 'OrderBookRerun').message);
+    } finally {
+      setReserving(''); setConfirmingRerun(false);
     }
   });
   const tower = data?.salesOrderControlTower || { items: [], summary: {}, total: 0 };
@@ -117,6 +125,29 @@ export default function OrdersPage() {
   useEffect(() => {
     if (!cursor) setItems(tower.items || []);
   }, [tower.items, cursor]);
+
+  // Next steps for the orders on screen that were not asked for yet (the API takes up to 100 at a time).
+  const mounted = useRef(true);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+  useEffect(() => {
+    const missing: string[] = items.map((row: any) => row.id).filter((orderId: string) => orderId && !asked.current.has(orderId));
+    if (!missing.length) return;
+    missing.forEach((orderId) => asked.current.add(orderId));
+    (async () => {
+      for (let index = 0; index < missing.length; index += 100) {
+        try {
+          const result = await apollo.query({ query: NEXT_STEPS, variables: { orderIds: missing.slice(index, index + 100) }, fetchPolicy: 'network-only' });
+          if (!mounted.current) return;
+          const rows: NextStep[] = result.data?.orderNextSteps || [];
+          setStepsState((current) => ({ ...current, ...Object.fromEntries(rows.map((row) => [row.salesOrderId, row])) }));
+        } catch {
+          // Ask again the next time these orders are on screen.
+          missing.slice(index).forEach((orderId) => asked.current.delete(orderId));
+          return;
+        }
+      }
+    })();
+  }, [items, apollo]);
 
   const summary = tower.summary || {};
   const brands: string[] = [...(filterData?.productBrands || [])].filter(Boolean).sort();
@@ -142,7 +173,7 @@ export default function OrdersPage() {
   const clearAdvanced = () => { setBrand(''); setCategory(''); setLocationId(''); setPromisedRisk(''); setCompleteness(''); setSort('newest'); setCursor(''); setItems([]); };
   const exportCsv = () => {
     const quote = (value: unknown) => `"${String(value ?? '').replaceAll('"', '""')}"`;
-    const csv = [['Order','Customer','Status','Payment','Total','Advance','Left to dispatch','Pending inward'], ...items.map((row: any) => [row.orderNumber,row.customer?.name,row.fulfillmentStatus,row.paymentMode,row.totalAmount,row.advanceAmount,row.quantities?.leftToDispatch,row.quantities?.backordered])].map((line) => line.map(quote).join(',')).join('\n');
+    const csv = [['Order','Customer','Status','Payment','Total','Advance','Left to dispatch','Waiting for stock'], ...items.map((row: any) => [row.orderNumber,documentParty(row, row.customer).label,row.fulfillmentStatus,row.paymentMode,row.totalAmount,row.advanceAmount,row.quantityText?.leftToDispatch,row.quantityText?.waiting])].map((line) => line.map(quote).join(',')).join('\n');
     const link = document.createElement('a'); link.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' })); link.download = 'marble-park-order-view.csv'; link.click(); URL.revokeObjectURL(link.href);
   };
 
@@ -150,22 +181,25 @@ export default function OrdersPage() {
     <div className="space-y-6 pb-10">
       {error || filterError ? <QueryErrorBanner error={(error || filterError)!} onRetry={() => refetch()} /> : null}
       {notice ? <div role="status" className="flex items-start justify-between gap-3 rounded-r4 border border-[var(--line)] bg-[var(--success-bg)] px-4 py-3 text-sm font-semibold text-[var(--success)]"><span>{notice}{noticeHref ? <> <a href={noticeHref} className="underline">Open customer account</a></> : null}</span><button type="button" onClick={() => { setNotice(''); setNoticeHref(''); }} className="text-xs underline">Close</button></div> : null}
+      <CancelOrderDialog
+        order={cancelling}
+        onClose={() => setCancelling(null)}
+        onDone={async (result) => {
+          setNotice(result.notice); setNoticeHref(result.href);
+          setSteps({}); setCursor(''); setItems([]);
+          await refetch();
+        }}
+      />
       <ConfirmDialog
-        open={Boolean(cancelling)}
-        onOpenChange={(next) => { if (!next) setCancelling(null); }}
-        title={`Cancel ${cancelling?.orderNumber || 'this order'}?`}
-        description="Held stock goes back on the shelf, waiting quantities and purchase needs not yet ordered are closed, and the pick list and pending challans are cancelled. Money already received stays on the customer's account. Goods that left the warehouse must be returned first."
-        confirmLabel="Cancel order"
-        cancelLabel="Keep order"
-        tone="danger"
-        busy={busy.isBusy('cancel-order')}
-        confirmDisabled={!cancelReason.trim()}
-        onConfirm={confirmCancel}
-      >
-        <label className="block text-sm font-semibold text-[var(--ink-2)]" htmlFor="cancel-order-reason">Why is the order cancelled? (required)</label>
-        <textarea id="cancel-order-reason" value={cancelReason} onChange={(event) => setCancelReason(event.target.value)} rows={3} placeholder="For example: customer changed their mind, ordered by mistake" className="mt-1.5 w-full rounded-lg border border-[var(--line)] bg-[var(--surface)] px-3 py-2 text-sm" />
-        {cancelError ? <p role="alert" className="mt-2 text-sm font-semibold text-[var(--danger)]">{cancelError}</p> : null}
-      </ConfirmDialog>
+        open={confirmingRerun}
+        onOpenChange={setConfirmingRerun}
+        title="Re-run stock allocation?"
+        description="Checks every item that has orders waiting and reserves any free stock to them, the order the goods were bought for first, then orders owed stock, then the earliest promise date. Stock already reserved is not moved."
+        confirmLabel="Re-run allocation"
+        cancelLabel="Not now"
+        busy={busy.isBusy('rerun-allocation')}
+        onConfirm={() => runFill()}
+      />
       <section className="mp-page-header">
         <div className="contents">
           <div className="min-w-0">
@@ -175,6 +209,7 @@ export default function OrdersPage() {
           </div>
           <div className="mp-page-actions text-xs font-semibold text-[var(--ink-4)]">
             <Button asChild><Link href="/dashboard/orders/new"><Plus className="mr-2 h-4 w-4"/>Direct order</Link></Button>
+            {canRerun ? <Button type="button" variant="outline" disabled={busy.isBusy()} loading={reserving === '*'} onClick={() => setConfirmingRerun(true)}><RefreshCw className="mr-2 h-4 w-4" />Re-run stock allocation</Button> : null}
             <span className="rounded-full bg-[var(--brand-50)] px-3 py-2">{Number(tower.total || 0).toLocaleString('en-IN')} matching orders</span>
             <span className="rounded-full bg-emerald-50 px-3 py-2 text-emerald-800">Live stock lifecycle</span>
           </div>
@@ -182,7 +217,7 @@ export default function OrdersPage() {
       </section>
 
       <section className="mp-card flex flex-col gap-3 rounded-r5 border border-[var(--line)] p-3 shadow-sm lg:flex-row lg:items-center">
-        <div className="relative min-w-0 flex-1">
+        <div className="relative min-w-[16rem] flex-1">
           <Search className="absolute left-4 top-1/2 h-5 w-5 -translate-y-1/2 text-[var(--ink-5)]" />
           <input value={search} onChange={(event) => resetPage(() => setSearch(event.target.value))} placeholder="Search order, quote, customer, SKU or brand" aria-label="Search orders" className="h-12 w-full rounded-2xl border border-[var(--line)] bg-[var(--surface)] pl-12 pr-4 text-sm font-semibold text-[var(--ink)] outline-none focus:border-[var(--brand-500)] focus:ring-4 focus:ring-[var(--ring)]" />
         </div>
@@ -209,12 +244,12 @@ export default function OrdersPage() {
           [Receipt, 'Order book', qty(summary.orders), 'orders', ''],
           [IndianRupee, 'Total value', money(summary.totalValue), 'commercial', ''],
           [WalletCards, 'Balance due', money(summary.balanceValue), 'after advance', ''],
-          [PackageCheck, 'Ready to pick', qty(summary.readyToPickQty), 'units', 'ready_to_pick'],
-          [Truck, 'Left to dispatch', qty(summary.leftToDispatchQty), 'units', 'left_to_dispatch'],
-          [PackageOpen, 'Pending inward', qty(summary.pendingInwardQty), 'units', 'pending_inward'],
+          [PackageCheck, 'Ready to pick', summary.unitText?.readyToPick ?? qty(summary.readyToPickQty), 'in each unit', 'ready_to_pick'],
+          [Truck, 'Left to dispatch', summary.unitText?.leftToDispatch ?? qty(summary.leftToDispatchQty), 'in each unit', 'left_to_dispatch'],
+          [PackageOpen, 'Pending inward', summary.unitText?.pendingInward ?? qty(summary.pendingInwardQty), 'in each unit', 'pending_inward'],
           [AlertTriangle, 'Promise risk', qty(Number(summary.overdueOrders || 0) + Number(summary.dueSoonOrders || 0)), 'overdue / due soon', 'promise'],
           [AlertTriangle, 'Pricing gaps', qty(summary.unpricedOrders), 'orders', 'unpriced'],
-        ].map(([Icon, label, value, caption, action]: any) => <button type="button" onClick={() => action === 'promise' ? resetPage(() => setPromisedRisk('overdue')) : action === 'unpriced' ? resetPage(() => setCompleteness('unpriced')) : action ? resetPage(() => setFulfillmentStatus(action)) : undefined} key={label} className="mp-card rounded-r5 border border-[var(--line)] p-4 text-left shadow-sm transition hover:border-[var(--brand-300)]"><Icon className="h-5 w-5 text-[var(--brand-600)]" /><p className="mt-4 truncate text-2xl font-black text-[var(--ink)]">{loading && !items.length ? '...' : value}</p><p className="mt-1 text-xs font-black uppercase tracking-[0.14em] text-[var(--ink-4)]">{label}</p><p className="mt-1 text-xs font-semibold text-[var(--ink-5)]">{caption}</p></button>)}
+        ].map(([Icon, label, value, caption, action]: any) => <button type="button" onClick={() => action === 'promise' ? resetPage(() => setPromisedRisk('overdue')) : action === 'unpriced' ? resetPage(() => setCompleteness('unpriced')) : action ? resetPage(() => setFulfillmentStatus(action)) : undefined} key={label} className="mp-card rounded-r5 border border-[var(--line)] p-4 text-left shadow-sm transition hover:border-[var(--brand-300)]"><Icon className="h-5 w-5 text-[var(--brand-600)]" /><p className="mt-4 break-words text-xl font-black leading-tight text-[var(--ink)]">{loading && !items.length ? '...' : value}</p><p className="mt-1 text-xs font-black uppercase tracking-[0.14em] text-[var(--ink-4)]">{label}</p><p className="mt-1 text-xs font-semibold text-[var(--ink-5)]">{caption}</p></button>)}
       </section>
 
       <section className="mp-card rounded-r5 border border-[var(--line)] p-3 shadow-sm">
@@ -234,17 +269,20 @@ export default function OrdersPage() {
             const quantities = order.quantities || {};
             const docs = order.documents || {};
             const orderPdf = docs.salesOrderPdf?.url || docs.salesOrderPdfUrl || `/api/pdf/order/${order.id}`;
-            const primaryHref = order.fulfillmentStatus === 'pending_inward' ? '/dashboard/pending-inward' : order.fulfillmentStatus === 'delivered' ? `/dashboard/payments?customerId=${order.customerId}` : '/dashboard/dispatch';
-            const primaryLabel = order.fulfillmentStatus === 'pending_inward' ? 'Resolve inward' : order.fulfillmentStatus === 'delivered' ? 'View account' : 'Continue fulfilment';
+            const texts = order.quantityText || {};
+            const orderLines: any[] = order.lines || [];
+            const linesReady = orderLines.filter((line: any) => Number(line.readyQuantity || 0) > 0).length;
+            const linesDone = orderLines.filter((line: any) => Number(line.dispatchedQuantity || 0) >= Number(line.orderedQuantity || 0) && Number(line.orderedQuantity || 0) > 0).length;
+            const reserveText = reserveNowText(freeRows, order.id);
             return <article key={order.id} className="p-5">
               <div className="grid gap-5 lg:grid-cols-[1.1fr_1fr_1fr_0.8fr_1fr] lg:items-center">
-              <div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><p className="text-lg font-black text-[var(--ink)]">{order.orderNumber}</p><StatusPill tone={statusTone(order.fulfillmentStatus)} className="capitalize">{statusLabel(order.fulfillmentStatus)}</StatusPill></div>{order.quoteId ? <Link href={`/dashboard/quotes/${order.quoteId}`} className="mt-1 block truncate text-xs font-bold text-[var(--brand-700)] hover:underline">Quote {order.quoteNumber || order.quoteId}</Link> : <p className="mt-1 text-xs font-bold text-[var(--brand-700)]">Direct sales order</p>}<p className="mt-2 truncate text-sm font-black text-[var(--ink)]">{order.customer?.name || 'Customer'}</p><p className="text-xs font-semibold text-[var(--ink-4)]">{order.owner?.name || 'Sales user'} · {order.lines?.length || 0} line(s)</p></div>
-              <div className="space-y-2 text-xs font-bold text-[var(--ink-3)]"><div className="flex justify-between gap-3"><span>Reserved / ready</span><span className="text-emerald-700">{qty(quantities.reserved)} / {qty(quantities.readyToPick)}</span></div><div className="flex justify-between gap-3"><span>Left to dispatch</span><span className="text-[var(--brand-700)]">{qty(quantities.leftToDispatch)}</span></div><div className="flex justify-between gap-3"><span>Pending inward</span><span className="text-amber-800">{qty(quantities.backordered)}</span></div><div className="h-1.5 overflow-hidden rounded-full bg-[var(--muted)]"><div className="h-full rounded-full bg-emerald-500" style={{ width: `${quantities.ordered ? Math.min(100, (quantities.dispatched / quantities.ordered) * 100) : 0}%` }} /></div><p className="text-xs uppercase tracking-wider text-[var(--ink-5)]">{qty(quantities.dispatched)} / {qty(quantities.ordered)} dispatched</p></div>
+              <div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><Link href={`/dashboard/orders/${order.id}`} className="text-lg font-black text-[var(--ink)] hover:underline">{order.orderNumber}</Link><StatusPill tone={statusTone(order.fulfillmentStatus)} className="capitalize">{statusLabel(order.fulfillmentStatus)}</StatusPill></div>{order.quoteId ? <Link href={`/dashboard/quotes/${order.quoteId}`} className="mt-1 block truncate text-xs font-bold text-[var(--brand-700)] hover:underline">Quote {order.quoteNumber || order.quoteId}</Link> : <p className="mt-1 text-xs font-bold text-[var(--brand-700)]">Direct sales order</p>}<p className="mt-2 truncate text-sm font-black text-[var(--ink)]">{documentParty(order, order.customer).label || 'Customer'}</p><p className="text-xs font-semibold text-[var(--ink-4)]">{order.owner?.name || 'Sales user'} · {order.lines?.length || 0} line(s)</p></div>
+              <div className="space-y-2 text-xs font-bold text-[var(--ink-3)]"><div className="flex justify-between gap-3"><span>Ready</span><span className="text-right text-emerald-700">{texts.ready || '0'}</span></div><div className="flex justify-between gap-3"><span>Waiting</span><span className="text-right text-amber-800">{texts.waiting || '0'}</span></div><div className="flex justify-between gap-3"><span>Left to dispatch</span><span className="text-right text-[var(--brand-700)]">{texts.leftToDispatch || '0'}</span></div><div className="h-1.5 overflow-hidden rounded-full bg-[var(--muted)]"><div className="h-full rounded-full bg-emerald-500" style={{ width: `${orderLines.length ? Math.min(100, (linesDone / orderLines.length) * 100) : 0}%` }} /></div><p className="text-xs uppercase tracking-wider text-[var(--ink-5)]">{texts.dispatched || '0'} of {texts.ordered || '0'} sent · {linesReady} of {orderLines.length} line{orderLines.length === 1 ? '' : 's'} ready</p></div>
               <div><span className={`inline-flex rounded-full px-3 py-1.5 text-xs font-black uppercase tracking-wider ${order.paymentMode === 'cash' ? 'bg-emerald-50 text-emerald-800' : 'bg-blue-50 text-blue-800'}`}>{order.paymentMode} · {order.paymentStatus}</span><p className="mt-2 text-xs font-bold text-[var(--ink-4)]">Advance {money(order.advanceAmount)}</p><p className="mt-1 text-xs font-bold text-[var(--ink-4)]">{order.paymentTerms || 'Terms not recorded'}</p></div>
               <div className="text-left lg:text-right"><p className="text-xl font-black text-[var(--ink)]">{money(order.totalAmount)}</p><p className="mt-1 text-xs font-semibold text-[var(--ink-4)]">Due {money(Math.max(0, Number(order.totalAmount || 0) - Number(order.advanceAmount || 0)))}</p><p className="mt-1 text-xs font-bold uppercase tracking-wider text-[var(--ink-5)]">{order.promisedDate ? `Promise ${new Date(order.promisedDate).toLocaleDateString('en-IN')}` : 'No promise date'}</p></div>
-              <div className="flex flex-wrap gap-2"><Link href={primaryHref} className="inline-flex items-center rounded-xl bg-[var(--brand-600)] px-3 py-2 text-xs font-black uppercase tracking-wider text-white"><Truck className="mr-1.5 h-3.5 w-3.5" />{primaryLabel}</Link><a href={orderPdf} target="_blank" rel="noreferrer" className="inline-flex items-center rounded-xl border border-[var(--line)] px-3 py-2 text-xs font-black uppercase"><Download className="mr-1.5 h-3.5 w-3.5" /> PDF</a><button type="button" aria-expanded={Boolean(expanded[order.id])} onClick={() => setExpanded((current) => ({ ...current, [order.id]: !current[order.id] }))} className="inline-flex items-center rounded-xl bg-[var(--muted)] px-3 py-2 text-xs font-black uppercase">Details<ChevronDown className={`ml-1 h-4 w-4 ${expanded[order.id] ? 'rotate-180' : ''}`} /></button>{canCancel && order.status !== 'cancelled' && Number(quantities.dispatched || 0) <= Number(quantities.returned || 0) ? <button type="button" disabled={busy.isBusy()} onClick={() => { setCancelError(''); setCancelReason(''); setCancelling(order); }} className="inline-flex min-h-9 items-center rounded-xl border border-[var(--line)] px-3 py-2 text-xs font-black uppercase text-[var(--danger)] disabled:opacity-50">Cancel order</button> : null}</div>
+              <div className="flex flex-col items-start gap-2"><NextStepAction step={steps[order.id]} reserve={reserveText ? { text: reserveText, busy: reserving === order.id, disabled: busy.isBusy(), onClick: () => runFill(order.id) } : null} /><div className="flex flex-wrap gap-2"><Link href={`/dashboard/orders/${order.id}`} className="inline-flex min-h-9 items-center rounded-xl border border-[var(--line)] px-3 py-2 text-xs font-black uppercase">Open order</Link><a href={orderPdf} target="_blank" rel="noreferrer" className="inline-flex items-center rounded-xl border border-[var(--line)] px-3 py-2 text-xs font-black uppercase"><Download className="mr-1.5 h-3.5 w-3.5" /> PDF</a><button type="button" aria-expanded={Boolean(expanded[order.id])} onClick={() => setExpanded((current) => ({ ...current, [order.id]: !current[order.id] }))} className="inline-flex items-center rounded-xl bg-[var(--muted)] px-3 py-2 text-xs font-black uppercase">Details<ChevronDown className={`ml-1 h-4 w-4 ${expanded[order.id] ? 'rotate-180' : ''}`} /></button>{canCancel && order.status !== 'cancelled' && Number(quantities.dispatched || 0) <= Number(quantities.returned || 0) ? <button type="button" disabled={busy.isBusy()} onClick={() => setCancelling(order)} className="inline-flex min-h-9 items-center rounded-xl border border-[var(--line)] px-3 py-2 text-xs font-black uppercase text-[var(--danger)] disabled:opacity-50">Cancel order</button> : null}</div></div>
               </div>
-              {expanded[order.id] ? <div className="mt-4 grid gap-2 border-t border-[var(--line)] pt-4 md:grid-cols-2 xl:grid-cols-3">{(order.lines || []).map((line: any) => <div key={line.id} className="rounded-xl bg-[var(--muted)] p-3"><div className="flex justify-between gap-3"><p className="truncate text-xs font-black">{line.sku} · {line.name}</p><span className="text-xs font-black uppercase text-[var(--ink-4)]">{statusLabel(line.status)}</span></div><p className="mt-2 text-xs font-semibold text-[var(--ink-4)]">MRP {line.mrpInclusive == null ? 'missing' : money(line.mrpInclusive)} · NRP {line.nrpInclusive == null ? 'missing' : money(line.nrpInclusive)} · Special {money(line.specialRateInclusive)}</p>{readsInBoxes(line) ? <p className="mt-1 text-xs font-semibold text-[var(--ink-4)]">{boxLabel(line.orderedQuantity, line)} ordered · {boxLabel(line.reservedQuantity, line)} reserved · {boxLabel(line.backorderedQuantity, line)} pending · {boxLabel(line.dispatchedQuantity, line)} dispatched</p> : null}<p className="mt-1 text-xs font-bold uppercase text-[var(--ink-5)]">{readsInBoxes(line) ? boxLabel(line.remainingQuantity, line) : qty(line.remainingQuantity)} left · {line.mrpConfirmedAt ? 'MRP confirmed' : 'MRP confirmation missing'}</p></div>)}</div> : null}
+              {expanded[order.id] ? <div className="mt-4 grid gap-2 border-t border-[var(--line)] pt-4 md:grid-cols-2 xl:grid-cols-3">{(order.lines || []).map((line: any) => <div key={line.id} className="rounded-xl bg-[var(--muted)] p-3"><div className="flex justify-between gap-3"><p className="truncate text-xs font-black">{line.sku} · {line.name}</p><span className="text-xs font-black uppercase text-[var(--ink-4)]">{statusLabel(line.status)}</span></div><p className="mt-2 text-xs font-semibold text-[var(--ink-4)]">MRP {line.mrpInclusive == null ? 'missing' : money(line.mrpInclusive)} · NRP {line.nrpInclusive == null ? 'missing' : money(line.nrpInclusive)} · Special {money(line.specialRateInclusive)}</p><p className="mt-1 text-xs font-semibold text-[var(--ink-3)]">{qtyText(line.orderedQuantity, line)} ordered · Ready {qtyText(line.readyQuantity, line)} · Waiting {qtyText(line.backorderedQuantity, line)}{Number(line.backorderedQuantity || 0) > 0 && line.waitingText ? ` (${line.waitingText})` : ''} · Sent {qtyText(line.dispatchedQuantity, line)}</p><p className="mt-1 text-xs font-bold uppercase text-[var(--ink-5)]">{qtyText(line.remainingQuantity, line)} left · {line.mrpConfirmedAt ? 'MRP confirmed' : 'MRP confirmation missing'}</p></div>)}</div> : null}
             </article>;
           })}
         </div>

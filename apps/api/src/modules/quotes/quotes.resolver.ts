@@ -103,6 +103,9 @@ export class QuoteOutput {
   @Field(() => GraphQLJSON, { nullable: true })
   quoteMeta?: any;
 
+  @Field(() => GraphQLJSON, { nullable: true, description: 'Who the quote is made out to when not the customer: { profileId, name, gstin, address, city, state, stateCode }. Null = the customer.' })
+  billTo?: any;
+
   @Field(() => GraphQLJSON, { nullable: true })
   customer?: any;
 
@@ -171,6 +174,9 @@ export class CreateQuoteInput {
 
   @Field(() => Boolean, { nullable: true, description: 'Save an incomplete commercial draft without enabling send, PDF, share, approval, or conversion.' })
   saveAsDraft?: boolean;
+
+  @Field(() => String, { nullable: true, description: 'Who the quote is made out to, as JSON { profileId?, name, gstin?, address?, city?, state? }. Null or empty = the customer.' })
+  billTo?: string;
 }
 
 @InputType()
@@ -213,6 +219,9 @@ export class UpdateQuoteInput {
 
   @Field(() => Date, { nullable: true, description: 'updatedAt of the quote as the screen loaded it. A save after someone else saved is refused.' })
   expectedUpdatedAt?: Date;
+
+  @Field(() => String, { nullable: true, description: 'Who the quote is made out to, as JSON { profileId?, name, gstin?, address?, city?, state? }. Null or empty = the customer.' })
+  billTo?: string;
 }
 
 @InputType()
@@ -228,6 +237,12 @@ export class UpdateQuotePresentationInput {
 
   @Field(() => String, { nullable: true, description: 'JSON array of non-commercial line presentation fields' })
   linePresentation?: string;
+}
+
+/** Stock taken from other orders at order time needs the right to move held stock. */
+function hasTakeFrom(value: unknown) {
+  const text = String(value ?? '').trim();
+  return Boolean(text) && text !== '[]' && text !== 'null';
 }
 
 @InputType()
@@ -258,6 +273,18 @@ export class CreateSalesOrderInput {
 
   @Field(() => String, { nullable: true, description: 'How the advance was paid: cash (default), upi, neft, rtgs, card, cheque, bank_transfer, other.' })
   advancePaymentMode?: string;
+
+  @Field(() => String, { nullable: true, description: 'Bill-to of the order as JSON. Left out: copied from the quote. "null" or empty name: the customer.' })
+  billTo?: string;
+
+  @Field(() => Boolean, { nullable: true, description: 'Deliver complete only: part challans are refused unless an owner overrides.' })
+  deliverComplete?: boolean;
+
+  @Field(() => String, { nullable: true, description: 'JSON [{ fromSalesOrderLineId, productId, quantity }]: held stock moved from other orders to this one in the same transaction. Permission reservations.move.' })
+  takeFrom?: string;
+
+  @Field(() => String, { nullable: true, description: 'Required with takeFrom. Shown to the other order\'s salesperson.' })
+  takeFromReason?: string;
 }
 
 @InputType()
@@ -273,6 +300,10 @@ export class CreateDirectSalesOrderInput {
   @Field({ nullable: true }) idempotencyKey?: string;
   @Field({ nullable: true, description: 'gst (default) or non_gst, as on a quote' }) taxMode?: string;
   @Field({ nullable: true, description: 'How the advance was paid: cash (default), upi, neft, rtgs, card, cheque, bank_transfer, other.' }) advancePaymentMode?: string;
+  @Field({ nullable: true, description: 'Who the order is made out to, as JSON. Null = the customer.' }) billTo?: string;
+  @Field(() => Boolean, { nullable: true, description: 'Deliver complete only: part challans are refused unless an owner overrides.' }) deliverComplete?: boolean;
+  @Field(() => String, { nullable: true, description: 'JSON [{ fromSalesOrderLineId, productId, quantity }]: held stock moved from other orders to this one in the same transaction. Permission reservations.move.' }) takeFrom?: string;
+  @Field(() => String, { nullable: true, description: 'Required with takeFrom. Shown to the other order\'s salesperson.' }) takeFromReason?: string;
 }
 
 @Resolver(() => QuoteOutput)
@@ -563,12 +594,14 @@ export class QuotesResolver {
   @Mutation(() => GraphQLJSON)
   async createSalesOrderFromQuote(@Args('input') input: CreateSalesOrderInput, @Context() ctx: GraphqlRequestContext) {
     const user = await requireRoles(this.prisma, ctx, ['admin', 'owner', 'sales_manager', 'office_staff']);
+    if (hasTakeFrom(input.takeFrom)) await requirePermission(this.prisma, ctx, 'reservations.move');
     return this.quotes.createSalesOrderFromQuote(input as any, user.id);
   }
 
   @Mutation(() => GraphQLJSON)
   async createDirectSalesOrder(@Args('input') input: CreateDirectSalesOrderInput, @Context() ctx: GraphqlRequestContext) {
     const user = await requireRoles(this.prisma, ctx, ['admin', 'owner', 'sales_manager', 'office_staff']);
+    if (hasTakeFrom(input.takeFrom)) await requirePermission(this.prisma, ctx, 'reservations.move');
     return this.quotes.createDirectSalesOrder(input as any, user.id, user.role);
   }
 

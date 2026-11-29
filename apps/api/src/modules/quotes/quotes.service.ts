@@ -17,6 +17,12 @@ import { StoredImageService } from '../assets/stored-image.service';
 import { ReceivablesService } from '../receivables/receivables.service';
 import { tileCoveragePerPack, tilePricingChoice } from '../common/tile-pricing-unit';
 import { quoteLineKey as sharedQuoteLineKey } from '@marble-park/pricing-contract/quote-line-key';
+import { Prisma } from '@prisma/client';
+import { billToName, resolveBillToTx, sameBillTo } from '../billing-parties/bill-to';
+import { assertOneOffOrderStockTx } from '../common/one-off';
+import { demandOnPurchaseOrder } from '../common/demand-status';
+import { addToUnits, loadWaitingSupply, unitLabel, unitsText, waitingDetail, type UnitQuantity } from '../fulfilment/order-readings';
+import { takeStockForNewOrderTx } from '../fulfilment/order-changes.service';
 
 export interface CreateQuoteInput {
   quoteType?: string;
@@ -35,6 +41,8 @@ export interface CreateQuoteInput {
   supersedesQuoteId?: string | null;
   architectId?: string | null;
   saveAsDraft?: boolean;
+  /** Bill-to as JSON (or object); null/empty = the customer. Left out on a revision: copied from the quote it revises. */
+  billTo?: unknown;
   /** Internal only (not in GraphQL): runs inside the quote's own transaction. */
   afterCreateTx?: (tx: any, quote: any) => Promise<void>;
 }
@@ -52,6 +60,8 @@ export interface UpdateQuoteInput {
   coverImage?: string;
   architectId?: string | null;
   saveAsDraft?: boolean;
+  /** Bill-to as JSON (or object); null/empty = the customer. Left out = unchanged. */
+  billTo?: unknown;
 }
 
 export interface UpdateQuotePresentationInput {
@@ -71,6 +81,13 @@ export interface CreateDirectSalesOrderInput {
   notes?: string;
   lines: any[] | string;
   idempotencyKey?: string;
+  /** Bill-to as JSON (or object); null/empty = the customer. */
+  billTo?: unknown;
+  /** Part challans are refused unless an owner overrides. */
+  deliverComplete?: boolean;
+  /** JSON [{ fromSalesOrderLineId, productId, quantity }]: held stock to move from other orders to this one (permission reservations.move). */
+  takeFrom?: string;
+  takeFromReason?: string;
 }
 
 export interface CreateSalesOrderInput {
@@ -82,6 +99,13 @@ export interface CreateSalesOrderInput {
   idempotencyKey?: string;
   promisedDate?: Date;
   paymentTerms?: string;
+  /** Bill-to as JSON; left out = the quote's bill-to. */
+  billTo?: unknown;
+  /** Part challans are refused unless an owner overrides. */
+  deliverComplete?: boolean;
+  /** JSON [{ fromSalesOrderLineId, productId, quantity }]: held stock to move from other orders to this one (permission reservations.move). */
+  takeFrom?: string;
+  takeFromReason?: string;
 }
 
 // Quote names read "<Customer first name>-<serial>" and each saved revision of
@@ -200,6 +224,27 @@ export class QuotesService {
     } as any) as any;
   }
 
+  /**
+   * The register's extra search terms for a typed word: the customer's saved billing
+   * names / GSTIN (not archived), and the quote's own "bill to" name (stored as JSON,
+   * so it is matched with one small raw query over the quotes that carry one).
+   */
+  private async quoteBillingSearchTerms(search: string): Promise<any[]> {
+    const gst = search.replace(/\s+/g, '');
+    const terms: any[] = [
+      { customer: { billingProfiles: { some: { archivedAt: null, OR: [
+        { name: { contains: search, mode: 'insensitive' } },
+        ...(gst ? [{ gstin: { contains: gst, mode: 'insensitive' } }] : []),
+      ] } } } },
+    ];
+    const rows = await this.prisma.$queryRaw<Array<{ id: string }>>(Prisma.sql`
+      SELECT "id" FROM "Quote"
+      WHERE "billTo" IS NOT NULL AND position(lower(${search}) in lower("billTo"->>'name')) > 0
+      LIMIT 200`);
+    if (rows.length) terms.push({ id: { in: rows.map((row) => row.id) } });
+    return terms;
+  }
+
   async quotePage(args?: {
     ownerId?: string; status?: string; quoteType?: string; architectId?: string; search?: string; customerSearch?: string;
     ownerSearch?: string; dateFrom?: Date; dateTo?: Date; sort?: string; take?: number; skip?: number;
@@ -218,6 +263,7 @@ export class QuotesService {
     const ownerSearch = String(args?.ownerSearch || '').trim();
     const and: any[] = [];
     if (search) and.push({ OR: [
+      ...(await this.quoteBillingSearchTerms(search)),
       { quoteNumber: { contains: search, mode: 'insensitive' } },
       { title: { contains: search, mode: 'insensitive' } },
       { projectName: { contains: search, mode: 'insensitive' } },
@@ -356,6 +402,11 @@ export class QuotesService {
       data.supersedesQuoteId ? this.prisma.quote.findUnique({ where: { id: data.supersedesQuoteId } }) : Promise.resolve(null),
     ]);
     const baseNumberForRevision = parentRow ? this.baseQuoteNumber(parentRow) : '';
+    // Who the quote is made out to (null = the customer). A revision keeps its parent's unless the screen sent one.
+    const requestedBillTo = await resolveBillToTx(this.prisma, customerId, data.billTo);
+    const billTo = requestedBillTo !== undefined
+      ? requestedBillTo
+      : parentRow && (parentRow as any).customerId === customerId ? ((parentRow as any).billTo || null) : null;
     const quoteMeta = this.normalizeQuoteMeta(
       {
         ...rawQuoteMeta,
@@ -421,11 +472,12 @@ export class QuotesService {
             await this.releaseReservationsTx(tx, supersedesId, 'Quote superseded by revision');
           }
 
-          const { intentId, supersedesQuoteId: _supersedesQuoteId, saveAsDraft: _saveAsDraft, architectId: _architectId, quoteType: _quoteType, afterCreateTx: _afterCreateTx, ...quoteData } = data as any;
+          const { intentId, supersedesQuoteId: _supersedesQuoteId, saveAsDraft: _saveAsDraft, architectId: _architectId, quoteType: _quoteType, afterCreateTx: _afterCreateTx, billTo: _billTo, ...quoteData } = data as any;
           const quote = await tx.quote.create({
             data: {
               id: ulid(),
               ...quoteData,
+              billTo: billTo || Prisma.DbNull,
               customerId,
               ownerId,
               leadId,
@@ -506,7 +558,7 @@ export class QuotesService {
       }
     }
     if (!created) throw new BadRequestException(lastError?.message || 'Could not allocate quote number');
-    await this.audit(actorUserId || created.ownerId, 'quote.create', created.id, `Created ${created.quoteNumber}`, { customerId: created.customerId, incompletePricing, quoteType });
+    await this.audit(actorUserId || created.ownerId, 'quote.create', created.id, `Created ${created.quoteNumber}${billTo ? ` in the name of ${billTo.name}` : ''}`, { customerId: created.customerId, incompletePricing, quoteType, billTo: billTo || null });
     await this.notifications.createMany([
       {
         title: incompletePricing ? 'Quote pricing incomplete' : created.approvalStatus === 'pending' ? 'Quote price approval required' : 'Quote ready',
@@ -563,6 +615,16 @@ export class QuotesService {
     const saveAsDraft = Boolean((data as any).saveAsDraft);
     const updateData: any = { ...data };
     delete updateData.saveAsDraft;
+    // Bill-to: changed while the quote can be edited; once it has an order, the order holds it.
+    delete updateData.billTo;
+    let billToChange: { from: any; to: any } | null = null;
+    const nextBillTo = await resolveBillToTx(this.prisma, current.customerId, (data as any).billTo);
+    if (nextBillTo !== undefined && !sameBillTo(current.billTo, nextBillTo)) {
+      const orders = await this.prisma.salesOrder.count({ where: { quoteId: id, status: { not: 'cancelled' } } });
+      if (orders > 0) throw new BadRequestException('This quote already has an order. Change the bill-to on the order.');
+      updateData.billTo = nextBillTo || Prisma.DbNull;
+      billToChange = { from: current.billTo || null, to: nextBillTo || null };
+    }
     const currentServerMeta = this.serverMeta(current.quoteMeta);
     const actorId = actorUserId || current.ownerId;
     let revisionBump: { versionNumber: number; quoteNumber: string; previousNumber: string; previousTotal: number } | null = null;
@@ -682,7 +744,13 @@ export class QuotesService {
       }
       await tx.auditEvent.create({ data: { id: ulid(), actorUserId: actorUserId || saved.ownerId,
         action: 'quote.update', entityType: 'Quote', entityId: id,
-        summary: revisionBump ? `Saved revision ${saved.quoteNumber} (was ${revisionBump.previousNumber})` : `Saved ${saved.quoteNumber} and its normalized lines atomically`, metadata: JSON.parse(JSON.stringify({ ...updateData, revisionBump })) } });
+        summary: revisionBump ? `Saved revision ${saved.quoteNumber} (was ${revisionBump.previousNumber})` : `Saved ${saved.quoteNumber} and its normalized lines atomically`, metadata: JSON.parse(JSON.stringify({ ...updateData, billTo: billToChange ? billToChange.to : undefined, revisionBump })) } });
+      if (billToChange) {
+        const customer = saved.customer || await tx.customer.findUnique({ where: { id: saved.customerId } });
+        await tx.auditEvent.create({ data: { id: ulid(), actorUserId: actorUserId || saved.ownerId, action: 'quote.bill_to_changed', entityType: 'Quote', entityId: id,
+          summary: `${saved.quoteNumber}: bill-to changed from ${billToName(billToChange.from, customer)} to ${billToName(billToChange.to, customer)}`,
+          metadata: JSON.parse(JSON.stringify({ quoteId: id, quoteNumber: saved.quoteNumber, from: billToChange.from, to: billToChange.to })) } });
+      }
       return saved;
     }, { timeout: 15000 });
     await this.notifications.createMany([
@@ -834,6 +902,8 @@ export class QuotesService {
       architectName: quote.architectName,
       lines,
       quoteMeta,
+      // Who the quote is made out to (null = the customer), so the shared PDF prints the same name as the staff PDF.
+      billTo: quote.billTo || null,
       customer: { name: customer.name, mobile: customer.mobile, phone: customer.phone, siteAddress: customer.siteAddress, city: customer.city, coverImage: customer.coverImage, architectName: customer.architectName, designerName: customer.designerName },
       architect: architect ? { name: architect.name, firmName: architect.firmName } : null,
       owner: { name: owner.name, phone: owner.phone },
@@ -873,6 +943,7 @@ export class QuotesService {
         documentFooter: settings.documentFooter,
         supportPhone: settings.supportPhone,
         supportEmail: settings.supportEmail,
+        selectionCoverImage: (settings as any).selectionCoverImage || '/brand/showroom-front.jpg',
         quoteBrandSelectionMode: (settings as any).quoteBrandSelectionMode || 'all',
         quoteBrandIds: Array.isArray((settings as any).quoteBrandIds) ? (settings as any).quoteBrandIds : [],
         tileQuoteBrandSelectionMode: (settings as any).tileQuoteBrandSelectionMode || (settings as any).quoteBrandSelectionMode || 'all',
@@ -1151,6 +1222,9 @@ export class QuotesService {
           const latestQuote = await tx.quote.findUnique({ where: { id: quote.id }, include: quoteInclude } as any) as any;
           if (!latestQuote) throw new NotFoundException('Quote not found');
           if (latestQuote.approvalStatus === 'pending') throw new BadRequestException('Owner approval is required before creating an order.');
+          // The order is made out to the quote's bill-to unless the person creating it changed it.
+          const requestedBillTo = await resolveBillToTx(tx, latestQuote.customerId, (input as any).billTo);
+          const orderBillTo: any = requestedBillTo !== undefined ? requestedBillTo : (latestQuote.billTo || null);
 
           let quoteLines = await tx.quoteLine.findMany({ where: { quoteId: quote.id }, orderBy: { lineNo: 'asc' } });
           if (!quoteLines.length) {
@@ -1161,6 +1235,7 @@ export class QuotesService {
           }
 
           const selected = this.selectOrderLines(latestQuote, quoteLines as any[], requestedSelections);
+          await this.assertOneOffStockTx(tx, selected.items.map((item: any) => ({ productId: item.quoteLine.productId, qty: item.quantity })));
           const commercial = priceQuoteLines(selected.lines, { mode: 'FIXED_AMOUNT', value: 0 }, { requireMrp: true, preserveAllocatedDiscount: true });
           const totalAmount = commercial.totals.grandTotal;
           const advanceAmount = paymentMode === 'cash' ? Number(input.advanceAmount || 0) : 0;
@@ -1202,6 +1277,8 @@ export class QuotesService {
               leadId: latestQuote.leadId,
               customerId: latestQuote.customerId,
               ownerId: latestQuote.ownerId,
+              billTo: orderBillTo || Prisma.DbNull,
+              deliverComplete: Boolean(input.deliverComplete),
               status: 'open',
               paymentMode,
               paymentStatus,
@@ -1228,7 +1305,9 @@ export class QuotesService {
 
           await this.syncSalesOrderLinesTx(tx, { quote: latestQuote, salesOrder, lines: commercial.lines });
           const salesOrderLines = await tx.salesOrderLine.findMany({ where: { salesOrderId } });
-          await this.createReservationsForSalesOrder(tx, { quote: latestQuote, salesOrder, lines: commercial.lines, salesOrderLines });
+          await this.createReservationsForSalesOrder(tx, { quote: latestQuote, salesOrder, lines: commercial.lines, salesOrderLines, actorUserId });
+          // "Take N from SO/…": held stock moves from other orders to this one, in this same transaction.
+          await takeStockForNewOrderTx(tx, { salesOrder, takeFrom: input.takeFrom, reason: input.takeFromReason, actorUserId, idempotencyKey });
           await this.syncSalesOrderLinesTx(tx, { quote: latestQuote, salesOrder, lines: commercial.lines });
           await tx.dispatchJob.create({
             data: {
@@ -1282,6 +1361,9 @@ export class QuotesService {
               type: 'sales_order_created', message: `${salesOrder.orderNumber} created for selected quote quantities as ${paymentMode.toUpperCase()} (${paymentStatus}).`,
             },
           }).catch(() => null);
+          await tx.auditEvent.create({ data: { id: ulid(), actorUserId, action: 'sales_order.create', entityType: 'SalesOrder', entityId: salesOrder.id,
+            summary: `Created ${salesOrder.orderNumber} from ${latestQuote.quoteNumber}${orderBillTo ? ` in the name of ${billToName(orderBillTo, latestQuote.customer)}` : ''}`,
+            metadata: JSON.parse(JSON.stringify({ salesOrderId: salesOrder.id, quoteId: latestQuote.id, quoteNumber: latestQuote.quoteNumber, customerId: latestQuote.customerId, paymentMode, totalAmount, billTo: orderBillTo, billToChangedFromQuote: requestedBillTo !== undefined && !sameBillTo(latestQuote.billTo, requestedBillTo) })) } });
           await tx.notification.createMany({
             data: [
               { id: ulid(), title: 'Sales order created', message: `${salesOrder.orderNumber} created from ${latestQuote.quoteNumber}.`, type: 'sales_order_created', entityType: 'SalesOrder', entityId: salesOrder.id, href: '/dashboard/orders', targetRole: 'owner', metadata: { quoteId: latestQuote.id, salesOrderId: salesOrder.id, paymentMode, paymentStatus, totalAmount, salesOrderPdfUrl: `/api/pdf/order/${salesOrder.id}` } },
@@ -1348,12 +1430,15 @@ export class QuotesService {
       throw new BadRequestException('Advance amount must be between zero and the order total.');
     }
     const idempotencyKey = String(input.idempotencyKey || ulid()).trim();
+    // Who the order is made out to (null = the customer).
+    const directBillTo: any = (await resolveBillToTx(this.prisma, customerId, (input as any).billTo)) || null;
 
     for (let attempt = 0; attempt < 3; attempt += 1) {
       try {
         return await this.prisma.$transaction(async (tx) => {
           const existing = await tx.salesOrder.findUnique({ where: { idempotencyKey } }).catch(() => null);
           if (existing) return existing;
+          await this.assertOneOffStockTx(tx, lines);
           if (paymentMode === 'credit') {
             await this.assertCustomerCreditAvailableTx(tx, customerId, commercial.totals.grandTotal);
           }
@@ -1372,6 +1457,8 @@ export class QuotesService {
           const salesOrder = await tx.salesOrder.create({
             data: {
               id: salesOrderId, orderNumber, quoteId: null, idempotencyKey, leadId: lead.id, customerId, ownerId,
+              billTo: directBillTo || Prisma.DbNull,
+              deliverComplete: Boolean(input.deliverComplete),
               status: 'open', paymentMode, paymentStatus,
               paymentTerms: String(input.paymentTerms || (paymentMode === 'credit' ? 'Net 30' : 'Cash on order')).trim(),
               promisedDate: input.promisedDate ? new Date(input.promisedDate) : new Date(Date.now() + 86400000),
@@ -1423,7 +1510,9 @@ export class QuotesService {
             }));
           }
           const source = { id: null, ownerId, customerId, quoteNumber: 'Direct order' };
-          await this.createReservationsForSalesOrder(tx, { quote: source, salesOrder, lines, salesOrderLines: orderLines });
+          await this.createReservationsForSalesOrder(tx, { quote: source, salesOrder, lines, salesOrderLines: orderLines, actorUserId });
+          // "Take N from SO/…": held stock moves from other orders to this one, in this same transaction.
+          await takeStockForNewOrderTx(tx, { salesOrder, takeFrom: input.takeFrom, reason: input.takeFromReason, actorUserId, idempotencyKey });
           await tx.dispatchJob.create({
             data: { id: ulid(), quoteId: null, salesOrderId, customerId, siteAddress: customer.siteAddress || '', status: 'pending', dueDate: salesOrder.promisedDate || new Date(Date.now() + 86400000), ownerId, updatedAt: new Date() },
           });
@@ -1437,7 +1526,7 @@ export class QuotesService {
             { id: ulid(), title: 'Direct sales order created', message: `${orderNumber} is assigned to you. Track fulfilment from the order register.`, type: 'sales_order_created', entityType: 'SalesOrder', entityId: salesOrderId, targetUserId: ownerId, href: `/dashboard/orders?search=${encodeURIComponent(orderNumber)}` },
             { id: ulid(), title: 'New direct order for fulfilment', message: `${orderNumber}. Review reserved and pending-inward quantities before dispatch.`, type: 'dispatch_ready', entityType: 'SalesOrder', entityId: salesOrderId, targetRole: 'dispatch_ops', href: `/dashboard/dispatch?search=${encodeURIComponent(orderNumber)}` },
           ] });
-          await tx.auditEvent.create({ data: { id: ulid(), actorUserId, action: 'sales_order.direct_create', entityType: 'SalesOrder', entityId: salesOrderId, summary: `Created direct order ${orderNumber}`, metadata: { customerId, ownerId, totalAmount: commercial.totals.grandTotal, taxTreatment: 'EXCLUSIVE', taxMode, ...(floorOverride ? { belowFloorApprovedBy: actorUserId, floorBreaches: commercial.floorBreaches } : {}) } } });
+          await tx.auditEvent.create({ data: { id: ulid(), actorUserId, action: 'sales_order.direct_create', entityType: 'SalesOrder', entityId: salesOrderId, summary: `Created direct order ${orderNumber}${directBillTo ? ` in the name of ${directBillTo.name}` : ''}`, metadata: { salesOrderId, customerId, ownerId, totalAmount: commercial.totals.grandTotal, taxTreatment: 'EXCLUSIVE', taxMode, billTo: directBillTo, ...(floorOverride ? { belowFloorApprovedBy: actorUserId, floorBreaches: commercial.floorBreaches } : {}) } } });
           return salesOrder;
         }, { isolationLevel: 'Serializable', timeout: 30000 });
       } catch (error: any) {
@@ -1824,6 +1913,7 @@ export class QuotesService {
     if (requestedStatus && requestedStatus !== 'all') {
       const statusMap: Record<string, string[]> = {
         pending_inward: ['pending_inward'],
+        partial_ready: ['partial_ready'],
         ready_to_pick: ['ready', 'partial_ready'],
         partial_dispatch: ['partial_dispatched'],
         dispatched: ['dispatched'],
@@ -1859,6 +1949,7 @@ export class QuotesService {
         promisedDate: true,
         advanceAmount: true,
         totalAmount: true,
+        billTo: true,
         lines: true,
         documents: true,
         createdAt: true,
@@ -1895,6 +1986,8 @@ export class QuotesService {
     const towerProducts = towerProductIds.length ? await this.prisma.product.findMany({ where: { id: { in: towerProductIds } }, select: { id: true, category: true, unit: true, baseUom: true, salesUom: true, purchaseUom: true, piecesPerPack: true } }) : [];
     const towerFactor = new Map((towerProducts as any[]).map((product) => [product.id, stockFactor(product)]));
     const towerProductById = new Map((towerProducts as any[]).map((product) => [product.id, product]));
+    // What each waiting line is waiting for (purchase order and ETA), read for the whole page at once.
+    const towerSupply = await loadWaitingSupply(this.prisma, orderIds, lines as any[]);
     const quoteMap = new Map((quotes as any[]).map((quote) => [quote.id, quote]));
     const customerMap = new Map((customers as any[]).map((customer) => [customer.id, customer]));
     const ownerMap = new Map((owners as any[]).map((owner) => [owner.id, owner]));
@@ -1916,6 +2009,22 @@ export class QuotesService {
       const leftToDispatch = Math.max(0, metrics.ordered - metrics.dispatched);
       const readyToPick = Math.max(0, Math.min(leftToDispatch, metrics.reserved + metrics.allocated));
       const status = this.deriveControlTowerStatus(order.status, metrics);
+      // Quantities that keep their unit: boxes, pieces and sets are never added together.
+      const unitTotals: Record<'ordered' | 'ready' | 'waiting' | 'leftToDispatch' | 'dispatched' | 'delivered', UnitQuantity[]> = { ordered: [], ready: [], waiting: [], leftToDispatch: [], dispatched: [], delivered: [] };
+      const lineReadings = new Map<string, { ready: number; waitingText: string | null }>();
+      for (const line of orderLines as any[]) {
+        const left = Math.max(0, Number(line.orderedQuantity || 0) - Number(line.dispatchedQuantity || 0));
+        const ready = order.status === 'cancelled' ? 0 : Math.max(0, Math.min(left, Number(line.reservedQuantity || 0) + Number(line.allocatedQuantity || 0)));
+        const waiting = order.status === 'cancelled' ? 0 : Math.max(0, Number(line.backorderedQuantity || 0));
+        addToUnits(unitTotals.ordered, line.unit, Number(line.orderedQuantity || 0));
+        addToUnits(unitTotals.ready, line.unit, ready);
+        addToUnits(unitTotals.waiting, line.unit, waiting);
+        addToUnits(unitTotals.leftToDispatch, line.unit, order.status === 'cancelled' ? 0 : left);
+        addToUnits(unitTotals.dispatched, line.unit, Number(line.dispatchedQuantity || 0));
+        addToUnits(unitTotals.delivered, line.unit, Number(line.deliveredQuantity || 0));
+        const slices = towerSupply.get(line.id) || [];
+        lineReadings.set(line.id, { ready, waitingText: waiting > 0 ? (slices.length ? waitingDetail(slices) : 'no purchase order yet') : null });
+      }
       const dispatchRows = challanMap.get(order.id) || [];
       const job = jobMap.get(order.id) || null;
       return {
@@ -1925,9 +2034,16 @@ export class QuotesService {
         owner: ownerMap.get(order.ownerId) || null,
         fulfillmentStatus: status,
         quantities: { ...metrics, leftToDispatch, readyToPick },
+        // The same quantities per unit ("263 Box · 12 pc"), as lists and as text.
+        quantitiesByUnit: unitTotals,
+        quantityText: Object.fromEntries(Object.entries(unitTotals).map(([key, list]) => [key, unitsText(list)])),
         lines: orderLines.map((line: any) => ({
           id: line.id,
           lineKey: line.lineKey,
+          unitLabel: unitLabel(line.unit),
+          readyQuantity: lineReadings.get(line.id)?.ready || 0,
+          waitingText: lineReadings.get(line.id)?.waitingText || null,
+          returnedQuantity: line.returnedQuantity,
           sku: line.sku,
           name: line.name,
           brand: line.brand,
@@ -1982,6 +2098,22 @@ export class QuotesService {
       this.prisma.salesOrder.count({ where: statusScope(['delivered']) } as any),
     ]);
     const summaryMetrics = (lineAggregate as any)?._sum || {};
+    // The same totals per unit, so the cards never add boxes, pieces and sets together.
+    const unitGroups: any[] = await (this.prisma.salesOrderLine as any).groupBy({
+      by: ['unit'],
+      where: { AND: [lineScope, { status: { not: 'cancelled' } }] },
+      _sum: { orderedQuantity: true, reservedQuantity: true, allocatedQuantity: true, backorderedQuantity: true, dispatchedQuantity: true, deliveredQuantity: true },
+    });
+    const byUnit: Record<'readyToPick' | 'leftToDispatch' | 'pendingInward' | 'delivered', UnitQuantity[]> = { readyToPick: [], leftToDispatch: [], pendingInward: [], delivered: [] };
+    for (const group of unitGroups) {
+      const sum = group._sum || {};
+      const left = Math.max(0, Number(sum.orderedQuantity || 0) - Number(sum.dispatchedQuantity || 0));
+      addToUnits(byUnit.readyToPick, group.unit, Math.min(left, Number(sum.reservedQuantity || 0) + Number(sum.allocatedQuantity || 0)));
+      addToUnits(byUnit.leftToDispatch, group.unit, left);
+      addToUnits(byUnit.pendingInward, group.unit, Number(sum.backorderedQuantity || 0));
+      addToUnits(byUnit.delivered, group.unit, Number(sum.deliveredQuantity || 0));
+    }
+    const partialReadyOrders = await this.prisma.salesOrder.count({ where: statusScope(['partial_ready']) } as any);
     const totalOrders = Number((orderAggregate as any)?._count || 0);
     const totalAmount = Number((orderAggregate as any)?._sum?.totalAmount || 0);
     const advanceAmount = Number((orderAggregate as any)?._sum?.advanceAmount || 0);
@@ -2003,7 +2135,9 @@ export class QuotesService {
         dueSoonOrders,
         missingPromiseOrders,
         unpricedOrders,
-        statusCounts: { pending_inward: pendingOrders, ready_to_pick: readyOrders, partial_dispatch: partialOrders, dispatched: dispatchedOrders, delivered: deliveredOrders },
+        statusCounts: { pending_inward: pendingOrders, partial_ready: partialReadyOrders, ready_to_pick: readyOrders, partial_dispatch: partialOrders, dispatched: dispatchedOrders, delivered: deliveredOrders },
+        byUnit,
+        unitText: Object.fromEntries(Object.entries(byUnit).map(([key, list]) => [key, unitsText(list)])),
       },
     };
   }
@@ -2018,6 +2152,8 @@ export class QuotesService {
         reservedQty: 0, readyToPickQty: 0, leftToDispatchQty: 0, pendingInwardQty: 0, deliveredQty: 0,
         overdueOrders: 0, dueSoonOrders: 0, missingPromiseOrders: 0, unpricedOrders: 0,
         statusCounts: {},
+        byUnit: { readyToPick: [], leftToDispatch: [], pendingInward: [], delivered: [] },
+        unitText: { readyToPick: '0', leftToDispatch: '0', pendingInward: '0', delivered: '0' },
       },
     };
   }
@@ -2508,7 +2644,7 @@ export class QuotesService {
     let demandsCancelled = 0;
     const demandsOnPurchaseOrder: any[] = [];
     for (const demand of demands) {
-      if (demand.status === 'open' && Number(demand.orderedQuantity || 0) <= 0) {
+      if (!demandOnPurchaseOrder(demand)) {
         await tx.purchaseDemand.update({ where: { id: demand.id }, data: { status: 'cancelled', updatedAt: now } });
         demandsCancelled += 1;
       } else {
@@ -3231,7 +3367,16 @@ export class QuotesService {
     return pricing;
   }
 
-  private async createReservationsForSalesOrder(tx: any, args: { quote: any; salesOrder: any; lines: any[]; salesOrderLines: any[] }) {
+  /**
+   * One-off items will not be restocked: an order beyond what is left is refused,
+   * before any stock is reserved. "Supplier can get more" (makeProductRegular) turns
+   * the item into a regular one, and the order then waits for stock as usual.
+   */
+  private async assertOneOffStockTx(tx: any, lines: Array<{ productId?: string | null; qty?: number; quantity?: number }>) {
+    await assertOneOffOrderStockTx(tx, lines);
+  }
+
+  private async createReservationsForSalesOrder(tx: any, args: { quote: any; salesOrder: any; lines: any[]; salesOrderLines: any[]; actorUserId?: string }) {
     const { quote, salesOrder, lines, salesOrderLines } = args;
     const existing = await tx.reservation.count({ where: { salesOrderId: salesOrder.id } });
     if (existing > 0) return;
@@ -3253,7 +3398,12 @@ export class QuotesService {
 
       // In-transit and excluded locations cannot be promised (stock lane, B2).
       const available = await reservableLotQuantityTx(tx, productId);
-      const reserveQty = Math.min(quantity, available);
+      // A tile sold by the box that may not be sold loose holds whole boxes only: 60 Box ordered with
+      // 503 pc free at 10 a box holds 50 Box and waits for 10 Box; the 3 loose pieces stay free.
+      // Same rule as the fill when stock comes in (common/backorder-fill fillableQuantity).
+      const factor = stockFactor(product);
+      let reserveQty = Math.min(quantity, available);
+      if (reserveQty < quantity && factor > 1 && !(product as any)?.allowLoose) reserveQty = Math.floor(reserveQty / factor) * factor;
       const backorderQty = Math.max(0, quantity - reserveQty);
 
       if (reserveQty > 0) {
@@ -3307,6 +3457,22 @@ export class QuotesService {
             updatedAt: new Date(),
           },
         });
+        if (reserveQty > 0) {
+          // Order history (AuditEvent convention): what the order took from stock when it was made.
+          const unit = String(salesOrderLine.unit || (product as any)?.unit || 'PC').toUpperCase();
+          const sku = (product as any)?.sku || line.sku || 'Item';
+          await tx.auditEvent.create({
+            data: {
+              id: ulid(), actorUserId: args.actorUserId || quote.ownerId || salesOrder.ownerId, action: 'order.stock_reserved',
+              entityType: 'SalesOrder', entityId: salesOrder.id,
+              summary: `${reservedSelling} ${unit} of ${sku} reserved for ${salesOrder.orderNumber} from stock${backorderedSelling > 0 ? `; ${backorderedSelling} ${unit} waiting for stock` : ''}.`,
+              metadata: {
+                salesOrderId: salesOrder.id, salesOrderLineId: salesOrderLine.id, productId, sku, quantity: reservedSelling, unit,
+                baseQuantity: reserveQty, waitingQuantity: backorderedSelling, waitingBaseQuantity: backorderQty,
+              },
+            },
+          });
+        }
       }
     }
   }

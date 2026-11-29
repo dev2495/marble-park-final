@@ -6,11 +6,14 @@ import { syncSalesOrderLinesForQuoteTx } from '../common/stock-posting';
 import { consumeExactReservedLotTx, consumeReservedLotsTx } from '../common/lot-allocation';
 import { applyLotStockPostingTx } from '../common/lot-stock-posting';
 import { fillBackordersForProductsTx, refreshOrderLineStockTx } from '../common/backorder-fill';
-import { closeFinishedDemandsTx } from '../common/demand-status';
+import { refreshDispatchJobStatusTx } from '../common/order-fulfilment-status';
 import { inventoryTruthByProduct, zeroInventoryTruth } from '../common/inventory-truth';
 import { ulid } from 'ulid';
 import { stockFactor, tileBoxReading } from '../common/stock-units';
 import { refusesPartBox } from '@marble-park/pricing-contract/box-quantity';
+import { batchWarningsTx } from '../fulfilment/order-changes.service';
+import { sellingText } from '../common/backorder-fill';
+import { addToUnits, unitsText, type UnitQuantity } from '../fulfilment/order-readings';
 
 export interface CreateDispatchJobInput {
   quoteId?: string;
@@ -46,6 +49,8 @@ export interface CreateChallanInput {
   pickListId?: string;
   /** 'vehicle' (our or a hired vehicle, details required) or 'self_pickup' (customer collects). */
   transportMode?: string;
+  /** Send part of a deliver-complete-only order anyway: owner or admin only, reason required. */
+  overrideDeliverComplete?: { reason?: string | null } | null;
 }
 
 export interface ChallanTransportInput {
@@ -89,18 +94,20 @@ export class DispatchService {
     } as any) as any;
   }
 
-  async dispatchQueue(args?: { status?: string; customerId?: string }): Promise<any[]> {
+  async dispatchQueue(args?: { status?: string; customerId?: string; salesOrderId?: string }): Promise<any[]> {
     const where: any = {};
     if (args?.status) where.status = args.status;
     // The work queue: delivered and cancelled jobs are finished (ask for status 'delivered' to see them).
     else where.status = { in: ['pending', 'packed', 'dispatched'] };
     if (args?.customerId) where.customerId = args.customerId;
+    // One order's jobs (the order page deep link): always shown, however old the order is.
+    if (args?.salesOrderId) where.salesOrderId = args.salesOrderId;
 
     const jobs = await this.prisma.dispatchJob.findMany({
       where,
       include: { customer: true, quote: true, salesOrder: true },
       orderBy: { updatedAt: 'desc' },
-      take: 80,
+      take: args?.salesOrderId ? 200 : 80,
     } as any) as any[];
     if (!jobs.length) return [];
 
@@ -317,6 +324,8 @@ export class DispatchService {
         { sku: { contains: search, mode: 'insensitive' } },
         { name: { contains: search, mode: 'insensitive' } },
         { brand: { contains: search, mode: 'insensitive' } },
+        // An order id (the order page links here with it): that order's lines only.
+        { salesOrderId: search },
         { order: { is: { OR: [
           { orderNumber: { contains: search, mode: 'insensitive' } },
           { quoteId: { contains: search, mode: 'insensitive' } },
@@ -341,7 +350,13 @@ export class DispatchService {
     }
 
     const status = String(args?.status || '').trim().toLowerCase();
-    if (status === 'pending_inward') lineWhere.backorderedQuantity = { gt: 0 };
+    // A line with some stock ready and some still waiting is "partial_ready": it can go in part now.
+    // "pending_inward" is only what has nothing ready at all.
+    if (status === 'pending_inward') { lineWhere.backorderedQuantity = { gt: 0 }; lineWhere.reservedQuantity = 0; lineWhere.allocatedQuantity = 0; }
+    else if (status === 'partial_ready') {
+      lineWhere.backorderedQuantity = { gt: 0 };
+      lineWhere.AND = [...(lineWhere.AND || []), { OR: [{ reservedQuantity: { gt: 0 } }, { allocatedQuantity: { gt: 0 } }] }];
+    }
     else if (status === 'ready_to_pick') lineWhere.status = { in: ['open', 'reserved', 'ready', 'partial_ready'] };
     else if (status === 'partial_dispatch') lineWhere.status = 'partial_dispatched';
     else if (status === 'dispatched') lineWhere.status = 'dispatched';
@@ -370,18 +385,22 @@ export class DispatchService {
       query.cursor = { id: cursor };
       query.skip = 1;
     }
-    const [rawLines, aggregate, total] = await Promise.all([
+    const sumFields = { orderedQuantity: true, reservedQuantity: true, allocatedQuantity: true, backorderedQuantity: true, dispatchedQuantity: true, deliveredQuantity: true, returnedQuantity: true };
+    const [rawLines, aggregate, total, byUnit] = await Promise.all([
       this.prisma.salesOrderLine.findMany(query) as any,
       this.prisma.salesOrderLine.aggregate({
         where: lineWhere,
         _sum: { orderedQuantity: true, reservedQuantity: true, allocatedQuantity: true, backorderedQuantity: true, dispatchedQuantity: true, deliveredQuantity: true, returnedQuantity: true },
       }) as any,
       this.prisma.salesOrderLine.count({ where: lineWhere }),
+      // The header chips read per selling unit (boxes and pieces are never added together).
+      (this.prisma.salesOrderLine as any).groupBy({ by: ['unit'], where: lineWhere, _sum: sumFields }) as Promise<any[]>,
     ]);
+    const unitSummary = this.dispatchUnitText(byUnit);
     const hasNextPage = rawLines.length > limit;
     const page = hasNextPage ? rawLines.slice(0, limit) : rawLines;
     if (!page.length) {
-      return { items: [], nextCursor: null, total, summary: this.dispatchLineSummary(aggregate?._sum || {}) };
+      return { items: [], nextCursor: null, total, summary: { ...this.dispatchLineSummary(aggregate?._sum || {}), unitText: unitSummary } };
     }
 
     const orderIds = Array.from(new Set(page.map((line: any) => line.salesOrderId).filter(Boolean))) as string[];
@@ -425,11 +444,13 @@ export class DispatchService {
           ? 'dispatched'
           : dispatched > 0
             ? 'partial_dispatch'
-            : backordered > 0
-              ? 'pending_inward'
-              : readyToPick > 0
-                ? 'ready_to_pick'
-                : 'needs_reservation';
+            : readyToPick > 0 && backordered > 0
+              ? 'partial_ready'
+              : backordered > 0
+                ? 'pending_inward'
+                : readyToPick > 0
+                  ? 'ready_to_pick'
+                  : 'needs_reservation';
       const lineReservations = reservationsByLine.get(line.id) || [];
       const lineAllocations = allocationsByLine.get(line.id) || [];
       const linePicks = picksByLine.get(line.id) || [];
@@ -458,7 +479,7 @@ export class DispatchService {
         leftToDispatch,
         readyToPick,
         status,
-        nextAction: status === 'pending_inward' ? 'Receive or convert PO' : status === 'ready_to_pick' ? 'Create or continue pick' : status === 'partial_dispatch' ? 'Dispatch remaining balance' : status === 'needs_reservation' ? 'Reserve stock' : status === 'dispatched' ? 'Confirm delivery' : status,
+        nextAction: status === 'pending_inward' ? 'Receive or convert PO' : status === 'partial_ready' ? 'Pick what is ready' : status === 'ready_to_pick' ? 'Create or continue pick' : status === 'partial_dispatch' ? 'Dispatch remaining balance' : status === 'needs_reservation' ? 'Reserve stock' : status === 'dispatched' ? 'Confirm delivery' : status,
         nextActionHref: status === 'pending_inward' ? '/dashboard/pending-inward' : status === 'dispatched' ? '/dashboard/dispatch' : '/dashboard/dispatch',
         order: order ? { id: order.id, orderNumber: order.orderNumber, status: order.status, paymentMode: order.paymentMode, paymentStatus: order.paymentStatus, totalAmount: order.totalAmount } : null,
         customer: order ? customerMap.get(order.customerId) || null : null,
@@ -477,7 +498,7 @@ export class DispatchService {
       items,
       nextCursor: hasNextPage ? page[page.length - 1].id : null,
       total,
-      summary: this.dispatchLineSummary(aggregate?._sum || {}),
+      summary: { ...this.dispatchLineSummary(aggregate?._sum || {}), unitText: unitSummary },
     };
   }
 
@@ -489,6 +510,21 @@ export class DispatchService {
       groups.set(value, [...(groups.get(value) || []), row]);
     }
     return groups;
+  }
+
+  /** Ready / inward / left as "263 Box · 12 pc": each selling unit read on its own. */
+  private dispatchUnitText(groups: any[]) {
+    const ready: UnitQuantity[] = [];
+    const inward: UnitQuantity[] = [];
+    const left: UnitQuantity[] = [];
+    for (const group of groups || []) {
+      const sum = group?._sum || {};
+      const summary = this.dispatchLineSummary(sum);
+      addToUnits(ready, group.unit, summary.readyToPick);
+      addToUnits(inward, group.unit, summary.pendingInward);
+      addToUnits(left, group.unit, summary.leftToDispatch);
+    }
+    return { readyToPick: unitsText(ready), pendingInward: unitsText(inward), leftToDispatch: unitsText(left) };
   }
 
   private dispatchLineSummary(sum: any) {
@@ -607,7 +643,8 @@ export class DispatchService {
         where: { salesOrderId: salesOrder.id, locationId: location.id, status: { in: ['ready', 'picking', 'picked', 'partial_packed', 'packed', 'completed', 'challan_created'] } },
         include: { salesOrder: true, location: true, lines: { include: { salesOrderLine: true, product: true, lot: true, location: true } } },
       });
-      if (existing && !requestedRows.length) return existing;
+      // Two or more batches on one order line: warn on the pick (decision 6), never refuse.
+      if (existing && !requestedRows.length) return { ...existing, batchWarnings: await batchWarningsTx(tx, existing.lines) };
       const orderLines = await tx.salesOrderLine.findMany({ where: { salesOrderId: salesOrder.id, productId: { not: null } } });
       const orderLineIds = orderLines.map((line: any) => line.id);
       const allocations = await tx.lotReservation.findMany({
@@ -686,10 +723,11 @@ export class DispatchService {
           summary: `Created ${pickNumber}`, metadata: { salesOrderId: salesOrder.id, locationId: location.id, lineCount: selected.length },
         },
       });
-      return tx.pickList.findUnique({
+      const createdPick = await tx.pickList.findUnique({
         where: { id: pick.id },
         include: { salesOrder: true, location: true, lines: { include: { salesOrderLine: true, product: true, lot: true, location: true } } },
       });
+      return { ...createdPick, batchWarnings: await batchWarningsTx(tx, createdPick?.lines || []) };
     }, { isolationLevel: 'Serializable', timeout: 30000 });
   }
 
@@ -780,7 +818,7 @@ export class DispatchService {
     }, { isolationLevel: 'Serializable', timeout: 30000 });
   }
 
-  async createChallan(data: CreateChallanInput, actorUserId = 'system') {
+  async createChallan(data: CreateChallanInput, actorUserId = 'system', actorRole = '') {
     const dispatchJobId = data.dispatchJobId || data.jobId;
     if (!dispatchJobId) throw new BadRequestException('A dispatch job is required to create a challan');
 
@@ -856,6 +894,73 @@ export class DispatchService {
     const challanLines = [...pickChallanLines, ...specialLines];
     if (!challanLines.length) throw new BadRequestException('Select at least one ready item to create a challan');
     await this.assertDispatchableLines(challanLines, job);
+    // Deliver complete only (decision 3): everything goes together. A challan is refused, unless an
+    // owner (or admin) overrides it with a reason, when it would leave part of the order behind:
+    //  - stock still waiting (not held for the order anywhere), or
+    //  - stock held for the order at THIS pick's godown that this challan does not carry.
+    // Stock held for the order at ANOTHER godown counts as covered: two godowns are two picks and two
+    // challans, so each godown's challan only has to carry everything held at that godown.
+    let deliverCompleteOverride: { reason: string; notReady: string } | null = null;
+    if (salesOrder.deliverComplete) {
+      const orderLines = await this.prisma.salesOrderLine.findMany({ where: { salesOrderId: salesOrder.id }, orderBy: { lineNo: 'asc' } });
+      const lineIds = (orderLines as any[]).map((line) => line.id);
+      const thisLocationId: string | null = pickList?.locationId || null;
+      const [sentRows, heldRows, products] = await Promise.all([
+        lineIds.length ? this.prisma.dispatchLine.findMany({ where: { salesOrderLineId: { in: lineIds }, status: { in: ['dispatched', 'delivered', 'returned'] } }, select: { salesOrderLineId: true, dispatchedQuantity: true } }) : [],
+        lineIds.length ? (this.prisma as any).lotReservation.findMany({ where: { salesOrderLineId: { in: lineIds }, status: 'reserved', quantity: { gt: 0 } }, select: { salesOrderLineId: true, quantity: true, locationId: true } }) : [],
+        this.prisma.product.findMany({ where: { id: { in: Array.from(new Set((orderLines as any[]).map((line) => line.productId).filter(Boolean))) as string[] } } }),
+      ]);
+      const productById = new Map((products as any[]).map((row) => [row.id, row]));
+      const add = (map: Map<string, number>, id: string | null, qty: number) => { if (id) map.set(id, (map.get(id) || 0) + qty); };
+      const sentBase = new Map<string, number>();
+      for (const row of sentRows as any[]) add(sentBase, row.salesOrderLineId, Number(row.dispatchedQuantity || 0));
+      // Held at another godown (covered by that godown's own challan) vs held here (must be on this challan).
+      const heldElsewhere = new Map<string, number>();
+      const heldHere = new Map<string, number>();
+      for (const row of heldRows as any[]) {
+        const elsewhere = thisLocationId ? row.locationId !== thisLocationId : false;
+        add(elsewhere ? heldElsewhere : heldHere, row.salesOrderLineId, Number(row.quantity || 0));
+      }
+      // What this challan carries, per order line (pick lines in base units, special lines in selling units).
+      const onThisChallan = new Map<string, number>();
+      for (const line of challanLines as any[]) add(onThisChallan, String(line.salesOrderLineId || ''), Number(line.dispatchQty || 0));
+      const notReady: string[] = [];
+      const leftBehind: string[] = [];
+      for (const line of orderLines as any[]) {
+        const ordered = Number(line.orderedQuantity || 0);
+        if (line.status === 'cancelled' || ordered <= 0) continue;
+        const product = line.productId ? productById.get(line.productId) : null;
+        const unitWord = String(line.unit || 'pc').toLowerCase();
+        if (!product) {
+          // Special-order goods have no godown: everything received for the line must be on this challan.
+          const left = ordered - Number(line.dispatchedQuantity || 0) - (onThisChallan.get(line.id) || 0);
+          if (left <= 0) continue;
+          const setAside = Math.max(0, Math.min(left, Number(line.allocatedQuantity || 0) - (onThisChallan.get(line.id) || 0)));
+          if (setAside > 0) leftBehind.push(`${line.sku} ${setAside} ${unitWord}`);
+          if (left - setAside > 0) notReady.push(`${line.sku} ${left - setAside} ${unitWord}`);
+          continue;
+        }
+        const orderedBase = Math.round(ordered * stockFactor(product));
+        const leftBase = orderedBase - (sentBase.get(line.id) || 0) - (onThisChallan.get(line.id) || 0) - (heldElsewhere.get(line.id) || 0);
+        if (leftBase <= 0) continue;
+        // Of what is left, the part held here (picked or not) is being left behind; the rest still waits for stock.
+        const heldHereNotSent = Math.max(0, (heldHere.get(line.id) || 0) - (onThisChallan.get(line.id) || 0));
+        const behind = Math.min(leftBase, heldHereNotSent);
+        if (behind > 0) leftBehind.push(`${line.sku} ${sellingText(product, behind)}`);
+        if (leftBase - behind > 0) notReady.push(`${line.sku} ${sellingText(product, leftBase - behind)}`);
+      }
+      if (notReady.length || leftBehind.length) {
+        const parts = [
+          notReady.length ? `Not ready: ${notReady.join(', ')}` : '',
+          leftBehind.length ? `Held here but not on this challan: ${leftBehind.join(', ')}` : '',
+        ].filter(Boolean).join('. ');
+        const overrideReason = String(data.overrideDeliverComplete?.reason || '').replace(/\s+/g, ' ').trim().slice(0, 500);
+        if (!data.overrideDeliverComplete) throw new BadRequestException(`${salesOrder.orderNumber} is set to deliver complete only. ${parts}. An owner can override.`);
+        if (!['owner', 'admin'].includes(String(actorRole))) throw new BadRequestException(`${salesOrder.orderNumber} is set to deliver complete only. Only an owner can send part of it.`);
+        if (!overrideReason) throw new BadRequestException('Enter why part of this deliver-complete order is sent now.');
+        deliverCompleteOverride = { reason: overrideReason, notReady: parts };
+      }
+    }
     const challan = await this.prisma.$transaction(async (tx: any) => {
       const created = await tx.dispatchChallan.create({
         data: {
@@ -893,6 +998,15 @@ export class DispatchService {
           metadata: { pickListId: pickList?.id || null, lineCount: challanLines.length, transportMode: transport.transportMode, specialOrderLines: specialLines.length },
         },
       });
+      if (deliverCompleteOverride) {
+        await tx.auditEvent.create({
+          data: {
+            id: ulid(), actorUserId, action: 'order.deliver_complete_override', entityType: 'SalesOrder', entityId: salesOrder.id,
+            summary: `Part challan ${created.challanNumber} sent on deliver-complete order ${salesOrder.orderNumber} by owner override. Not sent yet: ${deliverCompleteOverride.notReady}. Reason: ${deliverCompleteOverride.reason}.`,
+            metadata: { salesOrderId: salesOrder.id, challanId: created.id, challanNumber: created.challanNumber, reason: deliverCompleteOverride.reason, notReady: deliverCompleteOverride.notReady },
+          },
+        });
+      }
       return created;
     }, { isolationLevel: 'Serializable', timeout: 30000 });
     await this.notifications.create({
@@ -905,7 +1019,8 @@ export class DispatchService {
       targetUserId: job.quote?.ownerId || job.ownerId || salesOrder.ownerId,
       metadata: { dispatchJobId, quoteId: challan.quoteId },
     });
-    return challan;
+    // Two or more batches on one order line: warn on the challan (decision 6), never refuse.
+    return Object.assign(challan, { batchWarnings: await batchWarningsTx(this.prisma, challanLines) });
   }
 
   async confirmDelivery(id: string, input: any, actorUserId: string) {
@@ -1909,53 +2024,9 @@ export class DispatchService {
     return grouped;
   }
 
+  /** Job and order status from the order lines; the one rule lives in common/order-fulfilment-status.ts. */
   private async refreshJobStatusTx(tx: any, dispatchJobId: string) {
-    // Works for quote orders and direct orders alike: progress is read from the
-    // order lines, which count selling units (boxes), so no unit mixing.
-    const job = await tx.dispatchJob.findUnique({ where: { id: dispatchJobId } });
-    if (!job) return;
-    const order = job.salesOrderId
-      ? await tx.salesOrder.findUnique({ where: { id: job.salesOrderId } }).catch(() => null)
-      : job.quoteId ? await tx.salesOrder.findFirst({ where: { quoteId: job.quoteId } }) : null;
-    const challans = await tx.dispatchChallan.findMany({ where: { dispatchJobId, status: { in: ['pending', 'dispatched', 'delivered', 'failed_delivery'] } } });
-    const orderLines = order ? await tx.salesOrderLine.findMany({ where: { salesOrderId: order.id, orderedQuantity: { gt: 0 } } }) : [];
-    const fullyDelivered = orderLines.length > 0 && orderLines.every((line: any) => Number(line.deliveredQuantity || 0) >= Number(line.orderedQuantity || 0));
-    const fullyDispatched = orderLines.length > 0 && orderLines.every((line: any) => Number(line.dispatchedQuantity || 0) >= Number(line.orderedQuantity || 0));
-    const hasPending = challans.some((challan: any) => challan.status === 'pending');
-    const onRoad = challans.some((challan: any) => ['dispatched', 'failed_delivery'].includes(challan.status));
-    const nextStatus = fullyDelivered
-      ? 'delivered'
-      : onRoad || (fullyDispatched && !hasPending)
-        ? 'dispatched'
-        : hasPending
-          ? 'packed'
-          : 'pending';
-    await tx.dispatchJob.update({ where: { id: dispatchJobId }, data: { status: nextStatus, updatedAt: new Date() } }).catch(() => null);
-    // The order itself moves too: delivered when every line is delivered, dispatched
-    // when every line has left, and back to open if goods came back.
-    if (order && !['cancelled', 'closed'].includes(String(order.status || ''))) {
-      const orderStatus = fullyDelivered ? 'delivered' : fullyDispatched ? 'dispatched' : 'open';
-      if (orderStatus !== order.status && (orderStatus !== 'open' || ['dispatched', 'delivered'].includes(String(order.status)))) {
-        await tx.salesOrder.update({ where: { id: order.id }, data: { status: orderStatus, updatedAt: new Date() } });
-      }
-      if (fullyDelivered) await this.finishDeliveredOrderTx(tx, order.id, dispatchJobId);
-    }
-  }
-
-  /**
-   * Every line is delivered: the order leaves every work queue in the same save.
-   * Its purchase demands whose goods came in close, a waiting (backordered) row left
-   * behind holds no stock and is released so no later receipt fills it, and the
-   * "order awaiting fulfilment" task is resolved. Payment is not touched.
-   */
-  private async finishDeliveredOrderTx(tx: any, salesOrderId: string, dispatchJobId: string) {
-    const now = new Date();
-    await closeFinishedDemandsTx(tx, salesOrderId);
-    await tx.reservation.updateMany({ where: { salesOrderId, status: 'backordered' }, data: { status: 'released', updatedAt: now } });
-    await tx.notification.updateMany({
-      where: { type: 'work_dispatch', category: 'action', status: 'open', entityType: 'DispatchJob', entityId: dispatchJobId },
-      data: { status: 'resolved', resolvedAt: now, assignedUserId: null },
-    });
+    await refreshDispatchJobStatusTx(tx, dispatchJobId);
   }
 
   private lineDispatchKey(line: any, fallback?: string | number) {
