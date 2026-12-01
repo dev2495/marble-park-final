@@ -1,4 +1,4 @@
-import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException, OnApplicationBootstrap } from '@nestjs/common';
 import { ulid } from 'ulid';
 import { documentParty } from '@marble-park/pricing-contract/document-party';
 import { PrismaService } from '../prisma/prisma.service';
@@ -7,7 +7,7 @@ import { hasPermission } from '../auth/rbac';
 import { isPrivileged, type SessionUser } from '../auth/session-context';
 import { indianMobile } from '../common/phone';
 import { withSerializableRetry } from '../common/serializable-retry';
-import { ADVANCE_KEY_PREFIX, loadOrderMoney, type OrderMoney } from './order-money';
+import { ADVANCE_KEY_PREFIX, loadOrderMoney, resyncCashPaymentStatuses, type OrderMoney } from './order-money';
 import { ReceivablesService, assertSamePayment } from './receivables.service';
 
 // Cash orders: the customer pays the shop for the order (advance, then the rest), unlike
@@ -46,27 +46,49 @@ function indiaMonthStart(now = new Date()) {
 function dayText(value: string) {
   const text = String(value || '').slice(0, 10);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(text)) return null;
-  const parsed = new Date(`${text}T00:00:00+05:30`);
-  return Number.isNaN(parsed.getTime()) ? null : text;
+  // Round trip: "2026-02-30" would roll over to 2 March, so it is not a real day.
+  const parsed = new Date(`${text}T00:00:00Z`);
+  return Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== text ? null : text;
+}
+
+/** The India-time day of a moment, as yyyy-mm-dd. */
+function indiaDay(value: Date | string) {
+  return new Date(new Date(value).getTime() + 330 * 60000).toISOString().slice(0, 10);
 }
 
 /**
  * The form sends a day ("2026-12-01"). Today means now; an earlier day is taken at noon India
  * time, so the receipt sorts on the right day. A day in the future is refused.
  */
-function receivedAtFor(value?: string | null) {
+function receivedAtFor(value: string | null | undefined, orderCreatedAt: Date) {
   if (!value) return null;
   const day = dayText(value);
-  if (!day) return value;
+  if (!day || !/^\d{4}-\d{2}-\d{2}$/.test(String(value).trim())) throw new BadRequestException('Enter the date the money was received.');
   const now = new Date();
-  const today = new Date(now.getTime() + 330 * 60000).toISOString().slice(0, 10);
+  const today = indiaDay(now);
   if (day > today) throw new BadRequestException('The payment date cannot be in the future.');
+  if (day < indiaDay(orderCreatedAt)) throw new BadRequestException(`The payment date cannot be before the order date (${indiaDay(orderCreatedAt)}).`);
   return day === today ? now.toISOString() : `${day}T12:00:00+05:30`;
 }
 
 @Injectable()
-export class CashOrdersService {
+export class CashOrdersService implements OnApplicationBootstrap {
+  private readonly logger = new Logger(CashOrdersService.name);
   constructor(private prisma: PrismaService, private audit: AuditService, private receivables: ReceivablesService) {}
+
+  /**
+   * At every API start, re-check each live cash order's stored paymentStatus against its money
+   * reading (older code could store 'paid' for an order only partly invoiced). Runs in the
+   * background, writes only orders that are wrong. Off in tests and with CASH_STATUS_RESYNC=off.
+   */
+  onApplicationBootstrap() {
+    if (process.env.NODE_ENV === 'test' || String(process.env.CASH_STATUS_RESYNC || '').toLowerCase() === 'off') return;
+    setTimeout(() => {
+      resyncCashPaymentStatuses(this.prisma)
+        .then((result) => this.logger.log(`Cash order payment status check: ${result.checked} checked, ${result.changed} corrected${result.fixed.length ? ` (${result.fixed.slice(0, 20).map((row) => `${row.orderNumber} ${row.from}->${row.to}`).join(', ')})` : ''}`))
+        .catch((error) => this.logger.error(`Cash order payment status check failed: ${error?.message || error}`));
+    }, 2000).unref?.();
+  }
 
   private async orderFor(salesOrderId: string, user: SessionUser, db: any = this.prisma) {
     const order = await db.salesOrder.findUnique({ where: { id: salesOrderId } });
@@ -124,7 +146,7 @@ export class CashOrdersService {
   }
 
   private moneyFields(money: OrderMoney) {
-    return { bill: money.bill, advance: money.advance, received: money.received, refunded: money.refunded, credits: money.credits, balance: money.balance, extraPaid: money.extraPaid, moneyStatus: money.status, lastPaymentAt: iso(money.lastPaymentAt) };
+    return { bill: money.bill, orderTotal: money.orderTotal, returnedBeforeInvoice: money.returnedBeforeInvoice, advance: money.advance, received: money.received, refunded: money.refunded, credits: money.credits, balance: money.balance, extraPaid: money.extraPaid, moneyStatus: money.status, lastPaymentAt: iso(money.lastPaymentAt) };
   }
 
   /**
@@ -163,6 +185,10 @@ export class CashOrdersService {
     type Row = { id: string; at: string; kind: string; title: string; detail: string; amount: number; effect: number; by: string | null; paymentId?: string | null; receiptNumber?: string | null; paymentMode?: string | null; reference?: string | null; status?: string; posted?: string };
     const rows: Row[] = [];
     rows.push({ id: `bill:${order.id}`, at: iso(order.createdAt)!, kind: 'bill', title: 'Order value', detail: `${order.orderNumber} · with GST`, amount: Number(order.totalAmount || 0), effect: paise(order.totalAmount), by: owner?.name || null });
+    if (money.returnedBeforeInvoice > 0) {
+      const lastReturn: any = await this.prisma.returnOrder.findFirst({ where: { salesOrderId: order.id, status: { not: 'cancelled' } }, orderBy: { createdAt: 'desc' }, select: { returnNumber: true, receivedAt: true, createdAt: true } });
+      rows.push({ id: `rbi:${order.id}`, at: iso(lastReturn?.receivedAt || lastReturn?.createdAt || order.updatedAt)!, kind: 'credit', title: 'Returned before invoice', detail: `Goods taken back before billing${lastReturn?.returnNumber ? ` · ${lastReturn.returnNumber}` : ''}. Not billed, not owed.`, amount: money.returnedBeforeInvoice, effect: -paise(money.returnedBeforeInvoice), by: null });
+    }
     const elsewhereBy = new Map<string, number>();
     for (const row of ownElsewhere as any[]) elsewhereBy.set(row.sourceId, (elsewhereBy.get(row.sourceId) || 0) + paise(row.amount));
     for (const payment of ownPayments as any[]) {
@@ -223,6 +249,18 @@ export class CashOrdersService {
     };
   }
 
+  /** Balance due on many orders at once (dispatch cards): cash orders with money due only. */
+  async cashOrderBalances(orderIds: string[], user: SessionUser) {
+    const ids = Array.from(new Set((orderIds || []).filter(Boolean))).slice(0, 300);
+    if (!ids.length) return [];
+    const where: any = { id: { in: ids }, paymentMode: 'cash', status: { not: 'cancelled' } };
+    // The dispatch screen shows every order to whoever may dispatch; a salesperson sees their own.
+    if (!canSeeAll(user) && !hasPermission(user, 'dispatch.manage')) where.ownerId = user.id;
+    const orders: any[] = await this.prisma.salesOrder.findMany({ where, select: { id: true } });
+    const money = await loadOrderMoney(this.prisma, orders.map((row) => row.id));
+    return orders.map((row) => ({ salesOrderId: row.id, balance: money.get(row.id)?.balance || 0 })).filter((row) => row.balance > 0);
+  }
+
   /**
    * Cash orders with money still due, newest dispatch problems first. Totals are for every due
    * cash order the user can see; the filters change the list, never the totals.
@@ -231,8 +269,12 @@ export class CashOrdersService {
     const scope: any = { paymentMode: 'cash' };
     if (!canSeeAll(user)) scope.ownerId = user.id;
     // A cash order's stored paymentStatus follows the money reading on every money change
-    // (order-money.ts, cashOrderStatusTx), so 'paid' orders have nothing due and are skipped.
-    const where: any = { ...scope, status: { not: 'cancelled' }, paymentStatus: { not: 'paid' } };
+    // (cashOrderStatusTx) and is re-checked for every cash order at API start
+    // (resyncCashPaymentStatuses); a received return syncs it too. So 'paid' orders can be
+    // skipped. Orders with any return are still always read: should a returned unit ever be
+    // sent again (no flow does that today), it would make a paid order owe again with no
+    // money event to sync its status.
+    const where: any = { ...scope, status: { not: 'cancelled' }, OR: [{ paymentStatus: { not: 'paid' } }, { lineItems: { some: { returnedQuantity: { gt: 0 } } } }] };
     const orders: any[] = await this.prisma.salesOrder.findMany({ where, select: { id: true, orderNumber: true, customerId: true, ownerId: true, billTo: true, createdAt: true, paymentStatus: true, paymentTerms: true, promisedDate: true }, orderBy: { createdAt: 'desc' } });
     const moneyMap = await loadOrderMoney(this.prisma, orders.map((row) => row.id));
     const due = orders.filter((row) => (moneyMap.get(row.id)?.balance || 0) > 0);
@@ -337,7 +379,7 @@ export class CashOrdersService {
       if (money.balance <= 0) throw new BadRequestException(`${order.orderNumber} is already paid in full.`);
       if (paise(amount) > paise(money.balance)) throw new BadRequestException(`That is more than the balance due (₹${money.balance.toLocaleString('en-IN')}). Record the extra on the customer account instead.`);
       const row = await this.receivables.recordCustomerPaymentTx(tx, {
-        customerId: order.customerId, salesOrderId: order.id, paymentMode: mode, amount, reference, receivedAt: receivedAtFor(input.receivedAt),
+        customerId: order.customerId, salesOrderId: order.id, paymentMode: mode, amount, reference, receivedAt: receivedAtFor(input.receivedAt, order.createdAt),
         notes: String(input.notes || '').trim().slice(0, 2000), autoAllocate: true, idempotencyKey: key,
       }, user.id);
       await tx.customerPayment.update({ where: { id: row.id }, data: { metadata: { ...((row.metadata as any) || {}), source: 'order_money' } } });

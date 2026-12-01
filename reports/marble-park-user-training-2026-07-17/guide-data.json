@@ -26,13 +26,13 @@
         "Cash orders: the Money tab of a cash order shows the balance due in large figures, with every rupee in order: the bill, the advance, each payment, refunds and credit notes, and the running balance. Record payment, Send reminder, Call and Promise are on the same tab. See “Collect money on cash orders”.",
         "Payment due: Orders has a new view, Payment due · cash orders, that opens on Dispatched · payment pending. Customer Accounts opens on Cash orders due with the same list, totals and filters.",
         "Dispatch without full payment is allowed as before. The challan and dispatch screens now show the balance due on a cash order so the team knows before the goods leave.",
-        "Reminders: Send reminder opens WhatsApp with a polite message filled in (bill, received, balance, optional pay-by date). You press send in WhatsApp. The system notes who reminded and when, and shows “Last reminded …” in the lists.",
-        "Credit orders: credit orders are not chased here. Reports → Credit orders lists every credit order with order date, status, dispatch, invoiced, received and outstanding, filtered by date, salesperson, status and customer, and downloads to Excel with the same filters. See “Credit orders report”.",
+        "Reminders: Send reminder opens WhatsApp with a polite message filled in (bill, received, balance, optional pay-by date). You press send in WhatsApp. The system notes who reminded and when: the order shows “Last reminded …” and the lists show “Reminded … ago”.",
+        "Credit orders: credit orders are not chased here. Reports → Credit orders (owner, admin and sales manager) lists every credit order with order date, status, dispatch, invoiced, received and outstanding, filtered by date, salesperson, status and customer, and downloads to Excel with the same filters. See “Credit orders report”.",
         "Purchase orders: on Procurement, a ticked waiting item has a quantity box. Put part of it on a PO (for example 100 of 200); the rest stays on the list for a later PO, from the same or another supplier. Leave the box as it is to order everything, as before. See “Part purchase orders”.",
         "Fixed: Create pick list failed with a “Unique constraint” message when an order line held the same batch in two parts (for example 4 at order time and 2 more later). The parts are now added into one pick line.",
         "Fixed: the sales order PDF cut items off when one area had more items than fit on a page. Long areas now continue on the next page, and every page is numbered.",
         "Fixed: credit terms written as “Net 30” now give a due date 30 days after the invoice. Before, such invoices were due on the day they were issued.",
-        "Errors: if the system ever fails to save, the message is now plain English with a reference. Nothing is changed; send the reference to support."
+        "Errors: if the system ever cannot finish something, the message is now plain English with a reference. Refresh the page to see what was saved before trying again; if it happens again, send the reference to support."
       ],
       "checks": [
         "Prices, discount rules, approval limits and dispatch rules are unchanged.",
@@ -54,9 +54,10 @@
       "duration": "6 min",
       "href": "/dashboard/payments",
       "roles": [
+        "Owner",
+        "Sales Manager",
         "Sales",
-        "Office",
-        "Owner"
+        "Office"
       ],
       "summary": "A cash order is paid by the customer: an advance first, then payments until the balance is zero. Every payment is recorded on the order, and the Payment due list shows who still owes money, so reminders are one click.",
       "flow": [
@@ -70,15 +71,16 @@
       "steps": [
         "Open the order and go to the Money tab (it reads “₹X due” while money is owed). The big figure is the balance due; under it are the bill and what has been received.",
         "The ledger lists the order value, the advance, each payment with its mode, reference and who recorded it, refunds and credit notes, with the balance after each line. The last balance is what is due.",
-        "Record payment: the amount is filled with the balance. Choose the mode. UPI, cheque and bank payments need a reference (UTR or cheque number). You cannot record more than the balance. A receipt is made at once; open its PDF or share it on WhatsApp from the ledger.",
-        "Send reminder: opens WhatsApp on the customer’s mobile with the message filled in. Add a pay-by date if agreed, change the words if needed, then press send in WhatsApp. The order shows “Last reminded …”.",
+        "Record payment (owner, admin, sales manager, or anyone given the Payments and receivables right in Users): the amount is filled with the balance. Choose the mode. UPI, cheque and bank payments need a reference (UTR or cheque number). You cannot record more than the balance. A receipt is made at once; open its PDF or share it on WhatsApp from the ledger.",
+        "Send reminder (owner, admin, sales manager, sales and office staff): opens WhatsApp on the customer’s mobile with the message filled in. Add a pay-by date if agreed, change the words if needed, then press send in WhatsApp. The order shows “Last reminded …” and the lists show “Reminded … ago”.",
         "Promise: when the customer says when they will pay, note the date and a line of detail. It shows in the lists so the next call can follow it up.",
-        "Payment due list: Customer Accounts → Cash orders due (or Orders → Payment due · cash orders). Filter by stage (dispatched · payment pending, not dispatched yet, delivered), salesperson, days since dispatch, or search. Each row has Record payment, WhatsApp, Call, Promise and Open order.",
+        "Payment due list: Orders → Payment due · cash orders (everyone who sees orders), or Customer Accounts → Cash orders due (people with the Payments and receivables right). Filter by stage (dispatched · payment pending, not dispatched yet, delivered), salesperson, days since dispatch, or search. Each row has Record payment, WhatsApp, Call, Promise and Open order.",
         "When the balance reaches zero the order reads Paid and leaves the list."
       ],
       "checks": [
         "Totals at the top: total due on cash orders, dispatched but not paid, collected today and this month.",
         "A voided receipt puts its amount back on the balance.",
+        "Goods returned before an invoice come off the bill (a “Returned before invoice” line in the ledger), so the customer is never asked for them.",
         "Invoices issued later take the advance and payments automatically; the balance does not change twice.",
         "Credit orders never appear in this list."
       ],
@@ -94,8 +96,8 @@
       "duration": "3 min",
       "href": "/dashboard/reports/credit-orders",
       "roles": [
-        "Office",
-        "Owner"
+        "Owner",
+        "Sales Manager"
       ],
       "summary": "Every order taken on credit, in one list you can filter and download in Excel.",
       "flow": [
@@ -108,11 +110,11 @@
         "Open Reports → Credit orders.",
         "Choose the period (or All time). Filter by salesperson, status (all but cancelled is the default), money due (outstanding only, overdue only) and search a customer, mobile, order number or billing name.",
         "Each row shows the order, date, customer and billing name, salesperson, status, value with GST, terms, dispatch state, invoiced, received, outstanding, due date and days overdue.",
-        "Outstanding counts invoices, the same as Customer Accounts. Delivered credit orders without an invoice are counted in a note at the top so they are not missed.",
+        "Outstanding counts invoices, the same as Customer Accounts. Credit orders with no invoice yet (sent or not) show nothing owed; a note at the top counts them so they are not missed.",
         "Download Excel: the file has the filters you chose at the top, a totals row, and real dates and rupee numbers you can sort and filter."
       ],
       "checks": [
-        "Salespeople do not see this report.",
+        "Open to the owner, admin and sales manager, and to anyone given the Finance reports right. Excel needs the Export reports right.",
         "The Excel file follows the filters on screen."
       ],
       "related": [

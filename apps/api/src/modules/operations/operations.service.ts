@@ -1309,6 +1309,9 @@ export class OperationsService {
         });
         await this.receivables.issueCreditNoteForReturnTx(tx, creditNote, actorUserId);
       }
+      // Goods back on a cash order change what is owed (returned before invoice, or credited):
+      // its stored payment status follows in the same save.
+      if (input.receive && returnSalesOrderId) await this.receivables.syncOrderPaymentStatusTx(tx, returnSalesOrderId);
       await tx.auditEvent.create({
         data: {
           id: ulid(),

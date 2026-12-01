@@ -1,9 +1,13 @@
+import { stockFactor } from '../common/stock-units';
+import { withSerializableRetry } from '../common/serializable-retry';
 // One reading of "where does this order stand for money", used by the order page, the
 // order book, the dispatch screens and the cash collections desk. Worked out in paise,
 // for many orders at once with a fixed number of queries, straight from the receipts,
 // allocations and credit notes (never from a stored total that could be stale):
 //
-//   bill      = the order's total now (after reductions and cancelled lines, with GST)
+//   bill      = the order's total now (after reductions and cancelled lines, with GST), less
+//               goods returned before they were invoiced and not sent again (the invoice
+//               leaves those out; no credit note is made for them, so nothing counts twice)
 //   received  = receipt money that belongs to this order
 //                 = what receipts paid on this order's invoices (from any receipt, so an
 //                   advance applied at invoice issue is counted once, on the invoice)
@@ -23,6 +27,11 @@ export type OrderMoney = {
   salesOrderId: string;
   paymentMode: string;
   cancelled: boolean;
+  /** The order total as stored (after reductions and cancelled lines, with GST). */
+  orderTotal: number;
+  /** Goods returned before they were invoiced and not sent again: not billed, so not owed. */
+  returnedBeforeInvoice: number;
+  /** What the customer owes for: order total less goods returned before invoicing. */
   bill: number;
   /** Advance taken when the order was made (still counted, before any refund). */
   advance: number;
@@ -64,6 +73,7 @@ export async function loadOrderMoney(db: any, orderIds: string[]): Promise<Map<s
       })
       : [],
   ]);
+  const returnedBefore = await loadReturnedBeforeInvoice(db, ids);
   // Receipts from the customer's account (or another order) that paid this order's invoices: when they came in.
   const outsidePaymentIds = Array.from(new Set((paymentAllocations as any[]).map((row) => row.sourceId))) as string[];
   const outsidePayments: any[] = outsidePaymentIds.length
@@ -106,7 +116,9 @@ export async function loadOrderMoney(db: any, orderIds: string[]): Promise<Map<s
   for (const order of orders as any[]) {
     const sum = at(order.id);
     const cancelled = order.status === 'cancelled';
-    const bill = paise(order.totalAmount);
+    const orderTotal = paise(order.totalAmount);
+    const returned = Math.min(orderTotal, returnedBefore.get(order.id) || 0);
+    const bill = orderTotal - returned;
     const received = sum.received - sum.refunded;
     const open = bill - sum.credits - received;
     const balance = cancelled ? 0 : Math.max(0, open);
@@ -114,7 +126,7 @@ export async function loadOrderMoney(db: any, orderIds: string[]): Promise<Map<s
     const status: OrderMoney['status'] = cancelled ? 'cancelled' : balance <= 0 ? 'paid' : received > 0 || sum.credits > 0 ? 'part_paid' : 'not_paid';
     result.set(order.id, {
       salesOrderId: order.id, paymentMode: order.paymentMode, cancelled,
-      bill: rupees(bill), advance: rupees(sum.advance), received: rupees(received), refunded: rupees(sum.refunded), credits: rupees(sum.credits),
+      orderTotal: rupees(orderTotal), returnedBeforeInvoice: rupees(returned), bill: rupees(bill), advance: rupees(sum.advance), received: rupees(received), refunded: rupees(sum.refunded), credits: rupees(sum.credits),
       balance: rupees(balance), extraPaid: rupees(extraPaid), hasInvoices: sum.invoices > 0, lastPaymentAt: sum.last, status,
     });
   }
@@ -127,7 +139,100 @@ export async function loadOrderMoney(db: any, orderIds: string[]): Promise<Map<s
  * awaiting_payment when nothing is in yet.
  */
 export function cashPaymentStatus(money: OrderMoney): string {
-  if (money.balance <= 0 && money.bill > 0) return 'paid';
+  if (money.balance <= 0 && (money.bill > 0 || money.received > 0)) return 'paid';
   if (money.received > 0 || money.credits > 0) return money.hasInvoices ? 'partial' : 'advance';
   return money.hasInvoices ? 'awaiting_payment' : 'pending_cash';
+}
+
+/**
+ * Value (paise) per order of goods returned before they were invoiced and not sent again.
+ * A return before invoicing carries no credit note (returns refuse one), and the invoice
+ * leaves the returned quantity out, so the customer does not owe for it.
+ * Today no flow sends a customer-returned unit again (nothing re-reserves it), but if one ever
+ * does, that unit is billed again and must not also be taken off. So "sent again" is read from
+ * the challan lines themselves (the order line's sent count stops at the ordered quantity):
+ * whatever went out to the customer beyond the ordered quantity is a re-send, taken off the
+ * pre-invoice returns first. Lines that came back on a failed delivery ('returned') never
+ * reached the customer and do not count as sent.
+ */
+export async function loadReturnedBeforeInvoice(db: any, orderIds: string[]): Promise<Map<string, number>> {
+  const result = new Map<string, number>();
+  if (!orderIds.length) return result;
+  const rows: any[] = await db.returnLine.findMany({
+    where: { status: 'received', dispatchLine: { is: { salesOrderId: { in: orderIds } } } },
+    select: { quantity: true, grossLineTotal: true, metadata: true, dispatchLine: { select: { salesOrderId: true, salesOrderLineId: true } } },
+  });
+  const before = rows.filter((row) => !(row.metadata as any)?.sourceInvoiceLineId && row.dispatchLine?.salesOrderId);
+  if (!before.length) return result;
+  const lineIds = Array.from(new Set(before.map((row) => row.dispatchLine.salesOrderLineId).filter(Boolean))) as string[];
+  const [lines, sentRows]: any[] = await Promise.all([
+    lineIds.length ? db.salesOrderLine.findMany({ where: { id: { in: lineIds } }, select: { id: true, productId: true, orderedQuantity: true } }) : [],
+    lineIds.length ? db.dispatchLine.groupBy({ by: ['salesOrderLineId'], where: { salesOrderLineId: { in: lineIds }, status: { in: ['dispatched', 'delivered', 'failed_delivery'] } }, _sum: { dispatchedQuantity: true } }) : [],
+  ]);
+  const productIds = Array.from(new Set((lines as any[]).map((row) => row.productId).filter(Boolean))) as string[];
+  const products: any[] = productIds.length ? await db.product.findMany({ where: { id: { in: productIds } }, select: { id: true, category: true, unit: true, baseUom: true, salesUom: true, purchaseUom: true, piecesPerPack: true } }) : [];
+  const factorBy = new Map(products.map((row) => [row.id, stockFactor(row)]));
+  const lineById = new Map((lines as any[]).map((row) => [row.id, row]));
+  const sentBy = new Map((sentRows as any[]).map((row) => [row.salesOrderLineId, Number(row._sum?.dispatchedQuantity || 0)]));
+  // Per order line: returned value and quantity (base units, like the challan lines).
+  const byLine = new Map<string, { orderId: string; value: number; quantity: number; lineId: string | null }>();
+  for (const row of before) {
+    const key = row.dispatchLine.salesOrderLineId || `order:${row.dispatchLine.salesOrderId}`;
+    const entry = byLine.get(key) || { orderId: row.dispatchLine.salesOrderId, value: 0, quantity: 0, lineId: row.dispatchLine.salesOrderLineId || null };
+    entry.value += paise(row.grossLineTotal);
+    entry.quantity += Number(row.quantity || 0);
+    byLine.set(key, entry);
+  }
+  for (const entry of byLine.values()) {
+    let share = 1;
+    const line = entry.lineId ? lineById.get(entry.lineId) : null;
+    if (line && entry.quantity > 0) {
+      const orderedBase = Number(line.orderedQuantity || 0) * (line.productId ? factorBy.get(line.productId) || 1 : 1);
+      const resent = Math.max(0, (sentBy.get(line.id) || 0) - orderedBase);
+      share = Math.max(0, entry.quantity - resent) / entry.quantity;
+    }
+    result.set(entry.orderId, (result.get(entry.orderId) || 0) + Math.round(entry.value * share));
+  }
+  return result;
+}
+
+/**
+ * Makes every live cash order's stored paymentStatus match its money reading. Idempotent and
+ * safe to run any time (startup, or by hand). Orders are read in batches; each one that looks
+ * wrong is read again and written inside its own short serializable transaction (the same
+ * isolation money writes use), so a payment saved in between is never overwritten.
+ */
+export async function resyncCashPaymentStatuses(db: any, opts: { batch?: number } = {}) {
+  const batch = Math.max(50, Math.min(1000, Number(opts.batch || 500)));
+  let cursor: string | null = null;
+  let checked = 0; let changed = 0;
+  const fixed: Array<{ orderNumber: string; from: string; to: string }> = [];
+  for (;;) {
+    const orders: any[] = await db.salesOrder.findMany({
+      where: { paymentMode: 'cash', status: { not: 'cancelled' } },
+      select: { id: true, orderNumber: true, paymentStatus: true },
+      orderBy: { id: 'asc' }, take: batch, ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+    });
+    if (!orders.length) break;
+    const money = await loadOrderMoney(db, orders.map((row) => row.id));
+    for (const order of orders) {
+      const reading = money.get(order.id);
+      if (!reading) continue;
+      checked += 1;
+      if (cashPaymentStatus(reading) === order.paymentStatus) continue;
+      const result: { from: string; to: string } | null = await withSerializableRetry(() => db.$transaction(async (tx: any) => {
+        const fresh = await tx.salesOrder.findUnique({ where: { id: order.id }, select: { paymentStatus: true, paymentMode: true, status: true } });
+        if (!fresh || fresh.paymentMode !== 'cash' || fresh.status === 'cancelled') return null;
+        const now = (await loadOrderMoney(tx, [order.id])).get(order.id);
+        const next = now ? cashPaymentStatus(now) : fresh.paymentStatus;
+        if (next === fresh.paymentStatus) return null;
+        await tx.salesOrder.update({ where: { id: order.id }, data: { paymentStatus: next, updatedAt: new Date() } });
+        return { from: fresh.paymentStatus as string, to: next };
+      }, { isolationLevel: 'Serializable', timeout: 15000 }));
+      if (result) { changed += 1; fixed.push({ orderNumber: order.orderNumber, ...result }); }
+    }
+    cursor = orders[orders.length - 1].id;
+    if (orders.length < batch) break;
+  }
+  return { checked, changed, fixed };
 }

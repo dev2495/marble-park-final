@@ -148,6 +148,11 @@ export class ReceivablesService {
     return tx.salesInvoice.update({ where: { id: invoiceId }, data: { openAmount, status, updatedAt: new Date() } });
   }
 
+  /** Re-reads an order's payment status inside the caller's transaction (returns, other modules). */
+  async syncOrderPaymentStatusTx(tx: any, salesOrderId: string) {
+    return this.syncSalesOrderPaymentStatusTx(tx, salesOrderId);
+  }
+
   private async syncSalesOrderPaymentStatusTx(tx: any, salesOrderId: string) {
     const [order, invoices, payments] = await Promise.all([
       tx.salesOrder.findUnique({ where: { id: salesOrderId }, select: { totalAmount: true, paymentMode: true, status: true } }),

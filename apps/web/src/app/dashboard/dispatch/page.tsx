@@ -31,7 +31,7 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { Skeleton } from "@/components/ui/skeleton";
 import { StatusPill } from "@/components/ui/status-pill";
 import { ChallanReasonDialog, TransportDialog, UPDATE_CHALLAN_TRANSPORT, transportFromChallan, transportSummary } from "./challan-actions";
-import { BatchWarningList, DeliverCompleteOverride, OrderBalanceNote, isDeliverCompleteRefusal } from "../orders/_components/dispatch-checks";
+import { BatchWarningList, CashBalanceNote, DeliverCompleteOverride, OrderBalanceNote, isDeliverCompleteRefusal } from "../orders/_components/dispatch-checks";
 import { formatBoxQuantity, formatSellingQuantity, refusesPartBox } from "@marble-park/pricing-contract/box-quantity";
 
 // Pick lines count stock in base units: pieces for a tile sold by the box.
@@ -54,6 +54,7 @@ function lineStockLabel(quantity: unknown, line: any) {
   return qty.isBoxed ? qty.fullLabel : String(qty.boxes);
 }
 
+const CASH_BALANCES = gql`query DispatchCashBalances($salesOrderIds: [ID!]!) { cashOrderBalances(salesOrderIds: $salesOrderIds) }`;
 const DATA = gql`
   query DispatchWorkbench($salesOrderId: ID, $search: String, $status: String, $brand: String, $category: String, $locationId: String, $sort: String, $cursor: String, $take: Float) {
     dispatchQueue(salesOrderId: $salesOrderId)
@@ -245,6 +246,10 @@ export default function DispatchPage() {
       ),
     [jobs, orderFilter],
   );
+  // Balance due on the cash orders whose cards are on screen: one query for all of them.
+  const shownOrderIds = useMemo(() => Array.from(new Set(activeJobs.slice(0, jobsShown).map((job: any) => String(job.salesOrderId || "")).filter(Boolean))).sort(), [activeJobs, jobsShown]);
+  const { data: balanceData } = useQuery(CASH_BALANCES, { variables: { salesOrderIds: shownOrderIds }, skip: !shownOrderIds.length, errorPolicy: "ignore", fetchPolicy: "cache-and-network" });
+  const balanceByOrder = useMemo(() => new Map<string, number>(((balanceData?.cashOrderBalances || []) as any[]).map((row: any) => [row.salesOrderId, Number(row.balance || 0)])), [balanceData]);
   const busy =
     createPickState.loading ||
     pickState.loading ||
@@ -520,7 +525,7 @@ export default function DispatchPage() {
                   <p className="mt-1 text-xs text-[var(--ink-4)]">
                     {job.siteAddress || "Delivery address pending"}
                   </p>
-                  {orderFilter && job.salesOrderId ? <OrderBalanceNote salesOrderId={job.salesOrderId} className="mt-2" /> : null}
+                  {job.salesOrderId && balanceByOrder.get(job.salesOrderId) ? <CashBalanceNote due={balanceByOrder.get(job.salesOrderId)!} orderId={job.salesOrderId} className="mt-2" /> : null}
                 </div>
                 <div className="flex gap-2">
                   <span className="rounded bg-emerald-50 px-2 py-1 text-xs font-semibold text-emerald-700">

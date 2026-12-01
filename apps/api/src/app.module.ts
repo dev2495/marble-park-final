@@ -33,6 +33,7 @@ import { FollowUpsModule } from './modules/follow-ups/follow-ups.module';
 import { AssetsModule } from './modules/assets/assets.module';
 import { FulfilmentModule } from './modules/fulfilment/fulfilment.module';
 import { BillingPartiesModule } from './modules/billing-parties/billing-parties.module';
+import { databaseErrorReply } from './modules/common/database-error';
 
 /** A Prisma client error (unique key, foreign key, timeout ...) rather than a message meant for staff. */
 export function isDatabaseError(error: any) {
@@ -66,10 +67,11 @@ export function isDatabaseError(error: any) {
           // "prisma.pickLine.create() ... Unique constraint" text on 1 Dec 2026.
           if (isDatabaseError(original) || /prisma\.\w+\.\w+\(\)\s*invocation/i.test(String(formattedError?.message || ''))) {
             console.error('[graphql] database error', formattedError?.extensions?.requestId || '', original?.code || '', formattedError?.message);
+            const reply = databaseErrorReply(original?.code);
             return {
               ...formattedError,
-              message: 'The system could not finish this. Refresh the page to see what was saved before trying again; if it happens again, send the reference below to support.',
-              extensions: { ...(formattedError.extensions || {}), code: 'INTERNAL_SERVER_ERROR', ...(original?.code ? { dbCode: original.code } : {}) },
+              message: reply.message,
+              extensions: { ...(formattedError.extensions || {}), code: reply.code, ...(original?.code ? { dbCode: original.code } : {}) },
             };
           }
           const response = typeof original?.getResponse === 'function'

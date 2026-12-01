@@ -3,6 +3,8 @@
  * the order, the "payment due" list, reminders and promises, and the Net 30 due date.
  */
 import { Harness, Session, stamp } from '../harness';
+import { createUser, loginAs } from '../money-support';
+import { resyncCashPaymentStatuses } from '../../src/modules/receivables/order-money';
 
 describe('cash order money', () => {
   let h: Harness; let admin: Session;
@@ -196,5 +198,108 @@ describe('cash order money', () => {
     const row = await h.prisma.salesInvoice.findUniqueOrThrow({ where: { id: invoice.id } });
     const days = Math.round((row.dueDate!.getTime() - row.issueDate.getTime()) / 86400000);
     expect(days).toBe(30);
+  });
+
+  it('goods returned before invoicing are not owed; void and re-record settles it; a later refund is not counted twice', async () => {
+    const w = await h.world(admin, { stock: 10 });
+    const order = await w.directOrder({ qty: 3 });
+    const total = Number((await w.order(order.id))!.totalAmount);
+    const unit = total / 3;
+    const paid = await pay(admin, order.id, total);
+    expect(paid.errors).toBeUndefined();
+    const { challan } = await w.ship(order.id);
+    await w.deliver(challan.id);
+
+    // A refund for goods not yet invoiced is refused by returns; the no-refund return goes through.
+    await expect(w.returnGoods({ challanId: challan.id, salesOrderId: order.id, qty: 1, refundAmount: unit, refundMode: 'refund' })).rejects.toThrow(/not been invoiced/);
+    await w.returnGoods({ challanId: challan.id, salesOrderId: order.id, qty: 1 });
+    let m = await money(admin, order.id);
+    expect(m.orderTotal).toBeCloseTo(total, 2);
+    expect(m.returnedBeforeInvoice).toBeCloseTo(unit, 2);
+    expect(m.bill).toBeCloseTo(total - unit, 2);
+    expect(m.balance).toBe(0);
+    expect(m.extraPaid).toBeCloseTo(unit, 2);
+    expect(m.ledger.find((row: any) => row.title === 'Returned before invoice')?.amount).toBeCloseTo(unit, 2);
+    expect(ledgerSum(m)).toBeCloseTo(-m.extraPaid, 2);
+    expect((await due(admin, { search: order.orderNumber })).rows).toHaveLength(0);
+
+    // The app's advice: void the receipt and record the right amount. Nothing is due after.
+    await admin.gql(`mutation($id: ID!) { voidCustomerPayment(id: $id) }`, { id: paid.data.recordOrderPayment.payment.id });
+    m = await money(admin, order.id);
+    expect(m.balance).toBeCloseTo(total - unit, 2);
+    expect((await pay(admin, order.id, total)).errors?.[0]?.message).toMatch(/more than the balance/);
+    expect((await pay(admin, order.id, total - unit)).errors).toBeUndefined();
+    m = await money(admin, order.id);
+    expect(m).toMatchObject({ balance: 0, extraPaid: 0, moneyStatus: 'paid' });
+    expect((await w.order(order.id))!.paymentStatus).toBe('paid');
+
+    // The invoice leaves the returned unit out; a later return with a cash refund counts once.
+    const invoice = await w.invoice(order.id, challan.id);
+    expect(Number(invoice.totalAmount)).toBeCloseTo(total - unit, 2);
+    m = await money(admin, order.id);
+    expect(m.balance).toBe(0);
+    await w.returnGoods({ challanId: challan.id, salesOrderId: order.id, qty: 1, refundAmount: unit, refundMode: 'refund' });
+    m = await money(admin, order.id);
+    expect(m.bill).toBeCloseTo(total - unit, 2);
+    expect(m.credits).toBeCloseTo(unit, 2);
+    expect(m.received).toBeCloseTo(total - 2 * unit, 2);
+    expect(m.balance).toBe(0);
+    expect(m.extraPaid).toBe(0);
+    expect(ledgerSum(m)).toBeCloseTo(0, 2);
+  });
+
+  it('a payment date must be a day, not in the future', async () => {
+    const w = await h.world(admin, { stock: 5 });
+    const order = await w.directOrder({ qty: 1 });
+    expect((await pay(admin, order.id, 10, { receivedAt: '2099-01-01T00:00:00.000Z' })).errors?.[0]?.message).toMatch(/date the money was received/);
+    expect((await pay(admin, order.id, 10, { receivedAt: '2099-01-01' })).errors?.[0]?.message).toMatch(/future/);
+    expect((await pay(admin, order.id, 10, { receivedAt: '2026-02-30' })).errors?.[0]?.message).toMatch(/date the money was received/);
+    // Not before the order was made.
+    await h.prisma.salesOrder.update({ where: { id: order.id }, data: { createdAt: new Date('2026-11-10T10:00:00+05:30') } });
+    expect((await pay(admin, order.id, 10, { receivedAt: '2026-11-09' })).errors?.[0]?.message).toMatch(/before the order date \(2026-11-10\)/);
+    const ok = await pay(admin, order.id, 10, { receivedAt: '2026-11-20' });
+    expect(ok.errors).toBeUndefined();
+    expect(ok.data.recordOrderPayment.payment.receivedAt).toBe(new Date('2026-11-20T12:00:00+05:30').toISOString());
+  });
+
+  it('a wrongly stored "paid" (old invoice rule) is corrected by the status check, and the due list then shows it', async () => {
+    const w = await h.world(admin, { stock: 5 });
+    const order = await w.directOrder({ qty: 1, advance: 100 });
+    await h.prisma.salesOrder.update({ where: { id: order.id }, data: { paymentStatus: 'paid' } });
+    expect((await due(admin, { search: order.orderNumber })).rows).toHaveLength(0);
+    const first = await resyncCashPaymentStatuses(h.prisma);
+    expect(first.fixed).toEqual(expect.arrayContaining([{ orderNumber: order.orderNumber, from: 'paid', to: 'advance' }]));
+    expect((await w.order(order.id))!.paymentStatus).toBe('advance');
+    expect((await due(admin, { search: order.orderNumber })).rows).toHaveLength(1);
+    const second = await resyncCashPaymentStatuses(h.prisma);
+    expect(second.fixed.find((row) => row.orderNumber === order.orderNumber)).toBeUndefined();
+    // Dispatch cards read balances for many orders in one query.
+    const balances = (await admin.gql(`query($ids: [ID!]!) { cashOrderBalances(salesOrderIds: $ids) }`, { ids: [order.id] })).cashOrderBalances;
+    expect(balances).toEqual([{ salesOrderId: order.id, balance: (await money(admin, order.id)).balance }]);
+  });
+
+  it('a return on a cash order updates its stored payment status in the same save', async () => {
+    const w = await h.world(admin, { stock: 10 });
+    const order = await w.directOrder({ qty: 2 });
+    const total = Number((await w.order(order.id))!.totalAmount);
+    expect((await pay(admin, order.id, total / 2)).errors).toBeUndefined();
+    const { challan } = await w.ship(order.id);
+    await w.deliver(challan.id);
+    expect((await w.order(order.id))!.paymentStatus).toBe('advance');
+    await w.returnGoods({ challanId: challan.id, salesOrderId: order.id, qty: 1 });
+    expect((await money(admin, order.id)).balance).toBe(0);
+    expect((await w.order(order.id))!.paymentStatus).toBe('paid');
+  });
+
+  it('dispatch staff read cash balances for the cards on screen', async () => {
+    const w = await h.world(admin, { stock: 5 });
+    const order = await w.directOrder({ qty: 1, advance: 100 });
+    const dispatcher = await createUser(h, admin, 'dispatch_ops');
+    const s = await loginAs(h, dispatcher.email, dispatcher.password);
+    const rows = (await s.gql(`query($ids: [ID!]!) { cashOrderBalances(salesOrderIds: $ids) }`, { ids: [order.id] })).cashOrderBalances;
+    expect(rows).toHaveLength(1);
+    expect(rows[0].balance).toBeGreaterThan(0);
+    const other = await createUser(h, admin, 'inventory_manager');
+    expect((await (await loginAs(h, other.email, other.password)).gqlRaw(`query($ids: [ID!]!) { cashOrderBalances(salesOrderIds: $ids) }`, { ids: [order.id] })).errors?.length).toBeGreaterThan(0);
   });
 });

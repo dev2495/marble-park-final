@@ -116,6 +116,7 @@ function CashLedger({ orderId, onChanged }: { orderId: string; onChanged?: () =>
             <div className="mt-3 flex flex-wrap gap-x-6 gap-y-1 text-sm font-semibold text-[var(--ink-3)]">
               <span>Bill <b className="tabular-nums text-[var(--ink)]">{rupees(om.bill)}</b></span>
               <span>Received <b className="tabular-nums text-[var(--success-fg)]">{rupees(om.received)}</b></span>
+              {Number(om.returnedBeforeInvoice) > 0 ? <span>Returned before invoice <b className="tabular-nums text-[var(--ink)]">{rupees(om.returnedBeforeInvoice)}</b> (order {rupees(om.orderTotal)})</span> : null}
               {Number(om.credits) ? <span>Returns / credit <b className="tabular-nums text-[var(--ink)]">{rupees(om.credits)}</b></span> : null}
               {Number(om.extraPaid) > 0 ? <span>Extra paid <b className="tabular-nums text-[var(--ink)]">{rupees(om.extraPaid)}</b> (on the customer account)</span> : null}
             </div>
