@@ -16,6 +16,69 @@ export type HelpGuide = {
 
 export const HELP_GUIDES: HelpGuide[] = [
   {
+    id: 'whats-new-2026-12-01', title: 'What’s new, 1 December 2026', duration: '5 min', href: '/dashboard/payments', roles: ['Sales', 'Office', 'Inventory', 'Dispatch', 'Owner'],
+    summary: 'Cash orders now have their own money trail and a Payment due list with WhatsApp reminders, credit orders have a report you can download in Excel, part of a waiting item can go on a purchase order, and two faults from SO/2026/0045 are fixed: the pick list error and the sales order PDF that cut items off.',
+    flow: ['Cash orders due', 'Record a payment', 'Send a reminder', 'Credit orders report', 'Part purchase orders', 'Fixes'],
+    steps: [
+      'Cash orders: the Money tab of a cash order shows the balance due in large figures, with every rupee in order: the bill, the advance, each payment, refunds and credit notes, and the running balance. Record payment, Send reminder, Call and Promise are on the same tab. See “Collect money on cash orders”.',
+      'Payment due: Orders has a new view, Payment due · cash orders, that opens on Dispatched · payment pending. Customer Accounts opens on Cash orders due with the same list, totals and filters.',
+      'Dispatch without full payment is allowed as before. The challan and dispatch screens now show the balance due on a cash order so the team knows before the goods leave.',
+      'Reminders: Send reminder opens WhatsApp with a polite message filled in (bill, received, balance, optional pay-by date). You press send in WhatsApp. The system notes who reminded and when, and shows “Last reminded …” in the lists.',
+      'Credit orders: credit orders are not chased here. Reports → Credit orders lists every credit order with order date, status, dispatch, invoiced, received and outstanding, filtered by date, salesperson, status and customer, and downloads to Excel with the same filters. See “Credit orders report”.',
+      'Purchase orders: on Procurement, a ticked waiting item has a quantity box. Put part of it on a PO (for example 100 of 200); the rest stays on the list for a later PO, from the same or another supplier. Leave the box as it is to order everything, as before. See “Part purchase orders”.',
+      'Fixed: Create pick list failed with a “Unique constraint” message when an order line held the same batch in two parts (for example 4 at order time and 2 more later). The parts are now added into one pick line.',
+      'Fixed: the sales order PDF cut items off when one area had more items than fit on a page. Long areas now continue on the next page, and every page is numbered.',
+      'Fixed: credit terms written as “Net 30” now give a due date 30 days after the invoice. Before, such invoices were due on the day they were issued.',
+      'Errors: if the system ever fails to save, the message is now plain English with a reference. Nothing is changed; send the reference to support.',
+    ],
+    checks: ['Prices, discount rules, approval limits and dispatch rules are unchanged.', 'Credit orders keep their invoices, limits and holds as before.', 'Purchase orders made without a quantity order the whole item as before.'],
+    related: ['cash-collections', 'credit-orders-report', 'part-purchase-orders', 'payments-documents', 'procurement-inward', 'dispatch-return'],
+  },
+  {
+    id: 'cash-collections', title: 'Collect money on cash orders', duration: '6 min', href: '/dashboard/payments', roles: ['Sales', 'Office', 'Owner'],
+    summary: 'A cash order is paid by the customer: an advance first, then payments until the balance is zero. Every payment is recorded on the order, and the Payment due list shows who still owes money, so reminders are one click.',
+    flow: ['Open the order', 'Money tab', 'Record payment', 'Send reminder', 'Payment due list', 'Paid'],
+    steps: [
+      'Open the order and go to the Money tab (it reads “₹X due” while money is owed). The big figure is the balance due; under it are the bill and what has been received.',
+      'The ledger lists the order value, the advance, each payment with its mode, reference and who recorded it, refunds and credit notes, with the balance after each line. The last balance is what is due.',
+      'Record payment: the amount is filled with the balance. Choose the mode. UPI, cheque and bank payments need a reference (UTR or cheque number). You cannot record more than the balance. A receipt is made at once; open its PDF or share it on WhatsApp from the ledger.',
+      'Send reminder: opens WhatsApp on the customer’s mobile with the message filled in. Add a pay-by date if agreed, change the words if needed, then press send in WhatsApp. The order shows “Last reminded …”.',
+      'Promise: when the customer says when they will pay, note the date and a line of detail. It shows in the lists so the next call can follow it up.',
+      'Payment due list: Customer Accounts → Cash orders due (or Orders → Payment due · cash orders). Filter by stage (dispatched · payment pending, not dispatched yet, delivered), salesperson, days since dispatch, or search. Each row has Record payment, WhatsApp, Call, Promise and Open order.',
+      'When the balance reaches zero the order reads Paid and leaves the list.',
+    ],
+    checks: ['Totals at the top: total due on cash orders, dispatched but not paid, collected today and this month.', 'A voided receipt puts its amount back on the balance.', 'Invoices issued later take the advance and payments automatically; the balance does not change twice.', 'Credit orders never appear in this list.'],
+    related: ['payments-documents', 'whats-new-2026-12-01', 'order-page'],
+  },
+  {
+    id: 'credit-orders-report', title: 'Credit orders report', duration: '3 min', href: '/dashboard/reports/credit-orders', roles: ['Office', 'Owner'],
+    summary: 'Every order taken on credit, in one list you can filter and download in Excel.',
+    flow: ['Reports', 'Credit orders', 'Filter', 'Download Excel'],
+    steps: [
+      'Open Reports → Credit orders.',
+      'Choose the period (or All time). Filter by salesperson, status (all but cancelled is the default), money due (outstanding only, overdue only) and search a customer, mobile, order number or billing name.',
+      'Each row shows the order, date, customer and billing name, salesperson, status, value with GST, terms, dispatch state, invoiced, received, outstanding, due date and days overdue.',
+      'Outstanding counts invoices, the same as Customer Accounts. Delivered credit orders without an invoice are counted in a note at the top so they are not missed.',
+      'Download Excel: the file has the filters you chose at the top, a totals row, and real dates and rupee numbers you can sort and filter.',
+    ],
+    checks: ['Salespeople do not see this report.', 'The Excel file follows the filters on screen.'],
+    related: ['reports-audit', 'whats-new-2026-12-01'],
+  },
+  {
+    id: 'part-purchase-orders', title: 'Part purchase orders', duration: '3 min', href: '/dashboard/procurement', roles: ['Inventory', 'Office', 'Owner'],
+    summary: 'Order only part of a waiting item now, and the rest later from the same or another supplier.',
+    flow: ['Procurement', 'Tick the item', 'Change the quantity', 'Create PO', 'Rest stays waiting'],
+    steps: [
+      'Open Procurement and tick the waiting item. A quantity box appears with everything still to order, for example “200 of 200 PC”.',
+      'Type the part to order now, for example 100. Tiles go in whole boxes; only the last loose pieces may be ordered as they are.',
+      'Create PO. The item now reads “100 on PO/… · 100 still to order” and stays on the list, ready for the next PO.',
+      'Goods that arrive on that PO go to the order it was bought for. If one PO is cancelled, only its part goes back to the list.',
+      'Leave the quantity as it is to order everything, as before.',
+    ],
+    checks: ['You cannot order more than is still to order.', 'Pending Inward shows the same “on PO · still to order” line.'],
+    related: ['procurement-inward', 'pending-inward', 'whats-new-2026-12-01'],
+  },
+  {
     id: 'whats-new-2026-11-29', title: 'What’s new, 29 November 2026', duration: '8 min', href: '/dashboard/orders', roles: ['Sales', 'Office', 'Inventory', 'Dispatch', 'Owner'],
     image: '/help/images/order-book-next-step.png',
     summary: 'Stock that comes in now reaches waiting orders in part, every order has its own page with one next step, held stock can be moved or released with a reason, one-off items are easy to sell, orders and invoices can be made out to a customer’s company, and selection quotes open on the showroom photo. Prices, discount rules and approval limits are unchanged.',
@@ -572,19 +635,14 @@ export const HELP_GUIDES: HelpGuide[] = [
 ];
 
 export const WHATS_NEW = {
-  date: '29 November 2026',
-  summaryGuideId: 'whats-new-2026-11-29',
+  date: '1 December 2026',
+  summaryGuideId: 'whats-new-2026-12-01',
   items: [
-    { title: 'Stock reaches orders', text: 'Part fills, whole boxes for tiles, the order it was bought for first.', guideId: 'stock-comes-in' },
-    { title: 'The order page', text: 'Lines, history and one next step for every order.', guideId: 'order-page' },
-    { title: 'Move, release, reduce', text: 'Move held stock, release it, reduce a line, Take N from SO/….', guideId: 'order-changes' },
-    { title: 'Deliver complete only', text: 'No part challan without the owner. Mixed-batch warning.', guideId: 'deliver-complete' },
-    { title: 'One-off items', text: 'Quick add from a quote, New one-off item on a GRN, Make regular.', guideId: 'one-off-items' },
-    { title: 'Company billing', text: 'Billing names and GSTIN on the customer, bill-to on quote, order and invoice.', guideId: 'bill-to-company' },
-    { title: 'Selection quote cover', text: 'Showroom photo on page 1, changed in Settings.', guideId: 'selection-cover' },
-    { title: 'Pending Inward', text: 'New status words: does the order hold the goods?', guideId: 'pending-inward' },
-    { title: 'Dispatch', text: 'Part ready, links from the order book, batch warning.', guideId: 'dispatch-return' },
-    { title: 'Two new rights', text: 'Move or release held stock. Change an order after it is placed.', guideId: 'users-settings' },
+    { title: 'Cash orders due', text: 'Balance, ledger and payments on every cash order; Payment due list.', guideId: 'cash-collections' },
+    { title: 'WhatsApp reminders', text: 'One click opens WhatsApp with the message filled in; reminders are noted.', guideId: 'cash-collections' },
+    { title: 'Credit orders report', text: 'Every credit order, filtered by date and more, in Excel.', guideId: 'credit-orders-report' },
+    { title: 'Part purchase orders', text: 'Order 100 of 200 now, the rest later.', guideId: 'part-purchase-orders' },
+    { title: 'Fixes', text: 'Pick list error, sales order PDF cutting items, Net 30 due dates.', guideId: 'whats-new-2026-12-01' },
   ],
 };
 
@@ -595,7 +653,7 @@ export const HELP_ROUTE_MAP: Array<[string, string]> = [
   ['/dashboard/leads/new', 'showroom-scan-intent'], ['/dashboard/intents', 'showroom-scan-intent'], ['/dashboard/leads', 'crm-quote'],
   ['/dashboard/procurement', 'procurement-inward'], ['/dashboard/pending-inward', 'pending-inward'], ['/dashboard/orders/new', 'order-changes'], ['/dashboard/orders', 'order-page'], ['/dashboard/customers', 'bill-to-company'], ['/dashboard/inventory/inwards', 'procurement-inward'],
   ['/dashboard/inventory/display-assets', 'display-assets'], ['/dashboard/inventory/labels', 'labels-lots'], ['/dashboard/dispatch', 'dispatch-return'], ['/dashboard/returns', 'dispatch-return'],
-  ['/dashboard/payments', 'payments-documents'], ['/dashboard/documents', 'file-vault'],
+  ['/dashboard/payments', 'cash-collections'], ['/dashboard/reports/credit-orders', 'credit-orders-report'], ['/dashboard/documents', 'file-vault'],
   ['/dashboard/inventory', 'inventory-control'], ['/dashboard/reports/setup', 'reporting-readiness'], ['/dashboard/reports', 'reports-audit'], ['/dashboard/audit', 'reports-audit'], ['/dashboard/approvals', 'reports-audit'],
   ['/dashboard/profile', 'account-security'], ['/dashboard/users', 'users-settings'], ['/dashboard/settings', 'users-settings'],
 ];

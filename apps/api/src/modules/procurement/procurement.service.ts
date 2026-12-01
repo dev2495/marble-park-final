@@ -5,7 +5,7 @@ import { assertInventoryPeriodOpenTx, isTileSelectionLine, normalizeJsonLines, q
 import { applyLotStockPostingTx } from '../common/lot-stock-posting';
 import { fillBackordersTx, type BackorderFill } from '../common/backorder-fill';
 import { withSerializableRetry } from '../common/serializable-retry';
-import { ACTIVE_DEMAND_STATUSES, TERMINAL_DEMAND_STATUSES, closeFinishedDemandsTx, demandOnPurchaseOrder, demandStillToCome, notOnPoQuantity } from '../common/demand-status';
+import { ACTIVE_DEMAND_STATUSES, TERMINAL_DEMAND_STATUSES, activeDemandStatus, closeFinishedDemandsTx, demandNotOnPoQuantity, demandOnPoQuantity, demandOnPurchaseOrder, demandStillToCome, notOnPoQuantity } from '../common/demand-status';
 import { pricePoLines } from '../common/po-pricing';
 import { PrismaService } from '../prisma/prisma.service';
 import { indiaDay, reportRange } from '../reporting/reporting-time';
@@ -454,7 +454,6 @@ export class ProcurementService {
     // A special-order tile line has no Product Master item; it is bought by its own code and unit.
     const invalidDemand = demands.find((demand: any) => !demand.productId && demand.sourceType !== 'tile_special_order');
     if (invalidDemand) throw new BadRequestException(`${invalidDemand.sku} must be linked to a Product Master SKU before purchase ordering`);
-    await this.assertDemandsNotOnOpenPoTx(this.prisma as any, demands);
     if (directInputs.some((line: any) => !String(line.productId || '').trim())) throw new BadRequestException('Every direct PO line must select a Product Master SKU');
     const directProductIds = directInputs.map((line: any) => String(line.productId).trim());
     const demandProductIds = demands.map((demand: any) => String(demand.productId || '').trim()).filter(Boolean);
@@ -473,8 +472,26 @@ export class ProcurementService {
         ...captured,
         enteredUnitCost: captured.enteredUnitCost ?? captured.unitCost ?? legacyCost,
       }, product, `${demand.sku} purchase rate`);
-      return { demand, product, ...rate };
+      // Optional part quantity (base units, or boxes + loose pieces): the rest stays to order on a later PO.
+      const requested = this.demandPartRequest(captured, product, demand);
+      return { demand, product, requested, ...rate };
     });
+    const requestedByDemand = new Map<string, number>();
+    for (const row of demandLines) if (row.requested !== null) requestedByDemand.set(row.demand.id, row.requested);
+    const parts = await this.demandPartsToOrderTx(this.prisma as any, demands, requestedByDemand);
+    // What goes on this PO for each demand: the part asked for, else all of it still to order.
+    const partOf = (demand: any) => {
+      const part = parts.get(demand.id)!;
+      const quantity = requestedByDemand.get(demand.id) ?? part.free;
+      const product = demandLines.find((row: any) => row.demand.id === demand.id)?.product;
+      const factor = product ? stockFactor(product) : 1;
+      // A boxed tile is bought in whole boxes; only the last loose tail of a demand may be ordered as it is.
+      if (factor > 1 && quantity < part.free && quantity % factor !== 0) {
+        throw new BadRequestException(`${demand.sku}: order whole boxes (${factor} ${String(product?.baseUom || 'PC').toUpperCase()} per box). ${quantity} is not a whole number of boxes.`);
+      }
+      return { ...part, quantity, rest: part.free - quantity };
+    };
+    const demandParts = new Map<string, ReturnType<typeof partOf>>(demands.map((demand: any) => [demand.id, partOf(demand)] as const));
     const directLines = directInputs.map((line: any, index: number) => {
       const product: any = productById.get(String(line.productId || ''));
       if (!product) throw new BadRequestException(`Direct PO line ${index + 1} is not an active Product Master SKU`);
@@ -528,8 +545,9 @@ export class ProcurementService {
         kind: 'demand' as const,
         demand,
         product,
-        // What the demand still has to bring in (quantity counts what already came in: common/demand-status.ts).
-        orderedQuantity: demandStillToCome(demand),
+        // The part asked for, else what the demand still has to buy and is on no PO yet
+        // (quantity counts what already came in: common/demand-status.ts).
+        orderedQuantity: demandParts.get(demand.id)!.quantity,
         unitCost,
         enteredUnitCost,
         rateUom,
@@ -573,9 +591,13 @@ export class ProcurementService {
       { discountPercent: input.discountPercent, taxRate: input.taxRate },
     );
 
-    const po = await this.prisma.$transaction(async (tx: any) => {
-      // Checked again inside the transaction so a double tap cannot buy the same shortfall twice.
-      await this.assertDemandsNotOnOpenPoTx(tx, demands);
+    // One strict transaction, retried on a clash: two taps ordering the rest of the same demand at the
+    // same moment cannot both pass the fresh check below; the one that loses retries and is refused.
+    const po = await withSerializableRetry(() => this.prisma.$transaction(async (tx: any) => {
+      // Checked again inside the transaction, on fresh rows, so a double tap cannot buy the same shortfall twice.
+      const freshDemands = demands.length ? await tx.purchaseDemand.findMany({ where: { id: { in: demands.map((demand: any) => demand.id) } } }) : [];
+      const freshParts = await this.demandPartsToOrderTx(tx, freshDemands, new Map(demands.map((demand: any) => [demand.id, demandParts.get(demand.id)!.quantity] as const)));
+      const freshById = new Map(freshDemands.map((demand: any) => [demand.id, demand] as const));
       const order = await tx.purchaseOrder.create({
         data: {
           id: ulid(),
@@ -597,6 +619,7 @@ export class ProcurementService {
           metadata: {
             source: demandIds.length && directLines.length ? 'mixed_purchase_order' : demandIds.length ? 'purchase_demand_queue' : 'direct_product_master',
             demandIds,
+            demandParts: this.demandPartsAudit(demands, demandParts),
             directLineCount: directLines.length,
             commercial: {
               discountPercent: priced.totals.discountPercent,
@@ -655,6 +678,7 @@ export class ProcurementService {
                 netBaseUnitCost: netUnitCost,
                 lineGross: commercial.lineGross,
                 lineDiscount: commercial.lineDiscount,
+                ...(demandParts.get(demand.id)!.rest > 0 ? { demandPart: { quantity: commercial.orderedQuantity, toOrderBefore: demandParts.get(demand.id)!.free, leftToOrder: demandParts.get(demand.id)!.rest } } : {}),
               },
               updatedAt: new Date(),
             },
@@ -698,12 +722,18 @@ export class ProcurementService {
               },
             });
           }
+          const live: any = freshById.get(demand.id) || demand;
+          const livePart = freshParts.get(demand.id)!;
+          const onThisPo = commercial.orderedQuantity;
+          const leftToOrder = Math.max(0, livePart.free - onThisPo);
           await tx.purchaseDemand.update({
             where: { id: demand.id },
             data: {
-              status: 'ordered',
-              // In total on purchase orders, what already came in included: received + this PO line.
-              orderedQuantity: Math.max(Number(demand.orderedQuantity || 0), Number(demand.quantity || 0)),
+              // `ordered` once all of it is on purchase orders; while part is still to order it stays
+              // open / partly received and remains on the pending list (common/demand-status.ts).
+              status: leftToOrder > 0 ? activeDemandStatus({ ...live, status: 'open', orderedQuantity: Number(live.receivedQuantity || 0) + livePart.onPo + onThisPo }) : 'ordered',
+              // In total on purchase orders, what already came in included: received + open PO parts + this PO line.
+              orderedQuantity: Math.max(Number(live.orderedQuantity || 0), Number(live.receivedQuantity || 0) + livePart.onPo + onThisPo),
               vendorName,
               preferredVendorId: input.vendorId || demand.preferredVendorId || null,
               expectedDate,
@@ -779,6 +809,8 @@ export class ProcurementService {
           summary: `Created ${order.poNumber} for ${vendorName}`,
           metadata: {
             demandIds,
+            // Per demand: how much went on this PO and how much is left to order on a later one.
+            demandParts: this.demandPartsAudit(demands, demandParts),
             directLineCount: directLines.length,
             discountPercent: priced.totals.discountPercent,
             taxRate: priced.totals.taxRate,
@@ -788,15 +820,22 @@ export class ProcurementService {
         },
       });
       return order;
-    }, { isolationLevel: 'Serializable', timeout: 15000 });
+    }, { isolationLevel: 'Serializable', timeout: 30000 }), 3, 'Someone ordered these items at the same moment. Refresh the pending list and try again.');
 
     return this.purchaseOrder(po.id);
   }
 
-  /** A demand still waiting on an open purchase order cannot be put on a second one. */
-  private async assertDemandsNotOnOpenPoTx(client: any, demands: any[]) {
+  /**
+   * What of each demand may still go on a purchase order. A demand may be on several POs, each its
+   * own line, as long as together they never cover more than it still has to bring in: the free
+   * part is its part not on a PO (common/demand-status.ts), never more than the open PO lines leave
+   * uncovered. A demand with no open PO line can be bought in full (as always). Throws when a demand
+   * has nothing left to order or a requested part is more than that.
+   */
+  private async demandPartsToOrderTx(client: any, demands: any[], requested: Map<string, number>) {
+    const out = new Map<string, { free: number; onPo: number; openPoNumbers: string[] }>();
     const ids = demands.map((demand: any) => demand.id).filter(Boolean);
-    if (!ids.length) return;
+    if (!ids.length) return out;
     const lines = await client.purchaseOrderLine.findMany({
       where: {
         purchaseDemandId: { in: ids },
@@ -805,11 +844,55 @@ export class ProcurementService {
       },
       include: { purchaseOrder: { select: { poNumber: true } } },
     });
-    const open = lines.find((line: any) => Number(line.orderedQuantity || 0) - Number(line.receivedQuantity || 0) - Number(line.cancelledQuantity || 0) > 0);
-    if (open) {
-      const demand = demands.find((row: any) => row.id === open.purchaseDemandId);
-      throw new BadRequestException(`${demand?.sku || open.sku} is already on ${open.purchaseOrder?.poNumber || 'an open purchase order'}. Receive or cancel that order before buying it again.`);
+    const openByDemand = new Map<string, { quantity: number; poNumbers: string[] }>();
+    for (const line of lines) {
+      const left = Number(line.orderedQuantity || 0) - Number(line.receivedQuantity || 0) - Number(line.cancelledQuantity || 0);
+      if (left <= 0) continue;
+      const entry = openByDemand.get(line.purchaseDemandId) || { quantity: 0, poNumbers: [] };
+      entry.quantity += left;
+      const poNumber = line.purchaseOrder?.poNumber || 'an open purchase order';
+      if (!entry.poNumbers.includes(poNumber)) entry.poNumbers.push(poNumber);
+      openByDemand.set(line.purchaseDemandId, entry);
     }
+    for (const demand of demands) {
+      const open = openByDemand.get(demand.id);
+      const still = demandStillToCome(demand);
+      // With open PO lines the larger of what the demand and its lines say is on order counts.
+      const onPo = open ? Math.min(still, Math.max(demandOnPoQuantity(demand), open.quantity)) : 0;
+      const free = Math.max(0, still - onPo);
+      const where = open?.poNumbers.join(', ') || 'an open purchase order';
+      if (free <= 0) {
+        throw new BadRequestException(`${demand.sku} is already on ${where}. Receive or cancel that order before buying it again.`);
+      }
+      const want = requested.get(demand.id);
+      if (want !== undefined && want > free) {
+        throw new BadRequestException(`${demand.sku}: only ${free} ${String(demand.unit || 'PC').toUpperCase()} is still to order${open ? ` (${onPo} already on ${where})` : ''}. Enter ${free} or less.`);
+      }
+      out.set(demand.id, { free, onPo, openPoNumbers: open?.poNumbers || [] });
+    }
+    return out;
+  }
+
+  /**
+   * The optional part quantity on a demand line of a new PO, in base units: `quantity` (base units)
+   * or `boxes` + `loosePieces`. Null when none was given (the whole part still to order goes on).
+   */
+  private demandPartRequest(captured: any, product: any, demand: any): number | null {
+    const given = (value: any) => value !== undefined && value !== null && String(value).trim() !== '';
+    const hasPack = given(captured?.boxes) || given(captured?.packs) || given(captured?.loosePieces);
+    if (!hasPack && !given(captured?.quantity) && !given(captured?.orderedQuantity)) return null;
+    return this.baseQuantity(
+      hasPack ? { boxes: captured.boxes, packs: captured.packs, loosePieces: captured.loosePieces } : { quantity: captured.quantity ?? captured.orderedQuantity },
+      product,
+      `${demand.sku} quantity to order`,
+    );
+  }
+
+  private demandPartsAudit(demands: any[], parts: Map<string, { quantity: number; free: number; rest: number }>) {
+    return demands.map((demand: any) => {
+      const part = parts.get(demand.id);
+      return { demandId: demand.id, sku: demand.sku, unit: demand.unit, quantity: part?.quantity ?? 0, toOrderBefore: part?.free ?? 0, leftToOrder: part?.rest ?? 0, part: Boolean(part && part.rest > 0) };
+    });
   }
 
   async updatePurchaseOrderStatus(id: string, status: string, actorUserId: string) {
@@ -876,17 +959,42 @@ export class ProcurementService {
       const lines = await tx.purchaseOrderLine.findMany({ where: { purchaseOrderId: id } });
       const demandIds = Array.from(new Set(lines.map((line: any) => line.purchaseDemandId).filter(Boolean))) as string[];
       if (demandIds.length) {
+        // Only this PO's own still-to-come part of each demand goes back to the pending list; a part
+        // of the same demand on another open PO stays on that PO (common/demand-status.ts).
+        const backByDemand = new Map<string, number>();
+        for (const line of lines) {
+          if (!line.purchaseDemandId) continue;
+          const left = Math.max(0, Number(line.orderedQuantity || 0) - Number(line.receivedQuantity || 0) - Number(line.cancelledQuantity || 0));
+          backByDemand.set(line.purchaseDemandId, (backByDemand.get(line.purchaseDemandId) || 0) + left);
+        }
         const demands = await tx.purchaseDemand.findMany({ where: { id: { in: demandIds } } });
         for (const demand of demands) {
-          if (!['ordered', 'partial_received'].includes(String(demand.status || ''))) continue;
+          const status = String(demand.status || '');
+          // A part-on-PO demand is still `open` (or partly received) while the rest is to order.
+          const partOnPo = status === 'open' && demandOnPurchaseOrder(demand);
+          if (!['ordered', 'partial_received'].includes(status) && !partOnPo) continue;
           const remaining = demandStillToCome(demand);
           if (remaining <= 0) continue;
           const received = Number(demand.receivedQuantity || 0);
+          // What other open POs still bring for this demand after this one is off.
+          const back = backByDemand.get(demand.id) || 0;
+          const orderedLeft = Math.max(received, Number(demand.orderedQuantity || 0) - back);
+          const stillOnOtherPo = Math.min(remaining, Math.max(0, orderedLeft - received));
           // Off the PO again: it must once more equal what its order row still waits for
           // (common/demand-status.ts). While it was on the PO, stock from elsewhere may have
           // filled some of the row (or the row was reduced), and that part must not be bought now.
           const row = demand.sourceReservationId ? await tx.reservation.findUnique({ where: { id: demand.sourceReservationId } }) : null;
           const waiting = row ? (row.status === 'backordered' ? Number(row.quantity || 0) : 0) : null;
+          if (stillOnOtherPo > 0) {
+            // Still part on another open PO: that part stays; the rest of the row is to order again.
+            const after = { ...demand, status: 'open', orderedQuantity: received + stillOnOtherPo };
+            const quantity = waiting !== null ? notOnPoQuantity(after, waiting) : Number(demand.quantity || 0);
+            await tx.purchaseDemand.update({
+              where: { id: demand.id },
+              data: { status: activeDemandStatus({ ...after, quantity }), orderedQuantity: received + stillOnOtherPo, quantity, updatedAt: new Date() },
+            });
+            continue;
+          }
           if (waiting === 0) {
             await tx.purchaseDemand.update({
               where: { id: demand.id },
@@ -899,7 +1007,7 @@ export class ProcurementService {
             data: {
               status: received > 0 ? 'partial_received' : 'open',
               orderedQuantity: Math.max(0, received),
-              ...(waiting !== null ? { quantity: notOnPoQuantity(demand, waiting) } : {}),
+              ...(waiting !== null ? { quantity: notOnPoQuantity({ ...demand, status: 'open', orderedQuantity: received }, waiting) } : {}),
               updatedAt: new Date(),
             },
           });
@@ -1179,6 +1287,8 @@ export class ProcurementService {
         if (line.productId && lot) {
           fills = await this.addReceivedStockTx(tx, {
             preferReservationIds: demand?.sourceReservationId && !TERMINAL_DEMAND_STATUSES.includes(String(demand.status || '')) ? [demand.sourceReservationId] : [],
+            // These goods came on the demand's own PO: they fill its PO part, never its part still to order.
+            incomingForDemand: demand ? { demandId: demand.id, quantity: accepted } : null,
             productId: line.productId,
             lotId: lot.id,
             receivedQuantity: received,
@@ -1741,6 +1851,26 @@ export class ProcurementService {
     const lineIdByReservation = new Map(reservations.map((item: any) => [item.id, item.salesOrderLineId] as const));
     const lineIdOf = (row: any) => (row.sourceReservationId ? lineIdByReservation.get(row.sourceReservationId) : null) || (row.productId ? null : (row.metadata as any)?.salesOrderLineId) || null;
     const lineIds = Array.from(new Set(rows.map(lineIdOf).filter(Boolean))) as string[];
+    // The open purchase orders each demand is on, with what each still brings (a demand may be
+    // part on one PO and part on another, or part on a PO and part still to order).
+    const openPoLines = await (this.prisma as any).purchaseOrderLine.findMany({
+      where: {
+        purchaseDemandId: { in: rows.map((row) => row.id) },
+        status: { notIn: ['cancelled', 'partial_received_cancelled', 'received'] },
+        purchaseOrder: { status: { in: ['draft', 'ordered', 'partial_received'] } },
+      },
+      select: { purchaseDemandId: true, purchaseOrderId: true, orderedQuantity: true, receivedQuantity: true, cancelledQuantity: true, purchaseOrder: { select: { poNumber: true, vendorName: true, expectedDate: true } } },
+      orderBy: { createdAt: 'asc' },
+    });
+    const poPartsByDemand = new Map<string, any[]>();
+    for (const line of openPoLines as any[]) {
+      const left = Math.max(0, Number(line.orderedQuantity || 0) - Number(line.receivedQuantity || 0) - Number(line.cancelledQuantity || 0));
+      if (left <= 0) continue;
+      poPartsByDemand.set(line.purchaseDemandId, [...(poPartsByDemand.get(line.purchaseDemandId) || []), {
+        purchaseOrderId: line.purchaseOrderId, poNumber: line.purchaseOrder?.poNumber || null, vendorName: line.purchaseOrder?.vendorName || null,
+        expectedDate: line.purchaseOrder?.expectedDate || null, quantity: left,
+      }]);
+    }
     const orderLineRows = lineIds.length ? await this.prisma.salesOrderLine.findMany({ where: { id: { in: lineIds } } }) : [];
     const orderLineMap = new Map(orderLineRows.map((item: any) => [item.id, item] as const));
     const holdsOf = (row: any) => {
@@ -1766,6 +1896,10 @@ export class ProcurementService {
       // quantity counts what already came in; this is what is still to buy (not on a PO) or still to come.
       stillToComeQuantity: demandStillToCome(row),
       onPurchaseOrder: demandOnPurchaseOrder(row),
+      // Of what is still to come: on open POs, and still to order (selectable for the next PO).
+      onPoQuantity: ACTIVE_DEMAND_STATUSES.includes(String(row.status)) ? demandOnPoQuantity(row) : 0,
+      toOrderQuantity: ACTIVE_DEMAND_STATUSES.includes(String(row.status)) ? demandNotOnPoQuantity(row) : 0,
+      purchaseOrderParts: poPartsByDemand.get(row.id) || [],
     }));
   }
 
@@ -1974,7 +2108,7 @@ export class ProcurementService {
 
   private async addReceivedStockTx(
     tx: any,
-    args: { productId: string; lotId: string; receivedQuantity: number; damagedQuantity: number; unitCost?: number; costSource?: string; reason: string; actorUserId: string; locationId?: string; referenceId?: string; sourceDocumentNo?: string; effectiveAt?: Date; preferReservationIds?: string[] },
+    args: { productId: string; lotId: string; receivedQuantity: number; damagedQuantity: number; unitCost?: number; costSource?: string; reason: string; actorUserId: string; locationId?: string; referenceId?: string; sourceDocumentNo?: string; effectiveAt?: Date; preferReservationIds?: string[]; incomingForDemand?: { demandId: string; quantity: number } | null },
   ): Promise<BackorderFill[]> {
     await applyLotStockPostingTx(tx, {
       productId: args.productId,
@@ -1995,16 +2129,17 @@ export class ProcurementService {
       metadata: { source: 'procurement_service', costSource: args.costSource || 'unspecified', acceptedQuantity: args.receivedQuantity - args.damagedQuantity },
     });
     if (args.receivedQuantity <= args.damagedQuantity) return [];
-    return this.autoReserveBackordersTx(tx, args.productId, args.actorUserId, { preferReservationIds: args.preferReservationIds, sourceDocumentNo: args.sourceDocumentNo });
+    return this.autoReserveBackordersTx(tx, args.productId, args.actorUserId, { preferReservationIds: args.preferReservationIds, sourceDocumentNo: args.sourceDocumentNo, incomingForDemand: args.incomingForDemand || null });
   }
 
-  private async autoReserveBackordersTx(tx: any, productId: string, actorUserId: string, options: { preferReservationIds?: string[]; sourceDocumentNo?: string | null } = {}) {
+  private async autoReserveBackordersTx(tx: any, productId: string, actorUserId: string, options: { preferReservationIds?: string[]; sourceDocumentNo?: string | null; incomingForDemand?: { demandId: string; quantity: number } | null } = {}) {
     // Shared rule (common/backorder-fill): the order the receipt was bought for first, then owed
     // rows, earliest promise date, oldest; part fills in whole boxes for box-only tiles.
     return fillBackordersTx(tx, productId, {
       actorUserId, source: 'goods_receipt',
       preferReservationIds: (options.preferReservationIds || []).filter(Boolean),
       sourceDocumentNo: options.sourceDocumentNo || null,
+      incomingForDemand: options.incomingForDemand || null,
     });
   }
 

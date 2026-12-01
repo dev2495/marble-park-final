@@ -8,6 +8,8 @@ import { invoiceGstSplit } from './gst-split';
 import { billToSnapshot, documentParty } from '@marble-park/pricing-contract/document-party';
 import { receivablePosition } from './receivable-position';
 import { withSerializableRetry } from '../common/serializable-retry';
+import { paymentDays } from './payment-terms';
+import { cashPaymentStatus, loadOrderMoney } from './order-money';
 
 type InvoiceInput = {
   salesOrderId: string;
@@ -68,10 +70,6 @@ function indiaMonthStart(now = new Date()) {
   return new Date(Date.UTC(india.getUTCFullYear(), india.getUTCMonth(), 1) - 330 * 60000);
 }
 
-function paymentDays(terms: string | null | undefined) {
-  const match = String(terms || '').match(/(\d+)\s*(?:day|days)/i);
-  return match ? Math.max(0, Number(match[1])) : 0;
-}
 
 function sourceLabel(type: string) {
   if (type === 'SalesInvoice') return 'Invoice';
@@ -81,6 +79,22 @@ function sourceLabel(type: string) {
   if (type === 'AdvanceRefund') return 'Advance refund';
   if (type === 'CustomerPaymentVoid') return 'Receipt reversal';
   return type;
+}
+
+/**
+ * A repeated payment key is a double click or a retry: it returns the first receipt, but only
+ * when it is the same payment. A different amount, mode, reference, customer or order under the
+ * same key is refused, so a second real payment is never swallowed.
+ */
+export function assertSamePayment(existing: any, input: { customerId?: string | null; salesOrderId?: string | null; paymentMode?: string | null; amount?: number | null; reference?: string | null }) {
+  const text = (value: unknown) => String(value ?? '').trim().toLowerCase();
+  const same = existing.customerId === input.customerId
+    && (!input.salesOrderId || existing.salesOrderId === input.salesOrderId)
+    && text(existing.paymentMode) === text(input.paymentMode)
+    && Math.round(Number(existing.amount || 0) * 100) === Math.round(Number(input.amount || 0) * 100)
+    && text(existing.reference) === text(input.reference);
+  if (!same) throw new BadRequestException(`This payment was already saved as ${existing.receiptNumber} for ₹${Number(existing.amount || 0).toLocaleString('en-IN')}. Close the form and open it again to record another payment.`);
+  return existing;
 }
 
 @Injectable()
@@ -136,7 +150,7 @@ export class ReceivablesService {
 
   private async syncSalesOrderPaymentStatusTx(tx: any, salesOrderId: string) {
     const [order, invoices, payments] = await Promise.all([
-      tx.salesOrder.findUnique({ where: { id: salesOrderId }, select: { totalAmount: true, paymentMode: true } }),
+      tx.salesOrder.findUnique({ where: { id: salesOrderId }, select: { totalAmount: true, paymentMode: true, status: true } }),
       tx.salesInvoice.findMany({ where: { salesOrderId, status: { not: 'void' } }, select: { id: true, openAmount: true, totalAmount: true } }),
       tx.customerPayment.findMany({ where: { salesOrderId, status: 'posted' }, select: { amount: true, unappliedAmount: true } }),
     ]);
@@ -155,15 +169,16 @@ export class ReceivablesService {
     const orderTotal = roundMoney(Number(order.totalAmount || 0));
     const advanceAmount = Math.max(0, Math.min(received, orderTotal));
     if (!invoices.length) {
-      const paymentStatus = order.paymentMode === 'credit'
+      const fallback = order.paymentMode === 'credit'
         ? 'credit'
         : received >= orderTotal && orderTotal > 0 ? 'paid' : received > 0 ? 'advance' : 'pending_cash';
+      const paymentStatus = await cashOrderStatusTx(tx, salesOrderId, order, fallback);
       await tx.salesOrder.update({ where: { id: salesOrderId }, data: { paymentStatus, advanceAmount, updatedAt: new Date() } });
       return;
     }
     const total = invoices.reduce((sum: number, row: any) => sum + Number(row.totalAmount || 0), 0);
     const open = invoices.reduce((sum: number, row: any) => sum + Number(row.openAmount || 0), 0);
-    const paymentStatus = open <= 0 ? 'paid' : open < total ? 'partial' : 'awaiting_payment';
+    const paymentStatus = await cashOrderStatusTx(tx, salesOrderId, order, open <= 0 ? 'paid' : open < total ? 'partial' : 'awaiting_payment');
     await tx.salesOrder.update({ where: { id: salesOrderId }, data: { paymentStatus, advanceAmount, updatedAt: new Date() } });
   }
 
@@ -455,7 +470,7 @@ export class ReceivablesService {
     if (!customer) throw new NotFoundException('Customer not found.');
     if (input.idempotencyKey) {
       const existing = await tx.customerPayment.findUnique({ where: { idempotencyKey: input.idempotencyKey } });
-      if (existing) return existing;
+      if (existing) return assertSamePayment(existing, input);
     }
     let salesOrderId = input.salesOrderId || null;
     let selectedInvoice: any = null;
@@ -1043,4 +1058,11 @@ export class ReceivablesService {
     await this.audit.record({ actorUserId, action: 'collection_task.complete', entityType: 'CollectionTask', entityId: id, summary: 'Completed collection task', metadata: { customerId: task.customerId } });
     return updated;
   }
+}
+
+/** A live cash order's paymentStatus follows its money reading (order-money.ts); others keep the invoice rule. */
+async function cashOrderStatusTx(tx: any, salesOrderId: string, order: { paymentMode: string; status: string }, fallback: string) {
+  if (order.paymentMode !== 'cash' || order.status === 'cancelled') return fallback;
+  const money = (await loadOrderMoney(tx, [salesOrderId])).get(salesOrderId);
+  return money ? cashPaymentStatus(money) : fallback;
 }

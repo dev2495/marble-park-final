@@ -223,7 +223,7 @@ export class OrderDetailService {
       return { ...base, action: 'waiting', label: null, href: null, tone: 'neutral', waitingText, quantity: totals.waiting };
     }
     if (state.due > 0 && totals.leftToSend.length === 0) {
-      return { ...base, action: 'collect', label: `Collect ${money(state.due)}`, href: `/dashboard/payments?customerId=${encodeURIComponent(order.customerId)}`, tone: 'warning', waitingText: null, quantity: [] };
+      return { ...base, action: 'collect', label: `Collect ${money(state.due)}`, href: order.paymentMode === 'cash' ? `/dashboard/orders/${encodeURIComponent(order.id)}?tab=money` : `/dashboard/payments?customerId=${encodeURIComponent(order.customerId)}`, tone: 'warning', waitingText: null, quantity: [] };
     }
     if (totals.leftToSend.length === 0) return { ...base, action: 'done', label: 'Complete', href: null, tone: 'success', waitingText: null, quantity: [] };
     return { ...base, action: 'open', label: 'Open order', href: `/dashboard/orders/${order.id}`, tone: 'neutral', waitingText, quantity: totals.leftToSend };
@@ -403,7 +403,7 @@ export class OrderDetailService {
     ].sort((a, b) => String(b.receivedAt).localeCompare(String(a.receivedAt)));
     const live = invoices.filter((row) => row.status !== 'void');
     return {
-      orderTotal: n(order.totalAmount), advanceAmount: n(order.advanceAmount), received: n(order.advanceAmount),
+      orderTotal: n(order.totalAmount), advanceAmount: state.money ? state.money.advance : n(order.advanceAmount), received: state.money ? state.money.received : n(order.advanceAmount), credits: state.money?.credits ?? state.creditNoteTotal, extraPaid: state.money?.extraPaid ?? 0, moneyStatus: state.money?.status ?? null,
       invoicedTotal: round(live.reduce((sum, row) => sum + n(row.totalAmount), 0)), openOnInvoices: round(live.reduce((sum, row) => sum + n(row.openAmount), 0)),
       creditNoteTotal: state.creditNoteTotal, due: state.due, paymentMode: order.paymentMode, paymentStatus: order.paymentStatus, paymentTerms: order.paymentTerms,
       receipts,

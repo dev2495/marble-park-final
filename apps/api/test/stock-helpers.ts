@@ -63,15 +63,23 @@ export async function expectDemandsAgree(h: Harness, o: { salesOrderLineId?: str
     const demands = rows.length
       ? await h.prisma.purchaseDemand.findMany({ where: { sourceReservationId: { in: rows.map((row) => row.id) }, status: { in: ['open', 'ordered', 'partial_received'] } } })
       : [];
-    const onPo = (d: any) => d.status === 'ordered' || n(d.orderedQuantity) > n(d.receivedQuantity);
     const still = (d: any) => Math.max(0, n(d.quantity) - n(d.receivedQuantity));
+    // Part on a PO (common/demand-status.ts): orderedQuantity − receivedQuantity is on open POs, the
+    // rest of what is still to come is still to order. A legacy `ordered` row reads as wholly on its PO.
+    const onPoPart = (d: any) => {
+      const part = Math.max(0, n(d.orderedQuantity) - n(d.receivedQuantity));
+      return d.status === 'ordered' && part <= 0 ? still(d) : Math.min(still(d), part);
+    };
+    const toOrderPart = (d: any) => Math.max(0, still(d) - onPoPart(d));
     const waitingRows = rows.filter((row) => row.status === 'backordered' && n(row.quantity) > 0);
     const waiting = waitingRows.reduce((t, row) => t + n(row.quantity), 0);
     const coveredByPo = waitingRows.reduce((t, row) => {
-      const demand = demands.find((d) => d.sourceReservationId === row.id && onPo(d));
-      return t + (demand ? Math.min(n(row.quantity), still(demand)) : 0);
+      const onPo = demands.filter((d) => d.sourceReservationId === row.id).reduce((sum, d) => sum + onPoPart(d), 0);
+      return t + Math.min(n(row.quantity), onPo);
     }, 0);
-    const notOnPoNeed = demands.filter((d) => !onPo(d)).reduce((t, d) => t + still(d), 0);
+    const notOnPoNeed = demands.reduce((t, d) => t + toOrderPart(d), 0);
+    // `ordered` only when nothing of it is still to order.
+    for (const d of demands) if (d.status === 'ordered') expect({ id: d.id, toOrder: toOrderPart(d) }).toEqual({ id: d.id, toOrder: 0 });
     expect({ salesOrderLineId, notOnPoNeed }).toEqual({ salesOrderLineId, notOnPoNeed: waiting - coveredByPo });
     out.push({ salesOrderLineId, waiting, coveredByPo, notOnPoNeed });
   }

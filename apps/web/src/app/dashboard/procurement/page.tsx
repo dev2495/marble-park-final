@@ -213,6 +213,56 @@ function inwardDateIso(value: string) {
   return value ? `${value}T12:00:00+05:30` : undefined;
 }
 
+/** Base units of a demand still to order (on no PO yet). Older API replies: all still to come. */
+function demandToOrder(row: any): number {
+  if (row?.toOrderQuantity !== undefined && row?.toOrderQuantity !== null) return Math.max(0, Number(row.toOrderQuantity || 0));
+  return Math.max(0, Number(row?.quantity || 0) - Number(row?.receivedQuantity || 0));
+}
+
+/** A demand may be ticked for a new PO while some of it is still to order. */
+function demandSelectable(row: any): boolean {
+  if (!["open", "ordered", "partial_received"].includes(row?.status)) return false;
+  if (row?.toOrderQuantity !== undefined && row?.toOrderQuantity !== null) return Number(row.toOrderQuantity) > 0;
+  return ["open", "partial_received"].includes(row?.status);
+}
+
+/** The part quantity to send, or null for "all of it still to order" (the request then carries none). */
+function demandPartQuantity(row: any, typed: string | undefined): number | null {
+  if (typed === undefined || String(typed).trim() === "") return null;
+  const quantity = Number(typed);
+  return Number.isFinite(quantity) && quantity !== demandToOrder(row) ? quantity : null;
+}
+
+function demandQtyProblem(row: any, typed: string | undefined): string | null {
+  if (typed === undefined || String(typed).trim() === "") return null;
+  const quantity = Number(typed);
+  const max = demandToOrder(row);
+  if (!Number.isInteger(quantity) || quantity <= 0) return `${row.sku}: enter a whole quantity above zero.`;
+  if (quantity > max) return `${row.sku}: only ${max} ${row.unit} is still to order.`;
+  const perBox = Number(row.product?.piecesPerPack || 1);
+  if (perBox > 1 && quantity < max && quantity % perBox !== 0) return `${row.sku}: order whole boxes (${perBox} ${row.unit} per box).`;
+  return null;
+}
+
+/** "= 7 BOX" beside a piece quantity of a boxed tile. */
+function boxesText(row: any, typed: string): string {
+  const perBox = Number(row.product?.piecesPerPack || 1);
+  const quantity = Number(typed);
+  if (!(perBox > 1) || !Number.isFinite(quantity) || quantity <= 0) return "";
+  const boxes = Math.floor(quantity / perBox);
+  const loose = quantity - boxes * perBox;
+  return ` · ${boxes} ${row.product?.purchaseUom || "BOX"}${loose ? ` + ${loose} ${row.unit}` : ""}`;
+}
+
+/** "100 on PO/2026/0012 · 100 still to order" for a demand that is part on purchase orders. */
+function demandPartText(row: any): string {
+  const parts = (row?.purchaseOrderParts || []) as any[];
+  if (!parts.length || !["open", "ordered", "partial_received"].includes(row?.status)) return "";
+  const onPo = parts.map((part: any) => `${part.quantity} on ${part.poNumber || "a PO"}`).join(" · ");
+  const toOrder = demandToOrder(row);
+  return toOrder > 0 ? `${onPo} · ${toOrder} still to order` : onPo;
+}
+
 export default function ProcurementSuitePage() {
   const [tab, setTab] = useState<Tab>("overview");
   const [dSearch, setDSearch] = useState("");
@@ -245,6 +295,8 @@ export default function ProcurementSuitePage() {
   const [directLines, setDirectLines] = useState<any[]>([]);
   const [demandCosts, setDemandCosts] = useState<Record<string, string>>({});
   const [demandRateUoms, setDemandRateUoms] = useState<Record<string, string>>({});
+  // Part quantity per ticked demand (base units). Empty = all of it still to order, as before.
+  const [demandQtys, setDemandQtys] = useState<Record<string, string>>({});
   const [receipt, setReceipt] = useState<any>(emptyReceipt);
   // The manual (no PO) inward keeps its own supplier and receipt header so it never wipes the PO or PO receipt forms.
   const [manualCommercial, setManualCommercial] = useState<any>(emptyCommercial);
@@ -378,10 +430,7 @@ export default function ProcurementSuitePage() {
   const canEnterManualRate = Boolean(data?.me?.effectivePermissions?.includes("goods_receipts.manage"));
   const canEnterReceiptRate = canEnterManualRate;
   const actionableDemandIds = demands
-    .filter((row: any) =>
-      // A demand already on an open purchase order cannot go on a second one.
-      ["open", "partial_received"].includes(row.status),
-    )
+    .filter((row: any) => demandSelectable(row))
     .map((row: any) => row.id);
   const directLinesReady =
     directLines.length > 0 &&
@@ -389,7 +438,10 @@ export default function ProcurementSuitePage() {
   const manualLinesReady =
     manualLines.length > 0 &&
     manualLines.every((line: any) => enteredBaseQuantity(line) > 0 && oneOffGrnRowReady(line));
-  const demandLinesReady = selectedDemand.length > 0;
+  const demandQtyProblems = chosenDemands
+    .map((row: any) => demandQtyProblem(row, demandQtys[row.id]))
+    .filter(Boolean) as string[];
+  const demandLinesReady = selectedDemand.length > 0 && demandQtyProblems.length === 0;
   const selectedReceiptLines = (activePo?.lines || []).filter(
     (line: any) => receivedBaseQuantity(line, receiveRows[line.id] || {}) > 0,
   );
@@ -422,6 +474,7 @@ export default function ProcurementSuitePage() {
     setSelectedDemand([]);
     setDemandCosts({});
     setDemandRateUoms({});
+    setDemandQtys({});
     setDemandRowCache({});
     setProductSearch("");
   }
@@ -508,6 +561,10 @@ export default function ProcurementSuitePage() {
       mode === "demand"
         ? chosenDemands.map((row: any) => ({
             purchaseDemandId: row.id,
+            // Only a part smaller than all still to order is sent; empty or full = the whole of it.
+            ...(demandPartQuantity(row, demandQtys[row.id]) !== null
+              ? { quantity: demandPartQuantity(row, demandQtys[row.id]) }
+              : {}),
             ...(canEnterPoRate && demandCosts[row.id] !== undefined && demandCosts[row.id] !== "" ? {
               enteredUnitCost: Number(demandCosts[row.id]),
               rateUom: demandRateUoms[row.id] || row.product?.purchaseUom || row.product?.baseUom || row.unit || "PC",
@@ -960,6 +1017,10 @@ export default function ProcurementSuitePage() {
                   <p className="mt-2 text-xs font-semibold text-amber-800">
                     Choose the supplier. Supplier rates may be added now or completed later from the delayed-cost queue.
                   </p>
+                ) : demandQtyProblems.length ? (
+                  <p className="mt-2 text-xs font-semibold text-amber-800">
+                    {demandQtyProblems[0]}
+                  </p>
                 ) : !demandLinesReady ? (
                   <p className="mt-2 text-xs font-semibold text-amber-800">
                     Select at least one valid pending item. Supplier rates remain optional.
@@ -986,11 +1047,7 @@ export default function ProcurementSuitePage() {
                         <input
                           type="checkbox"
                           aria-label={`Select ${row.sku}`}
-                          disabled={
-                            !["open", "partial_received"].includes(
-                              row.status,
-                            )
-                          }
+                          disabled={!demandSelectable(row)}
                           checked={selectedDemand.includes(row.id)}
                           onChange={(e) =>
                             setSelectedDemand((ids) =>
@@ -1023,10 +1080,37 @@ export default function ProcurementSuitePage() {
                             ? ` · ${row.stillToComeQuantity} ${row.onPurchaseOrder ? "still to come" : "still to buy"}`
                             : ""}
                         </p>
+                        {demandPartText(row) ? (
+                          <p className="text-xs font-semibold text-[var(--ink-3)]">
+                            {demandPartText(row)}
+                          </p>
+                        ) : null}
+                        {selectedDemand.includes(row.id) ? (
+                          <div className="mt-1 flex items-center gap-1.5">
+                            <Input
+                              className="h-8 w-24"
+                              type="number"
+                              min="1"
+                              step={Number(row.product?.piecesPerPack || 1) > 1 ? Number(row.product.piecesPerPack) : 1}
+                              max={demandToOrder(row)}
+                              aria-label={`Quantity to order now for ${row.sku}`}
+                              value={demandQtys[row.id] ?? String(demandToOrder(row))}
+                              onChange={(e) =>
+                                setDemandQtys({ ...demandQtys, [row.id]: e.target.value })
+                              }
+                            />
+                            <span className="text-xs text-[var(--ink-4)]">
+                              of {demandToOrder(row)} {row.unit}
+                              {boxesText(row, demandQtys[row.id] ?? String(demandToOrder(row)))}
+                            </span>
+                          </div>
+                        ) : null}
                       </td>
                       <td>
                         <StatusPill tone={statusTone(row.status)}>
-                          {DEMAND_STATUS_LABEL[row.status] || row.status.replaceAll("_", " ")}
+                          {row.status === "open" && Number(row.onPoQuantity || 0) > 0
+                            ? "Part on a PO, rest to order"
+                            : DEMAND_STATUS_LABEL[row.status] || row.status.replaceAll("_", " ")}
                         </StatusPill>
                         <p className="mt-1 text-xs">
                           {row.expectedDate

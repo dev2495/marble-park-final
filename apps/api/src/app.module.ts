@@ -34,6 +34,12 @@ import { AssetsModule } from './modules/assets/assets.module';
 import { FulfilmentModule } from './modules/fulfilment/fulfilment.module';
 import { BillingPartiesModule } from './modules/billing-parties/billing-parties.module';
 
+/** A Prisma client error (unique key, foreign key, timeout ...) rather than a message meant for staff. */
+export function isDatabaseError(error: any) {
+  const name = String(error?.name || error?.constructor?.name || '');
+  return name.startsWith('PrismaClient');
+}
+
 @Module({
   imports: [
     ConfigModule.forRoot({ isGlobal: true }),
@@ -56,6 +62,16 @@ import { BillingPartiesModule } from './modules/billing-parties/billing-parties.
         context: ({ req, res }: any) => ({ req, res, requestId: req.requestId, loaders: buildLoaders(prisma) }),
         formatError: (formattedError: any, error: any) => {
           const original = error?.originalError;
+          // Database errors (Prisma) are for the log, not the screen: staff saw raw
+          // "prisma.pickLine.create() ... Unique constraint" text on 1 Dec 2026.
+          if (isDatabaseError(original) || /prisma\.\w+\.\w+\(\)\s*invocation/i.test(String(formattedError?.message || ''))) {
+            console.error('[graphql] database error', formattedError?.extensions?.requestId || '', original?.code || '', formattedError?.message);
+            return {
+              ...formattedError,
+              message: 'The system could not finish this. Refresh the page to see what was saved before trying again; if it happens again, send the reference below to support.',
+              extensions: { ...(formattedError.extensions || {}), code: 'INTERNAL_SERVER_ERROR', ...(original?.code ? { dbCode: original.code } : {}) },
+            };
+          }
           const response = typeof original?.getResponse === 'function'
             ? original.getResponse()
             : formattedError?.extensions?.originalError;

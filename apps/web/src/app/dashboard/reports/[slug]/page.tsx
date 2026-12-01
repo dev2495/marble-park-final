@@ -1,9 +1,9 @@
 'use client';
 
-import { use, useEffect, useMemo, useState } from 'react';
+import { use, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { gql, useQuery } from '@apollo/client';
-import { RefreshCw } from 'lucide-react';
+import { RefreshCw, Search } from 'lucide-react';
 import { Banner, ChartCard, Chip, DataTable, EmptyState, KpiGrid, PeriodSwitch } from '@/components/owner/kit';
 import { QueryErrorBanner } from '@/components/query-state';
 import { REPORTS } from '../report-config';
@@ -20,7 +20,7 @@ export default function ReportPage({ params }: { params: Promise<{ slug: string 
   const [ready, setReady] = useState(false);
   useEffect(() => {
     const query = new URLSearchParams(window.location.search);
-    setFilters(Object.fromEntries(['preset', 'from', 'to', 'brand', 'category', 'ownerId', 'locationId', 'tab', 'days'].map((key) => [key, query.get(key) || undefined])));
+    setFilters(Object.fromEntries(['preset', 'from', 'to', 'brand', 'category', 'ownerId', 'locationId', 'tab', 'days', 'search', 'status', 'due'].map((key) => [key, query.get(key) || undefined])));
     setReady(true);
   }, [slug]);
   const clean = useMemo(() => Object.fromEntries(Object.entries(filters).filter(([, value]) => value)), [filters]);
@@ -51,14 +51,17 @@ export default function ReportPage({ params }: { params: Promise<{ slug: string 
           <button type="button" onClick={() => refetch()} aria-label="Refresh report" className="grid h-11 w-11 shrink-0 place-items-center rounded-[10px] border border-[var(--line)] bg-[var(--surface)] text-[var(--ink-3)]"><RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} aria-hidden="true" /></button>
         </div>
         <p className="mt-1.5 max-w-[70ch] text-sm text-[var(--ink-3)]">{config.why}</p>
-        {config.period || config.brand || config.category || config.owner || config.location || config.days ? (
+        {config.period || config.brand || config.category || config.owner || config.location || config.days || config.search ? (
           <div className="mt-4 flex flex-wrap items-center gap-2">
             {config.days ? <DaysPicker value={filters.days || '30'} onChange={(days) => update({ days: days === '30' ? undefined : days })} /> : null}
-            {config.period ? <PeriodSwitch value={filters.preset || 'month'} onChange={(preset) => update({ preset })} /> : null}
+            {config.period ? <PeriodSwitch value={filters.preset || 'month'} allTime={config.allTime} onChange={(preset) => update({ preset })} /> : null}
             {config.period && filters.preset === 'custom' ? <><input type="date" aria-label="From date" value={filters.from || ''} onChange={(event) => update({ from: event.target.value })} className={select} /><input type="date" aria-label="To date" value={filters.to || ''} onChange={(event) => update({ to: event.target.value })} className={select} /></> : null}
             {config.brand ? <select aria-label="Brand" value={filters.brand || ''} onChange={(event) => update({ brand: event.target.value || undefined })} className={select}><option value="">All brands</option>{(options?.brands || []).map((name: string) => <option key={name} value={name}>{name}</option>)}</select> : null}
             {config.category ? <select aria-label="Category" value={filters.category || ''} onChange={(event) => update({ category: event.target.value || undefined })} className={select}><option value="">All categories</option>{(options?.categories || []).map((name: string) => <option key={name} value={name}>{name}</option>)}</select> : null}
             {config.owner && options?.owners?.length ? <select aria-label="Salesperson" value={filters.ownerId || ''} onChange={(event) => update({ ownerId: event.target.value || undefined })} className={select}><option value="">All salespeople</option>{options.owners.map((row: any) => <option key={row.id} value={row.id}>{row.name}</option>)}</select> : null}
+            {config.orderStatus ? <select aria-label="Order status" value={filters.status || ''} onChange={(event) => update({ status: event.target.value || undefined })} className={select}><option value="">All but cancelled</option>{ORDER_STATUSES.map(([id, label]) => <option key={id} value={id}>{label}</option>)}<option value="all">All, cancelled too</option></select> : null}
+            {config.due ? <select aria-label="Money due" value={filters.due || ''} onChange={(event) => update({ due: event.target.value || undefined })} className={select}><option value="">Paid and unpaid</option><option value="outstanding">Outstanding only</option><option value="overdue">Overdue only</option></select> : null}
+            {config.search ? <SearchBox value={filters.search || ''} onChange={(search) => update({ search: search || undefined })} /> : null}
             {config.location && (options?.locations?.length || 0) > 1 ? <select aria-label="Location" value={filters.locationId || ''} onChange={(event) => update({ locationId: event.target.value || undefined })} className={select}><option value="">All locations</option>{options.locations.map((row: any) => <option key={row.id} value={row.id}>{row.code} · {row.name}</option>)}</select> : null}
           </div>
         ) : null}
@@ -81,6 +84,27 @@ export default function ReportPage({ params }: { params: Promise<{ slug: string 
         <p className="flex flex-wrap gap-2.5 text-xs text-[var(--ink-4)]"><span>As of {asOf}</span><span>·</span><span>Data since {live.dataSince}</span></p>
       </div> : null}
     </div>
+  );
+}
+
+const ORDER_STATUSES = [['open', 'Open'], ['dispatched', 'Dispatched'], ['delivered', 'Delivered'], ['closed', 'Closed'], ['cancelled', 'Cancelled']];
+
+/** Customer search, sent to the server (so the Excel file matches) a moment after typing stops. */
+function SearchBox({ value, onChange }: { value: string; onChange: (value: string) => void }) {
+  const [text, setText] = useState(value);
+  const latest = useRef(onChange);
+  latest.current = onChange;
+  useEffect(() => { setText(value); }, [value]);
+  useEffect(() => {
+    if (text.trim() === value) return;
+    const timer = window.setTimeout(() => latest.current(text.trim()), 400);
+    return () => window.clearTimeout(timer);
+  }, [text, value]);
+  return (
+    <label className="flex min-h-11 min-w-0 flex-1 basis-full items-center rounded-[10px] border border-[var(--line)] bg-[var(--surface)] px-3 sm:basis-auto md:max-w-[280px]">
+      <Search className="mr-2 h-4 w-4 shrink-0 text-[var(--ink-4)]" aria-hidden="true" />
+      <input type="search" value={text} onChange={(event) => setText(event.target.value)} placeholder="Customer, mobile or order no." aria-label="Search customer or order" className="w-full min-w-0 bg-transparent text-[13px] text-[var(--ink)] outline-none" />
+    </label>
   );
 }
 

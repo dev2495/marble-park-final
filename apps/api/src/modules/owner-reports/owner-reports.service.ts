@@ -4,8 +4,9 @@ import { stockStatus, stockThreshold } from '../common/stock-status';
 import { mrpPerBaseUnit } from '../common/stock-units';
 import { isQuoteConfirmed, isQuoteDraft, isQuoteSent, quoteValue } from './quote-value';
 import { receivablePosition } from '../receivables/receivable-position';
+import { documentParty } from '@marble-park/pricing-contract/document-party';
 
-export type ReportFilters = { preset?: string; from?: string; to?: string; brand?: string; category?: string; ownerId?: string; locationId?: string; tab?: string; days?: string };
+export type ReportFilters = { preset?: string; from?: string; to?: string; brand?: string; category?: string; ownerId?: string; locationId?: string; tab?: string; days?: string; search?: string; status?: string; due?: string };
 type Viewer = { id: string; role: string; canCost: boolean };
 type Range = { from: Date; to: Date; prevFrom: Date; prevTo: Date; days: number; label: string };
 
@@ -13,12 +14,16 @@ export const DATA_SINCE = '1 Nov 2026';
 export const REPORT_PERMISSIONS: Record<string, string[]> = {
   'sales-quotes': ['reports.sales', 'reports.executive'], salespeople: ['reports.sales', 'reports.executive'], architects: ['reports.sales', 'reports.executive'],
   'walk-ins': ['reports.sales', 'reports.executive'], 'demand-gap': ['reports.sales', 'reports.inventory', 'reports.executive'],
-  'orders-invoices': ['reports.executive', 'reports.finance'], 'stock-value': ['reports.inventory', 'reports.executive'], 'dead-stock': ['reports.inventory', 'reports.executive'],
+  'orders-invoices': ['reports.executive', 'reports.finance'], 'credit-orders': ['reports.executive', 'reports.finance'], 'stock-value': ['reports.inventory', 'reports.executive'], 'dead-stock': ['reports.inventory', 'reports.executive'],
   'not-asked': ['reports.inventory', 'reports.executive'],
   movers: ['reports.inventory', 'reports.executive'], 'open-orders': ['reports.procurement', 'reports.executive'], 'data-health': ['reports.inventory', 'reports.executive'],
 };
 
 const DAY = 86400000;
+/** Sales order statuses as the order book sets them. */
+const CREDIT_ORDER_STATUSES = ['open', 'dispatched', 'delivered', 'closed', 'cancelled'];
+/** Invoices that can still have money open, as in receivable-position. */
+const ACTIVE_INVOICE = ['posted', 'partial'];
 const n = (value: unknown) => Number(value || 0) || 0;
 const round = (value: number) => Math.round(value * 100) / 100;
 const istDay = (date: Date) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(date);
@@ -215,7 +220,7 @@ export class OwnerReportsService {
   async report(kind: string, filters: ReportFilters, viewer: Viewer) {
     const handlers: Record<string, () => Promise<any>> = {
       'sales-quotes': () => this.salesQuotes(filters, viewer), salespeople: () => this.salespeople(filters, viewer), architects: () => this.architects(filters, viewer), 'walk-ins': () => this.walkIns(filters, viewer),
-      'demand-gap': () => this.demandGap(filters, viewer), 'orders-invoices': () => this.ordersInvoices(filters, viewer), 'stock-value': () => this.stockValue(filters, viewer), 'dead-stock': () => this.deadStock(filters, viewer), 'not-asked': () => this.notAsked(filters, viewer),
+      'demand-gap': () => this.demandGap(filters, viewer), 'orders-invoices': () => this.ordersInvoices(filters, viewer), 'credit-orders': () => this.creditOrders(filters, viewer), 'stock-value': () => this.stockValue(filters, viewer), 'dead-stock': () => this.deadStock(filters, viewer), 'not-asked': () => this.notAsked(filters, viewer),
       movers: () => this.movers(filters, viewer), 'open-orders': () => this.openOrders(filters, viewer), 'data-health': () => this.dataHealth(filters, viewer),
     };
     if (!handlers[kind]) throw new BadRequestException('Unknown report');
@@ -690,6 +695,173 @@ export class OwnerReportsService {
     };
   }
 
+  // ---- Credit orders ----
+  /**
+   * Every sales order booked on credit, one row each, with its money read the way the
+   * Payments page reads it: invoiced = invoices not void; received = receipt money applied
+   * to the order's invoices plus the order's own receipts not yet applied (the order's
+   * "advance" rule); outstanding = what is still open on its posted / part-paid invoices;
+   * overdue = the part of that whose due date has passed. Four queries, whatever the count.
+   */
+  /** Most credit orders one report reads; past this the list says so instead of quietly cutting totals. */
+  creditOrderCap = 10000;
+
+  private async loadCreditOrders(filters: ReportFilters, viewer: Viewer) {
+    const all = filters.preset === 'all';
+    const range = all ? null : this.range(filters);
+    const where: any = { paymentMode: 'credit' };
+    if (range) where.createdAt = { gte: range.from, lt: range.to };
+    if (viewer.role === 'sales') where.ownerId = viewer.id;
+    else if (filters.ownerId) where.ownerId = filters.ownerId;
+    const status = String(filters.status || '');
+    if (CREDIT_ORDER_STATUSES.includes(status)) where.status = status;
+    else if (status !== 'all') where.status = { not: 'cancelled' };
+    const cap = this.creditOrderCap;
+    const fetched: any[] = await this.prisma.salesOrder.findMany({
+      where,
+      select: {
+        id: true, orderNumber: true, createdAt: true, status: true, paymentTerms: true, totalAmount: true, billTo: true, customerId: true,
+        customer: { select: { id: true, name: true, mobile: true, gstNo: true, siteAddress: true, city: true, state: true } },
+        owner: { select: { id: true, name: true } },
+        lineItems: { select: { orderedQuantity: true, dispatchedQuantity: true, deliveredQuantity: true, lineTotal: true } },
+      },
+      orderBy: { createdAt: 'desc' }, take: cap + 1,
+    } as any);
+    const capped = fetched.length > cap;
+    const orders = capped ? fetched.slice(0, cap) : fetched;
+    const ids = orders.map((order) => order.id);
+    const [invoices, payments]: any[] = ids.length ? await Promise.all([
+      this.prisma.salesInvoice.findMany({
+        where: { salesOrderId: { in: ids }, status: { not: 'void' } },
+        select: { id: true, salesOrderId: true, status: true, totalAmount: true, openAmount: true, dueDate: true, allocations: { where: { sourceType: 'CustomerPayment', status: 'posted' }, select: { amount: true } } },
+      } as any),
+      this.prisma.customerPayment.findMany({ where: { salesOrderId: { in: ids }, status: 'posted' }, select: { salesOrderId: true, unappliedAmount: true } }),
+    ]) : [[], []];
+    const invoicesBy = new Map<string, any[]>();
+    invoices.forEach((invoice: any) => invoicesBy.set(invoice.salesOrderId, [...(invoicesBy.get(invoice.salesOrderId) || []), invoice]));
+    const unappliedBy = new Map<string, number>();
+    payments.forEach((payment: any) => unappliedBy.set(payment.salesOrderId, (unappliedBy.get(payment.salesOrderId) || 0) + n(payment.unappliedAmount)));
+    const now = Date.now();
+    const term = String(filters.search || '').trim().toLowerCase();
+    const rows = orders.map((order) => {
+      const value = round(n(order.totalAmount));
+      // Sent and delivered read from the order lines (selling units), like the order book.
+      const lines = (order.lineItems || []).filter((line: any) => n(line.orderedQuantity) > 0);
+      const ordered = lines.reduce((s: number, l: any) => s + n(l.orderedQuantity), 0);
+      const sent = lines.reduce((s: number, l: any) => s + Math.min(n(l.dispatchedQuantity), n(l.orderedQuantity)), 0);
+      const deliveredQty = lines.reduce((s: number, l: any) => s + Math.min(n(l.deliveredQuantity), n(l.orderedQuantity)), 0);
+      const lineValue = lines.reduce((s: number, l: any) => s + n(l.lineTotal), 0);
+      const sentLineValue = lines.reduce((s: number, l: any) => s + n(l.lineTotal) * Math.min(1, n(l.dispatchedQuantity) / n(l.orderedQuantity)), 0);
+      const sentValue = lineValue > 0 ? round(value * (sentLineValue / lineValue)) : 0;
+      const dispatch = order.status === 'cancelled' ? 'Cancelled' : ordered <= 0 || sent <= 0 ? 'Not sent' : deliveredQty >= ordered ? 'Delivered' : sent >= ordered ? 'Sent' : 'Part sent';
+      const mine = invoicesBy.get(order.id) || [];
+      const open = mine.filter((invoice: any) => ACTIVE_INVOICE.includes(invoice.status) && n(invoice.openAmount) > 0);
+      const invoiced = round(mine.reduce((s: number, invoice: any) => s + n(invoice.totalAmount), 0));
+      const received = round(mine.reduce((s: number, invoice: any) => s + (invoice.allocations || []).reduce((x: number, a: any) => x + n(a.amount), 0), 0) + (unappliedBy.get(order.id) || 0));
+      const outstanding = round(open.reduce((s: number, invoice: any) => s + n(invoice.openAmount), 0));
+      const overdueAmount = round(open.filter((invoice: any) => invoice.dueDate && new Date(invoice.dueDate).getTime() < now).reduce((s: number, invoice: any) => s + n(invoice.openAmount), 0));
+      const due: Date | null = open.map((invoice: any) => (invoice.dueDate ? new Date(invoice.dueDate) : null)).filter(Boolean).sort((a: any, b: any) => a.getTime() - b.getTime())[0] || null;
+      const party = documentParty(order, order.customer);
+      return {
+        id: order.id, number: order.orderNumber, date: istDay(new Date(order.createdAt)), customer: order.customer?.name || '', mobile: order.customer?.mobile || '',
+        billedTo: party.billTo.source === 'document' && party.isOtherName ? party.billTo.name : '', owner: order.owner?.name || '', status: order.status, terms: order.paymentTerms || '',
+        dispatch, sentValue, sentText: dispatch === 'Part sent' ? `${inr(sentValue)} sent` : '', value, invoiced, received, outstanding, overdueAmount,
+        due: due ? istDay(due) : null, late: due && overdueAmount > 0 ? Math.max(0, Math.floor((now - due.getTime()) / DAY)) : null,
+        notInvoiced: order.status !== 'cancelled' && !mine.length, href: `/dashboard/orders/${order.id}`,
+      };
+    }).filter((row) => (!term || [row.number, row.customer, row.mobile, row.billedTo].some((text) => String(text).toLowerCase().includes(term)))
+      && (filters.due !== 'outstanding' || row.outstanding > 0) && (filters.due !== 'overdue' || row.overdueAmount > 0));
+    const cappedText = capped ? `Showing the first ${cap.toLocaleString('en-IN')} orders (newest first); totals cover these only. Narrow the dates to see the rest.` : null;
+    return { rows, range, cappedText };
+  }
+
+  private async creditOrders(filters: ReportFilters, viewer: Viewer) {
+    const { rows, cappedText } = await this.loadCreditOrders(filters, viewer);
+    const sum = (list: any[], key: string) => round(list.reduce((t, r) => t + n(r[key]), 0));
+    const live = rows.filter((row) => row.status !== 'cancelled');
+    const unbilled = rows.filter((row) => row.notInvoiced);
+    const overdue = rows.filter((row) => row.overdueAmount > 0);
+    const states = ['Not sent', 'Part sent', 'Sent', 'Delivered'];
+    const byCustomer = top(groupSum(rows.filter((row) => row.outstanding > 0), (row) => row.billedTo || row.customer, (row) => row.outstanding), 10);
+    const filtered = Boolean(filters.search || filters.status || filters.due || filters.ownerId);
+    return {
+      notices: [...(cappedText ? [{ level: 'partial', text: cappedText }] : []), ...(unbilled.length ? [{ level: 'info', text: `${unbilled.length} credit order${unbilled.length === 1 ? ' has' : 's have'} no invoice yet (${inr(sum(unbilled, 'value'))}). Outstanding counts invoices only, so ${unbilled.length === 1 ? 'it shows' : 'they show'} nothing owed until billed.` }] : [])],
+      empty: rows.length ? null : filtered
+        ? { title: 'No credit orders match these filters', body: 'Try a longer period, another salesperson or status, or clear the search.' }
+        : { title: 'No credit orders in this period', body: 'Orders booked with payment mode “Credit” appear here, newest first.', href: '/dashboard/orders', action: 'Open orders' },
+      kpis: [
+        { key: 'n', label: 'Credit orders', value: rows.length, format: 'num', sub: live.length === rows.length ? `${unbilled.length} not invoiced yet` : `${rows.length - live.length} cancelled` },
+        { key: 'value', label: 'Order value', value: sum(rows, 'value'), format: 'inr', sub: 'GST included' },
+        { key: 'inv', label: 'Invoiced', value: sum(rows, 'invoiced'), format: 'inr', sub: `received ${inr(sum(rows, 'received'))}` },
+        { key: 'out', label: 'Outstanding', value: sum(rows, 'outstanding'), format: 'inr', sub: `${rows.filter((row) => row.outstanding > 0).length} orders with money due`, href: '/dashboard/payments' },
+        { key: 'over', label: 'Overdue', value: sum(overdue, 'overdueAmount'), format: 'inr', sub: overdue.length ? `${overdue.length} orders past due` : 'nothing past due', warn: overdue.length > 0 },
+      ],
+      charts: [
+        { key: 'owed', type: 'hbar', title: 'Outstanding by customer', sub: 'Top 10 · billed name when the order has one', kind: 'inr', rowH: 34, rows: byCustomer },
+        { key: 'state', type: 'donut', title: 'Where the goods are', sub: 'Order value by dispatch state', slices: states.map((state) => ({ label: state, v: sum(live.filter((row) => row.dispatch === state), 'value') })), center: [inr(sum(live, 'value')), 'on credit'] },
+      ],
+      table: {
+        title: 'Credit orders', exportName: 'credit-orders',
+        columns: [
+          { key: 'number', label: 'Order', mono: true }, { key: 'date', label: 'Date', kind: 'date' }, { key: 'customer', label: 'Customer', sub: 'billedTo' }, { key: 'owner', label: 'Salesperson' },
+          { key: 'status', label: 'Status', kind: 'chip' }, { key: 'dispatch', label: 'Dispatch', kind: 'chip', sub: 'sentText' }, { key: 'value', label: 'Order ₹', kind: 'inr' }, { key: 'invoiced', label: 'Invoiced ₹', kind: 'inr' },
+          { key: 'received', label: 'Received ₹', kind: 'inr' }, { key: 'outstanding', label: 'Outstanding ₹', kind: 'inr' }, { key: 'due', label: 'Due', kind: 'date' }, { key: 'late', label: 'Days overdue', kind: 'num' }, { key: 'terms', label: 'Terms' },
+        ],
+        rows: rows.map(({ notInvoiced: _notInvoiced, ...row }) => row),
+      },
+    };
+  }
+
+  /** Credit orders as a typed workbook: filters used and totals on top, dates as dates, money as ₹ numbers. */
+  private async creditOrdersWorkbook(filters: ReportFilters, viewer: Viewer) {
+    const { rows, range, cappedText } = await this.loadCreditOrders(filters, viewer);
+    const ExcelJS = require('exceljs');
+    const workbook = new ExcelJS.Workbook();
+    workbook.creator = 'Marble Park';
+    const sheet = workbook.addWorksheet('Credit orders');
+    const money = '"₹"#,##,##0.00';
+    const asDate = (day: string | null) => (day ? new Date(`${day}T00:00:00Z`) : null);
+    const columns: Array<{ label: string; width: number; value: (row: any) => any; kind?: 'inr' | 'date' | 'num' }> = [
+      { label: 'Order no', width: 16, value: (r) => r.number }, { label: 'Order date', width: 13, value: (r) => asDate(r.date), kind: 'date' },
+      { label: 'Customer', width: 28, value: (r) => r.customer }, { label: 'Billed to', width: 28, value: (r) => r.billedTo }, { label: 'Salesperson', width: 18, value: (r) => r.owner },
+      { label: 'Status', width: 12, value: (r) => r.status.replace(/^\w/, (c: string) => c.toUpperCase()) }, { label: 'Payment terms', width: 16, value: (r) => r.terms }, { label: 'Dispatch', width: 12, value: (r) => r.dispatch },
+      { label: 'Order value', width: 15, value: (r) => r.value, kind: 'inr' }, { label: 'Sent value', width: 15, value: (r) => r.sentValue, kind: 'inr' }, { label: 'Invoiced', width: 15, value: (r) => r.invoiced, kind: 'inr' },
+      { label: 'Received', width: 15, value: (r) => r.received, kind: 'inr' }, { label: 'Outstanding', width: 15, value: (r) => r.outstanding, kind: 'inr' }, { label: 'Overdue', width: 15, value: (r) => r.overdueAmount, kind: 'inr' },
+      { label: 'Due date', width: 13, value: (r) => asDate(r.due), kind: 'date' }, { label: 'Days overdue', width: 13, value: (r) => r.late, kind: 'num' },
+    ];
+    const owner = filters.ownerId && viewer.role !== 'sales' ? await this.prisma.user.findUnique({ where: { id: filters.ownerId }, select: { name: true } }) : null;
+    const status = String(filters.status || '');
+    const period = range ? `${dateLabel(range.from)} to ${dateLabel(new Date(range.to.getTime() - DAY))}` : 'All dates';
+    const used: Array<[string, string]> = [
+      ['Order date', period], ['Salesperson', viewer.role === 'sales' ? 'My orders' : owner?.name || 'All'],
+      ['Status', status === 'all' ? 'All, cancelled too' : CREDIT_ORDER_STATUSES.includes(status) ? status.replace(/^\w/, (c) => c.toUpperCase()) : 'All except cancelled'],
+      ['Customer search', String(filters.search || '').trim() || '—'], ['Showing', filters.due === 'overdue' ? 'Overdue only' : filters.due === 'outstanding' ? 'Outstanding only' : 'All'],
+      ['As of', new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })],
+      ...(cappedText ? [['Note', cappedText] as [string, string]] : []),
+    ];
+    sheet.addRow(['Marble Park · Credit orders']).font = { bold: true, size: 14 };
+    used.forEach(([label, value]) => { const row = sheet.addRow([label, value]); row.getCell(1).font = { bold: true, color: { argb: 'FF555555' } }; });
+    sheet.addRow([]);
+    const total = (key: string) => round(rows.reduce((t: number, r: any) => t + n(r[key]), 0));
+    const sums: Record<string, number> = { 'Order value': total('value'), 'Sent value': total('sentValue'), Invoiced: total('invoiced'), Received: total('received'), Outstanding: total('outstanding'), Overdue: total('overdueAmount') };
+    const totalsRow = sheet.addRow(columns.map((column, index) => (index === 0 ? `Total · ${rows.length} order${rows.length === 1 ? '' : 's'}` : sums[column.label] ?? null)));
+    totalsRow.font = { bold: true };
+    totalsRow.eachCell((cell: any) => { cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF3ECE6' } }; });
+    const header = sheet.addRow(columns.map((column) => column.label));
+    header.eachCell((cell: any) => { cell.font = { bold: true, color: { argb: 'FFFFFFFF' } }; cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF7F2925' } }; });
+    rows.forEach((row: any) => sheet.addRow(columns.map((column) => column.value(row) ?? null)));
+    columns.forEach((column, index) => {
+      const col = sheet.getColumn(index + 1);
+      col.width = column.width;
+      if (column.kind === 'inr') col.numFmt = money;
+      if (column.kind === 'date') col.numFmt = 'dd mmm yyyy';
+    });
+    sheet.views = [{ state: 'frozen', ySplit: header.number }];
+    sheet.autoFilter = { from: { row: header.number, column: 1 }, to: { row: header.number, column: columns.length } };
+    const buffer = await workbook.xlsx.writeBuffer();
+    return { filename: `marble-park-credit-orders-${istDay(new Date())}.xlsx`, mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', contentBase64: Buffer.from(buffer).toString('base64'), rows: rows.length };
+  }
+
   // ---- Dashboard ----
   async dashboard(filters: ReportFilters, viewer: Viewer) {
     const range = this.range(filters);
@@ -758,6 +930,7 @@ export class OwnerReportsService {
   }
 
   async exportFile(kind: string, filters: ReportFilters, viewer: Viewer) {
+    if (kind === 'credit-orders') return this.creditOrdersWorkbook(filters, viewer);
     const report = await this.report(kind, filters, viewer);
     if (!report.table) throw new BadRequestException('This view has no list to download');
     const ExcelJS = require('exceljs');

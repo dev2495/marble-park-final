@@ -105,7 +105,7 @@ export function ChartCard({ chart, onHeat }: { chart: any; onHeat?: (row: string
   );
 }
 
-const CHIP: Record<string, string> = { confirmed: 'ok', won: 'ok', sent: 'brand', draft: 'mute', superseded: 'mute', incomplete_pricing: 'warn', 'Ran out': 'bad', 'Running low': 'warn', 'Catalogue only': 'mute', Healthy: 'ok', Open: 'warn', Quoted: 'brand', Confirmed: 'ok', Closed: 'mute', Overdue: 'bad', Due: 'brand', Blocking: 'bad', Warning: 'warn', Info: 'mute' };
+const CHIP: Record<string, string> = { confirmed: 'ok', won: 'ok', sent: 'brand', draft: 'mute', superseded: 'mute', incomplete_pricing: 'warn', 'Ran out': 'bad', 'Running low': 'warn', 'Catalogue only': 'mute', Healthy: 'ok', Open: 'warn', Quoted: 'brand', Confirmed: 'ok', Closed: 'mute', Overdue: 'bad', Due: 'brand', Blocking: 'bad', Warning: 'warn', Info: 'mute', open: 'brand', dispatched: 'brand', delivered: 'ok', cancelled: 'bad', closed: 'mute', 'Not sent': 'mute', 'Part sent': 'warn', Sent: 'brand', Delivered: 'ok', Cancelled: 'bad' };
 const CHIP_STYLE: Record<string, string> = { ok: 'bg-[var(--ox-ok-bg)] text-[var(--ox-ok)]', warn: 'bg-[var(--ox-warn-bg)] text-[var(--ox-warn)]', bad: 'bg-[var(--ox-bad-bg)] text-[var(--ox-bad)]', brand: 'bg-[var(--ox-brand-soft)] text-[var(--ox-brand-text)]', mute: 'bg-[var(--bg-soft)] text-[var(--ink-4)]' };
 export function Chip({ value }: { value: string }) {
   const label = value === 'incomplete_pricing' ? 'Incomplete pricing' : String(value).replace(/_/g, ' ').replace(/^\w/, (c) => c.toUpperCase());
@@ -113,6 +113,8 @@ export function Chip({ value }: { value: string }) {
 }
 
 const NUMERIC = ['inr', 'pct', 'num'];
+/** A calendar day sent as YYYY-MM-DD (India date), shown as "1 Dec 2026". Sorts and searches as sent. */
+const dayText = (value: string) => new Date(`${String(value).slice(0, 10)}T12:00:00+05:30`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' });
 function Cell({ column, row }: { column: any; row: any }) {
   const value = row[column.key];
   if (column.kind === 'chip') return value ? <Chip value={value} /> : <span className="text-[var(--ink-4)]">—</span>;
@@ -120,6 +122,7 @@ function Cell({ column, row }: { column: any; row: any }) {
   if (column.kind === 'inr') return <>{inr(value, false)}</>;
   if (column.kind === 'pct') return <>{pct(value, column.d ?? 0)}</>;
   if (column.kind === 'num') return <>{num(value)}</>;
+  if (column.kind === 'date') return <>{dayText(value)}</>;
   return <>{String(value)}</>;
 }
 
@@ -177,7 +180,7 @@ export function DataTable({ kind, filters, table }: { kind: string; filters: any
   );
 }
 
-export function PeriodSwitch({ value, onChange }: { value: string; onChange: (value: string) => void }) {
-  const options = [['today', 'Today'], ['week', 'Week'], ['month', 'Month'], ['quarter', 'Quarter'], ['custom', 'Custom']];
+export function PeriodSwitch({ value, onChange, allTime = false }: { value: string; onChange: (value: string) => void; allTime?: boolean }) {
+  const options = [['today', 'Today'], ['week', 'Week'], ['month', 'Month'], ['quarter', 'Quarter'], ...(allTime ? [['all', 'All time']] : []), ['custom', 'Custom']];
   return <div className="inline-flex max-w-full gap-0.5 overflow-x-auto rounded-[10px] border border-[var(--line)] bg-[var(--bg-soft)] p-[3px]" role="radiogroup" aria-label="Period">{options.map(([id, label]) => <button key={id} type="button" role="radio" aria-checked={value === id} onClick={() => onChange(id)} className={`min-h-[38px] whitespace-nowrap rounded-lg px-2 text-xs transition-colors sm:px-3 sm:text-[13px] ${value === id ? 'bg-[var(--surface)] font-medium text-[var(--ink)] shadow-sm' : 'text-[var(--ink-3)]'}`}>{label}</button>)}</div>;
 }

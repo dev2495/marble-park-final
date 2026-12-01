@@ -3,14 +3,17 @@
 import Link from 'next/link';
 import { ExternalLink } from 'lucide-react';
 import { Block, Empty, Fact, Pill } from './tab-parts';
+import { CashBalanceNote } from './dispatch-checks';
 import { dateTimeText, money, qtyText } from './order-format';
 
 /** Pick lists, challans with their lines, delivery proof, failed deliveries and returns. */
 export function DispatchTab({ detail }: { detail: any }) {
   const { picks = [], challans = [], returns = [], failedDeliveries = [] } = detail.dispatch || {};
   const orderId = detail.order.id;
+  const due = Number(detail.order?.due || 0);
   return (
     <div className="space-y-8">
+      {detail.order?.paymentMode === 'cash' && due > 0 && detail.order?.status !== 'cancelled' ? <CashBalanceNote due={due} orderId={orderId} /> : null}
       <Block title="Pick lists" hint="What the floor was asked to pick, lot by lot.">
         {picks.length ? <div className="grid gap-3 lg:grid-cols-2">{picks.map((pick: any) => (
           <article key={pick.id} className="rounded-xl border border-[var(--line)] bg-[var(--surface)] p-4">

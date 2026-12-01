@@ -31,7 +31,7 @@ const colors = {
 };
 
 const styles = StyleSheet.create({
-  page: { padding: 28, backgroundColor: colors.paper, color: colors.ink, fontFamily: 'Helvetica' },
+  page: { padding: 28, paddingBottom: 48, backgroundColor: colors.paper, color: colors.ink, fontFamily: 'Helvetica' },
   rule: { height: 4, borderRadius: 99, backgroundColor: colors.ink, marginBottom: 16 },
   header: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 16 },
   brandRow: { flexDirection: 'row', gap: 10, alignItems: 'center' },
@@ -399,7 +399,8 @@ function buildDocument(payload, requestUrl) {
       : 'Awaiting stock';
     const ready = stockLabel === 'Reserved' || stockLabel === 'Ready' || stockLabel === 'Dispatched';
     const src = imageSrc(line, product, requestUrl);
-    return e(View, { key: `${key}-${line.name}-${Math.random()}`, style: styles.row },
+    // A row never splits across pages; the area around it may (long orders run over several pages).
+    return e(View, { key: `${key}-${line.name}-${Math.random()}`, style: styles.row, wrap: false },
       e(View, { style: styles.imageCol }, src ? e(Image, { src, style: styles.image }) : e(Text, { style: styles.small }, 'No image')),
       e(View, { style: styles.descCol },
         e(Text, { style: { ...styles.td, fontWeight: 900 } }, line.name || product?.name || 'Item'),
@@ -447,10 +448,12 @@ function buildDocument(payload, requestUrl) {
           ),
         ),
       ),
-      ...groups.map((group) => e(View, { key: group.area, wrap: false },
-        e(Text, { style: styles.sectionTitle }, group.area),
-        e(View, { style: styles.table },
-          e(View, { style: styles.tableHeader },
+      // An area may run over several pages: only its title and column header are kept together,
+      // with room for a first row. Never set wrap: false on the whole area (it cut long orders off).
+      ...groups.map((group) => e(View, { key: group.area },
+        e(View, { wrap: false, minPresenceAhead: 80 },
+          e(Text, { style: styles.sectionTitle }, group.area),
+          e(View, { style: [styles.tableHeader, { borderTopLeftRadius: 14, borderTopRightRadius: 14, borderWidth: 1, borderBottomWidth: 0, borderColor: colors.line }] },
             e(Text, { style: [styles.th, styles.imageCol] }, 'Image'),
             e(Text, { style: [styles.th, styles.descCol] }, 'Description'),
             e(Text, { style: [styles.th, styles.qtyCol] }, 'Qty'),
@@ -460,10 +463,12 @@ function buildDocument(payload, requestUrl) {
             e(Text, { style: [styles.th, styles.qtyCol] }, 'Sent'),
             e(Text, { style: [styles.th, styles.qtyCol] }, 'Bal'),
           ),
+        ),
+        e(View, { style: [styles.table, { borderTopLeftRadius: 0, borderTopRightRadius: 0 }] },
           ...group.rows.map(row),
         ),
       )),
-      e(View, { style: styles.totalsWrap },
+      e(View, { style: styles.totalsWrap, wrap: false },
         e(View, { style: styles.notes },
           e(Text, { style: styles.label }, 'Dispatch instructions'),
           e(Text, { style: styles.small }, 'Dispatch may be split line by line. Rows marked Awaiting stock or Part cannot be fully dispatched until inward stock is received and reserved. Use this document to mark sent and balance quantities.'),
@@ -479,8 +484,9 @@ function buildDocument(payload, requestUrl) {
           e(View, { style: styles.grand }, e(View, { style: styles.totalRow }, e(Text, { style: styles.grandText }, 'Balance'), e(Text, { style: styles.grandText }, money(balance, exact)))),
         ),
       ),
-      e(View, { style: styles.footer },
+      e(View, { style: styles.footer, fixed: true },
         e(Text, null, support || 'Thank you for choosing Marble Park.'),
+        e(Text, { render: ({ pageNumber, totalPages }) => `Page ${pageNumber} of ${totalPages}` }),
         e(Text, null, order.quoteId ? `${order.orderNumber} | Quote PDF: /api/pdf/quote/${order.quoteId}` : `${order.orderNumber} | Direct sales order`),
       ),
     ),

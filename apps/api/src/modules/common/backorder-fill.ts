@@ -2,7 +2,7 @@ import { ulid } from 'ulid';
 import { reservableLotQuantityTx, reserveAvailableLotsTx } from './lot-allocation';
 import { syncSalesOrderLinesForQuoteTx } from './stock-posting';
 import { stockFactor, toSellingQtyCeil, toSellingQtyFloor } from './stock-units';
-import { TERMINAL_DEMAND_STATUSES, demandOnPurchaseOrder, notOnPoQuantity } from './demand-status';
+import { TERMINAL_DEMAND_STATUSES, activeDemandStatus, demandHasPartToOrder, demandOnPurchaseOrder, notOnPoQuantity } from './demand-status';
 
 // One rule for "waiting orders get the stock that comes in". Every stock gain
 // (goods receipt, customer return, count gain, opening stock, display piece
@@ -47,6 +47,12 @@ export interface FillBackordersOptions {
   sourceDocumentNo?: string | null;
   /** Order lines that sit this run out: a line that just released its own stock must not take it straight back. */
   excludeSalesOrderLineIds?: string[];
+  /**
+   * A goods receipt against a purchase demand's own PO line: that demand and how many base units of
+   * this stock came on its PO (not yet in its receivedQuantity while the fill runs). Those units fill
+   * its PO part, never the part not on a PO yet.
+   */
+  incomingForDemand?: { demandId: string; quantity: number } | null;
 }
 
 /** One waiting row that received stock. Quantities in base units unless named selling. */
@@ -202,7 +208,7 @@ export async function waitingBackordersByProductTx(tx: any, productIds: string[]
  * status and adds to metadata.allocatedQuantity (base units, information only). The meaning of
  * the demand quantities is written once in demand-status.ts.
  */
-async function recordDemandFillTx(tx: any, args: { reservationId: string; quantity: number; remaining: number; completed: boolean; source: StockGainSource; sourceDocumentNo?: string | null; heldReservationId: string }) {
+async function recordDemandFillTx(tx: any, args: { reservationId: string; quantity: number; remaining: number; completed: boolean; source: StockGainSource; sourceDocumentNo?: string | null; heldReservationId: string; incomingForDemand?: { demandId: string; quantity: number } | null }) {
   const demands = await tx.purchaseDemand.findMany({
     // A closed or cancelled demand is finished and never moves again.
     where: { sourceReservationId: args.reservationId, status: { notIn: TERMINAL_DEMAND_STATUSES } },
@@ -211,15 +217,22 @@ async function recordDemandFillTx(tx: any, args: { reservationId: string; quanti
     const metadata = demand.metadata && typeof demand.metadata === 'object' && !Array.isArray(demand.metadata) ? demand.metadata : {};
     // Not on a purchase order: buy only what the row still waits for (a PO raised from it orders
     // quantity − received), or the shop buys twice. On a PO it stays: those goods are coming and
-    // go to the next waiting order by the usual rule.
-    const nextQuantity = notOnPoQuantity(demand, args.remaining);
-    const shrunk = !args.completed && !demandOnPurchaseOrder(demand) && nextQuantity !== Number(demand.quantity || 0)
+    // go to the next waiting order by the usual rule. Part on a PO: only the part not on a PO shrinks.
+    // Stock arriving on this demand's own PO counts as already received while it is weighed here.
+    const incoming = args.incomingForDemand?.demandId === demand.id ? Math.max(0, Number(args.incomingForDemand?.quantity || 0)) : 0;
+    const weighed = incoming > 0 ? { ...demand, receivedQuantity: Number(demand.receivedQuantity || 0) + incoming } : demand;
+    const nextQuantity = notOnPoQuantity(weighed, args.remaining);
+    const shrunk = !args.completed && demandHasPartToOrder(weighed) && nextQuantity !== Number(demand.quantity || 0)
       ? { quantity: nextQuantity }
       : {};
+    // A part-on-PO demand whose part to order is now nothing reads as wholly on its PO(s).
+    const covered = shrunk.quantity !== undefined && String(demand.status) === 'open' && demandOnPurchaseOrder(demand)
+      ? activeDemandStatus({ ...demand, quantity: shrunk.quantity })
+      : null;
     await tx.purchaseDemand.update({
       where: { id: demand.id },
       data: {
-        ...(args.completed ? { status: 'allocated' } : {}),
+        ...(args.completed ? { status: 'allocated' } : covered && covered !== demand.status ? { status: covered } : {}),
         ...shrunk,
         metadata: {
           ...metadata,
@@ -301,7 +314,7 @@ export async function fillBackordersTx(tx: any, productId: string, options: Fill
       await tx.reservation.update({ where: { id: reservation.id }, data: { quantity: remaining, updatedAt: new Date() } });
     }
     free -= quantity;
-    await recordDemandFillTx(tx, { reservationId: reservation.id, quantity, remaining, completed, source: options.source, sourceDocumentNo: options.sourceDocumentNo, heldReservationId });
+    await recordDemandFillTx(tx, { reservationId: reservation.id, quantity, remaining, completed, source: options.source, sourceDocumentNo: options.sourceDocumentNo, heldReservationId, incomingForDemand: options.incomingForDemand });
     if (reservation.quoteId) {
       await syncSalesOrderLinesForQuoteTx(tx, reservation.quoteId);
     } else {

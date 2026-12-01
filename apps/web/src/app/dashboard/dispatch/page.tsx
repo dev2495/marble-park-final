@@ -31,7 +31,7 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { Skeleton } from "@/components/ui/skeleton";
 import { StatusPill } from "@/components/ui/status-pill";
 import { ChallanReasonDialog, TransportDialog, UPDATE_CHALLAN_TRANSPORT, transportFromChallan, transportSummary } from "./challan-actions";
-import { BatchWarningList, DeliverCompleteOverride, isDeliverCompleteRefusal } from "../orders/_components/dispatch-checks";
+import { BatchWarningList, DeliverCompleteOverride, OrderBalanceNote, isDeliverCompleteRefusal } from "../orders/_components/dispatch-checks";
 import { formatBoxQuantity, formatSellingQuantity, refusesPartBox } from "@marble-park/pricing-contract/box-quantity";
 
 // Pick lines count stock in base units: pieces for a tile sold by the box.
@@ -377,6 +377,7 @@ export default function DispatchPage() {
         }}
       >
         {!transportFor?.challan && transportFor?.job?.salesOrderId ? <BatchWarningList salesOrderId={transportFor.job.salesOrderId} pickListId={transportFor.pick?.id} /> : null}
+        {transportFor?.job?.salesOrderId || transportFor?.challan?.salesOrderId ? <OrderBalanceNote salesOrderId={transportFor?.job?.salesOrderId || transportFor?.challan?.salesOrderId} /> : null}
         {transportState.error || challanState.error ? (
           <p role="alert" className="text-sm font-semibold text-[var(--danger-fg)]">{(transportState.error || challanState.error)?.message}</p>
         ) : null}
@@ -519,6 +520,7 @@ export default function DispatchPage() {
                   <p className="mt-1 text-xs text-[var(--ink-4)]">
                     {job.siteAddress || "Delivery address pending"}
                   </p>
+                  {orderFilter && job.salesOrderId ? <OrderBalanceNote salesOrderId={job.salesOrderId} className="mt-2" /> : null}
                 </div>
                 <div className="flex gap-2">
                   <span className="rounded bg-emerald-50 px-2 py-1 text-xs font-semibold text-emerald-700">

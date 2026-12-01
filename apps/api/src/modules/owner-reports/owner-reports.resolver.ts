@@ -17,6 +17,9 @@ class OwnerReportFilters {
   @Field({ nullable: true }) locationId?: string;
   @Field({ nullable: true }) tab?: string;
   @Field({ nullable: true, description: 'Not-asked report: how many days without a customer request.' }) days?: string;
+  @Field({ nullable: true, description: 'Credit orders: order number, customer, mobile or billed name contains this.' }) search?: string;
+  @Field({ nullable: true, description: 'Credit orders: open / dispatched / delivered / closed / cancelled, "all" for every status. Empty = all but cancelled.' }) status?: string;
+  @Field({ nullable: true, description: 'Credit orders: "outstanding" or "overdue" to show only orders with money open or past due.' }) due?: string;
 }
 
 @Resolver()

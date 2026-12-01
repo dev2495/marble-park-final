@@ -69,6 +69,26 @@ export interface ChallanTransportInput {
 /** Values the old screen sent before there was a transport form. Shown as "not entered". */
 export const PLACEHOLDER_TRANSPORT = { vehicleNumber: 'PENDING', driverName: 'Dispatch desk', transporterName: 'Store vehicle', contactPhone: '0000000000' };
 
+/**
+ * Adds up an order line's reserved holds that share a lot and location, so a pick list never
+ * gets two lines for the same order line + lot + location (the pick line's unique key).
+ * Keeps the earliest hold's fields and lists every hold id; quantity is the sum.
+ */
+export function groupHoldsByPickIdentity<T extends { id: string; salesOrderLineId: string; lotId: string; locationId: string; quantity: unknown }>(holds: T[]) {
+  const grouped = new Map<string, T & { quantity: number; holdIds: string[] }>();
+  for (const hold of holds) {
+    const key = `${hold.salesOrderLineId}:${hold.lotId}:${hold.locationId}`;
+    const found = grouped.get(key);
+    if (found) {
+      found.quantity += Number(hold.quantity || 0);
+      found.holdIds.push(hold.id);
+    } else {
+      grouped.set(key, { ...hold, quantity: Number(hold.quantity || 0), holdIds: [hold.id] });
+    }
+  }
+  return Array.from(grouped.values());
+}
+
 export interface CreatePickListInput {
   salesOrderId: string;
   locationId: string;
@@ -647,11 +667,14 @@ export class DispatchService {
       if (existing && !requestedRows.length) return { ...existing, batchWarnings: await batchWarningsTx(tx, existing.lines) };
       const orderLines = await tx.salesOrderLine.findMany({ where: { salesOrderId: salesOrder.id, productId: { not: null } } });
       const orderLineIds = orderLines.map((line: any) => line.id);
-      const allocations = await tx.lotReservation.findMany({
+      const holds = await tx.lotReservation.findMany({
         where: { salesOrderLineId: { in: orderLineIds }, locationId: location.id, status: 'reserved', quantity: { gt: 0 } },
         include: { salesOrderLine: true, lot: true, location: true },
         orderBy: { reservedAt: 'asc' },
       });
+      // One order line can hold the same lot in several pieces (held 4 at order time, 2 more when another
+      // order let go). A pick line is one per order line + lot + location, so add the pieces up first.
+      const allocations = groupHoldsByPickIdentity(holds);
       const openPicks = await tx.pickLine.findMany({
         where: {
           salesOrderLineId: { in: orderLineIds }, locationId: location.id,
@@ -713,7 +736,7 @@ export class DispatchService {
           data: {
             id: ulid(), pickListId: pick.id, salesOrderLineId: allocation.salesOrderLineId,
             productId: allocation.salesOrderLine.productId, lotId: allocation.lotId, locationId: allocation.locationId,
-            requestedQuantity: requested, status: 'pending', metadata: { lotReservationId: allocation.id }, updatedAt: new Date(),
+            requestedQuantity: requested, status: 'pending', metadata: { lotReservationId: allocation.id, lotReservationIds: allocation.holdIds }, updatedAt: new Date(),
           },
         });
       }

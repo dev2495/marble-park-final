@@ -163,11 +163,11 @@ describe('order page: detail, next steps, units and part ready', () => {
 
     const { challan } = await w.ship(order.id);
     await w.deliver(challan.id);
-    // Delivered with money due: collect it from the customer's account.
+    // Delivered with money due on a cash order: collect it on the order's Money tab.
     let next = await step(admin, order.id);
     expect(next.action).toBe('collect');
     expect(next.label).toMatch(/^Collect ₹/);
-    expect(next.href).toBe(`/dashboard/payments?customerId=${w.customer.id}`);
+    expect(next.href).toBe(`/dashboard/orders/${order.id}?tab=money`);
     const invoice = await w.invoice(order.id, challan.id);
     expect(invoice.id).toBeTruthy();
     await w.receipt({ amount: Number(order.totalAmount), salesOrderId: order.id });

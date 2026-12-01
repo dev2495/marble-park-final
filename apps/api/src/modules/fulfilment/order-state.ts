@@ -1,5 +1,6 @@
 import { stockFactor, tileBoxReading } from '../common/stock-units';
 import { UnitQuantity, addToUnits, capSupplyToWaiting, loadWaitingSupply, unitLabel, type WaitingSupply } from './order-readings';
+import { loadOrderMoney, type OrderMoney } from '../receivables/order-money';
 
 // One reading of "where is this order's stock": what is held and ready, what is on a pick,
 // on a challan, on the road, delivered, returned and still waiting. Worked out for many
@@ -55,7 +56,9 @@ export type OrderState = {
   challans: any[];
   dispatchLines: any[];
   creditNoteTotal: number;
+  /** Balance due, from the one money reading (receivables/order-money.ts). */
   due: number;
+  money: OrderMoney | null;
 };
 
 function sumUnits(lines: LineState[], pick: (line: LineState) => number): UnitQuantity[] {
@@ -141,6 +144,7 @@ export async function loadOrderStates(db: any, orderIds: string[]): Promise<Map<
       : [],
     loadWaitingSupply(db, ids, lines),
   ]);
+  const moneyByOrder = await loadOrderMoney(db, ids);
 
   const productById = new Map((products as any[]).map((row) => [row.id, row]));
   const challanById = new Map((challans as any[]).map((row) => [row.id, row]));
@@ -230,10 +234,10 @@ export async function loadOrderStates(db: any, orderIds: string[]): Promise<Map<
       } as LineState;
     });
     const creditNoteTotal = creditByOrder.get(order.id) || 0;
-    const cancelled = order.status === 'cancelled';
-    const due = cancelled ? 0 : Math.max(0, round(n(order.totalAmount) - n(order.advanceAmount) - creditNoteTotal));
+    const money = moneyByOrder.get(order.id) || null;
+    const due = money ? money.balance : 0;
     states.set(order.id, {
-      order, lines: lineStates, challans: challansByOrder.get(order.id) || [], dispatchLines: dispatchByOrder.get(order.id) || [], creditNoteTotal, due,
+      order, lines: lineStates, challans: challansByOrder.get(order.id) || [], dispatchLines: dispatchByOrder.get(order.id) || [], creditNoteTotal, due, money,
     });
   }
   return states;

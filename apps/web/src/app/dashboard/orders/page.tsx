@@ -16,6 +16,7 @@ import { documentParty } from '@marble-park/pricing-contract/document-party';
 import { CANCEL_ROLES, CancelOrderDialog } from './_components/cancel-order-dialog';
 import { NextStepAction, reserveNowText, type FreeStockRow, type NextStep } from './_components/next-step';
 import { money, qtyText } from './_components/order-format';
+import { CashDueBoard } from '@/components/cash-orders/cash-due-board';
 
 const CONTROL_TOWER = gql`
   query SalesOrderControlTower($search: String, $fulfillmentStatus: String, $paymentMode: String, $range: String, $brand: String, $category: String, $locationId: String, $promisedRisk: String, $completeness: String, $sort: String, $cursor: String, $take: Float) {
@@ -64,7 +65,19 @@ export default function OrdersPage() {
   const [paymentMode, setPaymentMode] = useState('');
   const [fulfillmentStatus, setFulfillmentStatus] = useState('all');
   const [search, setSearch] = useState('');
-  useEffect(() => { setSearch(new URLSearchParams(window.location.search).get('search') || ''); }, []);
+  // "book" = the whole order book; "due" = cash orders with money still due (Payment due).
+  const [view, setView] = useState<'book' | 'due'>('book');
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    setSearch(params.get('search') || '');
+    if (params.get('view') === 'due') setView('due');
+  }, []);
+  const chooseView = (next: 'book' | 'due') => {
+    setView(next);
+    const url = new URL(window.location.href);
+    if (next === 'due') url.searchParams.set('view', 'due'); else url.searchParams.delete('view');
+    window.history.replaceState(null, '', url.toString());
+  };
   const [brand, setBrand] = useState('');
   const [category, setCategory] = useState('');
   const [locationId, setLocationId] = useState('');
@@ -78,8 +91,9 @@ export default function OrdersPage() {
   const { data, loading, error, refetch, fetchMore } = useQuery(CONTROL_TOWER, {
     variables: { search: deferredSearch || undefined, fulfillmentStatus, paymentMode: paymentMode || undefined, range, brand: brand || undefined, category: category || undefined, locationId: locationId || undefined, promisedRisk: promisedRisk || undefined, completeness: completeness || undefined, sort, take: 25 },
     notifyOnNetworkStatusChange: true,
+    skip: view === 'due',
   });
-  const { data: filterData, error: filterError } = useQuery(FILTERS);
+  const { data: filterData, error: filterError } = useQuery(FILTERS, { skip: view === 'due' });
   const { data: meData } = useQuery(ME);
   const role = String(meData?.me?.role || '');
   const canCancel = CANCEL_ROLES.includes(role);
@@ -123,8 +137,10 @@ export default function OrdersPage() {
   const tower = data?.salesOrderControlTower || { items: [], summary: {}, total: 0 };
 
   useEffect(() => {
-    if (!cursor) setItems(tower.items || []);
-  }, [tower.items, cursor]);
+    // The order book query is skipped on the Payment due view: nothing to copy then.
+    if (view === 'due' || !data?.salesOrderControlTower) return;
+    if (!cursor) setItems(data.salesOrderControlTower.items || []);
+  }, [data, cursor, view]);
 
   // Next steps for the orders on screen that were not asked for yet (the API takes up to 100 at a time).
   const mounted = useRef(true);
@@ -210,12 +226,17 @@ export default function OrdersPage() {
           <div className="mp-page-actions text-xs font-semibold text-[var(--ink-4)]">
             <Button asChild><Link href="/dashboard/orders/new"><Plus className="mr-2 h-4 w-4"/>Direct order</Link></Button>
             {canRerun ? <Button type="button" variant="outline" disabled={busy.isBusy()} loading={reserving === '*'} onClick={() => setConfirmingRerun(true)}><RefreshCw className="mr-2 h-4 w-4" />Re-run stock allocation</Button> : null}
-            <span className="rounded-full bg-[var(--brand-50)] px-3 py-2">{Number(tower.total || 0).toLocaleString('en-IN')} matching orders</span>
+            {view === 'book' ? <span className="rounded-full bg-[var(--brand-50)] px-3 py-2">{Number(tower.total || 0).toLocaleString('en-IN')} matching orders</span> : null}
             <span className="rounded-full bg-emerald-50 px-3 py-2 text-emerald-800">Live stock lifecycle</span>
           </div>
         </div>
       </section>
 
+      <div className="flex gap-1 border-b border-[var(--line)]" role="tablist" aria-label="Order book view">
+        {([['book', 'Order book'], ['due', 'Payment due · cash orders']] as const).map(([key, label]) => <button key={key} type="button" role="tab" aria-selected={view === key} onClick={() => chooseView(key)} className={`min-h-11 shrink-0 border-b-2 px-4 py-2 text-sm font-bold transition ${view === key ? 'border-[var(--brand-700)] text-[var(--brand-700)]' : 'border-transparent text-[var(--ink-4)] hover:text-[var(--ink)]'}`}>{key === 'due' ? <WalletCards className="mr-1.5 inline h-4 w-4" aria-hidden="true" /> : null}{label}</button>)}
+      </div>
+
+      {view === 'due' ? <CashDueBoard variant="orders" /> : <>
       <section className="mp-card flex flex-col gap-3 rounded-r5 border border-[var(--line)] p-3 shadow-sm lg:flex-row lg:items-center">
         <div className="relative min-w-[16rem] flex-1">
           <Search className="absolute left-4 top-1/2 h-5 w-5 -translate-y-1/2 text-[var(--ink-5)]" />
@@ -278,8 +299,8 @@ export default function OrdersPage() {
               <div className="grid gap-5 lg:grid-cols-[1.1fr_1fr_1fr_0.8fr_1fr] lg:items-center">
               <div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><Link href={`/dashboard/orders/${order.id}`} className="text-lg font-black text-[var(--ink)] hover:underline">{order.orderNumber}</Link><StatusPill tone={statusTone(order.fulfillmentStatus)} className="capitalize">{statusLabel(order.fulfillmentStatus)}</StatusPill></div>{order.quoteId ? <Link href={`/dashboard/quotes/${order.quoteId}`} className="mt-1 block truncate text-xs font-bold text-[var(--brand-700)] hover:underline">Quote {order.quoteNumber || order.quoteId}</Link> : <p className="mt-1 text-xs font-bold text-[var(--brand-700)]">Direct sales order</p>}<p className="mt-2 truncate text-sm font-black text-[var(--ink)]">{documentParty(order, order.customer).label || 'Customer'}</p><p className="text-xs font-semibold text-[var(--ink-4)]">{order.owner?.name || 'Sales user'} · {order.lines?.length || 0} line(s)</p></div>
               <div className="space-y-2 text-xs font-bold text-[var(--ink-3)]"><div className="flex justify-between gap-3"><span>Ready</span><span className="text-right text-emerald-700">{texts.ready || '0'}</span></div><div className="flex justify-between gap-3"><span>Waiting</span><span className="text-right text-amber-800">{texts.waiting || '0'}</span></div><div className="flex justify-between gap-3"><span>Left to dispatch</span><span className="text-right text-[var(--brand-700)]">{texts.leftToDispatch || '0'}</span></div><div className="h-1.5 overflow-hidden rounded-full bg-[var(--muted)]"><div className="h-full rounded-full bg-emerald-500" style={{ width: `${orderLines.length ? Math.min(100, (linesDone / orderLines.length) * 100) : 0}%` }} /></div><p className="text-xs uppercase tracking-wider text-[var(--ink-5)]">{texts.dispatched || '0'} of {texts.ordered || '0'} sent · {linesReady} of {orderLines.length} line{orderLines.length === 1 ? '' : 's'} ready</p></div>
-              <div><span className={`inline-flex rounded-full px-3 py-1.5 text-xs font-black uppercase tracking-wider ${order.paymentMode === 'cash' ? 'bg-emerald-50 text-emerald-800' : 'bg-blue-50 text-blue-800'}`}>{order.paymentMode} · {order.paymentStatus}</span><p className="mt-2 text-xs font-bold text-[var(--ink-4)]">Advance {money(order.advanceAmount)}</p><p className="mt-1 text-xs font-bold text-[var(--ink-4)]">{order.paymentTerms || 'Terms not recorded'}</p></div>
-              <div className="text-left lg:text-right"><p className="text-xl font-black text-[var(--ink)]">{money(order.totalAmount)}</p><p className="mt-1 text-xs font-semibold text-[var(--ink-4)]">Due {money(Math.max(0, Number(order.totalAmount || 0) - Number(order.advanceAmount || 0)))}</p><p className="mt-1 text-xs font-bold uppercase tracking-wider text-[var(--ink-5)]">{order.promisedDate ? `Promise ${new Date(order.promisedDate).toLocaleDateString('en-IN')}` : 'No promise date'}</p></div>
+              <div><span className={`inline-flex rounded-full px-3 py-1.5 text-xs font-black uppercase tracking-wider ${order.paymentMode === 'cash' ? 'bg-emerald-50 text-emerald-800' : 'bg-blue-50 text-blue-800'}`}>{order.paymentMode} · {order.paymentStatus}</span><p className="mt-2 text-xs font-bold text-[var(--ink-4)]">Received {money(order.receivedAmount ?? order.advanceAmount)}</p><p className="mt-1 text-xs font-bold text-[var(--ink-4)]">{order.paymentTerms || 'Terms not recorded'}</p></div>
+              <div className="text-left lg:text-right"><p className="text-xl font-black text-[var(--ink)]">{money(order.totalAmount)}</p><p className={`mt-1 text-xs font-semibold ${Number(order.balanceDue ?? 0) > 0 && order.paymentMode === 'cash' ? 'font-black text-[var(--danger-fg)]' : 'text-[var(--ink-4)]'}`}>Due {money(order.balanceDue ?? Math.max(0, Number(order.totalAmount || 0) - Number(order.advanceAmount || 0)))}</p><p className="mt-1 text-xs font-bold uppercase tracking-wider text-[var(--ink-5)]">{order.promisedDate ? `Promise ${new Date(order.promisedDate).toLocaleDateString('en-IN')}` : 'No promise date'}</p></div>
               <div className="flex flex-col items-start gap-2"><NextStepAction step={steps[order.id]} reserve={reserveText ? { text: reserveText, busy: reserving === order.id, disabled: busy.isBusy(), onClick: () => runFill(order.id) } : null} /><div className="flex flex-wrap gap-2"><Link href={`/dashboard/orders/${order.id}`} className="inline-flex min-h-9 items-center rounded-xl border border-[var(--line)] px-3 py-2 text-xs font-black uppercase">Open order</Link><a href={orderPdf} target="_blank" rel="noreferrer" className="inline-flex items-center rounded-xl border border-[var(--line)] px-3 py-2 text-xs font-black uppercase"><Download className="mr-1.5 h-3.5 w-3.5" /> PDF</a><button type="button" aria-expanded={Boolean(expanded[order.id])} onClick={() => setExpanded((current) => ({ ...current, [order.id]: !current[order.id] }))} className="inline-flex items-center rounded-xl bg-[var(--muted)] px-3 py-2 text-xs font-black uppercase">Details<ChevronDown className={`ml-1 h-4 w-4 ${expanded[order.id] ? 'rotate-180' : ''}`} /></button>{canCancel && order.status !== 'cancelled' && Number(quantities.dispatched || 0) <= Number(quantities.returned || 0) ? <button type="button" disabled={busy.isBusy()} onClick={() => setCancelling(order)} className="inline-flex min-h-9 items-center rounded-xl border border-[var(--line)] px-3 py-2 text-xs font-black uppercase text-[var(--danger)] disabled:opacity-50">Cancel order</button> : null}</div></div>
               </div>
               {expanded[order.id] ? <div className="mt-4 grid gap-2 border-t border-[var(--line)] pt-4 md:grid-cols-2 xl:grid-cols-3">{(order.lines || []).map((line: any) => <div key={line.id} className="rounded-xl bg-[var(--muted)] p-3"><div className="flex justify-between gap-3"><p className="truncate text-xs font-black">{line.sku} · {line.name}</p><span className="text-xs font-black uppercase text-[var(--ink-4)]">{statusLabel(line.status)}</span></div><p className="mt-2 text-xs font-semibold text-[var(--ink-4)]">MRP {line.mrpInclusive == null ? 'missing' : money(line.mrpInclusive)} · NRP {line.nrpInclusive == null ? 'missing' : money(line.nrpInclusive)} · Special {money(line.specialRateInclusive)}</p><p className="mt-1 text-xs font-semibold text-[var(--ink-3)]">{qtyText(line.orderedQuantity, line)} ordered · Ready {qtyText(line.readyQuantity, line)} · Waiting {qtyText(line.backorderedQuantity, line)}{Number(line.backorderedQuantity || 0) > 0 && line.waitingText ? ` (${line.waitingText})` : ''} · Sent {qtyText(line.dispatchedQuantity, line)}</p><p className="mt-1 text-xs font-bold uppercase text-[var(--ink-5)]">{qtyText(line.remainingQuantity, line)} left · {line.mrpConfirmedAt ? 'MRP confirmed' : 'MRP confirmation missing'}</p></div>)}</div> : null}
@@ -288,6 +309,7 @@ export default function OrdersPage() {
         </div>
         {tower.nextCursor ? <div className="border-t border-[var(--line)] p-4 text-center"><button type="button" disabled={loading} aria-busy={loading || undefined} onClick={loadMore} className="min-h-11 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-4 py-2 text-xs font-black uppercase tracking-wider text-[var(--brand-700)] disabled:opacity-50">{loading ? 'Loading...' : 'Load more orders'}</button></div> : null}
       </section>
+      </>}
     </div>
   );
 }

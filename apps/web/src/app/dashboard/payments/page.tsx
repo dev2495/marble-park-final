@@ -18,6 +18,8 @@ import { NoAccessState, isAccessRefused } from '@/components/no-access-state';
 import { Pager } from '@/components/ui/pager';
 import { useDebouncedValue } from '@/hooks/use-debounced-value';
 import { CancelledOrderAdvances, StatementSection, VoidDialog, canVoidReceipts, type VoidTarget } from './account-actions';
+import { CashDueBoard } from '@/components/cash-orders/cash-due-board';
+import { CustomerPicker } from './customer-picker';
 
 const ACCOUNTS = gql`
   query CustomerAccountsDesk($search: String, $take: Int, $skip: Int) {
@@ -87,9 +89,10 @@ function Modal({ title, children, onClose, wide = false }: { title: string; chil
 
 export default function PaymentsPage() {
   const [search, setSearch] = useState('');
-  const [tab, setTab] = useState<'accounts' | 'queue' | 'cash'>('accounts');
+  const [tab, setTab] = useState<'cashdue' | 'accounts' | 'queue' | 'cash'>('cashdue');
   const [activeCustomer, setActiveCustomer] = useState<any>(null);
   const [paymentCustomer, setPaymentCustomer] = useState<any>(null);
+  const [pickingCustomer, setPickingCustomer] = useState(false);
   const [invoiceDraft, setInvoiceDraft] = useState<any>(null);
   const [allocation, setAllocation] = useState<any>(null);
   const [profileEdit, setProfileEdit] = useState(false);
@@ -104,8 +107,12 @@ export default function PaymentsPage() {
   const { data, loading, error, refetch } = useQuery(ACCOUNTS, { variables: { search: debouncedSearch || undefined, take: accountPageSize, skip: (accountPage - 1) * accountPageSize }, fetchPolicy: 'network-only' });
   const [loadAccount, accountQuery] = useLazyQuery(CUSTOMER_ACCOUNT, { fetchPolicy: 'network-only' });
   useEffect(() => {
-    const id = new URLSearchParams(window.location.search).get('customerId');
+    const params = new URLSearchParams(window.location.search);
+    const requested = params.get('tab');
+    if (requested && ['cashdue', 'accounts', 'queue', 'cash'].includes(requested)) setTab(requested as any);
+    const id = params.get('customerId');
     if (!id) return;
+    if (!requested) setTab('accounts');
     setActiveCustomer({ id, name: 'Customer account' });
     void loadAccount({ variables: { id } }).catch(reason => setActionError(reason));
   }, [loadAccount]);
@@ -203,7 +210,7 @@ export default function PaymentsPage() {
     <header className="border-b border-[var(--line)] pb-5">
       <div className="flex flex-col gap-4 xl:flex-row xl:items-end xl:justify-between">
         <div><p className="mp-eyebrow">Collections desk</p><h1 className="mp-page-title">Customer accounts, not just receipts.</h1><p className="mp-page-sub">Invoice dispatched value, record verified collections, allocate advances, and follow every outstanding balance through one account trail.</p></div>
-        <div className="flex flex-wrap items-center gap-2"><Button variant="outline" onClick={() => refetch()}><RefreshCw className="mr-2 h-4 w-4" />Refresh</Button><Button onClick={() => startPayment(accounts[0]?.customer)} disabled={!accounts.length}><Plus className="mr-2 h-4 w-4" />Record payment</Button></div>
+        <div className="flex flex-wrap items-center gap-2"><Button variant="outline" onClick={() => refetch()}><RefreshCw className="mr-2 h-4 w-4" />Refresh</Button><Button onClick={() => setPickingCustomer(true)}><Plus className="mr-2 h-4 w-4" />Record payment</Button></div>
       </div>
     </header>
 
@@ -211,7 +218,7 @@ export default function PaymentsPage() {
     {actionError ? <QueryErrorBanner error={actionError} onRetry={() => setActionError(null)} /> : null}
     {loading && !data ? <QueryLoading label="Loading customer accounts..." /> : null}
 
-    <section className="grid gap-px overflow-hidden rounded-lg border border-[var(--line)] bg-[var(--line)] sm:grid-cols-2 xl:grid-cols-5">
+    {tab === 'cashdue' ? null : <section className="grid gap-px overflow-hidden rounded-lg border border-[var(--line)] bg-[var(--line)] sm:grid-cols-2 xl:grid-cols-5">
       {[
         ['Receivable', money(kpis.receivable), 'Open customer balances', Landmark],
         ['Overdue', money(kpis.overdue), 'Requires collection action', AlertTriangle],
@@ -219,12 +226,14 @@ export default function PaymentsPage() {
         ['Billed this month', money(kpis.currentMonthBilling), 'All invoices issued this month, paid or not', FileCheck2],
         ['Unallocated credit', money(kpis.unappliedCredit), 'Advance available to apply', WalletCards],
       ].map(([label, value, note, Icon]: any) => <div key={label} className="min-h-36 bg-[var(--surface)] p-4"><Icon className="h-5 w-5 text-[var(--brand-700)]" /><p className="mt-5 text-[11px] font-bold uppercase tracking-[0.12em] text-[var(--ink-4)]">{label}</p><p className="mt-1 text-2xl font-bold tabular-nums text-[var(--ink)]">{value}</p><p className="mt-1 text-xs text-[var(--ink-4)]">{note}</p></div>)}
-    </section>
+    </section>}
 
     <section className="flex flex-col gap-3 border-b border-[var(--line)] pb-3 md:flex-row md:items-center md:justify-between">
-      <div className="flex gap-1" role="tablist">{[['accounts', 'Accounts'], ['queue', `Collections queue ${queue.length ? `(${queue.length})` : ''}`], ['cash', 'Cash book']].map(([key, label]) => <button key={key} role="tab" aria-selected={tab === key} onClick={() => setTab(key as any)} className={`border-b-2 px-3 py-2 text-sm font-bold transition ${tab === key ? 'border-[var(--brand-700)] text-[var(--brand-700)]' : 'border-transparent text-[var(--ink-4)] hover:text-[var(--ink)]'}`}>{label}</button>)}</div>
-      <label className="relative block md:w-80"><Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--ink-4)]" /><Input value={search} onChange={(event) => { setSearch(event.target.value); setAccountPage(1); }} aria-label="Find customer, mobile or city" className="pl-9" placeholder="Find customer, mobile or city" /></label>
+      <div className="flex gap-1" role="tablist">{[['cashdue', 'Cash orders due'], ['accounts', 'Accounts'], ['queue', `Collections queue ${queue.length ? `(${queue.length})` : ''}`], ['cash', 'Cash book']].map(([key, label]) => <button key={key} role="tab" aria-selected={tab === key} onClick={() => setTab(key as any)} className={`border-b-2 px-3 py-2 text-sm font-bold transition ${tab === key ? 'border-[var(--brand-700)] text-[var(--brand-700)]' : 'border-transparent text-[var(--ink-4)] hover:text-[var(--ink)]'}`}>{label}</button>)}</div>
+      {tab === 'cashdue' ? null : <label className="relative block md:w-80"><Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--ink-4)]" /><Input value={search} onChange={(event) => { setSearch(event.target.value); setAccountPage(1); }} aria-label="Find customer, mobile or city" className="pl-9" placeholder="Find customer, mobile or city" /></label>}
     </section>
+
+    {tab === 'cashdue' ? <CashDueBoard variant="collections" /> : null}
 
     {tab === 'accounts' ? <section className="overflow-hidden rounded-lg border border-[var(--line)] bg-[var(--surface)]">
       <div className="hidden grid-cols-[1.2fr_0.7fr_0.7fr_0.7fr_0.45fr] gap-4 border-b border-[var(--line)] bg-[var(--bg-soft)] px-5 py-3 text-[11px] font-bold uppercase tracking-[0.1em] text-[var(--ink-4)] lg:grid"><span>Customer</span><span className="text-right">Receivable</span><span className="text-right">Overdue</span><span>Next action</span><span /></div>
@@ -235,9 +244,10 @@ export default function PaymentsPage() {
     {tab === 'queue' ? <section className="grid gap-5 xl:grid-cols-[1.2fr_0.8fr]"><div className="overflow-hidden rounded-lg border border-[var(--line)] bg-[var(--surface)]"><div className="flex items-center justify-between border-b border-[var(--line)] px-5 py-4"><div><h2 className="font-bold text-[var(--ink)]">Outstanding invoices</h2><p className="mt-1 text-xs text-[var(--ink-4)]">Oldest due and highest balance are shown first.</p></div><span className="text-sm font-bold text-rose-700">{money(kpis.overdue)}</span></div><div className="divide-y divide-[var(--line)]">{queue.map((invoice) => <div key={invoice.id} className="grid gap-3 p-4 md:grid-cols-[1fr_auto_auto]"><div><p className="font-bold text-[var(--ink)]">{documentParty(invoice, invoice.customer).label}</p><p className="mt-1 text-xs text-[var(--ink-4)]">{invoice.invoiceNumber} · due {date(invoice.dueDate)} · {invoice.overdueDays} days overdue</p></div><p className="self-center text-right font-bold tabular-nums text-[var(--ink)]">{money(invoice.openAmount)}</p><div className="flex items-center justify-end gap-2"><a href={`/api/pdf/invoice/${invoice.id}`} target="_blank" rel="noreferrer" className="grid h-9 w-9 place-items-center rounded-md border border-[var(--line)] text-[var(--ink-3)]" title="Open invoice PDF"><FileText className="h-4 w-4" /></a><button onClick={() => setFollowUpFor(invoice)} className="grid h-9 w-9 place-items-center rounded-md border border-[var(--line)] text-[var(--brand-700)]" title="Schedule follow-up"><CalendarClock className="h-4 w-4" /></button></div></div>)}{!queue.length ? <p className="p-10 text-center text-sm text-[var(--ink-4)]">No outstanding invoices. Dispatch and post the first invoice to start the collection cycle.</p> : null}</div></div>
       <aside className="rounded-lg border border-[var(--line)] bg-[var(--surface)]"><div className="border-b border-[var(--line)] p-5"><h2 className="font-bold text-[var(--ink)]">Dispatch ready to invoice</h2><p className="mt-1 text-xs leading-5 text-[var(--ink-4)]">Each line is shown once until a dispatch-backed invoice is posted.</p></div><div className="max-h-[30rem] divide-y divide-[var(--line)] overflow-auto">{invoiceable.map((order) => <div key={order.salesOrderId} className="hover:bg-[var(--bg-soft)]"><p className="px-4 pt-4 font-bold text-[var(--ink)]"><Link href={`/dashboard/orders/${order.salesOrderId}`} className="hover:underline">{order.orderNumber}</Link></p><button onClick={() => setInvoiceDraft({ ...order, dueDate: isoToday(), notes: '', lines: order.lines.map((line: any) => ({ ...line, selected: true })) })} className="block w-full px-4 pb-4 pt-1 text-left"><span className="sr-only">Invoice {order.orderNumber}: </span><p className="text-xs text-[var(--ink-4)]">{order.billToLabel || documentParty({}, order.customer).label} · {order.lineCount} dispatched line{order.lineCount === 1 ? '' : 's'}</p></button></div>)}{!invoiceable.length ? <p className="p-8 text-center text-sm text-[var(--ink-4)]">No dispatched lines await invoicing.</p> : null}</div></aside></section> : null}
 
-    {tab === 'cash' ? <section className="grid gap-5 xl:grid-cols-[1.2fr_0.8fr]"><div className="overflow-hidden rounded-lg border border-[var(--line)] bg-[var(--surface)]"><div className="border-b border-[var(--line)] p-5"><h2 className="font-bold text-[var(--ink)]">Recent receipts</h2><p className="mt-1 text-xs text-[var(--ink-4)]">Open an account to allocate an advance or download its receipt.</p></div><div className="divide-y divide-[var(--line)]">{accounts.slice(0, 12).map((row) => <button key={row.customerId} onClick={() => openAccount(row)} className="flex w-full items-center justify-between gap-3 p-4 text-left hover:bg-[var(--bg-soft)]"><div><p className="font-bold text-[var(--ink)]">{row.customer.name}</p><p className="mt-1 text-xs text-[var(--ink-4)]">Credit held: {money(row.unallocatedCredit)}</p></div><ArrowUpRight className="h-4 w-4 text-[var(--ink-4)]" /></button>)}</div></div><div className="rounded-lg border border-[var(--line)] bg-[var(--surface)] p-5"><CircleDollarSign className="h-6 w-6 text-[var(--brand-700)]" /><h2 className="mt-5 font-bold text-[var(--ink)]">Posting controls</h2><p className="mt-2 text-sm leading-6 text-[var(--ink-3)]">Every receipt requires a customer, payment mode, amount and posting date. It creates a credit in the account even when no invoice is selected, so advance money cannot disappear from the collection view.</p><Button className="mt-5" onClick={() => startPayment(accounts[0]?.customer)} disabled={!accounts.length}><Plus className="mr-2 h-4 w-4" />Post a receipt</Button></div></section> : null}
+    {tab === 'cash' ? <section className="grid gap-5 xl:grid-cols-[1.2fr_0.8fr]"><div className="overflow-hidden rounded-lg border border-[var(--line)] bg-[var(--surface)]"><div className="border-b border-[var(--line)] p-5"><h2 className="font-bold text-[var(--ink)]">Recent receipts</h2><p className="mt-1 text-xs text-[var(--ink-4)]">Open an account to allocate an advance or download its receipt.</p></div><div className="divide-y divide-[var(--line)]">{accounts.slice(0, 12).map((row) => <button key={row.customerId} onClick={() => openAccount(row)} className="flex w-full items-center justify-between gap-3 p-4 text-left hover:bg-[var(--bg-soft)]"><div><p className="font-bold text-[var(--ink)]">{row.customer.name}</p><p className="mt-1 text-xs text-[var(--ink-4)]">Credit held: {money(row.unallocatedCredit)}</p></div><ArrowUpRight className="h-4 w-4 text-[var(--ink-4)]" /></button>)}</div></div><div className="rounded-lg border border-[var(--line)] bg-[var(--surface)] p-5"><CircleDollarSign className="h-6 w-6 text-[var(--brand-700)]" /><h2 className="mt-5 font-bold text-[var(--ink)]">Posting controls</h2><p className="mt-2 text-sm leading-6 text-[var(--ink-3)]">Every receipt requires a customer, payment mode, amount and posting date. It creates a credit in the account even when no invoice is selected, so advance money cannot disappear from the collection view.</p><Button className="mt-5" onClick={() => setPickingCustomer(true)}><Plus className="mr-2 h-4 w-4" />Post a receipt</Button></div></section> : null}
 
     {activeCustomer ? <Modal title={activeCustomer.name} onClose={() => { setActiveCustomer(null); setProfileEdit(false); }} wide>{accountQuery.loading && !account ? <QueryLoading label="Loading account trail..." /> : null}{!account && accountQuery.error && isAccessRefused(accountQuery.error) ? <NoAccessState area="customer accounts" /> : null}{account ? <CustomerAccountPanel account={account} recentPayments={recentPayments} canVoidReceipt={receiptVoidAllowed} onVoidInvoice={(invoice: any) => setVoidTarget({ kind: 'invoice', row: invoice })} onVoidReceipt={(payment: any) => setVoidTarget({ kind: 'receipt', row: payment })} onPayment={() => setPaymentCustomer(account.customer)} onAllocate={(payment: any) => setAllocation(payment)} onProfile={() => setProfileEdit(true)} onFollowUp={(invoice: any) => setFollowUpFor({ ...invoice, customerId: account.customer.id })} onComplete={async (task: any) => { await completeTask({ variables: { id: task.id, outcome: 'Completed from customer account.' } }); await refreshAccount(); }} /> : null}{account ? <CancelledOrderAdvances account={account} canRefund={receiptVoidAllowed} onDone={refreshAccount} /> : null}{profileEdit && account ? <CreditProfileForm account={account} busy={profileState.loading} onCancel={() => setProfileEdit(false)} onSubmit={saveProfile} /> : null}</Modal> : null}
+    <CustomerPicker open={pickingCustomer} onClose={() => setPickingCustomer(false)} onPick={(customer) => { setPickingCustomer(false); void startPayment(customer); }} />
     {paymentCustomer ? <PaymentFormWithOrder customer={paymentCustomer} account={activeCustomer?.id === paymentCustomer.id ? account : null} busy={paymentState.loading} onClose={() => setPaymentCustomer(null)} onSubmit={submitPayment} /> : null}
     {invoiceDraft ? <InvoiceReview draft={invoiceDraft} busy={invoiceState.loading} onClose={() => setInvoiceDraft(null)} onChange={setInvoiceDraft} onSubmit={submitInvoice} /> : null}
     {allocation ? <AllocationForm payment={allocation} account={account} busy={allocationState.loading} onClose={() => setAllocation(null)} onSubmit={submitAllocation} /> : null}

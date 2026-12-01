@@ -7,11 +7,12 @@ import { applyLotStockPostingTx } from '../common/lot-stock-posting';
 import { reservableLotQuantityTx } from '../common/lot-allocation';
 import { normalizeJsonLines, quoteLineKey, syncSalesOrderLinesForQuoteTx } from '../common/stock-posting';
 import { stockFactor, toBaseQty, toSellingQtyFloor } from '../common/stock-units';
-import { TERMINAL_DEMAND_STATUSES, demandOnPurchaseOrder, notOnPoQuantity } from '../common/demand-status';
+import { TERMINAL_DEMAND_STATUSES, activeDemandStatus, demandNotOnPoQuantity, demandOnPurchaseOrder, notOnPoQuantity } from '../common/demand-status';
 import { commercialTotalsFromLines, priceQuoteLines } from '../common/pricing';
 import { withSerializableRetry } from '../common/serializable-retry';
 import { refreshOrderFulfilmentStatusTx } from '../common/order-fulfilment-status';
 import { OPEN_PICK_LISTS } from './order-state';
+import { cashPaymentStatus, loadOrderMoney } from '../receivables/order-money';
 
 // Changes to an order after it is placed (plan section 5, decisions 1, 3 and 6):
 //  - move held stock from one order line to another (the same lots move, the first order is owed),
@@ -289,6 +290,33 @@ async function shrinkWaitingTx(tx: any, args: { salesOrderLineId: string; base: 
     for (const demand of demands.filter((item) => item.sourceReservationId === row.id)) {
       if (toReduce <= 0) break;
       const demandMeta = meta(demand.metadata);
+      if (demandOnPo(demand) && demandNotOnPoQuantity(demand) > 0) {
+        // Part on a PO, part still to order: the part still to order goes first; only what the
+        // row no longer needs beyond that touches the PO part, which is left and marked.
+        const nextQuantity = notOnPoQuantity(demand, remaining);
+        const cut = Math.max(0, n(demand.quantity) - nextQuantity);
+        const overPo = Math.max(0, toReduce - cut);
+        toReduce = 0;
+        if (cut <= 0 && overPo <= 0) continue;
+        if (overPo > 0) onPurchaseOrder.push({ demandId: demand.id, sku: demand.sku, quantity: overPo, text: sellingText(args.product, overPo) });
+        const status = activeDemandStatus({ ...demand, quantity: nextQuantity });
+        await tx.purchaseDemand.update({
+          where: { id: demand.id },
+          data: {
+            quantity: nextQuantity,
+            ...(status && status !== demand.status ? { status } : {}),
+            metadata: {
+              ...demandMeta,
+              ...(cut > 0 ? { reducedByOrderChange: [...(Array.isArray(demandMeta.reducedByOrderChange) ? demandMeta.reducedByOrderChange : []), { quantity: cut, reason: args.reason, kind: args.note, by: args.actorUserId, at: now.toISOString() }] } : {}),
+              ...(overPo > 0 ? { notNeededByOrder: [...(Array.isArray(demandMeta.notNeededByOrder) ? demandMeta.notNeededByOrder : []), { quantity: overPo, reason: args.reason, kind: args.note, by: args.actorUserId, at: now.toISOString() }] } : {}),
+            },
+            ...(overPo > 0 ? { notes: `${demand.notes || ''}${demand.notes ? ' · ' : ''}${args.order.orderNumber} no longer needs ${sellingText(args.product, overPo)} (${args.note}); that part will arrive as free stock.`.slice(0, 1000) } : {}),
+            updatedAt: now,
+          },
+        });
+        if (cut > 0) demandsReduced += 1;
+        continue;
+      }
       if (demandOnPo(demand)) {
         onPurchaseOrder.push({ demandId: demand.id, sku: demand.sku, quantity: toReduce, text: sellingText(args.product, toReduce) });
         await tx.purchaseDemand.update({
@@ -1030,7 +1058,7 @@ export class OrderChangesService {
   /** Same rule as the receivables ledger: what the order has received against its (new) total. */
   private async syncPaymentStatusTx(tx: any, salesOrderId: string) {
     const [order, invoices, payments] = await Promise.all([
-      tx.salesOrder.findUnique({ where: { id: salesOrderId }, select: { totalAmount: true, paymentMode: true } }),
+      tx.salesOrder.findUnique({ where: { id: salesOrderId }, select: { totalAmount: true, paymentMode: true, status: true } }),
       tx.salesInvoice.findMany({ where: { salesOrderId, status: { not: 'void' } }, select: { id: true, openAmount: true, totalAmount: true } }),
       tx.customerPayment.findMany({ where: { salesOrderId, status: 'posted' }, select: { amount: true, unappliedAmount: true } }),
     ]);
@@ -1043,17 +1071,25 @@ export class OrderChangesService {
     const orderTotal = round2(n(order.totalAmount));
     const advanceAmount = Math.max(0, Math.min(received, orderTotal));
     if (!invoices.length) {
-      const paymentStatus = order.paymentMode === 'credit' ? 'credit' : received >= orderTotal && orderTotal > 0 ? 'paid' : received > 0 ? 'advance' : 'pending_cash';
+      const fallback = order.paymentMode === 'credit' ? 'credit' : received >= orderTotal && orderTotal > 0 ? 'paid' : received > 0 ? 'advance' : 'pending_cash';
+      const paymentStatus = await cashOrderStatusTx(tx, salesOrderId, order, fallback);
       await tx.salesOrder.update({ where: { id: salesOrderId }, data: { paymentStatus, advanceAmount, updatedAt: new Date() } });
       return;
     }
     const total = invoices.reduce((sum: number, row: any) => sum + n(row.totalAmount), 0);
     const open = invoices.reduce((sum: number, row: any) => sum + n(row.openAmount), 0);
-    const paymentStatus = open <= 0 ? 'paid' : open < total ? 'partial' : 'awaiting_payment';
+    const paymentStatus = await cashOrderStatusTx(tx, salesOrderId, order, open <= 0 ? 'paid' : open < total ? 'partial' : 'awaiting_payment');
     await tx.salesOrder.update({ where: { id: salesOrderId }, data: { paymentStatus, advanceAmount, updatedAt: new Date() } });
   }
 }
 
 function round2(value: number) {
   return Math.round((Number(value || 0) + Number.EPSILON) * 100) / 100;
+}
+
+/** A live cash order's paymentStatus follows its money reading (order-money.ts); others keep the invoice rule. */
+async function cashOrderStatusTx(tx: any, salesOrderId: string, order: { paymentMode: string; status: string }, fallback: string) {
+  if (order.paymentMode !== 'cash' || order.status === 'cancelled') return fallback;
+  const money = (await loadOrderMoney(tx, [salesOrderId])).get(salesOrderId);
+  return money ? cashPaymentStatus(money) : fallback;
 }

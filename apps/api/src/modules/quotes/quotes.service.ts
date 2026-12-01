@@ -20,9 +20,10 @@ import { quoteLineKey as sharedQuoteLineKey } from '@marble-park/pricing-contrac
 import { Prisma } from '@prisma/client';
 import { billToName, resolveBillToTx, sameBillTo } from '../billing-parties/bill-to';
 import { assertOneOffOrderStockTx } from '../common/one-off';
-import { demandOnPurchaseOrder } from '../common/demand-status';
+import { ACTIVE_DEMAND_STATUSES, demandNotOnPoQuantity, demandOnPurchaseOrder, settleDemandOfCancelledOrderTx } from '../common/demand-status';
 import { addToUnits, loadWaitingSupply, unitLabel, unitsText, waitingDetail, type UnitQuantity } from '../fulfilment/order-readings';
 import { takeStockForNewOrderTx } from '../fulfilment/order-changes.service';
+import { loadOrderMoney } from '../receivables/order-money';
 
 export interface CreateQuoteInput {
   quoteType?: string;
@@ -1988,6 +1989,8 @@ export class QuotesService {
     const towerProductById = new Map((towerProducts as any[]).map((product) => [product.id, product]));
     // What each waiting line is waiting for (purchase order and ETA), read for the whole page at once.
     const towerSupply = await loadWaitingSupply(this.prisma, orderIds, lines as any[]);
+    // Balance due per order from the one money reading (receipts, invoices, credit notes).
+    const towerMoney = await loadOrderMoney(this.prisma, orderIds);
     const quoteMap = new Map((quotes as any[]).map((quote) => [quote.id, quote]));
     const customerMap = new Map((customers as any[]).map((customer) => [customer.id, customer]));
     const ownerMap = new Map((owners as any[]).map((owner) => [owner.id, owner]));
@@ -2033,6 +2036,8 @@ export class QuotesService {
         customer: customerMap.get(order.customerId) || null,
         owner: ownerMap.get(order.ownerId) || null,
         fulfillmentStatus: status,
+        balanceDue: towerMoney.get(order.id)?.balance ?? 0,
+        receivedAmount: towerMoney.get(order.id)?.received ?? 0,
         quantities: { ...metrics, leftToDispatch, readyToPick },
         // The same quantities per unit ("263 Box · 12 pc"), as lists and as text.
         quantitiesByUnit: unitTotals,
@@ -2644,16 +2649,11 @@ export class QuotesService {
     let demandsCancelled = 0;
     const demandsOnPurchaseOrder: any[] = [];
     for (const demand of demands) {
-      if (!demandOnPurchaseOrder(demand)) {
-        await tx.purchaseDemand.update({ where: { id: demand.id }, data: { status: 'cancelled', updatedAt: now } });
-        demandsCancelled += 1;
-      } else {
-        await tx.purchaseDemand.update({
-          where: { id: demand.id },
-          data: { metadata: { ...((demand.metadata as any) || {}), sourceOrderCancelled: { at: now.toISOString(), by: actorUserId, reason } }, notes: `${demand.notes || ''}${demand.notes ? ' · ' : ''}Customer order ${order.orderNumber} cancelled; this stock will arrive unreserved.`.slice(0, 1000), updatedAt: now },
-        });
-        demandsOnPurchaseOrder.push({ id: demand.id, sku: demand.sku, quantity: Number(demand.quantity || 0) });
-      }
+      // Shared rule (common/demand-status.ts): off a PO it is cancelled; on a PO the part still to
+      // order is dropped and the PO part stays on its PO, marked so the buyer can see why.
+      const settled = await settleDemandOfCancelledOrderTx(tx, demand, { at: now, actorUserId, reason, orderNumber: order.orderNumber });
+      if (settled.cancelled) demandsCancelled += 1;
+      else demandsOnPurchaseOrder.push({ id: demand.id, sku: demand.sku, quantity: settled.quantity });
     }
 
     // Special-order tiles (no product record) already received and set aside for this order (gaps lane):
@@ -3551,7 +3551,18 @@ export class QuotesService {
       await this.releaseReservationRowTx(tx, reservation, reason, actorUserId);
     }
     if (cancelledOrders.length) {
-      await tx.purchaseDemand.updateMany({ where: { sourceOrderId: { in: cancelledOrders.map((row: any) => row.id) }, status: 'open', orderedQuantity: 0 }, data: { status: 'cancelled', updatedAt: new Date() } });
+      // Demands of an order already cancelled that still have something to order: the same rule as
+      // the order cancel (never-ordered ones cancelled, a part-ordered one keeps only its PO part).
+      // Demands wholly on a PO were settled by the cancel itself and are left as they are.
+      const demands = await tx.purchaseDemand.findMany({ where: { sourceOrderId: { in: cancelledOrders.map((row: any) => row.id) }, status: { in: ACTIVE_DEMAND_STATUSES } } });
+      const orderNumbers = new Map<string, string>((await tx.salesOrder.findMany({ where: { id: { in: cancelledOrders.map((row: any) => row.id) } }, select: { id: true, orderNumber: true } })).map((row: any) => [row.id, row.orderNumber]));
+      const now = new Date();
+      for (const demand of demands) {
+        const neverOrdered = demand.status === 'open' && Number(demand.orderedQuantity || 0) === 0;
+        const partToDrop = demandOnPurchaseOrder(demand) && demandNotOnPoQuantity(demand) > 0;
+        if (!neverOrdered && !partToDrop) continue;
+        await settleDemandOfCancelledOrderTx(tx, demand, { at: now, actorUserId, reason, orderNumber: orderNumbers.get(String(demand.sourceOrderId)) || null });
+      }
     }
     await syncSalesOrderLinesForQuoteTx(tx, quoteId);
   }

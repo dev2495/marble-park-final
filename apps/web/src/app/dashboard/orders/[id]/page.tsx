@@ -162,7 +162,7 @@ export default function OrderPage() {
           ['Status', statusLabel(order.status)],
           ['Promise date', order.promisedDate ? dateText(order.promisedDate) : 'Not set'],
           ['Payment', `${statusLabel(order.paymentMode)} · ${statusLabel(order.paymentStatus)}`],
-          ['Advance / received', money(order.advanceAmount)],
+          ['Received', money(detail.money?.received ?? order.advanceAmount)],
           ['Order value', money(order.totalAmount)],
           ['Balance due', money(order.due)],
         ].map(([label, value]) => (
@@ -224,12 +224,12 @@ export default function OrderPage() {
 
       <section aria-label="Order details" className="space-y-4">
         <div className="flex gap-1 overflow-x-auto border-b border-[var(--line)]" role="tablist" aria-label="Order details">
-          {TABS.map(([key, label]) => <button key={key} id={`order-tab-${key}`} role="tab" type="button" aria-selected={tab === key} aria-controls={`order-panel-${key}`} onClick={() => chooseTab(key)} className={`min-h-11 shrink-0 border-b-2 px-4 py-2 text-sm font-bold transition ${tab === key ? 'border-[var(--brand-700)] text-[var(--brand-700)]' : 'border-transparent text-[var(--ink-4)] hover:text-[var(--ink)]'}`}>{label}</button>)}
+          {TABS.map(([key, label]) => <button key={key} id={`order-tab-${key}`} role="tab" type="button" aria-selected={tab === key} aria-controls={`order-panel-${key}`} onClick={() => chooseTab(key)} className={`min-h-11 shrink-0 border-b-2 px-4 py-2 text-sm font-bold transition ${tab === key ? 'border-[var(--brand-700)] text-[var(--brand-700)]' : 'border-transparent text-[var(--ink-4)] hover:text-[var(--ink)]'}`}>{label}{key === 'money' && order.paymentMode === 'cash' && Number(order.due) > 0 ? <span className="ml-1.5 rounded-full bg-[var(--danger-bg)] px-2 py-0.5 text-xs font-black tabular-nums text-[var(--danger-fg)]">{money(order.due)} due</span> : null}</button>)}
         </div>
         <div role="tabpanel" id={`order-panel-${tab}`} aria-labelledby={`order-tab-${tab}`}>
           {tab === 'dispatch' ? <DispatchTab detail={detail} /> : null}
           {tab === 'supply' ? <SupplyTab detail={detail} /> : null}
-          {tab === 'money' ? <MoneyTab detail={detail} /> : null}
+          {tab === 'money' ? <MoneyTab detail={detail} onChanged={reload} /> : null}
           {tab === 'history' ? <HistoryTab detail={detail} /> : null}
         </div>
       </section>
