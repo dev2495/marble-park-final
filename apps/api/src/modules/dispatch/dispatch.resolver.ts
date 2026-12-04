@@ -1,5 +1,6 @@
 import { Resolver, Query, Mutation, Args, ID, InputType, Field, ObjectType, Context } from '@nestjs/graphql';
 import { DispatchService } from './dispatch.service';
+import { DispatchBoardService } from './dispatch-board.service';
 import { GraphQLJSON } from 'graphql-scalars';
 import { GraphqlRequestContext, requirePermission, requireSession } from '../auth/session-context';
 import { PrismaService } from '../prisma/prisma.service';
@@ -152,21 +153,55 @@ export class PickListTransitionInput {
 
 @InputType()
 export class ConfirmDeliveryInput {
-  @Field() receivedByName!: string;
+  @Field({ nullable: true, description: "Required, except for a signed-challan delivery." }) receivedByName?: string;
   @Field({ nullable: true }) receivedByPhone?: string;
   @Field({ nullable: true }) proofType?: string;
   @Field({ nullable: true }) proofUrl?: string;
   @Field({ nullable: true }) latitude?: number;
   @Field({ nullable: true }) longitude?: number;
   @Field({ nullable: true }) notes?: string;
+  @Field({ nullable: true, description: 'Signed challan copy collected back from the party.' }) partyChallanSigned?: boolean;
+  @Field({ nullable: true, description: 'Signed challan copy collected back from the driver or transporter.' }) driverChallanSigned?: boolean;
 }
+
+@InputType()
+export class MakeDispatchSlipInput {
+  @Field() salesOrderId!: string;
+  @TextLimit(20) @Field() vehicleNo!: string;
+  @TextLimit(80) @Field(() => String, { nullable: true }) driverName?: string;
+  @OptionalPhone() @Field(() => String, { nullable: true }) driverPhone?: string;
+  @Field(() => Boolean, { nullable: true, description: 'Tempo leaves now (default true): the slip is marked sent.' }) sendNow?: boolean;
+}
+
+const DISPATCH_TEAM_ROLES = ['admin', 'owner', 'sales_manager', 'dispatch_ops', 'inventory_manager', 'office_staff'];
 
 @Resolver()
 export class DispatchResolver {
   constructor(
     private dispatch: DispatchService,
+    private board: DispatchBoardService,
     private prisma: PrismaService,
   ) {}
+
+  /** The dispatch team's screen: ready / out for delivery / delivered, one page at a time. */
+  @Query(() => GraphQLJSON)
+  async dispatchBoard(
+    @Args('tab', { type: () => String, nullable: true }) tab: string | undefined,
+    @Args('search', { type: () => String, nullable: true }) search: string | undefined,
+    @Args('ownerId', { type: () => String, nullable: true }) ownerId: string | undefined,
+    @Args('page', { type: () => Number, nullable: true }) page: number | undefined,
+    @Args('pageSize', { type: () => Number, nullable: true }) pageSize: number | undefined,
+    @Context() ctx: GraphqlRequestContext,
+  ) {
+    await requirePermission(this.prisma, ctx, 'dispatch.manage', DISPATCH_TEAM_ROLES);
+    return this.board.board({ tab, search, ownerId, page, pageSize });
+  }
+
+  @Mutation(() => GraphQLJSON)
+  async makeDispatchSlip(@Args('input') input: MakeDispatchSlipInput, @Context() ctx: GraphqlRequestContext) {
+    const user = await requirePermission(this.prisma, ctx, 'dispatch.manage');
+    return this.board.makeDispatchSlip(input, user.id, user.role);
+  }
 
   @Query(() => [DispatchOutput])
   async dispatchJobs(@Args('status', { type: () => String, nullable: true }) status: string | undefined, @Context() ctx: GraphqlRequestContext) {

@@ -166,7 +166,7 @@ describe('stock: pick, challan, dispatch and delivery', () => {
     for (const bad of [
       { vehicleNo: 'PENDING', driverName: 'Ramesh Patel', driverPhone: '9876543210' },
       { vehicleNo: 'GJ 01 AB 1234', driverName: 'Ramesh Patel', driverPhone: '0000000000' },
-      { vehicleNo: 'GJ 01 AB 1234', driverName: '', driverPhone: '9876543210' },
+      { vehicleNo: 'GJ 01 AB 1234', driverName: 'R', driverPhone: '9876543210' },
       { vehicleNo: '', driverName: 'Ramesh Patel', driverPhone: '9876543210' },
     ]) {
       const r = await challanRaw(w, j.id, order.id, { ...base, ...bad });

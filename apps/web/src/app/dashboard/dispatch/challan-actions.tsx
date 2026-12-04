@@ -68,9 +68,10 @@ function transportErrors(values: TransportValues) {
   const vehicle = values.vehicleNo.trim().toUpperCase();
   if (!vehicle) errors.vehicleNo = "Enter the vehicle number";
   else if (!/^[A-Z0-9][A-Z0-9 -]{3,19}$/.test(vehicle)) errors.vehicleNo = "Letters, numbers, spaces and dashes only";
-  if (values.driverName.trim().length < 2) errors.driverName = "Enter the driver's name";
+  // Driver name and phone are optional; when typed they must be real.
+  if (values.driverName.trim() && values.driverName.trim().length < 2) errors.driverName = "Enter the full name, or leave it empty";
   const digits = values.driverPhone.replace(/\D/g, "");
-  if (digits.length < 10 || digits.length > 13 || /^0+$/.test(digits)) errors.driverPhone = "Enter a 10 digit phone number";
+  if (values.driverPhone.trim() && (digits.length < 10 || digits.length > 13 || /^0+$/.test(digits))) errors.driverPhone = "Enter a 10 digit phone number, or leave it empty";
   return errors;
 }
 
@@ -142,10 +143,10 @@ export function TransportDialog({
             <Input value={values.vehicleNo} maxLength={20} placeholder="GJ 01 AB 1234" onChange={(event) => set({ vehicleNo: event.target.value })} />
           </Field>
           <div className="grid gap-3 sm:grid-cols-2">
-            <Field label="Driver name" required error={touched ? errors.driverName : undefined}>
+            <Field label="Driver name" hint="Optional" error={touched ? errors.driverName : undefined}>
               <Input value={values.driverName} maxLength={80} onChange={(event) => set({ driverName: event.target.value })} />
             </Field>
-            <Field label="Driver phone" required error={touched ? errors.driverPhone : undefined}>
+            <Field label="Driver phone" hint="Optional" error={touched ? errors.driverPhone : undefined}>
               <Input value={values.driverPhone} maxLength={24} inputMode="tel" onChange={(event) => set({ driverPhone: event.target.value })} />
             </Field>
           </div>

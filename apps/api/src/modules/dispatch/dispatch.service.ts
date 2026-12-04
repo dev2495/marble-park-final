@@ -1047,13 +1047,22 @@ export class DispatchService {
   }
 
   async confirmDelivery(id: string, input: any, actorUserId: string) {
-    const receivedByName = String(input?.receivedByName || '').trim();
-    if (!receivedByName) throw new BadRequestException('Recipient name is required to confirm delivery');
     const proofType = String(input?.proofType || 'manual').trim().toLowerCase();
-    if (!['manual', 'otp', 'photo', 'signature'].includes(proofType)) throw new BadRequestException('Delivery proof type must be manual, OTP, photo, or signature');
+    if (!['manual', 'otp', 'photo', 'signature', 'signed_challan'].includes(proofType)) throw new BadRequestException('Delivery proof type must be manual, OTP, photo, signature or signed challan');
+    // The dispatch team closes a delivery with the signed challan copies from the party and from the
+    // driver or transporter (client brief, 4 Dec 2026). A photo of the signed challan is optional.
+    const partyChallanSigned = input?.partyChallanSigned === true;
+    const driverChallanSigned = input?.driverChallanSigned === true;
+    if (proofType === 'signed_challan' && (!partyChallanSigned || !driverChallanSigned)) {
+      throw new BadRequestException('Collect the signed challan from the party and from the driver or transporter before marking it delivered');
+    }
+    const receivedByName = String(input?.receivedByName || '').trim() || (proofType === 'signed_challan' ? 'Party (signed challan)' : '');
+    if (!receivedByName) throw new BadRequestException('Recipient name is required to confirm delivery');
     const proofUrl = String(input?.proofUrl || '').trim() || null;
     if (['photo', 'signature'].includes(proofType) && !proofUrl) throw new BadRequestException(`${proofType} delivery proof requires an uploaded proof file`);
     return this.updateChallanStatus(id, 'delivered', actorUserId, {
+      partyChallanSigned,
+      driverChallanSigned,
       receivedByName,
       receivedByPhone: String(input?.receivedByPhone || '').trim() || null,
       proofType,
@@ -1506,10 +1515,16 @@ export class DispatchService {
     const transporterName = clean(data.transporterName || data.transporter, 80) || null;
     if (!vehicleNumber || vehicleNumber === PLACEHOLDER_TRANSPORT.vehicleNumber) throw new BadRequestException('Enter the vehicle number, or choose customer pickup');
     if (!/^[A-Z0-9][A-Z0-9 -]{3,19}$/.test(vehicleNumber)) throw new BadRequestException('Vehicle number can use letters, numbers, spaces and dashes only (for example GJ 01 AB 1234)');
-    if (driverName.length < 2 || driverName === PLACEHOLDER_TRANSPORT.driverName) throw new BadRequestException("Enter the driver's name");
+    // Driver name and phone are optional (client brief, 4 Dec 2026); when given they must be real.
+    if (driverName && (driverName.length < 2 || driverName === PLACEHOLDER_TRANSPORT.driverName)) throw new BadRequestException("Enter the driver's full name, or leave it empty");
     const digits = contactPhone.replace(/\D/g, '');
-    if (digits.length < 10 || digits.length > 13 || /^0+$/.test(digits)) throw new BadRequestException("Enter the driver's phone number (10 digits)");
-    return { transportMode, vehicleNumber, driverName, transporterName, contactPhone, notes };
+    if (contactPhone && (digits.length < 10 || digits.length > 13 || /^0+$/.test(digits))) throw new BadRequestException("Enter the driver's phone number (10 digits), or leave it empty");
+    return { transportMode, vehicleNumber, driverName: driverName || null, transporterName, contactPhone, notes };
+  }
+
+  /** Checks transport details without saving anything (the one-step dispatch slip checks before it picks). */
+  validateTransport(data: ChallanTransportInput) {
+    return this.normalizeTransport(data);
   }
 
   /** Transport details can be corrected until the challan leaves. */
