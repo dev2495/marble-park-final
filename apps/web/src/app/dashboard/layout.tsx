@@ -6,7 +6,7 @@ import { usePathname, useRouter } from 'next/navigation';
 import { gql, useMutation, useQuery } from '@apollo/client';
 import {
   Bath, Bell, Boxes, Briefcase, ChevronDown, ClipboardCheck, ClipboardList, FileSpreadsheet,
-  KeyRound, LayoutDashboard, ListChecks, LogOut, PackageSearch, Receipt, Settings, Shield,
+  KeyRound, LayoutDashboard, ListChecks, LogOut, PackageCheck, PackageSearch, Receipt, Settings, Shield,
   Truck, UserCircle2, Users, UserCog, UserCheck, BadgeCheck, CreditCard, FileText, RotateCcw,
   Menu, X,
   ArrowLeftRight, QrCode, Scale, BarChart3, HelpCircle, BellRing, Store,
@@ -80,7 +80,9 @@ const navSections: Array<{ title: string; items: Array<{ name: string; href: str
       { name: 'Inventory', href: '/dashboard/inventory', icon: Boxes, roles: ['admin', 'owner', 'inventory_manager', 'sales_manager', 'office_staff'], permission: 'inventory.manage' },
       { name: 'Stock Alert Policy', href: '/dashboard/inventory/stock-alerts', icon: BellRing, roles: ['admin', 'owner'] },
       { name: 'Pending Inward', href: '/dashboard/pending-inward', icon: PackageSearch, roles: ['admin', 'owner', 'dispatch_ops', 'inventory_manager', 'sales_manager', 'sales', 'office_staff'], permission: 'goods_receipts.manage' },
-      { name: 'Procurement', href: '/dashboard/procurement', icon: ClipboardList, roles: ['admin', 'owner', 'inventory_manager', 'office_staff'], permission: 'procurement.manage' },
+      // Procurement (5 Dec 2026): the PO register (with each PO's page) and every goods receipt.
+      { name: 'Purchase orders', href: '/dashboard/procurement?view=orders', icon: ClipboardList, roles: ['admin', 'owner', 'inventory_manager', 'office_staff'], permission: 'procurement.manage' },
+      { name: 'Goods received', href: '/dashboard/procurement?view=history', icon: PackageCheck, roles: ['admin', 'owner', 'inventory_manager', 'office_staff'], permissions: ['procurement.manage', 'goods_receipts.manage'] },
       { name: 'Transfers', href: '/dashboard/inventory/transfers', icon: ArrowLeftRight, roles: ['admin', 'owner', 'inventory_manager'], permission: 'transfers.manage' },
       { name: 'Display Assets', href: '/dashboard/inventory/display-assets', icon: Store, roles: ['admin', 'owner', 'inventory_manager'], permission: 'inventory.manage' },
       { name: 'Labels & Scan', href: '/dashboard/inventory/labels', icon: QrCode, roles: ['admin', 'owner', 'inventory_manager', 'dispatch_ops'], permission: 'labels.manage' },
@@ -141,6 +143,7 @@ const pageTitles: Record<string, string> = {
   '/dashboard/orders': 'Sales Orders',
   '/dashboard/orders/new': 'Direct Order',
   '/dashboard/procurement/cost-readiness': 'Cost Readiness',
+  '/dashboard/procurement/po': 'Purchase order',
   '/dashboard/payments': 'Customer Accounts',
   '/dashboard/documents': 'File Vault',
   '/dashboard/quotes': 'Quote Register',
@@ -244,7 +247,22 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   const visibleSections = navSections
     .map((section) => ({ ...section, items: section.items.filter((item) => item.roles.includes(effectiveRole) || (item.permission && can(item.permission)) || item.permissions?.some(can)) }))
     .filter((section) => section.items.length > 0);
+  // The query string matters for entries that open one tab of a page (Purchase orders / Goods received).
+  const [navSearch, setNavSearch] = useState('');
+  useEffect(() => {
+    const read = () => setNavSearch(window.location.search);
+    read();
+    window.addEventListener('popstate', read);
+    window.addEventListener('mp-url-change', read);
+    return () => { window.removeEventListener('popstate', read); window.removeEventListener('mp-url-change', read); };
+  }, [pathname]);
   const isNavActive = (href: string) => {
+    if (href.startsWith('/dashboard/procurement?')) {
+      const goods = new URLSearchParams(navSearch).get('view') === 'history';
+      if (href.endsWith('view=history')) return pathname === '/dashboard/procurement' && goods;
+      // Purchase orders: the procurement page (any tab but Goods received), each PO page, pending rates.
+      return (pathname === '/dashboard/procurement' && !goods) || pathname.startsWith('/dashboard/procurement/');
+    }
     if (href === '/dashboard') return pathname === '/dashboard';
     if (pathname === href) return true;
     // Inventory tower has nested routes with their own nav entries — keep parent exact-only.

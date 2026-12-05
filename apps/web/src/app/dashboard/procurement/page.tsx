@@ -1,7 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import { gql, useMutation, useQuery } from "@apollo/client";
 import {
   AlertTriangle,
@@ -196,8 +197,25 @@ function demandPartText(row: any): string {
   return toOrder > 0 ? `${onPo} · ${toOrder} still to order` : onPo;
 }
 
-export default function ProcurementSuitePage() {
-  const [tab, setTab] = useState<Tab>("overview");
+/** The tab a ?view= asks for. Old links: Receiving now lives in Purchase orders. */
+function tabFromView(view: string | null): Tab {
+  if (view === "receiving" || view === "purchase-orders") return "orders";
+  return view && ["overview", "demand", "orders", "history"].includes(view) ? (view as Tab) : "overview";
+}
+
+export default function ProcurementPage() {
+  return (
+    <Suspense fallback={null}>
+      <ProcurementSuitePage />
+    </Suspense>
+  );
+}
+
+function ProcurementSuitePage() {
+  const searchParams = useSearchParams();
+  const router = useRouter();
+  const urlView = searchParams.get("view");
+  const [tab, setTab] = useState<Tab>(() => tabFromView(urlView));
   const [dSearch, setDSearch] = useState("");
   const [dStatus, setDStatus] = useState("open");
   const [dSort, setDSort] = useState("priority");
@@ -232,13 +250,21 @@ export default function ProcurementSuitePage() {
     const search = new URLSearchParams(window.location.search).get('search') || '';
     setPoSearch(search); setDSearch(search);
     const params = new URLSearchParams(window.location.search);
-    const requested = params.get("view");
-    // Old links: Receiving and PO history now live in the PO register; inward history is Goods received.
-    if (requested === "receiving") setTab("orders");
-    else if (requested && ["overview", "demand", "orders", "history"].includes(requested)) setTab(requested as Tab);
     if (params.get("receive") === "manual") setManualOpen(true);
     if (params.get("new") === "1") { setTab("orders"); setShowComposer(true); }
   }, []);
+  // The sidebar (Purchase orders / Goods received) and the tabs stay in step with ?view=.
+  useEffect(() => {
+    setTab(tabFromView(urlView));
+    // The URL has changed by now: let the sidebar re-read it.
+    window.dispatchEvent(new Event("mp-url-change"));
+  }, [urlView]);
+  useEffect(() => {
+    if (tabFromView(urlView) !== tab || (urlView === "receiving" && tab === "orders")) {
+      router.replace(`/dashboard/procurement?view=${tab}`, { scroll: false });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tab]);
   const variables = {
     dSearch: useDebouncedValue(dSearch, 250) || undefined,
     dStatus,
