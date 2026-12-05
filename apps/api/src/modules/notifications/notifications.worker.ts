@@ -156,7 +156,7 @@ export class NotificationsWorker implements OnModuleInit, OnModuleDestroy {
         }));
         await source('purchaseOrder', { status: { in: ['ordered','sent','partial_received'] }, expectedDate: { lt: now } }, null, 'work_po', r => ({
           title: 'Purchase order delivery overdue', message: `${r.poNumber} · ${r.vendorName}. Check the remaining delivery with the supplier.`, entityType: 'PurchaseOrder', entityId: r.id,
-          targetPermission: 'procurement.manage', dueAt: r.expectedDate, href: `/dashboard/procurement?view=orders&search=${encodeURIComponent(r.poNumber)}`, actionLabel: 'Open purchase order',
+          targetPermission: 'procurement.manage', dueAt: r.expectedDate, href: `/dashboard/procurement/po/${r.id}`, actionLabel: 'Open purchase order',
         }));
         await source('purchaseOrder', { status: { not: 'cancelled' }, lines: { some: { OR: [{ costStatus: 'missing' }, { unitCost: { lte: 0 } }, { netUnitCost: { lte: 0 } }] } } }, null, 'work_po_cost', r => ({
           title: 'Purchase order rates pending', message: `${r.poNumber} · ${r.vendorName}. Add confirmed supplier rates when received. This does not block inward.`,

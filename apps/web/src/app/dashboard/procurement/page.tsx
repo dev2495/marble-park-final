@@ -14,16 +14,14 @@ import {
   CircleDollarSign,
   ClipboardList,
   Download,
-  FileClock,
-  History,
   PackageCheck,
+  PackagePlus,
   PencilLine,
   Plus,
   Printer,
   Search,
   ShoppingCart,
   Store,
-  Trash2,
   Truck,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -36,7 +34,10 @@ import { useUnsavedChanges } from "@/hooks/use-unsaved-changes";
 import { Skeleton } from "@/components/ui/skeleton";
 import { StatusPill } from "@/components/ui/status-pill";
 import { ScrollTable } from "@/components/dashboard/scroll-table";
-import { AddOneOffGrnRow, OneOffGrnRows, newOneOffGrnRow, oneOffGrnPayload, oneOffGrnRowReady, type OneOffGrnRow } from "@/components/quick-add/one-off-grn";
+import { ProductPicker, LineEditor, Field, enteredBaseQuantity, linePayload, productLine } from "./_components/grn-lines";
+import { ManualGrnDrawer } from "./_components/manual-grn-drawer";
+import { PoRegister } from "./_components/po-register";
+import { ReceiveDrawer } from "./_components/receive-drawer";
 
 const DATA = gql`
   query ProcurementSuite(
@@ -44,18 +45,6 @@ const DATA = gql`
     $dStatus: String
     $dSort: String
     $dSkip: Int
-    $poSearch: String
-    $poStatus: String
-    $poSort: String
-    $poSkip: Int
-    $poDateFrom: String
-    $poDateTo: String
-    $hPoSearch: String
-    $hPoStatus: String
-    $hPoSort: String
-    $hPoSkip: Int
-    $hPoDateFrom: String
-    $hPoDateTo: String
     $gSearch: String
     $gSource: String
     $gSort: String
@@ -63,8 +52,6 @@ const DATA = gql`
     $gDateFrom: String
     $gDateTo: String
     $wDemand: Boolean = false
-    $wOrders: Boolean = false
-    $wHistPo: Boolean = false
     $wGrn: Boolean = false
     $wRefs: Boolean = false
   ) {
@@ -76,24 +63,6 @@ const DATA = gql`
       skip: $dSkip
       take: 30
     ) @include(if: $wDemand)
-    purchaseOrderPage(
-      search: $poSearch
-      status: $poStatus
-      sort: $poSort
-      skip: $poSkip
-      take: 25
-      dateFrom: $poDateFrom
-      dateTo: $poDateTo
-    ) @include(if: $wOrders)
-    purchaseOrderHistoryPage: purchaseOrderPage(
-      search: $hPoSearch
-      status: $hPoStatus
-      sort: $hPoSort
-      skip: $hPoSkip
-      take: 25
-      dateFrom: $hPoDateFrom
-      dateTo: $hPoDateTo
-    ) @include(if: $wHistPo)
     goodsReceiptPage(
       search: $gSearch
       source: $gSource
@@ -120,28 +89,13 @@ const CREATE_PO = gql`
     createPurchaseOrder(input: $input)
   }
 `;
-const RECEIVE_PO = gql`
-  mutation ReceivePo($input: ReceivePurchaseOrderInput!) {
-    receivePurchaseOrder(input: $input)
-  }
-`;
-const MANUAL_GRN = gql`
-  mutation ManualGrn($input: ManualGoodsReceiptInput!) {
-    createManualGoodsReceipt(input: $input)
-  }
-`;
 const CORRECT_GRN = gql`
   mutation CorrectGrn($input: CorrectGoodsReceiptInput!) {
     correctGoodsReceipt(input: $input)
   }
 `;
-const CANCEL_PO = gql`
-  mutation CancelPo($id: ID!, $reason: String!) {
-    cancelPurchaseOrder(id: $id, reason: $reason)
-  }
-`;
 
-type Tab = "overview" | "demand" | "orders" | "receiving" | "history";
+type Tab = "overview" | "demand" | "orders" | "history";
 const emptyCommercial = {
   vendorId: "",
   vendorName: "",
@@ -149,13 +103,6 @@ const emptyCommercial = {
   notes: "",
   discount: "",
   tax: "",
-};
-const emptyReceipt = {
-  supplierChallan: "",
-  supplierBill: "",
-  receivedDate: "",
-  locationId: "",
-  notes: "",
 };
 function money(value: any) {
   return `₹${Number(value || 0).toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
@@ -184,20 +131,6 @@ function statusTone(status: string): "success" | "info" | "danger" | "warning" {
       : status === "cancelled"
         ? "danger"
         : "warning";
-}
-function statusClass(status: string) {
-  return status === "received" || status === "allocated" || status === "closed"
-    ? "bg-emerald-50 text-emerald-700"
-    : status === "partial_received"
-      ? "bg-blue-50 text-blue-700"
-      : status === "cancelled"
-        ? "bg-red-50 text-red-700"
-        : "bg-amber-50 text-amber-800";
-}
-function uuid() {
-  return typeof crypto !== "undefined" && crypto.randomUUID
-    ? crypto.randomUUID()
-    : `${Date.now()}-${Math.random()}`;
 }
 function indiaDate(value: Date | string = new Date()) {
   const parts = new Intl.DateTimeFormat("en-CA", {
@@ -271,19 +204,6 @@ export default function ProcurementSuitePage() {
   const [dPage, setDPage] = useState(0);
   const [selectedDemand, setSelectedDemand] = useState<string[]>([]);
   const [poSearch, setPoSearch] = useState("");
-  const [poStatus, setPoStatus] = useState("open");
-  const [poSort, setPoSort] = useState("newest");
-  const [poPage, setPoPage] = useState(0);
-  const [poDateFrom, setPoDateFrom] = useState("");
-  const [poDateTo, setPoDateTo] = useState("");
-  const [historyView, setHistoryView] = useState<"po" | "grn">("grn");
-  const [hPoSearch, setHPoSearch] = useState("");
-  const [hPoStatus, setHPoStatus] = useState("all");
-  const [hPoSort, setHPoSort] = useState("newest");
-  const [hPoPage, setHPoPage] = useState(0);
-  const [hPoDateFrom, setHPoDateFrom] = useState("");
-  const [hPoDateTo, setHPoDateTo] = useState("");
-  const [activePoId, setActivePoId] = useState("");
   const [gSearch, setGSearch] = useState("");
   const [gSource, setGSource] = useState("all");
   const [gSort, setGSort] = useState("newest");
@@ -297,54 +217,33 @@ export default function ProcurementSuitePage() {
   const [demandRateUoms, setDemandRateUoms] = useState<Record<string, string>>({});
   // Part quantity per ticked demand (base units). Empty = all of it still to order, as before.
   const [demandQtys, setDemandQtys] = useState<Record<string, string>>({});
-  const [receipt, setReceipt] = useState<any>(emptyReceipt);
-  // The manual (no PO) inward keeps its own supplier and receipt header so it never wipes the PO or PO receipt forms.
-  const [manualCommercial, setManualCommercial] = useState<any>(emptyCommercial);
-  const [manualReceipt, setManualReceipt] = useState<any>(emptyReceipt);
   const [demandRowCache, setDemandRowCache] = useState<Record<string, any>>({});
   const { isBusy, run: runBusy } = useBusyAction();
-  const [receiveRows, setReceiveRows] = useState<Record<string, any>>({});
-  const [receiptKey, setReceiptKey] = useState(uuid());
-  const [manualLines, setManualLines] = useState<any[]>([]);
-  const [manualReason, setManualReason] = useState(
-    "Supplier delivery received without a prior PO",
-  );
-  const [manualKey, setManualKey] = useState(uuid());
   const [grnCorrection, setGrnCorrection] = useState<any>(null);
   const [notice, setNotice] = useState("");
+  const [noticeLink, setNoticeLink] = useState<{ href: string; label: string } | null>(null);
+  const [showComposer, setShowComposer] = useState(false);
+  const [receivePoId, setReceivePoId] = useState<string | null>(null);
+  const [manualOpen, setManualOpen] = useState(false);
+  const [registerKey, setRegisterKey] = useState(0);
   const poComposerRef = useRef<HTMLDivElement>(null);
   const poProductInputRef = useRef<HTMLInputElement>(null);
   useEffect(() => {
     const search = new URLSearchParams(window.location.search).get('search') || '';
     setPoSearch(search); setDSearch(search);
-    const requested = new URLSearchParams(window.location.search).get(
-      "view",
-    ) as Tab | null;
-    if (
-      requested &&
-      ["overview", "demand", "orders", "receiving", "history"].includes(
-        requested,
-      )
-    )
-      setTab(requested);
+    const params = new URLSearchParams(window.location.search);
+    const requested = params.get("view");
+    // Old links: Receiving and PO history now live in the PO register; inward history is Goods received.
+    if (requested === "receiving") setTab("orders");
+    else if (requested && ["overview", "demand", "orders", "history"].includes(requested)) setTab(requested as Tab);
+    if (params.get("receive") === "manual") setManualOpen(true);
+    if (params.get("new") === "1") { setTab("orders"); setShowComposer(true); }
   }, []);
   const variables = {
     dSearch: useDebouncedValue(dSearch, 250) || undefined,
     dStatus,
     dSort,
     dSkip: dPage * 30,
-    poSearch: useDebouncedValue(poSearch, 250) || undefined,
-    poStatus,
-    poSort,
-    poSkip: poPage * 25,
-    poDateFrom: poDateFrom || undefined,
-    poDateTo: poDateTo || undefined,
-    hPoSearch: useDebouncedValue(hPoSearch, 250) || undefined,
-    hPoStatus,
-    hPoSort,
-    hPoSkip: hPoPage * 25,
-    hPoDateFrom: hPoDateFrom || undefined,
-    hPoDateTo: hPoDateTo || undefined,
     gSearch: useDebouncedValue(gSearch, 250) || undefined,
     gSource,
     gSort,
@@ -353,10 +252,8 @@ export default function ProcurementSuitePage() {
     gDateTo: gDateTo || undefined,
     // Only load what the open tab shows, so typing in one list does not reload all five.
     wDemand: tab === "demand",
-    wOrders: tab === "orders" || tab === "receiving",
-    wHistPo: tab === "history" && historyView === "po",
-    wGrn: tab === "history" && historyView === "grn",
-    wRefs: tab !== "overview",
+    wGrn: tab === "history",
+    wRefs: tab === "demand" || tab === "orders" || tab === "history",
   };
   const { data: liveData, previousData, loading, error, refetch } = useQuery(DATA, {
     variables,
@@ -371,22 +268,16 @@ export default function ProcurementSuitePage() {
     fetchPolicy: "network-only",
   });
   const [createPo, createState] = useMutation(CREATE_PO);
-  const [receivePo, receiveState] = useMutation(RECEIVE_PO);
-  const [manualGrn, manualState] = useMutation(MANUAL_GRN);
   const [correctGrn, correctState] = useMutation(CORRECT_GRN);
-  const [cancelPo, cancelState] = useMutation(CANCEL_PO);
   const demands = useMemo(
     () => data?.purchaseDemandPage?.items || [],
     [data?.purchaseDemandPage?.items],
   );
-  const orders = data?.purchaseOrderPage?.items || [];
-  const historicOrders = data?.purchaseOrderHistoryPage?.items || [];
   const grns = data?.goodsReceiptPage?.items || [];
   const vendors = data?.vendors || [];
   const locations = data?.stockLocations || [];
   const products = searchData?.globalSearch?.products || [];
   const summary = data?.procurementSummary || {};
-  const activePo = orders.find((po: any) => po.id === activePoId);
   // Rows picked on earlier pages stay available, so rates typed there are still sent.
   const chosenDemands = selectedDemand
     .map((id) => demands.find((row: any) => row.id === id) || demandRowCache[id])
@@ -423,49 +314,32 @@ export default function ProcurementSuitePage() {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [commercial.vendorId, demands, selectedDemand, demandRowCache]);
-  const canCancel = ["owner", "admin"].includes(data?.me?.role);
   const canCorrectGrn = ["owner", "admin"].includes(data?.me?.role);
   const canViewCost = ["owner", "admin"].includes(data?.me?.role);
   const canEnterPoRate = Boolean(data?.me?.effectivePermissions?.includes("procurement.manage"));
-  const canEnterManualRate = Boolean(data?.me?.effectivePermissions?.includes("goods_receipts.manage"));
-  const canEnterReceiptRate = canEnterManualRate;
   const actionableDemandIds = demands
     .filter((row: any) => demandSelectable(row))
     .map((row: any) => row.id);
   const directLinesReady =
     directLines.length > 0 &&
     directLines.every((line: any) => enteredBaseQuantity(line) > 0);
-  const manualLinesReady =
-    manualLines.length > 0 &&
-    manualLines.every((line: any) => enteredBaseQuantity(line) > 0 && oneOffGrnRowReady(line));
   const demandQtyProblems = chosenDemands
     .map((row: any) => demandQtyProblem(row, demandQtys[row.id]))
     .filter(Boolean) as string[];
   const demandLinesReady = selectedDemand.length > 0 && demandQtyProblems.length === 0;
-  const selectedReceiptLines = (activePo?.lines || []).filter(
-    (line: any) => receivedBaseQuantity(line, receiveRows[line.id] || {}) > 0,
-  );
-  const receiptLinesReady = Boolean(selectedReceiptLines.length);
   const poDirty = Boolean(
     selectedDemand.length ||
       directLines.length ||
-      manualLines.length ||
       Object.keys(demandCosts).length ||
-      Object.keys(receiveRows).length ||
       commercial.vendorId ||
-      commercial.notes ||
-      manualCommercial.vendorId ||
-      manualCommercial.vendorName,
+      commercial.notes,
   );
   useUnsavedChanges(poDirty, "You have a purchase order or receipt in progress. Leave without saving?");
   const errors = [
     error,
     searchError,
     createState.error,
-    receiveState.error,
-    manualState.error,
     correctState.error,
-    cancelState.error,
   ].filter(Boolean);
 
   function resetPo() {
@@ -480,78 +354,20 @@ export default function ProcurementSuitePage() {
   }
   function beginNewPo() {
     setTab("orders");
+    setShowComposer(true);
     setNotice("");
+    setNoticeLink(null);
     window.setTimeout(() => {
       poComposerRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
       poProductInputRef.current?.focus({ preventScroll: true });
     }, 80);
   }
-  function addProduct(product: any, target: "po" | "manual") {
-    const base = {
-      productId: product.id,
-      sku: product.sku,
-      internalCode: product.internalCode,
-      name: product.name,
-      category: product.category,
-      baseUom: product.baseUom || "PC",
-      piecesPerPack: Number(product.piecesPerPack || 1),
-      purchaseUom: product.purchaseUom || product.unit || "PC",
-      allowLoose: product.allowLoose !== false,
-      boxes: "",
-      loosePieces: "",
-      quantity: "1",
-      enteredUnitCost: "",
-      rateUom: product.purchaseUom || product.unit || "PC",
-      damagedQuantity: "",
-      supplierBatch: "",
-      shade: "",
-      caliber: "",
-      grade: "",
-    };
-    if (target === "po")
-      setDirectLines((rows) =>
-        rows.some((x) => x.productId === product.id) ? rows : [...rows, base],
-      );
-    else
-      setManualLines((rows) =>
-        rows.some((x) => x.productId === product.id) ? rows : [...rows, base],
-      );
-    setProductSearch("");
-  }
-  function updateLine(setter: any, id: string, patch: any) {
-    setter((rows: any[]) =>
-      rows.map((row) => (row.productId === id ? { ...row, ...patch } : row)),
+  function addProduct(product: any) {
+    const base = productLine(product);
+    setDirectLines((rows) =>
+      rows.some((x) => x.productId === product.id) ? rows : [...rows, base],
     );
-  }
-  function linePayload(line: any, canEnterRate: boolean) {
-    // "+ New one-off item" row of a manual GRN: the item is created by the same GRN.
-    if (line.newOneOff) return oneOffGrnPayload(line, canEnterRate);
-    const tile = String(line.category || "").toLowerCase() === "tiles";
-    const cost = canEnterRate && line.enteredUnitCost !== "" ? {
-      enteredUnitCost: Number(line.enteredUnitCost),
-      rateUom: line.rateUom || line.purchaseUom || line.baseUom || "PC",
-    } : {};
-    return tile
-      ? {
-          productId: line.productId,
-          boxes: Number(line.boxes || 0),
-          loosePieces: Number(line.loosePieces || 0),
-          piecesPerPack: line.piecesPerPack,
-          ...cost,
-          damagedQuantity: Number(line.damagedQuantity || 0),
-          supplierBatch: line.supplierBatch || undefined,
-          shade: line.shade || undefined,
-          caliber: line.caliber || undefined,
-          grade: line.grade || undefined,
-        }
-      : {
-          productId: line.productId,
-          quantity: Number(line.quantity || 0),
-          receivedQuantity: Number(line.quantity || 0),
-          ...cost,
-          damagedQuantity: Number(line.damagedQuantity || 0),
-          supplierBatch: line.supplierBatch || undefined,
-        };
+    setProductSearch("");
   }
   async function submitPo(mode: "demand" | "direct") {
     await runBusy("submitPo", () => submitPoInner(mode));
@@ -595,121 +411,13 @@ export default function ProcurementSuitePage() {
     });
     const po = response.data?.createPurchaseOrder;
     const pendingRates = Number(po?.metadata?.commercial?.missingLineCount || 0);
-    setNotice(`${po?.poNumber || "Purchase order"} created${pendingRates ? ` with ${pendingRates} supplier cost(s) pending` : " with supplier rates locked"}. Missing costs remain in the permanent delayed-cost queue before or after inward.`);
+    setNotice(`${po?.poNumber || "Purchase order"} made${pendingRates ? `; ${pendingRates} supplier rate${pendingRates === 1 ? "" : "s"} can be added at inward or later` : " with supplier rates"}.`);
+    setNoticeLink(po?.id ? { href: `/dashboard/procurement/po/${po.id}`, label: `Open ${po.poNumber}` } : null);
     resetPo();
-    setActivePoId(po?.id || "");
-    setTab("receiving");
+    setShowComposer(false);
+    setTab("orders");
+    setRegisterKey((k) => k + 1);
     await refetch();
-  }
-  async function submitReceipt() {
-    await runBusy("submitReceipt", submitReceiptInner);
-  }
-  async function submitReceiptInner() {
-    if (!activePo) return;
-    const lines = (activePo.lines || [])
-      .map((line: any) => {
-        const row = receiveRows[line.id] || {};
-        const tile =
-          String(
-            line.product?.category || line.category || "",
-          ).toLowerCase() === "tiles";
-        return tile
-          ? {
-              purchaseOrderLineId: line.id,
-              boxes: Number(row.boxes || 0),
-              loosePieces: Number(row.loosePieces || 0),
-              piecesPerPack: line.product?.piecesPerPack || 1,
-              damagedQuantity: Number(row.damagedQuantity || 0),
-              supplierBatch: row.supplierBatch || undefined,
-              shade: row.shade || undefined,
-              caliber: row.caliber || undefined,
-              grade: row.grade || undefined,
-              ...(isPendingPoLineRate(line) && Number(row.enteredUnitCost || 0) > 0 ? {
-                enteredUnitCost: Number(row.enteredUnitCost || 0),
-                rateUom: row.rateUom || line.product?.purchaseUom || line.product?.baseUom || line.unit || "PC",
-              } : {}),
-            }
-          : {
-              purchaseOrderLineId: line.id,
-              receivedQuantity: Number(row.receivedQuantity || 0),
-              damagedQuantity: Number(row.damagedQuantity || 0),
-              supplierBatch: row.supplierBatch || undefined,
-              ...(isPendingPoLineRate(line) && Number(row.enteredUnitCost || 0) > 0 ? {
-                enteredUnitCost: Number(row.enteredUnitCost || 0),
-                rateUom: row.rateUom || line.product?.purchaseUom || line.product?.baseUom || line.unit || "PC",
-              } : {}),
-            };
-      })
-      .filter(
-        (row: any) =>
-          Number(row.receivedQuantity || 0) > 0 ||
-          Number(row.boxes || 0) > 0 ||
-          Number(row.loosePieces || 0) > 0,
-      );
-    if (!lines.length) return;
-    const response = await receivePo({
-      variables: {
-        input: {
-          purchaseOrderId: activePo.id,
-          ...receipt,
-          receivedDate: inwardDateIso(receipt.receivedDate),
-          locationId: receipt.locationId || undefined,
-          lines: JSON.stringify(lines),
-          idempotencyKey: receiptKey,
-        },
-      },
-    });
-    setNotice(
-      `${response.data?.receivePurchaseOrder?.grnNumber || "GRN"} posted. Quantity, lot ledger and backorder allocation are reconciled; any unknown supplier cost remains visibly pending.`,
-    );
-    setReceipt(emptyReceipt);
-    setReceiveRows({});
-    setReceiptKey(uuid());
-    await refetch();
-  }
-  async function submitManual() {
-    await runBusy("submitManual", submitManualInner);
-  }
-  async function submitManualInner() {
-    if (!manualLines.length || (!manualCommercial.vendorId && !manualCommercial.vendorName))
-      return;
-    const response = await manualGrn({
-      variables: {
-        input: {
-          vendorId: manualCommercial.vendorId || undefined,
-          vendorName:
-            manualCommercial.vendorName ||
-            vendors.find((v: any) => v.id === manualCommercial.vendorId)?.name,
-          ...manualReceipt,
-          receivedDate: inwardDateIso(manualReceipt.receivedDate),
-          locationId: manualReceipt.locationId || undefined,
-          reason: manualReason,
-          lines: JSON.stringify(manualLines.map((line: any) => linePayload(line, canEnterManualRate))),
-          idempotencyKey: manualKey,
-        },
-      },
-    });
-    setNotice(
-      `${response.data?.createManualGoodsReceipt?.grnNumber || "Manual GRN"} posted. The form is blank and ready for the next inward.`,
-    );
-    setManualLines([]);
-    setManualCommercial(emptyCommercial);
-    setManualReceipt(emptyReceipt);
-    setManualReason("Supplier delivery received without a prior PO");
-    setManualKey(uuid());
-    setProductSearch("");
-    await refetch();
-  }
-  async function cancel(po: any) {
-    const reason = window.prompt(
-      `Cancellation reason for ${po.poNumber}. History and receipts remain preserved.`,
-    );
-    if (!reason?.trim()) return;
-    await runBusy(`cancel:${po.id}`, async () => {
-      await cancelPo({ variables: { id: po.id, reason: reason.trim() } });
-      setNotice(`${po.poNumber} cancelled with audit history preserved.`);
-      await refetch();
-    });
   }
   function beginGrnCorrection(grn: any) {
     setGrnCorrection({
@@ -755,15 +463,10 @@ export default function ProcurementSuitePage() {
       <header className="mp-page-header">
         <div className="contents">
           <div className="min-w-0">
-            <p className="mp-eyebrow">
-              Procurement command workspace
-            </p>
-            <h1 className="mp-page-title">
-              Buy, receive and trace without losing the queue.
-            </h1>
+            <p className="mp-eyebrow">Procurement</p>
+            <h1 className="mp-page-title">Purchase orders and goods received</h1>
             <p className="mp-page-sub">
-              One governed daily workspace from demand and supplier commitment
-              through GRN, lot creation and stock allocation.
+              What orders need, what is on order with suppliers, and what has come in.
             </p>
           </div>
           <div className="mp-page-actions">
@@ -771,56 +474,46 @@ export default function ProcurementSuitePage() {
               <Button asChild variant="outline">
                 <Link href="/dashboard/procurement/cost-readiness">
                   <CircleDollarSign className="mr-2 h-4 w-4" />
-                  Complete legacy PO rates
+                  Add pending rates
                 </Link>
               </Button>
             ) : null}
-            <Button
-              onClick={beginNewPo}
-            >
+            <Button variant="outline" onClick={() => setManualOpen(true)}>
+              <PackagePlus className="mr-2 h-4 w-4" />
+              Receive without PO
+            </Button>
+            <Button onClick={beginNewPo}>
               <Plus className="mr-2 h-4 w-4" />
               New purchase order
-            </Button>
-            <Button
-              variant="outline"
-              onClick={() => setTab("receiving")}
-            >
-              <PackageCheck className="mr-2 h-4 w-4" />
-              Receive goods
             </Button>
           </div>
         </div>
       </header>
       <nav
-        className="grid overflow-hidden rounded-xl border border-[var(--line)] bg-[var(--surface)] p-1 shadow-sm sm:grid-cols-5"
+        className="grid grid-cols-2 gap-1 overflow-hidden rounded-xl border border-[var(--line)] bg-[var(--surface)] p-1 shadow-sm sm:grid-cols-4"
         aria-label="Procurement sections"
       >
         {(
           [
             ["overview", "Overview", ClipboardList, undefined],
-            ["demand", "Demand", ShoppingCart, summary.openDemand],
+            ["demand", "To order", ShoppingCart, summary.openDemand],
             ["orders", "Purchase orders", Truck, summary.activePurchaseOrders],
-            [
-              "receiving",
-              "Receiving",
-              PackageCheck,
-              summary.dueTodayPurchaseOrders,
-            ],
-            ["history", "History", History, summary.recentGrn],
+            ["history", "Goods received", PackageCheck, summary.goodsReceiptsTotal],
           ] as any[]
         ).map(([id, label, Icon, count]) => (
           <button
             key={id}
+            type="button"
             onClick={() => setTab(id)}
             aria-current={tab === id ? "page" : undefined}
             aria-label={count !== undefined ? `${label}, ${Number(count || 0).toLocaleString("en-IN")}` : label}
-            className={`relative h-12 rounded-lg px-3 text-sm font-semibold transition-all duration-200 ${tab === id ? "bg-[#9f2d29] text-white shadow-[0_7px_18px_-10px_rgba(159,45,41,.9)]" : "text-[var(--ink-3)] hover:bg-rose-50 hover:text-[#8d2926]"}`}
+            className={`relative flex min-h-12 items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-[13px] font-semibold leading-tight sm:gap-2 sm:px-3 sm:text-sm transition-all duration-200 ${tab === id ? "bg-[var(--brand-700)] text-white shadow-sm" : "text-[var(--ink-3)] hover:bg-[var(--brand-50)] hover:text-[var(--brand-700)]"}`}
           >
-            <Icon className="mr-2 inline h-4 w-4" />
-            {label}
+            <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
+            <span className="text-center">{label}</span>
             {count !== undefined ? (
               <span
-                className={`ml-2 rounded-full px-1.5 py-0.5 text-xs ${tab === id ? "bg-white/20 text-white" : "bg-[var(--bg-soft)] text-[var(--ink-4)]"}`}
+                className={`rounded-full px-1.5 py-0.5 text-xs tabular-nums ${tab === id ? "bg-white/20 text-white" : "bg-[var(--bg-soft)] text-[var(--ink-4)]"}`}
               >
                 {Number(count || 0).toLocaleString("en-IN")}
               </span>
@@ -831,12 +524,13 @@ export default function ProcurementSuitePage() {
       {notice ? (
         <div
           role="status"
-          className="rounded-md border border-emerald-200 bg-emerald-50 p-3 text-sm font-semibold text-emerald-800"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50 p-3.5 text-sm font-semibold text-emerald-800 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-200"
         >
-          {notice}
+          <span className="flex items-center gap-2"><CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />{notice}</span>
+          {noticeLink ? <Link href={noticeLink.href} className="underline underline-offset-4">{noticeLink.label}</Link> : null}
         </div>
       ) : null}
-      {["receiving", "history"].includes(tab) ? (
+      {tab === "history" ? (
         <div className="flex flex-col justify-between gap-3 rounded-xl border border-[#e8cfc5] bg-[#fff8f5] p-4 sm:flex-row sm:items-center">
           <div>
             <p className="text-sm font-bold text-[var(--ink)]">
@@ -1170,6 +864,8 @@ export default function ProcurementSuitePage() {
               page={dPage}
               hasNext={Boolean(data?.purchaseDemandPage?.hasNext)}
               onPage={setDPage}
+              total={data?.purchaseDemandPage?.total}
+              pageSize={30}
             />
           </div>
         </section>
@@ -1177,6 +873,12 @@ export default function ProcurementSuitePage() {
 
       {tab === "orders" ? (
         <section className="space-y-5">
+          {showComposer ? (
+            <>
+              <div className="flex items-center justify-between">
+                <h2 className="text-lg font-semibold">New purchase order</h2>
+                <Button variant="ghost" size="sm" onClick={() => { setShowComposer(false); resetPo(); }}>Close</Button>
+              </div>
           <div
             ref={poComposerRef}
             className="mp-panel scroll-mt-24 overflow-visible border-[#e7c8bf]"
@@ -1185,13 +887,12 @@ export default function ProcurementSuitePage() {
             <div className="flex items-start justify-between">
               <div>
                 <h2 className="font-semibold">
-                  Create planned / replenishment PO
+                  Restock PO
                 </h2>
                 <p className="mt-1 text-xs text-[var(--ink-4)]">
-                  Search Product Master or a tile variant code. Tile quantities
-                  accept boxes plus loose pieces. Supplier rate is optional on
-                  the PO and at inward; unknown cost remains in the permanent
-                  delayed-cost queue until the supplier confirms it.
+                  For godown stock. To buy for a waiting order, use To order instead. Search an item by
+                  code or name; tiles take boxes plus loose pieces. The supplier rate can be left blank
+                  and added at inward or later.
                 </p>
               </div>
               <Button
@@ -1208,7 +909,7 @@ export default function ProcurementSuitePage() {
               value={productSearch}
               setValue={setProductSearch}
               products={products}
-              onAdd={(p: any) => addProduct(p, "po")}
+              onAdd={(p: any) => addProduct(p)}
             />
             <LineEditor rows={directLines} setRows={setDirectLines} mode="po" canViewCost={canEnterPoRate} />
             {!directLines.length ? (
@@ -1237,348 +938,14 @@ export default function ProcurementSuitePage() {
               title="Supplier and commercial terms"
             />
           ) : null}
-          <div className="mp-panel overflow-hidden">
-            <ListToolbar
-              search={poSearch}
-              setSearch={(v: string) => {
-                setPoSearch(v);
-                setPoPage(0);
-              }}
-              status={poStatus}
-              setStatus={(v: string) => {
-                setPoStatus(v);
-                setPoPage(0);
-              }}
-              sort={poSort}
-              setSort={setPoSort}
-              statuses={[
-                ["open", "All open"],
-                ["ordered", "Ordered"],
-                ["partial_received", "Partial"],
-              ]}
-              sorts={[
-                ["newest", "Newest"],
-                ["oldest", "Oldest"],
-                ["po_asc", "PO number"],
-                ["vendor_asc", "Vendor"],
-                ["value_desc", "Value high–low"],
-                ["eta_asc", "ETA soonest"],
-              ]}
-              dateFrom={poDateFrom}
-              setDateFrom={(value: string) => {
-                setPoDateFrom(value);
-                setPoPage(0);
-              }}
-              dateTo={poDateTo}
-              setDateTo={(value: string) => {
-                setPoDateTo(value);
-                setPoPage(0);
-              }}
-            />
-            <div className="flex items-center justify-between border-b border-[var(--line)] px-4 py-3 text-xs text-[var(--ink-4)]">
-              <span>
-                {Number(data?.purchaseOrderPage?.total || 0).toLocaleString(
-                  "en-IN",
-                )} open purchase order(s)
-              </span>
-              <button
-                type="button"
-                className="font-semibold text-[#922b27] hover:underline"
-                onClick={() => {
-                  setHistoryView("po");
-                  setTab("history");
-                }}
-              >
-                Open complete PO history
-              </button>
-            </div>
-            {orders.map((po: any) => (
-              <article
-                key={po.id}
-                className="grid gap-3 border-b border-[var(--line)] p-4 md:grid-cols-[1.4fr_1fr_1fr_auto] md:items-center"
-              >
-                <div>
-                  <p className="font-semibold">
-                    {po.poNumber} · {po.vendorName}
-                  </p>
-                  <p className="mt-1 text-xs text-[var(--ink-4)]">
-                    {po.lines?.length || 0} lines ·{" "}
-                    {new Date(po.createdAt).toLocaleString("en-IN")}
-                  </p>
-                </div>
-                <div>
-                  <StatusPill tone={statusTone(po.status)}>
-                    {po.status.replaceAll("_", " ")}
-                  </StatusPill>
-                  <p className="mt-1 text-xs">
-                    ETA{" "}
-                    {po.expectedDate
-                      ? new Date(po.expectedDate).toLocaleDateString("en-IN")
-                      : "not set"}
-                  </p>
-                </div>
-                <div className="font-semibold">
-                  {hasPendingPoRate(po) ? "Rate pending" : money(po.grandTotal)}
-                  <p className="text-xs font-normal text-[var(--ink-4)]">
-                    {hasPendingPoRate(po) ? `${money(po.grandTotal)} known value` : `Tax ${money(po.taxAmount)}`}
-                  </p>
-                </div>
-                <div className="flex gap-2">
-                  <Button asChild size="sm" variant="outline">
-                    <a
-                      href={`/api/pdf/purchase-order/${po.id}`}
-                      target="_blank"
-                      rel="noreferrer"
-                    >
-                      <Download className="mr-2 h-4 w-4" />
-                      PDF
-                    </a>
-                  </Button>
-                  {["ordered", "partial_received"].includes(po.status) ? (
-                    <Button
-                      size="sm"
-                      onClick={() => {
-                        setActivePoId(po.id);
-                        setTab("receiving");
-                      }}
-                    >
-                      Receive
-                    </Button>
-                  ) : null}
-                  {canCancel &&
-                  ["ordered", "partial_received", "draft"].includes(
-                    po.status,
-                  ) ? (
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      disabled={cancelState.loading || isBusy(`cancel:${po.id}`)}
-                      onClick={() => cancel(po)}
-                    >
-                      Cancel
-                    </Button>
-                  ) : null}
-                </div>
-              </article>
-            ))}
-            {!loading && !orders.length ? (
-              <Empty text="No purchase orders match these filters." />
-            ) : null}
-            <Pager
-              page={poPage}
-              hasNext={Boolean(data?.purchaseOrderPage?.hasNext)}
-              onPage={setPoPage}
-            />
-          </div>
-        </section>
-      ) : null}
-
-      {tab === "receiving" ? (
-        <section className="space-y-5">
-          <div className="grid gap-5 xl:grid-cols-2">
-            <div className="mp-panel p-5">
-              <div>
-                <p className="text-xs font-semibold uppercase tracking-wider text-[var(--brand-700)]">
-                  Against purchase order
-                </p>
-                <h2 className="mt-1 text-xl font-semibold">
-                  Post a controlled PO GRN
-                </h2>
-                <p className="mt-1 text-xs text-[var(--ink-4)]">
-                  Every line starts blank. Enter only what is physically
-                  present.
-                </p>
-              </div>
-              <label className="mt-4 block text-xs font-semibold text-[var(--ink-4)]">
-                Find open PO
-                <Input
-                  className="mt-1"
-                  value={poSearch}
-                  onChange={(e) => {
-                    setPoSearch(e.target.value);
-                    setPoPage(0);
-                    setActivePoId("");
-                  }}
-                  placeholder="Search PO number, supplier, SKU or item"
-                />
-              </label>
-              <label className="mt-3 block text-xs font-semibold text-[var(--ink-4)]">
-                Open PO
-                <SearchableSelect
-                  value={activePo?.id || ""}
-                  onValueChange={(value) => {
-                    setActivePoId(value);
-                    setReceiveRows({});
-                  }}
-                  className="mt-1 h-11"
-                  options={orders
-                    .filter((po: any) =>
-                      ["ordered", "partial_received"].includes(po.status),
-                    )
-                    .map((po: any) => ({
-                      value: po.id,
-                      label: `${po.poNumber} · ${po.vendorName}`,
-                      description: `${po.lines?.length || 0} lines · ${po.lines?.some(isPendingPoLineRate) ? "rate captured when received" : "rate locked"}`,
-                      keywords: (po.lines || []).map((line: any) => `${line.sku} ${line.name}`).join(" "),
-                    }))}
-                  placeholder="Select PO from matching results"
-                  searchPlaceholder="Search PO, supplier, SKU or item"
-                  emptyText="No open PO matches this search"
-                />
-              </label>
-              {activePo ? (
-                <div className="mt-4 space-y-3">
-                  {(activePo.lines || []).some(isPendingPoLineRate) ? (
-                    <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
-                      <b>Supplier rate is optional at inward.</b> Add it now if known, or post the quantities and let the linked GRN/lot remain cost-pending in the permanent delayed-cost queue. Existing rated lines remain locked.
-                    </div>
-                  ) : null}
-                  {(activePo.lines || [])
-                    .filter(
-                      (line: any) =>
-                        Number(line.orderedQuantity) >
-                        Number(line.receivedQuantity),
-                    )
-                    .map((line: any) => (
-                      <ReceiveLine
-                        key={line.id}
-                        line={line}
-                        value={receiveRows[line.id] || {}}
-                        canEnterRate={canEnterReceiptRate}
-                        onChange={(patch: any) =>
-                          setReceiveRows({
-                            ...receiveRows,
-                            [line.id]: {
-                              ...(receiveRows[line.id] || {}),
-                              ...patch,
-                            },
-                          })
-                        }
-                      />
-                    ))}
-                </div>
-              ) : (
-                <Empty text="Search and choose an open PO to receive." />
-              )}
-              <ReceiptHeader
-                form={receipt}
-                setForm={setReceipt}
-                locations={locations}
-              />
-              <Button
-                className="mt-4 w-full"
-                disabled={
-                  !activePo || !receiptLinesReady || receiveState.loading || isBusy("submitReceipt") || !canEnterReceiptRate
-                }
-                onClick={submitReceipt}
-              >
-                {receiveState.loading
-                  ? "Posting…"
-                  : "Post selected quantities and clear"}
-              </Button>
-            </div>
-            <div className="mp-panel overflow-visible p-5">
-              <div>
-                <p className="text-xs font-semibold uppercase tracking-wider text-[var(--brand-700)]">
-                  Without purchase order
-                </p>
-                <h2 className="mt-1 text-xl font-semibold">
-                  Manual multi-line GRN
-                </h2>
-                <p className="mt-1 text-xs text-[var(--ink-4)]">
-                  Use only for a real supplier delivery without a prior PO.
-                  Reason, actor and lot source are audited.
-                </p>
-              </div>
-              <ProductPicker
-                value={productSearch}
-                setValue={setProductSearch}
-                products={products}
-                onAdd={(p: any) => addProduct(p, "manual")}
-              />
-              <div className="mt-2 flex flex-wrap items-center gap-2">
-                <AddOneOffGrnRow onAdd={() => setManualLines((rows) => [...rows, newOneOffGrnRow()])} />
-                <span className="text-xs text-[var(--ink-4)]">Not in Product Master and will not come again? Add it here; it is created with this GRN.</span>
-              </div>
-              <LineEditor
-                rows={manualLines.filter((line: any) => !line.newOneOff)}
-                setRows={setManualLines}
-                mode="manual"
-                canViewCost={canEnterManualRate}
-              />
-              <OneOffGrnRows
-                rows={manualLines.filter((line: any) => line.newOneOff) as OneOffGrnRow[]}
-                setRows={setManualLines}
-                canViewCost={canEnterManualRate}
-              />
-              <div className="mt-4">
-                <PoCommercial
-                  form={manualCommercial}
-                  setForm={setManualCommercial}
-                  vendors={vendors}
-                  compact
-                  title="Supplier"
-                />
-                <ReceiptHeader
-                  form={manualReceipt}
-                  setForm={setManualReceipt}
-                  locations={locations}
-                />
-                <label className="mt-3 block text-xs font-semibold text-[var(--ink-4)]">
-                  Mandatory manual reason
-                  <Input
-                    className="mt-1"
-                    value={manualReason}
-                    onChange={(e) => setManualReason(e.target.value)}
-                  />
-                </label>
-                <Button
-                  className="mt-4 w-full"
-                  disabled={
-                    !manualLinesReady ||
-                    manualState.loading ||
-                    !manualReason.trim() ||
-                    !manualCommercial.vendorId ||
-                    isBusy("submitManual") ||
-                    !canEnterManualRate
-                  }
-                  onClick={submitManual}
-                >
-                  {manualState.loading
-                    ? "Posting…"
-                    : "Post manual GRN and clear"}
-                </Button>
-                {!manualCommercial.vendorId && manualLines.length ? (
-                  <p className="mt-2 text-xs font-semibold text-amber-700">
-                    Select the supplier before posting.
-                  </p>
-                ) : null}
-              </div>
-            </div>
-          </div>
+            </>
+          ) : null}
+          <PoRegister initialSearch={poSearch} refreshKey={registerKey} onReceive={(po: any) => setReceivePoId(po.id)} />
         </section>
       ) : null}
 
       {tab === "history" ? (
         <section className="mp-panel overflow-hidden">
-          <div className="grid grid-cols-2 border-b border-[var(--line)] bg-[var(--bg-soft)] p-1">
-            <button
-              type="button"
-              onClick={() => setHistoryView("grn")}
-              className={`h-11 rounded-lg text-sm font-semibold transition ${historyView === "grn" ? "bg-white text-[#922b27] shadow-sm" : "text-[var(--ink-4)] hover:text-[var(--ink)]"}`}
-            >
-              GRN / inward history
-            </button>
-            <button
-              type="button"
-              onClick={() => setHistoryView("po")}
-              className={`h-11 rounded-lg text-sm font-semibold transition ${historyView === "po" ? "bg-white text-[#922b27] shadow-sm" : "text-[var(--ink-4)] hover:text-[var(--ink)]"}`}
-            >
-              Purchase order history
-            </button>
-          </div>
-          {historyView === "grn" ? (
-            <>
               <ListToolbar
                 search={gSearch}
                 setSearch={(v: string) => {
@@ -1627,7 +994,11 @@ export default function ProcurementSuitePage() {
                     {grn.grnNumber} · {grn.vendorName}
                   </p>
                   <p className="mt-1 text-xs text-[var(--ink-4)]">
-                    {grn.purchaseOrderId ? "PO receipt" : "Manual GRN"} ·{" "}
+                    {grn.purchaseOrderId ? (
+                      <Link href={`/dashboard/procurement/po/${grn.purchaseOrderId}`} className="font-semibold text-[var(--brand-700)] hover:underline">{grn.poNumber || "Open its PO"}</Link>
+                    ) : (
+                      <span className="font-semibold text-amber-800 dark:text-amber-200">Manual, no PO</span>
+                    )}{" "}·{" "}
                     {new Date(grn.receivedDate).toLocaleString("en-IN")} ·
                     challan {grn.supplierChallan || "not captured"} · bill{" "}
                     {grn.supplierBill || "not captured"}
@@ -1804,79 +1175,34 @@ export default function ProcurementSuitePage() {
             page={gPage}
             hasNext={Boolean(data?.goodsReceiptPage?.hasNext)}
             onPage={setGPage}
+            total={data?.goodsReceiptPage?.total}
+            pageSize={25}
           />
-            </>
-          ) : (
-            <>
-              <ListToolbar
-                search={hPoSearch}
-                setSearch={(value: string) => {
-                  setHPoSearch(value);
-                  setHPoPage(0);
-                }}
-                status={hPoStatus}
-                setStatus={(value: string) => {
-                  setHPoStatus(value);
-                  setHPoPage(0);
-                }}
-                sort={hPoSort}
-                setSort={setHPoSort}
-                statuses={[
-                  ["all", "All statuses"],
-                  ["open", "Open"],
-                  ["received", "Received"],
-                  ["closed", "Closed"],
-                  ["cancelled", "Cancelled"],
-                ]}
-                sorts={[
-                  ["newest", "Newest"],
-                  ["oldest", "Oldest"],
-                  ["po_asc", "PO number"],
-                  ["vendor_asc", "Vendor"],
-                  ["value_desc", "Value high–low"],
-                  ["eta_asc", "ETA soonest"],
-                ]}
-                dateFrom={hPoDateFrom}
-                setDateFrom={(value: string) => {
-                  setHPoDateFrom(value);
-                  setHPoPage(0);
-                }}
-                dateTo={hPoDateTo}
-                setDateTo={(value: string) => {
-                  setHPoDateTo(value);
-                  setHPoPage(0);
-                }}
-              />
-              <div className="border-b border-[var(--line)] px-4 py-3 text-xs text-[var(--ink-4)]">
-                {Number(
-                  data?.purchaseOrderHistoryPage?.total || 0,
-                ).toLocaleString("en-IN")} purchase order(s) match these filters
-              </div>
-              {historicOrders.map((po: any) => (
-                <PurchaseOrderRow
-                  key={po.id}
-                  po={po}
-                  canCancel={canCancel}
-                  cancelling={cancelState.loading}
-                  onCancel={cancel}
-                  onReceive={() => {
-                    setActivePoId(po.id);
-                    setTab("receiving");
-                  }}
-                />
-              ))}
-              {!loading && !historicOrders.length ? (
-                <Empty text="No purchase orders match these history filters." />
-              ) : null}
-              <Pager
-                page={hPoPage}
-                hasNext={Boolean(data?.purchaseOrderHistoryPage?.hasNext)}
-                onPage={setHPoPage}
-              />
-            </>
-          )}
         </section>
       ) : null}
+      <ReceiveDrawer
+        poId={receivePoId}
+        open={Boolean(receivePoId)}
+        onClose={() => setReceivePoId(null)}
+        onPosted={(grn: any, po: any) => {
+          setReceivePoId(null);
+          setNotice(`${grn?.grnNumber || "Goods receipt"} posted for ${po?.poNumber || "the PO"}. Stock is in, and waiting orders got their share first.`);
+          setNoticeLink(po?.id ? { href: `/dashboard/procurement/po/${po.id}`, label: `Open ${po.poNumber}` } : null);
+          setRegisterKey((k) => k + 1);
+          void refetch();
+        }}
+      />
+      <ManualGrnDrawer
+        open={manualOpen}
+        onClose={() => setManualOpen(false)}
+        onPosted={(grn: any) => {
+          setManualOpen(false);
+          setNotice(`${grn?.grnNumber || "Goods receipt"} posted without a PO${grn?.newSupplier ? `; ${grn.newSupplier} was added to the supplier list` : ""}. It is under Goods received.`);
+          setNoticeLink(null);
+          setRegisterKey((k) => k + 1);
+          void refetch();
+        }}
+      />
     </div>
   );
 }
@@ -2039,9 +1365,7 @@ function ProcurementOverview({ summary, loading, onTab }: any) {
                       ? "demand"
                       : index === 4
                         ? "history"
-                        : index === 3
-                          ? "receiving"
-                          : "orders",
+                        : "orders",
                   )
                 }
                 className="grid w-full grid-cols-[140px_1fr_44px] items-center gap-3 text-left text-sm sm:grid-cols-[170px_1fr_50px]"
@@ -2107,10 +1431,10 @@ function ProcurementOverview({ summary, loading, onTab }: any) {
           <Button
             size="sm"
             variant="outline"
-            onClick={() => onTab("receiving")}
+            onClick={() => onTab("orders")}
           >
             <CalendarClock className="mr-2 h-4 w-4" />
-            Open receiving
+            Open purchase orders
           </Button>
         </div>
         <ScrollTable label="Expected receipts">
@@ -2338,93 +1662,20 @@ function ListToolbar({
     </div>
   );
 }
-function PurchaseOrderRow({
-  po,
-  canCancel,
-  cancelling,
-  onCancel,
-  onReceive,
-}: any) {
-  return (
-    <article className="grid gap-3 border-b border-[var(--line)] p-4 md:grid-cols-[1.4fr_1fr_1fr_auto] md:items-center">
-      <div>
-        <p className="font-semibold">
-          {po.poNumber} · {po.vendorName}
-        </p>
-        <p className="mt-1 text-xs text-[var(--ink-4)]">
-          {po.lines?.length || 0} lines ·{" "}
-          {new Date(po.createdAt).toLocaleString("en-IN")}
-        </p>
-      </div>
-      <div>
-        <StatusPill tone={statusTone(po.status)}>
-          {String(po.status || "unknown").replaceAll("_", " ")}
-        </StatusPill>
-        <p className="mt-1 text-xs">
-          ETA{" "}
-          {po.expectedDate
-            ? new Date(po.expectedDate).toLocaleDateString("en-IN")
-            : "not set"}
-        </p>
-      </div>
-      <div className="font-semibold">
-        {hasPendingPoRate(po) ? "Rate pending" : money(po.grandTotal)}
-        <p className="text-xs font-normal text-[var(--ink-4)]">
-          {hasPendingPoRate(po) ? `${money(po.grandTotal)} known value` : `Tax ${money(po.taxAmount)}`}
-        </p>
-      </div>
-      <div className="flex flex-wrap gap-2">
-        <Button asChild size="sm" variant="outline">
-          <a
-            href={`/api/pdf/purchase-order/${po.id}`}
-            target="_blank"
-            rel="noreferrer"
-          >
-            <Download className="mr-2 h-4 w-4" />
-            PDF
-          </a>
-        </Button>
-        {["ordered", "partial_received"].includes(po.status) ? (
-          <Button size="sm" onClick={onReceive}>
-            Receive
-          </Button>
-        ) : null}
-        {canCancel &&
-        ["ordered", "partial_received", "draft"].includes(po.status) ? (
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={cancelling}
-            onClick={() => onCancel(po)}
-          >
-            Cancel
-          </Button>
-        ) : null}
-      </div>
-    </article>
-  );
-}
-function Pager({ page, hasNext, onPage }: any) {
+function Pager({ page, hasNext, onPage, total, pageSize }: any) {
+  const pages = total && pageSize ? Math.max(1, Math.ceil(Number(total) / pageSize)) : null;
+  const from = total ? page * pageSize + 1 : 0;
+  const to = total ? Math.min(Number(total), (page + 1) * pageSize) : 0;
   return (
     <div className="flex items-center justify-between border-t border-[var(--line)] p-4">
-      <span className="text-xs text-[var(--ink-4)]">Page {page + 1}</span>
+      <span className="text-xs tabular-nums text-[var(--ink-4)]">
+        {pages ? <><b className="text-[var(--ink-2)]">{from.toLocaleString("en-IN")}–{to.toLocaleString("en-IN")}</b> of {Number(total).toLocaleString("en-IN")} · Page {page + 1} of {pages}</> : `Page ${page + 1}`}
+      </span>
       <div className="flex gap-2">
-        <Button
-          size="icon"
-          variant="outline"
-          aria-label="Previous page"
-          disabled={!page}
-          onClick={() => onPage(page - 1)}
-        >
+        <Button size="icon" variant="outline" aria-label="Previous page" disabled={!page} onClick={() => onPage(page - 1)}>
           <ChevronLeft className="h-4 w-4" />
         </Button>
-        <Button
-          size="icon"
-          variant="outline"
-          aria-label="Next page"
-          disabled={!hasNext}
-          onClick={() => onPage(page + 1)}
-        >
+        <Button size="icon" variant="outline" aria-label="Next page" disabled={!hasNext} onClick={() => onPage(page + 1)}>
           <ChevronRight className="h-4 w-4" />
         </Button>
       </div>
@@ -2439,271 +1690,6 @@ function Empty({ text }: any) {
         <p className="mt-3 text-sm font-semibold">{text}</p>
       </div>
     </div>
-  );
-}
-function ProductPicker({ value, setValue, products, onAdd, inputRef }: any) {
-  const [active, setActive] = useState(0);
-  useEffect(() => setActive(0), [value, products.length]);
-  return (
-    <div className="relative mt-4">
-      <Search className="absolute left-3 top-3 h-4 w-4 text-[var(--ink-4)]" />
-      <Input
-        ref={inputRef}
-        className="pl-9"
-        value={value}
-        onChange={(e) => setValue(e.target.value)}
-        onKeyDown={(event) => {
-          if (event.key === "ArrowDown") {
-            event.preventDefault();
-            setActive((index) => Math.min(products.length - 1, index + 1));
-          } else if (event.key === "ArrowUp") {
-            event.preventDefault();
-            setActive((index) => Math.max(0, index - 1));
-          } else if (event.key === "Enter" && products[active]) {
-            event.preventDefault();
-            onAdd(products[active]);
-          } else if (event.key === "Escape") {
-            setValue("");
-          }
-        }}
-        aria-label="Search products to add"
-        aria-expanded={value.trim().length >= 2}
-        aria-controls="procurement-product-results"
-        placeholder="Search SKU, design, alias or product"
-      />
-      {value.trim().length >= 2 && products.length ? (
-        <div id="procurement-product-results" role="listbox" className="absolute z-30 mt-1 max-h-72 w-full overflow-y-auto rounded-xl border border-[#ead8d2] bg-white p-1.5 shadow-[0_24px_70px_-22px_rgba(64,31,27,.42)]">
-          {products.map((p: any, index: number) => (
-            <button
-              type="button"
-              role="option"
-              aria-selected={index === active}
-              key={p.id}
-              onMouseEnter={() => setActive(index)}
-              onClick={() => onAdd(p)}
-              className={`flex w-full items-center justify-between rounded-lg p-3 text-left transition ${index === active ? "bg-[#fff0eb] text-[#6f211e]" : "hover:bg-[#fff7f4]"}`}
-            >
-              <span>
-                <b>{p.internalCode || p.sku}</b> · {p.name}
-                <small className="block text-[var(--ink-4)]">
-                  {p.sku} · {p.category} · {p.piecesPerPack || 1} pc/
-                  {p.purchaseUom || p.unit}
-                </small>
-              </span>
-              <Plus className="h-4 w-4" />
-            </button>
-          ))}
-        </div>
-      ) : null}
-    </div>
-  );
-}
-function LineEditor({ rows, setRows, mode, canViewCost }: any) {
-  return rows.length ? (
-    <div className="mt-4 space-y-3">
-      {rows.map((row: any) => (
-        <div
-          key={row.productId}
-          className="rounded-md border border-[var(--line)] p-3"
-        >
-          <div className="flex items-start justify-between">
-            <div>
-              <b className="text-sm">
-                {row.internalCode || row.sku} · {row.name}
-              </b>
-              <p className="text-xs text-[var(--ink-4)]">
-                {row.category} · {row.piecesPerPack} pc/{row.purchaseUom}
-              </p>
-            </div>
-            <button
-              type="button"
-              aria-label={`Remove ${row.sku}`}
-              onClick={() =>
-                setRows((all: any[]) =>
-                  all.filter((x) => x.productId !== row.productId),
-                )
-              }
-              className="p-2 text-red-700"
-            >
-              <Trash2 className="h-4 w-4" />
-            </button>
-          </div>
-          <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
-            {String(row.category).toLowerCase() === "tiles" ? (
-              <>
-                <Field label="Boxes">
-                  <Input
-                    type="number"
-                    min="0"
-                    value={row.boxes}
-                    onChange={(e) =>
-                      updateRows(setRows, row.productId, {
-                        boxes: e.target.value,
-                      })
-                    }
-                    placeholder="Enter boxes"
-                    data-needs-value={!row.boxes && !row.loosePieces ? true : undefined}
-                  />
-                </Field>
-                <Field label="Loose pieces">
-                  <Input
-                    type="number"
-                    min="0"
-                    disabled={!row.allowLoose}
-                    value={row.loosePieces}
-                    onChange={(e) =>
-                      updateRows(setRows, row.productId, {
-                        loosePieces: e.target.value,
-                      })
-                    }
-                    placeholder="Enter pcs"
-                    data-needs-value={!row.boxes && !row.loosePieces ? true : undefined}
-                  />
-                </Field>
-              </>
-            ) : (
-              <Field label="Quantity">
-                <Input
-                  type="number"
-                  min="1"
-                  value={row.quantity}
-                  onChange={(e) =>
-                    updateRows(setRows, row.productId, {
-                      quantity: e.target.value,
-                    })
-                  }
-                  placeholder="Enter qty"
-                  data-needs-value
-                />
-              </Field>
-            )}
-            {canViewCost ? (
-              <>
-                <Field label={mode === "manual" ? "Inward supplier rate ₹" : "PO supplier rate ₹ (optional)"}>
-                  <Input
-                    type="number"
-                    min="0.0001"
-                    step="0.01"
-                    value={row.enteredUnitCost}
-                    onChange={(e) =>
-                      updateRows(setRows, row.productId, {
-                        enteredUnitCost: e.target.value,
-                      })
-                    }
-                    placeholder={mode === "manual" ? "Enter rate ₹" : "Can be added at inward"}
-                    data-needs-value={mode === "manual" ? true : undefined}
-                  />
-                </Field>
-                <Field label="Rate UOM">
-                  <SearchableSelect
-                    value={row.rateUom || row.purchaseUom || row.baseUom || "PC"}
-                    onValueChange={(value) => updateRows(setRows, row.productId, { rateUom: value })}
-                    options={Array.from(new Set([row.purchaseUom, row.baseUom].filter(Boolean))).map((uom: any) => ({
-                      value: String(uom),
-                      label: String(uom),
-                      description: String(uom) === String(row.purchaseUom) && Number(row.piecesPerPack || 1) > 1
-                        ? `${row.piecesPerPack} ${row.baseUom || "PC"} per ${row.purchaseUom}`
-                        : "Base stock unit",
-                    }))}
-                    placeholder="Select rate UOM"
-                    searchPlaceholder="Search UOM"
-                  />
-                </Field>
-              </>
-            ) : null}
-            {mode === "manual" ? (
-              <>
-                <Field label="Damaged pc">
-                  <Input
-                    type="number"
-                    min="0"
-                    value={row.damagedQuantity}
-                    onChange={(e) =>
-                      updateRows(setRows, row.productId, {
-                        damagedQuantity: e.target.value,
-                      })
-                    }
-                    placeholder="0"
-                  />
-                </Field>
-                <Field label="Batch / shade">
-                  <Input
-                    value={row.supplierBatch}
-                    onChange={(e) =>
-                      updateRows(setRows, row.productId, {
-                        supplierBatch: e.target.value,
-                      })
-                    }
-                  />
-                </Field>
-              </>
-            ) : null}
-          </div>
-          {mode === "manual" &&
-          String(row.category).toLowerCase() === "tiles" ? (
-            <div className="mt-2 grid grid-cols-3 gap-2">
-              <Field label="Shade">
-                <Input
-                  value={row.shade}
-                  onChange={(e) =>
-                    updateRows(setRows, row.productId, {
-                      shade: e.target.value,
-                    })
-                  }
-                />
-              </Field>
-              <Field label="Caliber">
-                <Input
-                  value={row.caliber}
-                  onChange={(e) =>
-                    updateRows(setRows, row.productId, {
-                      caliber: e.target.value,
-                    })
-                  }
-                />
-              </Field>
-              <Field label="Grade">
-                <Input
-                  value={row.grade}
-                  onChange={(e) =>
-                    updateRows(setRows, row.productId, {
-                      grade: e.target.value,
-                    })
-                  }
-                />
-              </Field>
-            </div>
-          ) : null}
-        </div>
-      ))}
-    </div>
-  ) : null;
-}
-function updateRows(setRows: any, id: string, patch: any) {
-  setRows((rows: any[]) =>
-    rows.map((row) => (row.productId === id ? { ...row, ...patch } : row)),
-  );
-}
-function enteredBaseQuantity(line: any) {
-  return String(line.category || "").toLowerCase() === "tiles"
-    ? Number(line.boxes || 0) * Math.max(1, Number(line.piecesPerPack || 1)) +
-        Number(line.loosePieces || 0)
-    : Number(line.quantity || 0);
-}
-function receivedBaseQuantity(line: any, row: any) {
-  return String(line.product?.category || line.category || "").toLowerCase() ===
-    "tiles"
-    ? Number(row.boxes || 0) *
-        Math.max(1, Number(line.product?.piecesPerPack || 1)) +
-        Number(row.loosePieces || 0)
-    : Number(row.receivedQuantity || 0);
-}
-function Field({ label, children }: any) {
-  return (
-    <label className="block text-xs font-semibold uppercase tracking-wider text-[var(--ink-4)]">
-      {label}
-      <div className="mt-1">{children}</div>
-    </label>
   );
 }
 function PoCommercial({
@@ -2779,174 +1765,6 @@ function PoCommercial({
                 Create PO and clear
               </Button>
             </div>
-          </>
-        ) : null}
-      </div>
-    </div>
-  );
-}
-function ReceiptHeader({ form, setForm, locations }: any) {
-  return (
-    <div className="mt-4 grid grid-cols-2 gap-2">
-      <Field label="Supplier challan">
-        <Input
-          value={form.supplierChallan}
-          onChange={(e) =>
-            setForm({ ...form, supplierChallan: e.target.value })
-          }
-        />
-      </Field>
-      <Field label="Supplier bill">
-        <Input
-          value={form.supplierBill}
-          onChange={(e) => setForm({ ...form, supplierBill: e.target.value })}
-        />
-      </Field>
-      <Field label="Receipt date">
-        <Input
-          type="date"
-          max={indiaDate()}
-          value={form.receivedDate}
-          onChange={(e) => setForm({ ...form, receivedDate: e.target.value })}
-        />
-      </Field>
-      <Field label="Stock location">
-        <SearchableSelect
-          value={form.locationId}
-          onValueChange={(value) => setForm({ ...form, locationId: value })}
-          options={[
-            { value: "", label: "Default stock location", description: "Uses the governed warehouse default" },
-            ...locations.map((location: any) => ({
-              value: location.id,
-              label: `${location.code} · ${location.name}`,
-              description: [location.type, location.zone].filter(Boolean).join(" · "),
-              keywords: [location.code, location.name, location.type, location.zone].filter(Boolean).join(" "),
-            })),
-          ]}
-          placeholder="Default stock location"
-          searchPlaceholder="Search code, location or zone"
-        />
-      </Field>
-    </div>
-  );
-}
-function ReceiveLine({ line, value, onChange, canEnterRate }: any) {
-  const tile =
-    String(line.product?.category || line.category || "").toLowerCase() ===
-    "tiles";
-  const remaining = Math.max(
-    0,
-    Number(line.orderedQuantity || 0) - Number(line.receivedQuantity || 0),
-  );
-  return (
-    <div className="rounded-md border border-[var(--line)] p-3">
-      <p className="text-sm font-semibold">
-        {line.product?.internalCode || line.sku} · {line.name}
-      </p>
-      <p className="text-xs text-[var(--ink-4)]">
-        Remaining {remaining} base pc
-        {tile ? ` · ${line.product?.piecesPerPack || 1} pc/box` : ""}
-        {isPendingPoLineRate(line) ? " · supplier rate pending" : " · PO rate locked"}
-      </p>
-      <div className="mt-3 grid grid-cols-2 gap-2">
-        {tile ? (
-          <>
-            <Field label="Boxes received">
-              <Input
-                type="number"
-                min="0"
-                value={value.boxes || ""}
-                onChange={(e) => onChange({ boxes: e.target.value })}
-                placeholder="Boxes"
-              />
-            </Field>
-            <Field label="Loose pieces">
-              <Input
-                type="number"
-                min="0"
-                disabled={line.product?.allowLoose === false}
-                value={value.loosePieces || ""}
-                onChange={(e) => onChange({ loosePieces: e.target.value })}
-                placeholder="Pcs"
-              />
-            </Field>
-          </>
-        ) : (
-          <Field label="Quantity received">
-            <Input
-              type="number"
-              min="0"
-              max={remaining}
-              value={value.receivedQuantity || ""}
-              onChange={(e) => onChange({ receivedQuantity: e.target.value })}
-              placeholder="Qty received"
-            />
-          </Field>
-        )}
-        <Field label="Damaged pc">
-          <Input
-            type="number"
-            min="0"
-            value={value.damagedQuantity || ""}
-            onChange={(e) => onChange({ damagedQuantity: e.target.value })}
-            placeholder="0"
-          />
-        </Field>
-        <Field label="Batch">
-          <Input
-            value={value.supplierBatch || ""}
-            onChange={(e) => onChange({ supplierBatch: e.target.value })}
-          />
-        </Field>
-        {isPendingPoLineRate(line) && canEnterRate ? (
-          <>
-            <Field label="Supplier rate ₹ (optional)">
-              <Input
-                type="number"
-                min="0.0001"
-                step="0.01"
-                value={value.enteredUnitCost || ""}
-                onChange={(e) => onChange({ enteredUnitCost: e.target.value })}
-                placeholder="Add now or 10–20 days later"
-              />
-            </Field>
-            <Field label="Rate UOM">
-              <SearchableSelect
-                value={value.rateUom || line.product?.purchaseUom || line.product?.baseUom || line.unit || "PC"}
-                onValueChange={(rateUom) => onChange({ rateUom })}
-                options={Array.from(new Set([line.product?.purchaseUom, line.product?.baseUom, line.unit].filter(Boolean))).map((uom: any) => ({
-                  value: String(uom),
-                  label: String(uom),
-                  description: String(uom) === String(line.product?.purchaseUom) && Number(line.product?.piecesPerPack || 1) > 1
-                    ? `${line.product.piecesPerPack} ${line.product?.baseUom || "PC"} per ${uom}`
-                    : "Base stock unit",
-                }))}
-                placeholder="Select rate UOM"
-                searchPlaceholder="Search UOM"
-              />
-            </Field>
-          </>
-        ) : null}
-        {tile ? (
-          <>
-            <Field label="Shade">
-              <Input
-                value={value.shade || ""}
-                onChange={(e) => onChange({ shade: e.target.value })}
-              />
-            </Field>
-            <Field label="Caliber">
-              <Input
-                value={value.caliber || ""}
-                onChange={(e) => onChange({ caliber: e.target.value })}
-              />
-            </Field>
-            <Field label="Grade">
-              <Input
-                value={value.grade || ""}
-                onChange={(e) => onChange({ grade: e.target.value })}
-              />
-            </Field>
           </>
         ) : null}
       </div>

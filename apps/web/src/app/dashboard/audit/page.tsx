@@ -71,7 +71,7 @@ function sourceRoute(event: any) {
   const type = String(event?.entityType || '').toLowerCase();
   const id = encodeURIComponent(String(event?.entityId || ''));
   if (type === 'quote') return `/dashboard/quotes/${id}`;
-  if (type.includes('purchaseorder')) return `/dashboard/procurement?view=purchase-orders&search=${id}`;
+  if (type.includes('purchaseorder')) return `/dashboard/procurement/po/${id}`;
   if (type.includes('goodsreceipt') || type === 'grn') return `/dashboard/procurement?view=history&search=${id}`;
   if (type === 'product') return `/dashboard/master-data/products?selected=${id}`;
   if (type.includes('tiledesign') || type.includes('tilevariant')) return '/dashboard/master-data/tiles';

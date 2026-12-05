@@ -104,6 +104,8 @@ function build({ order, settings }, requestUrl) {
   const totals = commercialTotals(order, lines);
   const compact = lines.length <= 6;
   const hasPendingCost = lines.some((line) => Number(line.enteredUnitCost || line.unitCost || 0) <= 0 || String(line.costStatus || 'complete') === 'missing');
+  const pendingCount = lines.filter((line) => Number(line.enteredUnitCost || line.unitCost || 0) <= 0 || String(line.costStatus || 'complete') === 'missing').length;
+  const noValueYet = hasPendingCost && !(Number(totals.grandTotal || 0) > 0);
   const vendorGst = order.vendor?.gstNo || order.vendor?.gstNumber || '';
   const logo = absolute(settings.logoUrl, requestUrl);
   return e(Document, null, e(Page, { size: 'A4', style: [s.page, compact ? s.pageCompact : null] },
@@ -138,10 +140,11 @@ function build({ order, settings }, requestUrl) {
       }),
     ),
     e(View, { style: s.totalBlock },
-      e(View, { style: s.totalRow }, e(Text, null, 'Subtotal'), e(Text, null, money(totals.subtotal))),
+      // No rate known yet: say so instead of printing Rs. 0.00 as the order value (5 Dec 2026).
+      noValueYet ? null : e(View, { style: s.totalRow }, e(Text, null, 'Subtotal'), e(Text, null, money(totals.subtotal))),
       totals.discountAmount > 0 ? e(View, { style: s.totalRow }, e(Text, null, `Discount ${totals.discountPercent}%`), e(Text, null, `- ${money(totals.discountAmount)}`)) : null,
       totals.taxAmount > 0 ? e(View, { style: s.totalRow }, e(Text, null, `GST ${totals.taxRate}%`), e(Text, null, money(totals.taxAmount))) : null,
-      e(View, { style: s.totalStrong }, e(Text, null, hasPendingCost ? 'Known order value' : 'Order value'), e(Text, null, money(totals.grandTotal))),
+      e(View, { style: s.totalStrong }, e(Text, null, noValueYet ? 'Order value' : hasPendingCost ? `Known order value (${pendingCount} rate${pendingCount === 1 ? '' : 's'} pending)` : 'Order value'), e(Text, null, noValueYet ? 'Rate pending' : money(totals.grandTotal))),
     ),
     e(View, { style: [s.notes, compact ? s.notesCompact : null], wrap: false }, e(Text, { style: s.label }, 'Instructions / terms'), e(Text, { style: s.small }, [order.notes || 'Supply against this purchase order only. Quantity and condition are subject to GRN verification.', hasPendingCost ? 'A pending supplier rate may be recorded during inward or later in the permanent delayed-cost queue. Stock may be received while cost remains pending; every later cost completion is audited.' : '', 'Stock cost is the PO net pre-tax base-unit snapshot after header discount. GST is recorded on the commercial document and never capitalized into inventory cost.'].filter(Boolean).join('\n'))),
     e(View, { style: [s.signatures, compact ? s.signaturesCompact : null], wrap: false }, e(Text, { style: s.sign }, 'Supplier acceptance'), e(Text, { style: s.sign }, `For ${settings.companyName || 'Marble Park'}`)),

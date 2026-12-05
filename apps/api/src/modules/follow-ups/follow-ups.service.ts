@@ -137,7 +137,7 @@ export class FollowUpsService {
           id: ulid(), type: 'one_off_inward', title: 'One-off item to inward',
           message: `${created.sku} ${created.name} was added from a quote with no stock. Inward it on a GRN when it arrives; waiting orders fill from it.`,
           entityType: 'Product', entityId: created.id, targetRole: 'inventory_manager',
-          href: `/dashboard/procurement?view=receiving&search=${encodeURIComponent(created.sku)}`, metadata: { productId: created.id, sku: created.sku, actionLabel: 'Inward on GRN' },
+          href: `/dashboard/procurement?view=orders&receive=manual&search=${encodeURIComponent(created.sku)}`, metadata: { productId: created.id, sku: created.sku, actionLabel: 'Inward on GRN' },
         },
       });
       return created;

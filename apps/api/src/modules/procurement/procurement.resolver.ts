@@ -168,6 +168,13 @@ export class ProcurementResolver {
     return procurementCostView(await this.procurement.purchaseOrder(id), user);
   }
 
+  /** The PO page: lines with what is still to come, every GRN against it, and its history. */
+  @Query(() => GraphQLJSON)
+  async purchaseOrderDetail(@Args('id', { type: () => ID }) id: string, @Context() ctx: GraphqlRequestContext) {
+    const user = await requireAnyPermission(this.prisma, ctx, ['procurement.manage', 'goods_receipts.manage'], ['admin', 'owner', 'inventory_manager', 'sales_manager', 'office_staff', 'dispatch_ops']);
+    return inventoryCostView(procurementCostView(await this.procurement.purchaseOrderDetail(id), user), user);
+  }
+
   @Query(() => [GraphQLJSON])
   async goodsReceiptNotes(
     @Context() ctx: GraphqlRequestContext,
@@ -207,9 +214,10 @@ export class ProcurementResolver {
     @Args('dateTo', { nullable: true }) dateTo?: string,
     @Args('skip', { type: () => Int, nullable: true }) skip?: number,
     @Args('take', { type: () => Int, nullable: true }) take?: number,
+    @Args('kind', { nullable: true }) kind?: string,
   ) {
     const user = await requirePermission(this.prisma, ctx, 'procurement.manage', ['admin', 'owner', 'inventory_manager', 'sales_manager', 'office_staff', 'dispatch_ops']);
-    return procurementCostView(await this.procurement.purchaseOrderPage({ search, status, sort, dateFrom, dateTo, skip, take }), user);
+    return procurementCostView(await this.procurement.purchaseOrderPage({ search, status, kind, sort, dateFrom, dateTo, skip, take }), user);
   }
 
   @Query(() => GraphQLJSON)

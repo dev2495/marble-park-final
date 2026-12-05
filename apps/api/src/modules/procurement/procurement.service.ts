@@ -153,12 +153,20 @@ export class ProcurementService {
     return { items, total, skip, take, hasNext: skip + items.length < total };
   }
 
-  async purchaseOrderPage(args?: { search?: string; status?: string; sort?: string; dateFrom?: string; dateTo?: string; skip?: number; take?: number }) {
-    const where: any = {};
-    if (args?.status === 'open') where.status = { in: ['draft', 'ordered', 'partial_received'] };
-    else if (args?.status && args.status !== 'all') where.status = args.status;
+  /** Status groups of the PO register (5 Dec 2026): each tab lists exactly what its count counts. */
+  private static readonly PO_STATUS_GROUPS: Record<string, string[]> = {
+    // `sent` and `partial` are older words for the same states; they still count in the right tab.
+    open: ['draft', 'ordered', 'sent', 'partial_received', 'partial'],
+    waiting: ['draft', 'ordered', 'sent'],
+    partial_received: ['partial_received', 'partial'],
+    received: ['received', 'closed'],
+    cancelled: ['cancelled'],
+  };
+
+  async purchaseOrderPage(args?: { search?: string; status?: string; kind?: string; sort?: string; dateFrom?: string; dateTo?: string; skip?: number; take?: number }) {
+    const base: any = {};
     const search = String(args?.search || '').trim();
-    if (search) where.OR = [
+    if (search) base.OR = [
       { poNumber: { contains: search, mode: 'insensitive' } },
       { vendorName: { contains: search, mode: 'insensitive' } },
       { notes: { contains: search, mode: 'insensitive' } },
@@ -168,8 +176,16 @@ export class ProcurementService {
         { brand: { contains: search, mode: 'insensitive' } },
       ] } } },
     ];
+    // "For an order" = at least one line buys for a waiting order; "restock" = none does.
+    if (args?.kind === 'order') base.lines = { some: { purchaseDemandId: { not: null } } };
+    if (args?.kind === 'restock') base.lines = { none: { purchaseDemandId: { not: null } } };
     const date = this.dateWindow(args?.dateFrom, args?.dateTo);
-    if (date) where.createdAt = date;
+    if (date) base.createdAt = date;
+    const groups = ProcurementService.PO_STATUS_GROUPS;
+    const where: any = { ...base };
+    const statusKey = String(args?.status || 'all');
+    if (groups[statusKey]) where.status = { in: groups[statusKey] };
+    else if (statusKey !== 'all') where.status = statusKey;
     const take = this.limit(args?.take, 30);
     const skip = Math.max(0, Number(args?.skip || 0));
     const orderBy: any = args?.sort === 'oldest' ? [{ createdAt: 'asc' }, { id: 'asc' }]
@@ -178,12 +194,92 @@ export class ProcurementService {
       : args?.sort === 'value_desc' ? [{ grandTotal: 'desc' }, { createdAt: 'desc' }]
       : args?.sort === 'eta_asc' ? [{ expectedDate: { sort: 'asc', nulls: 'last' } }, { createdAt: 'desc' }]
       : [{ createdAt: 'desc' }, { id: 'desc' }];
-    const [rows, total] = await Promise.all([
+    const count = (statuses?: string[]) => (this.prisma as any).purchaseOrder.count({ where: statuses ? { ...base, status: { in: statuses } } : base });
+    const [rows, total, waiting, partial, received, cancelled, all] = await Promise.all([
       (this.prisma as any).purchaseOrder.findMany({ where, orderBy, skip, take }),
       (this.prisma as any).purchaseOrder.count({ where }),
+      count(groups.waiting), count(groups.partial_received), count(groups.received), count(groups.cancelled), count(),
     ]);
-    const items = await this.attachPoLines(rows);
-    return { items, total, skip, take, hasNext: skip + items.length < total };
+    const items = await this.decoratePoProgress(await this.attachPoLines(rows));
+    return {
+      items, total, skip, take, hasNext: skip + items.length < total,
+      counts: { waiting, partial_received: partial, received, cancelled, all, open: waiting + partial },
+    };
+  }
+
+  /**
+   * Adds what the register and PO page show: per line and per PO ordered / received / cancelled /
+   * still to come, the orders it buys for, ETA state and whether a rate is pending.
+   */
+  private async decoratePoProgress(orders: any[]) {
+    const demandOrderIds = Array.from(new Set(orders.flatMap((order: any) => (order.lines || []).map((line: any) => line.demand?.sourceOrderId).filter(Boolean)))) as string[];
+    const salesOrders = demandOrderIds.length
+      ? await (this.prisma as any).salesOrder.findMany({ where: { id: { in: demandOrderIds } }, select: { id: true, orderNumber: true, customer: { select: { name: true } } } })
+      : [];
+    const soMap = new Map(salesOrders.map((so: any) => [so.id, { id: so.id, orderNumber: so.orderNumber, customerName: so.customer?.name || '' }] as const));
+    const today = indiaDay(new Date());
+    return orders.map((order: any) => {
+      const lines = (order.lines || []).map((line: any) => {
+        const ordered = Number(line.orderedQuantity || 0);
+        const received = Number(line.receivedQuantity || 0);
+        const cancelled = Number(line.cancelledQuantity || 0);
+        const forOrder = line.demand?.sourceOrderId ? soMap.get(line.demand.sourceOrderId) || null : null;
+        return { ...line, stillToCome: Math.max(0, ordered - received - cancelled), forOrder, ratePending: line.costStatus === 'missing' };
+      });
+      const sum = (key: string) => lines.reduce((total: number, line: any) => total + Number(line[key] || 0), 0);
+      const forOrders = Array.from(new Map(lines.filter((line: any) => line.forOrder).map((line: any) => [line.forOrder.id, line.forOrder])).values());
+      const receivable = ['ordered', 'sent', 'partial_received', 'partial'].includes(order.status);
+      const eta = order.expectedDate ? indiaDay(new Date(order.expectedDate)) : null;
+      return {
+        ...order,
+        lines,
+        progress: {
+          ordered: sum('orderedQuantity'), received: sum('receivedQuantity'), cancelled: sum('cancelledQuantity'), stillToCome: sum('stillToCome'),
+          units: Array.from(new Set(lines.map((line: any) => line.unit || 'PC'))).join('/'),
+        },
+        kind: lines.some((line: any) => line.purchaseDemandId) ? 'order' : 'restock',
+        forOrders,
+        ratePending: lines.some((line: any) => line.ratePending),
+        canReceive: receivable,
+        etaState: receivable && eta ? (eta < today ? 'late' : eta === today ? 'today' : null) : null,
+      };
+    });
+  }
+
+  /** One PO with everything the PO page shows: lines, GRNs against it, who made it, its history. */
+  async purchaseOrderDetail(id: string) {
+    const order = await (this.prisma as any).purchaseOrder.findUnique({ where: { id } });
+    if (!order) throw new NotFoundException('Purchase order not found');
+    const [decorated] = await this.decoratePoProgress(await this.attachPoLines([order]));
+    const [notes, creator] = await Promise.all([
+      (this.prisma as any).goodsReceiptNote.findMany({ where: { purchaseOrderId: id }, orderBy: [{ receivedDate: 'desc' }, { createdAt: 'desc' }] }),
+      order.createdBy ? this.prisma.user.findUnique({ where: { id: order.createdBy }, select: { id: true, name: true } }).catch(() => null) : null,
+    ]);
+    // The PO's own events plus each receipt posted or corrected against it, newest first.
+    const events = await (this.prisma as any).auditEvent.findMany({
+      where: { OR: [{ entityType: 'PurchaseOrder', entityId: id }, ...(notes.length ? [{ entityType: 'GoodsReceiptNote', entityId: { in: notes.map((note: any) => note.id) } }] : [])] },
+      orderBy: { createdAt: 'desc' },
+      take: 40,
+    });
+    const grns = await this.decorateGrns(notes);
+    const receiverIds = Array.from(new Set([...grns.map((grn: any) => grn.receivedBy), ...events.map((event: any) => event.actorUserId)].filter(Boolean))) as string[];
+    const people = receiverIds.length ? await this.prisma.user.findMany({ where: { id: { in: receiverIds } }, select: { id: true, name: true } }) : [];
+    const nameOf = new Map(people.map((person: any) => [person.id, person.name] as const));
+    return {
+      ...decorated,
+      createdByName: creator?.name || '',
+      cancellation: order.metadata?.cancellation || null,
+      grns: grns.map((grn: any) => ({
+        ...grn,
+        receivedByName: nameOf.get(grn.receivedBy) || '',
+        lines: grn.lines.map((line: any) => ({
+          ...line,
+          godown: line.location || line.lot?.balances?.[0]?.location?.name || '',
+          lotNumber: line.lot?.lotNumber || line.lot?.lotCode || line.lotId || '',
+        })),
+      })),
+      history: events.map((event: any) => ({ id: event.id, action: event.action, summary: event.summary, at: event.createdAt, by: nameOf.get(event.actorUserId) || '' })),
+    };
   }
 
   async goodsReceiptPage(args?: { search?: string; source?: string; sort?: string; dateFrom?: string; dateTo?: string; skip?: number; take?: number }) {
@@ -1389,12 +1485,16 @@ export class ProcurementService {
       const receiptLocation = input.locationId
         ? await this.resolveStockLocationTx(tx, input.locationId)
         : await this.ensureDefaultLocationTx(tx);
+      // A typed supplier name that is not in the supplier list is added to it (5 Dec 2026),
+      // so the next PO or receipt can pick it. Same name, any case, reuses the existing supplier.
+      const supplierId = input.vendorId || vendor?.id || await this.supplierByNameTx(tx, vendorName, actorUserId, grnNumber);
+      for (const spec of oneOffSpecs.values()) if (!spec.vendorId) spec.vendorId = supplierId;
       const note = await tx.goodsReceiptNote.create({
         data: {
           id: ulid(),
           idempotencyKey,
           grnNumber,
-          vendorId: input.vendorId || vendor?.id || null,
+          vendorId: supplierId,
           vendorName,
           supplierChallan: input.supplierChallan || null,
           supplierBill: input.supplierBill || null,
@@ -1602,8 +1702,8 @@ export class ProcurementService {
     await this.ensureDemandsForOpenOrders();
     const today = indiaDay(new Date());
     const { from: todayFrom, to: todayTo } = reportRange(today, today);
-    const activePoStatus = ['draft', 'ordered', 'partial_received'];
-    const receivingPoStatus = ['ordered', 'partial_received'];
+    const activePoStatus = ['draft', 'ordered', 'sent', 'partial_received', 'partial'];
+    const receivingPoStatus = ['ordered', 'sent', 'partial_received', 'partial'];
     const [
       openDemand,
       orderedDemand,
@@ -1619,13 +1719,14 @@ export class ProcurementService {
       recentGrn,
       todayReceipts,
       expectedOrders,
+      goodsReceiptsTotal,
     ] = await Promise.all([
       (this.prisma as any).purchaseDemand.count({ where: { status: 'open' } }),
       (this.prisma as any).purchaseDemand.count({ where: { status: 'ordered' } }),
       (this.prisma as any).purchaseDemand.count({ where: { status: 'partial_received' } }),
       (this.prisma as any).purchaseOrder.count({ where: { status: 'draft' } }),
-      (this.prisma as any).purchaseOrder.count({ where: { status: 'ordered' } }),
-      (this.prisma as any).purchaseOrder.count({ where: { status: 'partial_received' } }),
+      (this.prisma as any).purchaseOrder.count({ where: { status: { in: ['ordered', 'sent'] } } }),
+      (this.prisma as any).purchaseOrder.count({ where: { status: { in: ['partial_received', 'partial'] } } }),
       (this.prisma as any).purchaseOrder.count({ where: { status: { in: receivingPoStatus }, expectedDate: { lt: todayFrom } } }),
       (this.prisma as any).purchaseOrder.count({ where: { status: { in: receivingPoStatus }, expectedDate: { gte: todayFrom, lte: todayTo } } }),
       (this.prisma as any).purchaseOrder.count({ where: { status: { in: receivingPoStatus }, expectedDate: null } }),
@@ -1641,6 +1742,7 @@ export class ProcurementService {
         orderBy: [{ expectedDate: { sort: 'asc', nulls: 'last' } }, { createdAt: 'asc' }],
         take: 6,
       }),
+      (this.prisma as any).goodsReceiptNote.count(),
     ]);
 
     const todayReceiptIds = todayReceipts.map((receipt: any) => receipt.id);
@@ -1705,6 +1807,7 @@ export class ProcurementService {
       damagedUnitsToday: Number(todayQuantity?._sum?.damagedQuantity || 0),
       documentExceptionsToday,
       recentGrn,
+      goodsReceiptsTotal,
       expectedReceipts,
     };
   }
@@ -1975,7 +2078,11 @@ export class ProcurementService {
       lot: line.lotId ? lotMap.get(line.lotId) || null : null,
     }));
     const byGrn = this.groupBy(decoratedLines, 'goodsReceiptNoteId');
-    return notes.map((note) => ({ ...note, lines: byGrn.get(note.id) || [] }));
+    // The PO number, so a receipt can say which PO it came against and link to it.
+    const poIds = Array.from(new Set(notes.map((note: any) => note.purchaseOrderId).filter(Boolean))) as string[];
+    const pos = poIds.length ? await (this.prisma as any).purchaseOrder.findMany({ where: { id: { in: poIds } }, select: { id: true, poNumber: true } }) : [];
+    const poNumberOf = new Map(pos.map((po: any) => [po.id, po.poNumber] as const));
+    return notes.map((note) => ({ ...note, poNumber: note.purchaseOrderId ? poNumberOf.get(note.purchaseOrderId) || null : null, lines: byGrn.get(note.id) || [] }));
   }
 
   private async allocateSpecialOrderReceiptTx(
@@ -2379,6 +2486,20 @@ export class ProcurementService {
     if (to && !Number.isFinite(to.getTime())) throw new BadRequestException('Invalid end date');
     if (from && to && from > to) throw new BadRequestException('Start date cannot be after end date');
     return from || to ? { ...(from ? { gte: from } : {}), ...(to ? { lte: to } : {}) } : null;
+  }
+
+  /** The supplier with this name (case ignored), or a new active supplier made from a manual GRN. */
+  private async supplierByNameTx(tx: any, name: string, actorUserId: string, grnNumber: string): Promise<string> {
+    const clean = String(name || '').trim().replace(/\s+/g, ' ');
+    const found = await tx.vendor.findFirst({ where: { name: { equals: clean, mode: 'insensitive' } }, orderBy: [{ status: 'asc' }, { createdAt: 'asc' }] });
+    if (found) return found.id;
+    const created = await tx.vendor.create({
+      data: { id: ulid(), name: clean, status: 'active', notes: `Added from manual GRN ${grnNumber}`, metadata: { source: 'manual_grn', grnNumber }, updatedAt: new Date() },
+    });
+    await tx.auditEvent.create({
+      data: { id: ulid(), actorUserId, action: 'master.vendor.save', entityType: 'Vendor', entityId: created.id, summary: `Added supplier ${clean} from ${grnNumber}`, metadata: { source: 'manual_grn', grnNumber } },
+    });
+    return created.id;
   }
 
   private async generatePoNumber() {

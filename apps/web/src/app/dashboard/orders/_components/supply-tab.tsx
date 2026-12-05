@@ -28,7 +28,7 @@ export function SupplyTab({ detail }: { detail: any }) {
             <div key={po.id} className="rounded-lg border border-[var(--line)] p-3">
               <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
                 <p className="flex items-center gap-1.5 font-black text-[var(--ink)]"><ArrowDown className="h-3.5 w-3.5 text-[var(--ink-5)]" aria-hidden="true" />
-                  <Link href={`/dashboard/procurement?view=orders&search=${encodeURIComponent(po.poNumber || '')}`} className="underline-offset-2 hover:underline">{po.poNumber}</Link>
+                  <Link href={po.purchaseOrderId ? `/dashboard/procurement/po/${po.purchaseOrderId}` : `/dashboard/procurement?view=orders&search=${encodeURIComponent(po.poNumber || '')}`} className="underline-offset-2 hover:underline">{po.poNumber}</Link>
                   <span className="font-semibold text-[var(--ink-4)]">{po.vendorName ? ` · ${po.vendorName}` : ''}</span>
                 </p>
                 <div className="flex items-center gap-2">{po.expectedDate ? <span className="text-xs font-bold text-[var(--ink-3)]">ETA {dateText(po.expectedDate)}</span> : null}<Pill status={po.poStatus || po.lineStatus} /></div>
