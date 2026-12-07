@@ -1861,6 +1861,8 @@ export class QuotesService {
     promisedRisk?: string;
     completeness?: string;
     sort?: string;
+    /** Next pages of the order book: rows only. The totals over the whole filtered book come with page one. */
+    pageOnly?: boolean;
   }) {
     const limit = Math.max(1, Math.min(100, Math.trunc(Number(args?.take || 25))));
     const search = String(args?.search || '').trim();
@@ -2081,6 +2083,11 @@ export class QuotesService {
       };
     });
 
+    const nextCursor = hasNextPage ? page[page.length - 1].id : null;
+    // Load more asks for rows only: the 13 totals below cover the whole filtered book and do not change
+    // between pages, so recounting them on every page made each "load more" slower as the book grew.
+    if (args?.pageOnly) return { items, nextCursor, total: null, summary: null };
+
     // KPI totals are database aggregates over the exact filtered population;
     // only the visible page is hydrated with customer, line and document data.
     const lineScope: any = { order: { is: where } };
@@ -2124,7 +2131,7 @@ export class QuotesService {
     const advanceAmount = Number((orderAggregate as any)?._sum?.advanceAmount || 0);
     return {
       items,
-      nextCursor: hasNextPage ? page[page.length - 1].id : null,
+      nextCursor,
       total: totalOrders,
       summary: {
         orders: totalOrders,

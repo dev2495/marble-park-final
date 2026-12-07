@@ -1,13 +1,13 @@
 'use client';
 
-import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { gql, useApolloClient, useMutation, useQuery } from '@apollo/client';
 import { useBusyAction } from '@/hooks/use-busy-action';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { Button } from '@/components/ui/button';
 import { describeApolloError } from '@/lib/apollo-errors';
-import { AlertTriangle, Bookmark, ChevronDown, Download, IndianRupee, PackageCheck, PackageOpen, Plus, Receipt, RefreshCw, RotateCcw, Search, Truck, WalletCards } from 'lucide-react';
+import { AlertTriangle, ArrowUp, Bookmark, ChevronDown, Download, IndianRupee, PackageCheck, PackageOpen, Plus, Receipt, RefreshCw, RotateCcw, Search, Truck, WalletCards } from 'lucide-react';
 import { QueryErrorBanner } from '@/components/query-state';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -15,12 +15,12 @@ import { StatusPill, type StatusTone } from '@/components/ui/status-pill';
 import { documentParty } from '@marble-park/pricing-contract/document-party';
 import { CANCEL_ROLES, CancelOrderDialog } from './_components/cancel-order-dialog';
 import { NextStepAction, reserveNowText, type FreeStockRow, type NextStep } from './_components/next-step';
-import { money, qtyText } from './_components/order-format';
+import { dateText, money, qtyText } from './_components/order-format';
 import { CashDueBoard } from '@/components/cash-orders/cash-due-board';
 
 const CONTROL_TOWER = gql`
-  query SalesOrderControlTower($search: String, $fulfillmentStatus: String, $paymentMode: String, $range: String, $brand: String, $category: String, $locationId: String, $promisedRisk: String, $completeness: String, $sort: String, $cursor: String, $take: Float) {
-    salesOrderControlTower(search: $search, fulfillmentStatus: $fulfillmentStatus, paymentMode: $paymentMode, range: $range, brand: $brand, category: $category, locationId: $locationId, promisedRisk: $promisedRisk, completeness: $completeness, sort: $sort, cursor: $cursor, take: $take)
+  query SalesOrderControlTower($search: String, $fulfillmentStatus: String, $paymentMode: String, $range: String, $brand: String, $category: String, $locationId: String, $promisedRisk: String, $completeness: String, $sort: String, $cursor: String, $take: Float, $pageOnly: Boolean) {
+    salesOrderControlTower(search: $search, fulfillmentStatus: $fulfillmentStatus, paymentMode: $paymentMode, range: $range, brand: $brand, category: $category, locationId: $locationId, promisedRisk: $promisedRisk, completeness: $completeness, sort: $sort, cursor: $cursor, take: $take, pageOnly: $pageOnly)
   }
 `;
 const FILTERS = gql`query OrderControlFilters { productCategories productBrands stockLocations(status: "active") }`;
@@ -34,6 +34,21 @@ const RERUN_ROLES = ['admin', 'owner'];
 
 function qty(value: number) {
   return Math.round(Number(value || 0)).toLocaleString('en-IN');
+}
+
+// Orders asked for per page. Later pages come in as the list is scrolled to its end.
+const PAGE_SIZE = 25;
+
+/** When the order was placed, for the Placed column: "4:35 pm" and "Today", "Yesterday" or "12 days ago". */
+function placedAge(value: unknown) {
+  if (!value) return { time: '', age: '' };
+  const date = new Date(value as any);
+  if (Number.isNaN(date.getTime())) return { time: '', age: '' };
+  const time = date.toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit', hour12: true, timeZone: 'Asia/Kolkata' }).replace(/\s?(am|pm)/i, (match) => ` ${match.trim().toLowerCase()}`);
+  const day = (at: Date) => at.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+  const days = Math.round((Date.parse(day(new Date())) - Date.parse(day(date))) / 86400000);
+  const age = days <= 0 ? 'Today' : days === 1 ? 'Yesterday' : `${days.toLocaleString('en-IN')} days ago`;
+  return { time, age };
 }
 
 function statusLabel(value: string) {
@@ -85,11 +100,10 @@ export default function OrdersPage() {
   const [completeness, setCompleteness] = useState('');
   const [sort, setSort] = useState('newest');
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
-  const [cursor, setCursor] = useState('');
-  const [items, setItems] = useState<any[]>([]);
   const deferredSearch = useDeferredValue(search);
-  const { data, loading, error, refetch, fetchMore } = useQuery(CONTROL_TOWER, {
-    variables: { search: deferredSearch || undefined, fulfillmentStatus, paymentMode: paymentMode || undefined, range, brand: brand || undefined, category: category || undefined, locationId: locationId || undefined, promisedRisk: promisedRisk || undefined, completeness: completeness || undefined, sort, take: 25 },
+  const towerVariables = useMemo(() => ({ search: deferredSearch || undefined, fulfillmentStatus, paymentMode: paymentMode || undefined, range, brand: brand || undefined, category: category || undefined, locationId: locationId || undefined, promisedRisk: promisedRisk || undefined, completeness: completeness || undefined, sort, take: PAGE_SIZE }), [deferredSearch, fulfillmentStatus, paymentMode, range, brand, category, locationId, promisedRisk, completeness, sort]);
+  const { data, loading, error, refetch } = useQuery(CONTROL_TOWER, {
+    variables: towerVariables,
     notifyOnNetworkStatusChange: true,
     skip: view === 'due',
   });
@@ -113,6 +127,51 @@ export default function OrdersPage() {
     if (typeof next === 'object' && !Object.keys(next).length) asked.current.clear();
     setStepsState(next);
   };
+  // Page one (with the totals) comes from the query above. Later pages are asked for directly, rows only,
+  // each after the cursor of the page before it, and kept here. A new page one (filters changed, or a
+  // refetch after an action) starts the list again: pages kept for an older page one are not shown.
+  const firstPage = view === 'due' ? null : data?.salesOrderControlTower || null;
+  const latestFirstPage = useRef<any>(null);
+  latestFirstPage.current = firstPage;
+  const [more, setMore] = useState<{ base: any; items: any[]; nextCursor: string | null }>({ base: null, items: [], nextCursor: null });
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [moreError, setMoreError] = useState('');
+  const fetchingMore = useRef(false);
+  const moreIsCurrent = Boolean(firstPage) && more.base === firstPage;
+  const nextCursor: string | null = moreIsCurrent ? more.nextCursor : (firstPage?.nextCursor || null);
+  const items = useMemo<any[]>(() => {
+    const rows = [...(firstPage?.items || []), ...(moreIsCurrent ? more.items : [])];
+    const seen = new Set<string>();
+    return rows.filter((row: any) => (seen.has(row.id) ? false : (seen.add(row.id), true)));
+  }, [firstPage, moreIsCurrent, more.items]);
+  const loadMore = useCallback(async () => {
+    const base = latestFirstPage.current;
+    if (!base || !nextCursor || fetchingMore.current) return;
+    fetchingMore.current = true; setLoadingMore(true); setMoreError('');
+    try {
+      const result = await apollo.query({ query: CONTROL_TOWER, variables: { ...towerVariables, cursor: nextCursor, pageOnly: true }, fetchPolicy: 'no-cache' });
+      const page = result.data?.salesOrderControlTower || {};
+      // Filters changed while this page was on its way: it belongs to the old list, drop it.
+      if (latestFirstPage.current !== base) return;
+      setMore((current) => {
+        const prior = current.base === base ? current.items : [];
+        return { base, items: [...prior, ...(page.items || [])], nextCursor: page.nextCursor || null };
+      });
+    } catch (failure) {
+      setMoreError(describeApolloError(failure, 'SalesOrderControlTower').message);
+    } finally {
+      fetchingMore.current = false; setLoadingMore(false);
+    }
+  }, [apollo, nextCursor, towerVariables]);
+  // The next page loads by itself when the end of the list comes into view; the button stays for keyboards.
+  const listEnd = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    const node = listEnd.current;
+    if (!node || !nextCursor || moreError || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver((entries) => { if (entries.some((entry) => entry.isIntersecting)) void loadMore(); }, { rootMargin: '600px 0px' });
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [nextCursor, moreError, loadMore]);
   const onScreenIds = useMemo(() => Array.from(new Set(items.map((row: any) => String(row.id || '')).filter(Boolean))).sort(), [items]);
   const { data: freeData, refetch: refetchFree } = useQuery(FREE_STOCK, { variables: { salesOrderIds: onScreenIds, take: 200 }, skip: !onScreenIds.length, errorPolicy: 'ignore', fetchPolicy: 'cache-and-network' });
   const freeRows: FreeStockRow[] = Array.isArray(freeData?.waitingOrdersWithFreeStock) ? freeData.waitingOrdersWithFreeStock : [];
@@ -126,7 +185,7 @@ export default function OrdersPage() {
       setNotice(filled.length
         ? `Stock allocation re-run: reserved ${filled.slice(0, 8).map(part).join('; ')}${filled.length > 8 ? ` and ${filled.length - 8} more` : ''}. ${Number(result?.checkedProducts || 0)} item${Number(result?.checkedProducts || 0) === 1 ? '' : 's'} checked.`
         : `Stock allocation re-run: nothing could be reserved right now. ${Number(result?.checkedProducts || 0)} item${Number(result?.checkedProducts || 0) === 1 ? '' : 's'} checked.`);
-      setSteps({}); setCursor(''); setItems([]);
+      setSteps({});
       await Promise.all([refetch(), refetchFree().catch(() => undefined)]);
     } catch (failure) {
       setNotice(describeApolloError(failure, 'OrderBookRerun').message);
@@ -134,13 +193,7 @@ export default function OrdersPage() {
       setReserving(''); setConfirmingRerun(false);
     }
   });
-  const tower = data?.salesOrderControlTower || { items: [], summary: {}, total: 0 };
-
-  useEffect(() => {
-    // The order book query is skipped on the Payment due view: nothing to copy then.
-    if (view === 'due' || !data?.salesOrderControlTower) return;
-    if (!cursor) setItems(data.salesOrderControlTower.items || []);
-  }, [data, cursor, view]);
+  const tower = firstPage || { items: [], summary: {}, total: 0 };
 
   // Next steps for the orders on screen that were not asked for yet (the API takes up to 100 at a time).
   const mounted = useRef(true);
@@ -169,27 +222,17 @@ export default function OrdersPage() {
   const brands: string[] = [...(filterData?.productBrands || [])].filter(Boolean).sort();
   const categories: string[] = [...(filterData?.productCategories || [])].filter(Boolean).sort();
   const locations: any[] = (filterData?.stockLocations || []).filter((row: any) => row.code !== 'IN-TRANSIT');
-  const resetPage = (next: () => void) => {
-    setCursor('');
-    setItems([]);
-    next();
-  };
-  const loadMore = async () => {
-    if (!tower.nextCursor || loading) return;
-    const result = await fetchMore({ variables: { cursor: tower.nextCursor } });
-    const nextItems = result.data?.salesOrderControlTower?.items || [];
-    setItems((current) => [...current, ...nextItems.filter((row: any) => !current.some((existing) => existing.id === row.id))]);
-    setCursor(tower.nextCursor);
-  };
+  // A filter change asks for a new page one; the pages kept for the old one stop showing by themselves.
+  const resetPage = (next: () => void) => { setMoreError(''); next(); };
   useEffect(() => {
     const saved = localStorage.getItem('mp.orders.view'); if (!saved) return;
     try { const view = JSON.parse(saved); setBrand(view.brand || ''); setCategory(view.category || ''); setLocationId(view.locationId || ''); setPromisedRisk(view.promisedRisk || ''); setCompleteness(view.completeness || ''); setSort(view.sort || 'newest'); } catch { localStorage.removeItem('mp.orders.view'); }
   }, []);
   const saveView = () => localStorage.setItem('mp.orders.view', JSON.stringify({ brand, category, locationId, promisedRisk, completeness, sort }));
-  const clearAdvanced = () => { setBrand(''); setCategory(''); setLocationId(''); setPromisedRisk(''); setCompleteness(''); setSort('newest'); setCursor(''); setItems([]); };
+  const clearAdvanced = () => { setBrand(''); setCategory(''); setLocationId(''); setPromisedRisk(''); setCompleteness(''); setSort('newest'); setMoreError(''); };
   const exportCsv = () => {
     const quote = (value: unknown) => `"${String(value ?? '').replaceAll('"', '""')}"`;
-    const csv = [['Order','Customer','Status','Payment','Total','Advance','Left to dispatch','Waiting for stock'], ...items.map((row: any) => [row.orderNumber,documentParty(row, row.customer).label,row.fulfillmentStatus,row.paymentMode,row.totalAmount,row.advanceAmount,row.quantityText?.leftToDispatch,row.quantityText?.waiting])].map((line) => line.map(quote).join(',')).join('\n');
+    const csv = [['Order','Placed on','Customer','Status','Payment','Total','Advance','Left to dispatch','Waiting for stock'], ...items.map((row: any) => [row.orderNumber,dateText(row.createdAt),documentParty(row, row.customer).label,row.fulfillmentStatus,row.paymentMode,row.totalAmount,row.advanceAmount,row.quantityText?.leftToDispatch,row.quantityText?.waiting])].map((line) => line.map(quote).join(',')).join('\n');
     const link = document.createElement('a'); link.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' })); link.download = 'marble-park-order-view.csv'; link.click(); URL.revokeObjectURL(link.href);
   };
 
@@ -202,7 +245,7 @@ export default function OrdersPage() {
         onClose={() => setCancelling(null)}
         onDone={async (result) => {
           setNotice(result.notice); setNoticeHref(result.href);
-          setSteps({}); setCursor(''); setItems([]);
+          setSteps({});
           await refetch();
         }}
       />
@@ -280,8 +323,8 @@ export default function OrdersPage() {
       </section>
 
       <section className="overflow-hidden rounded-r5 border border-[var(--line)] bg-[var(--surface)] shadow-md-soft">
-        <div className="hidden grid-cols-[1.1fr_1fr_1fr_0.8fr_1fr] gap-4 border-b border-[var(--line)] bg-[var(--muted)] px-5 py-4 text-xs font-black uppercase tracking-[0.16em] text-[var(--ink-4)] lg:grid">
-          <div>Order / customer</div><div>Fulfilment</div><div>Payment</div><div className="text-right">Value</div><div>Documents</div>
+        <div className="hidden grid-cols-[1.1fr_0.55fr_1fr_1fr_0.8fr_1fr] gap-4 border-b border-[var(--line)] bg-[var(--muted)] px-5 py-4 text-xs font-black uppercase tracking-[0.16em] text-[var(--ink-4)] lg:grid">
+          <div>Order / customer</div><div>Placed on</div><div>Fulfilment</div><div>Payment</div><div className="text-right">Value</div><div>Documents</div>
         </div>
         <div className="divide-y divide-[var(--line)]">
           {loading && !items.length ? <div role="status" aria-label="Loading orders" className="space-y-3 p-5"><Skeleton className="h-20 w-full" /><Skeleton className="h-20 w-full" /><Skeleton className="h-20 w-full" /></div> : null}
@@ -295,9 +338,11 @@ export default function OrdersPage() {
             const linesReady = orderLines.filter((line: any) => Number(line.readyQuantity || 0) > 0).length;
             const linesDone = orderLines.filter((line: any) => Number(line.dispatchedQuantity || 0) >= Number(line.orderedQuantity || 0) && Number(line.orderedQuantity || 0) > 0).length;
             const reserveText = reserveNowText(freeRows, order.id);
-            return <article key={order.id} className="p-5">
-              <div className="grid gap-5 lg:grid-cols-[1.1fr_1fr_1fr_0.8fr_1fr] lg:items-center">
+            const placed = placedAge(order.createdAt);
+            return <article key={order.id} className="p-5 [content-visibility:auto] [contain-intrinsic-size:auto_220px]">
+              <div className="grid gap-5 lg:grid-cols-[1.1fr_0.55fr_1fr_1fr_0.8fr_1fr] lg:items-center">
               <div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><Link href={`/dashboard/orders/${order.id}`} className="text-lg font-black text-[var(--ink)] hover:underline">{order.orderNumber}</Link><StatusPill tone={statusTone(order.fulfillmentStatus)} className="capitalize">{statusLabel(order.fulfillmentStatus)}</StatusPill></div>{order.quoteId ? <Link href={`/dashboard/quotes/${order.quoteId}`} className="mt-1 block truncate text-xs font-bold text-[var(--brand-700)] hover:underline">Quote {order.quoteNumber || order.quoteId}</Link> : <p className="mt-1 text-xs font-bold text-[var(--brand-700)]">Direct sales order</p>}<p className="mt-2 truncate text-sm font-black text-[var(--ink)]">{documentParty(order, order.customer).label || 'Customer'}</p><p className="text-xs font-semibold text-[var(--ink-4)]">{order.owner?.name || 'Sales user'} · {order.lines?.length || 0} line(s)</p></div>
+              <div className="text-xs font-bold text-[var(--ink-4)]"><p className="text-xs font-black uppercase tracking-wider text-[var(--ink-5)] lg:hidden">Placed on</p><p className="text-sm font-black text-[var(--ink)]"><time dateTime={order.createdAt ? new Date(order.createdAt).toISOString() : undefined}>{dateText(order.createdAt) || 'Not recorded'}</time></p>{placed.time ? <p className="mt-0.5">{placed.time} · {placed.age}</p> : null}</div>
               <div className="space-y-2 text-xs font-bold text-[var(--ink-3)]"><div className="flex justify-between gap-3"><span>Ready</span><span className="text-right text-emerald-700">{texts.ready || '0'}</span></div><div className="flex justify-between gap-3"><span>Waiting</span><span className="text-right text-amber-800">{texts.waiting || '0'}</span></div><div className="flex justify-between gap-3"><span>Left to dispatch</span><span className="text-right text-[var(--brand-700)]">{texts.leftToDispatch || '0'}</span></div><div className="h-1.5 overflow-hidden rounded-full bg-[var(--muted)]"><div className="h-full rounded-full bg-emerald-500" style={{ width: `${orderLines.length ? Math.min(100, (linesDone / orderLines.length) * 100) : 0}%` }} /></div><p className="text-xs uppercase tracking-wider text-[var(--ink-5)]">{texts.dispatched || '0'} of {texts.ordered || '0'} sent · {linesReady} of {orderLines.length} line{orderLines.length === 1 ? '' : 's'} ready</p></div>
               <div><span className={`inline-flex rounded-full px-3 py-1.5 text-xs font-black uppercase tracking-wider ${order.paymentMode === 'cash' ? 'bg-emerald-50 text-emerald-800' : 'bg-blue-50 text-blue-800'}`}>{order.paymentMode} · {order.paymentStatus}</span><p className="mt-2 text-xs font-bold text-[var(--ink-4)]">Received {money(order.receivedAmount ?? order.advanceAmount)}</p><p className="mt-1 text-xs font-bold text-[var(--ink-4)]">{order.paymentTerms || 'Terms not recorded'}</p></div>
               <div className="text-left lg:text-right"><p className="text-xl font-black text-[var(--ink)]">{money(order.totalAmount)}</p><p className={`mt-1 text-xs font-semibold ${Number(order.balanceDue ?? 0) > 0 && order.paymentMode === 'cash' ? 'font-black text-[var(--danger-fg)]' : 'text-[var(--ink-4)]'}`}>Due {money(order.balanceDue ?? Math.max(0, Number(order.totalAmount || 0) - Number(order.advanceAmount || 0)))}</p><p className="mt-1 text-xs font-bold uppercase tracking-wider text-[var(--ink-5)]">{order.promisedDate ? `Promise ${new Date(order.promisedDate).toLocaleDateString('en-IN')}` : 'No promise date'}</p></div>
@@ -307,7 +352,12 @@ export default function OrdersPage() {
             </article>;
           })}
         </div>
-        {tower.nextCursor ? <div className="border-t border-[var(--line)] p-4 text-center"><button type="button" disabled={loading} aria-busy={loading || undefined} onClick={loadMore} className="min-h-11 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-4 py-2 text-xs font-black uppercase tracking-wider text-[var(--brand-700)] disabled:opacity-50">{loading ? 'Loading...' : 'Load more orders'}</button></div> : null}
+        {items.length ? <div ref={listEnd} className="flex flex-wrap items-center justify-center gap-3 border-t border-[var(--line)] p-4 text-center">
+          <p className="text-xs font-bold text-[var(--ink-4)]" aria-live="polite">Showing {items.length.toLocaleString('en-IN')} of {Number(tower.total || items.length).toLocaleString('en-IN')} orders{!nextCursor ? ' · end of the list' : ''}</p>
+          {nextCursor ? <button type="button" disabled={loadingMore} aria-busy={loadingMore || undefined} onClick={() => { setMoreError(''); void loadMore(); }} className="min-h-11 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-4 py-2 text-xs font-black uppercase tracking-wider text-[var(--brand-700)] disabled:opacity-50">{loadingMore ? 'Loading more orders...' : moreError ? 'Try again' : 'Load more orders'}</button> : null}
+          {items.length > PAGE_SIZE ? <button type="button" onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })} className="inline-flex min-h-11 items-center rounded-xl px-3 py-2 text-xs font-black uppercase tracking-wider text-[var(--ink-3)]"><ArrowUp className="mr-1.5 h-4 w-4" aria-hidden="true" />Back to top</button> : null}
+          {moreError ? <p role="alert" className="basis-full text-xs font-semibold text-[var(--danger-fg)]">More orders could not be loaded: {moreError}</p> : null}
+        </div> : null}
       </section>
       </>}
     </div>

@@ -672,9 +672,11 @@ export class QuotesResolver {
     @Args('sort', { nullable: true }) sort?: string,
     @Args('cursor', { nullable: true }) cursor?: string,
     @Args('take', { type: () => Number, nullable: true }) take?: number,
+    @Args('pageOnly', { type: () => Boolean, nullable: true }) pageOnly?: boolean,
   ) {
     const user = await requireRoles(this.prisma, ctx, ['admin', 'owner', 'sales_manager', 'sales', 'office_staff', 'dispatch_ops']);
     return this.quotes.salesOrderControlTower({
+      pageOnly,
       search,
       fulfillmentStatus,
       paymentMode,

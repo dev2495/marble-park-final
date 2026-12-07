@@ -61,4 +61,31 @@ describe('polish: dispatch queue by order, per-unit chips, quote search by billi
     expect(await search(`zephyr${tag}`)).toEqual([]);
     expect(await search(`quillon${tag}`)).toEqual([own.id]);
   });
+  it('the order book walks every page once: each page starts after the last, later pages carry rows only', async () => {
+    // Dec 2026: "Load more" kept asking for page two, so the list stopped growing after two pages.
+    const w = await h.world(admin, { stock: 50 });
+    const made: string[] = [];
+    for (let index = 0; index < 7; index += 1) made.push((await w.directOrder({ qty: 1 })).id);
+    const TOWER = `query($search: String, $cursor: String, $take: Float, $pageOnly: Boolean) { salesOrderControlTower(search: $search, cursor: $cursor, take: $take, pageOnly: $pageOnly) }`;
+    const first = (await admin.gql(TOWER, { search: w.product.sku, take: 3 })).salesOrderControlTower;
+    expect(first.total).toBe(7);
+    expect(first.summary.orders).toBe(7);
+    expect(first.items[0].createdAt).toBeTruthy();
+    const seen: string[] = first.items.map((row: any) => row.id);
+    let cursor = first.nextCursor;
+    let pages = 1;
+    while (cursor) {
+      const page = (await admin.gql(TOWER, { search: w.product.sku, take: 3, cursor, pageOnly: true })).salesOrderControlTower;
+      expect(page.summary).toBeNull();
+      seen.push(...page.items.map((row: any) => row.id));
+      cursor = page.nextCursor;
+      pages += 1;
+      expect(pages).toBeLessThan(10);
+    }
+    expect(pages).toBe(3);
+    expect(new Set(seen).size).toBe(7);
+    expect([...seen].sort()).toEqual([...made].sort());
+    // Newest first: each page continues from the one before.
+    expect(seen).toEqual([...made].reverse());
+  });
 });
