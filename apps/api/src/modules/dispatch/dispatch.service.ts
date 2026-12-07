@@ -14,6 +14,7 @@ import { refusesPartBox } from '@marble-park/pricing-contract/box-quantity';
 import { batchWarningsTx } from '../fulfilment/order-changes.service';
 import { sellingText } from '../common/backorder-fill';
 import { addToUnits, unitsText, type UnitQuantity } from '../fulfilment/order-readings';
+import { withSerializableRetry } from '../common/serializable-retry';
 
 export interface CreateDispatchJobInput {
   quoteId?: string;
@@ -758,7 +759,9 @@ export class DispatchService {
     const normalizedAction = String(action || '').trim().toLowerCase();
     if (!['start', 'pick', 'pack', 'complete', 'cancel'].includes(normalizedAction)) throw new BadRequestException('Unsupported pick-list action');
     const inputLines = new Map((this.normalizeLines(input?.lines) || []).map((row: any) => [String(row.pickLineId || row.id || ''), row]));
-    return this.prisma.$transaction(async (tx: any) => {
+    // Retried when Postgres refuses it for a concurrent change (a challan or another save on the same
+    // pick at that moment); each attempt re-reads the pick, so a retry never applies a stale step.
+    return withSerializableRetry(() => this.prisma.$transaction(async (tx: any) => {
       const pick = await tx.pickList.findUnique({ where: { id }, include: { lines: { include: { product: true } } } });
       if (!pick) throw new NotFoundException('Pick list not found');
       if (normalizedAction === 'cancel') {
@@ -827,7 +830,10 @@ export class DispatchService {
           if (line.packedQuantity > 0) {
             await tx.pickLine.update({ where: { id: line.id }, data: { requestedQuantity: line.packedQuantity, pickedQuantity: line.packedQuantity, status: 'packed', updatedAt: new Date() } });
           } else {
-            await tx.pickLine.update({ where: { id: line.id }, data: { requestedQuantity: 0, pickedQuantity: 0, status: 'cancelled', updatedAt: new Date() } });
+            // Nothing packed: the line drops off this pick. It keeps its requested quantity, because
+            // PickLine_quantities_chk needs requestedQuantity > 0 (writing 0 here failed every Complete
+            // with a zero line, Dec 2026); every reader already skips cancelled pick lines.
+            await tx.pickLine.update({ where: { id: line.id }, data: { pickedQuantity: 0, packedQuantity: 0, status: 'cancelled', updatedAt: new Date() } });
           }
         }
         await tx.pickList.update({ where: { id }, data: { status: 'completed', completedAt: new Date(), updatedAt: new Date() } });
@@ -838,7 +844,7 @@ export class DispatchService {
       return tx.pickList.findUnique({
         where: { id }, include: { salesOrder: true, location: true, lines: { include: { salesOrderLine: true, product: true, lot: true, location: true } } },
       });
-    }, { isolationLevel: 'Serializable', timeout: 30000 });
+    }, { isolationLevel: 'Serializable', timeout: 30000 }), 3, 'Someone else saved this pick list at the same moment. Refresh and check it before trying again.');
   }
 
   async createChallan(data: CreateChallanInput, actorUserId = 'system', actorRole = '') {

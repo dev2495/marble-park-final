@@ -139,7 +139,7 @@ describe('order page: detail, next steps, units and part ready', () => {
     expect(d.lines[0].waitingText).toBe(`${po.poNumber}, ETA 2 Dec`);
     expect(d.lines[0].waitingOn[0]).toMatchObject({ onPo: true, poNumber: po.poNumber, quantity: 4 });
     expect(d.supply.demands[0]).toMatchObject({ sku: w.product.sku, status: 'ordered', quantity: 4, ordered: 4, received: 0 });
-    expect(d.supply.demands[0].purchaseOrders[0]).toMatchObject({ poNumber: po.poNumber, ordered: 4, received: 0 });
+    expect(d.supply.demands[0].purchaseOrders[0]).toMatchObject({ poNumber: po.poNumber, ordered: 4, received: 0, poOtherLinesOpen: 0 });
 
     // Admin can buy, but everything waiting is already on a PO: no button, only the wait.
     expect(await step(admin, order.id)).toMatchObject({ action: 'waiting', label: null, href: null, waitingText: `Waiting: ${po.poNumber}, ETA 2 Dec` });
@@ -148,6 +148,24 @@ describe('order page: detail, next steps, units and part ready', () => {
     expect(tower.items.find((item: any) => item.id === order.id).lines[0].waitingText).toBe(`${po.poNumber}, ETA 2 Dec`);
     const register = (await admin.gql(REGISTER, { search: order.orderNumber })).reservedDispatchLines;
     expect(register.items[0]).toMatchObject({ status: 'pending_inward', nextAction: 'Receive or convert PO' });
+  });
+
+  it('a received PO line reads as received although another order\'s line keeps the PO partial', async () => {
+    // PO/2026/0132 (Dec 2026): this order's line was all in, but the card showed the whole PO's "partial received".
+    const w = await h.world(admin, { stock: 0 });
+    const order = await w.directOrder({ qty: 4 });
+    const demand = await h.prisma.purchaseDemand.findFirst({ where: { sourceOrderId: order.id } });
+    const po = await h.prisma.purchaseOrder.create({
+      data: { id: `po2-${w.stamp}`, poNumber: `PO/TEST2/${w.stamp}`, vendorName: 'Harness vendor', status: 'partial_received', createdBy: admin.userId, updatedAt: new Date() },
+    });
+    await h.prisma.purchaseOrderLine.create({
+      data: { id: `pol2a-${w.stamp}`, purchaseOrderId: po.id, purchaseDemandId: demand!.id, productId: w.product.id, sku: w.product.sku, name: w.product.name, category: 'Faucets', brand: 'Harness', orderedQuantity: 4, receivedQuantity: 4, status: 'received', updatedAt: new Date() },
+    });
+    await h.prisma.purchaseOrderLine.create({
+      data: { id: `pol2b-${w.stamp}`, purchaseOrderId: po.id, sku: 'OTHER-ORDER-SKU', name: 'Another order\'s goods', category: 'Faucets', brand: 'Harness', orderedQuantity: 32, status: 'ordered', updatedAt: new Date() },
+    });
+    const d = await detail(admin, order.id);
+    expect(d.supply.demands[0].purchaseOrders[0]).toMatchObject({ poNumber: po.poNumber, lineStatus: 'received', poStatus: 'partial_received', poOtherLinesOpen: 1, ordered: 4, received: 4 });
   });
 
   it('a piece item reads in pieces, money shows the advance and the balance, and a collected balance ends the next steps', async () => {

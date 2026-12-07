@@ -31,9 +31,11 @@ export function SupplyTab({ detail }: { detail: any }) {
                   <Link href={po.purchaseOrderId ? `/dashboard/procurement/po/${po.purchaseOrderId}` : `/dashboard/procurement?view=orders&search=${encodeURIComponent(po.poNumber || '')}`} className="underline-offset-2 hover:underline">{po.poNumber}</Link>
                   <span className="font-semibold text-[var(--ink-4)]">{po.vendorName ? ` · ${po.vendorName}` : ''}</span>
                 </p>
-                <div className="flex items-center gap-2">{po.expectedDate ? <span className="text-xs font-bold text-[var(--ink-3)]">ETA {dateText(po.expectedDate)}</span> : null}<Pill status={po.poStatus || po.lineStatus} /></div>
+                <div className="flex items-center gap-2">{po.expectedDate ? <span className="text-xs font-bold text-[var(--ink-3)]">ETA {dateText(po.expectedDate)}</span> : null}<Pill status={po.lineStatus || po.poStatus} /></div>
               </div>
               <p className="mt-1 text-xs font-semibold text-[var(--ink-4)]">Ordered {qtyText(po.ordered, demand)} · received {qtyText(po.received, demand)}{po.cancelled ? ` · cancelled ${qtyText(po.cancelled, demand)}` : ''}</p>
+              {/* The pill is this line; the PO as a whole may still wait for other orders' goods. */}
+              {Number(po.poOtherLinesOpen || 0) > 0 ? <p className="mt-0.5 text-xs font-semibold text-[var(--ink-4)]">{po.poNumber} as a whole: {po.poOtherLinesOpen} other {Number(po.poOtherLinesOpen) === 1 ? 'line' : 'lines'} still to come</p> : null}
               {po.receipts.length ? <ul className="mt-2 space-y-2">{po.receipts.map((receipt: any) => (
                 <li key={receipt.id} className="rounded-lg bg-[var(--muted)] px-3 py-2 text-xs font-semibold text-[var(--ink-2)]">
                   <p className="font-black text-[var(--ink)]"><ArrowDown className="mr-1 inline h-3 w-3 text-[var(--ink-5)]" aria-hidden="true" />{receipt.grnNumber} · {dateText(receipt.receivedDate)}</p>

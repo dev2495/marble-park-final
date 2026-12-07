@@ -336,10 +336,13 @@ export class OrderDetailService {
     const poLines: any[] = await this.db.purchaseOrderLine.findMany({ where: { purchaseDemandId: { in: demandIds } }, orderBy: { createdAt: 'asc' } });
     const poIds = Array.from(new Set(poLines.map((row) => row.purchaseOrderId))) as string[];
     const poLineIds = poLines.map((row) => row.id) as string[];
-    const [pos, grnLines]: any[] = await Promise.all([
+    const [pos, grnLines, allPoLines]: any[] = await Promise.all([
       poIds.length ? this.db.purchaseOrder.findMany({ where: { id: { in: poIds } }, select: { id: true, poNumber: true, vendorName: true, status: true, expectedDate: true } }) : [],
       poLineIds.length ? this.db.goodsReceiptLine.findMany({ where: { purchaseOrderLineId: { in: poLineIds } }, include: { goodsReceiptNote: { select: { id: true, grnNumber: true, receivedDate: true, status: true } }, lot: { select: { id: true, lotNumber: true } } }, orderBy: { createdAt: 'asc' } }) : [],
+      // Every line of those POs: a PO often carries other orders' goods, and its status covers all of them.
+      poIds.length ? this.db.purchaseOrderLine.findMany({ where: { purchaseOrderId: { in: poIds } }, select: { id: true, purchaseOrderId: true, orderedQuantity: true, receivedQuantity: true, cancelledQuantity: true } }) : [],
     ]);
+    const stillToCome = (line: any) => n(line.receivedQuantity) + n(line.cancelledQuantity) < n(line.orderedQuantity);
     const lotIds = Array.from(new Set((grnLines as any[]).map((row) => row.lotId).filter(Boolean))) as string[];
     // Where each receipt went: the reservations written on its lot, by order.
     const reserved: any[] = lotIds.length
@@ -371,6 +374,8 @@ export class OrderDetailService {
             return {
               id: poLine.id, purchaseOrderId: poLine.purchaseOrderId, poNumber: po?.poNumber || null, vendorName: po?.vendorName || null, poStatus: po?.status || null,
               expectedDate: iso(po?.expectedDate || demand.expectedDate), lineStatus: poLine.status,
+              // Other lines on the same PO still waiting: why the PO can be "partial received" while this line is in.
+              poOtherLinesOpen: (allPoLines as any[]).filter((row) => row.purchaseOrderId === poLine.purchaseOrderId && row.id !== poLine.id && stillToCome(row)).length,
               ordered: sell(poLine.orderedQuantity), received: sell(poLine.receivedQuantity), cancelled: sell(poLine.cancelledQuantity),
               receipts: (grnByPoLine.get(poLine.id) || []).map((grn) => {
                 const byOrder = new Map<string, number>();

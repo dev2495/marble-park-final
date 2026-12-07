@@ -2274,7 +2274,8 @@ export class ProcurementService {
 
   private async refreshPurchaseOrderStatusTx(tx: any, purchaseOrderId: string) {
     const lines = await tx.purchaseOrderLine.findMany({ where: { purchaseOrderId } });
-    const received = lines.filter((line: any) => Number(line.receivedQuantity || 0) >= Number(line.orderedQuantity || 0)).length;
+    // A line is done when what came in plus what was cancelled covers what was ordered.
+    const received = lines.filter((line: any) => Number(line.receivedQuantity || 0) + Number(line.cancelledQuantity || 0) >= Number(line.orderedQuantity || 0)).length;
     const partial = lines.some((line: any) => Number(line.receivedQuantity || 0) > 0);
     const status = received === lines.length ? 'received' : partial ? 'partial_received' : 'ordered';
     await tx.purchaseOrder.update({ where: { id: purchaseOrderId }, data: { status, updatedAt: new Date(), closedAt: status === 'received' ? new Date() : undefined } });

@@ -168,4 +168,37 @@ describe('boxed tiles: whole boxes per order line across lots', () => {
     expect(await h.prisma.reservation.count({ where: { salesOrderId: order.id, status: { in: ['reserved', 'backordered'] } } })).toBe(0);
     expect(await expectStockBooksAgree(h, w.product.id)).toMatchObject({ onHand: 3, reserved: 0, available: 3 });
   });
+
+  it('a pick with one line packed as zero completes; that line drops off and its stock stays held for the next pick', async () => {
+    // Dec 2026: Complete wrote requestedQuantity 0 on the zero line, PickLine_quantities_chk refused it,
+    // and staff saw "The request could not be completed" on every retry.
+    const w = await h.world(admin, { stock: 0 });
+    const { tile, order, line, held } = await tileOnTwoLots(w, 58, 284, 38);
+    const lot1 = held.find((r) => Number(r.quantity) === 58)!;
+    const lot2 = held.find((r) => Number(r.quantity) === 284)!;
+    const made = await createPick(w, order.id, [row(line, lot1, 58), row(line, lot2, 122)]);
+    expect(made.errors).toBeUndefined();
+    const pick = made.data.createPickList;
+    const p1 = pick.lines.find((l: any) => l.lotId === lot1.lotId);
+    const p2 = pick.lines.find((l: any) => l.lotId === lot2.lotId);
+    expect((await transition(pick.id, 'pick', { lines: JSON.stringify([{ pickLineId: p1.id, pickedQuantity: 0 }, { pickLineId: p2.id, pickedQuantity: 117 }]) })).errors).toBeUndefined();
+    expect((await transition(pick.id, 'pack', { lines: JSON.stringify([{ pickLineId: p1.id, packedQuantity: 0 }, { pickLineId: p2.id, packedQuantity: 117 }]) })).errors).toBeUndefined();
+    const done = await transition(pick.id, 'complete');
+    expect(done.errors).toBeUndefined();
+    expect(done.data.transitionPickList.status).toBe('completed');
+    const zero = await h.prisma.pickLine.findUnique({ where: { id: p1.id } });
+    expect(zero).toMatchObject({ status: 'cancelled', pickedQuantity: 0, packedQuantity: 0, requestedQuantity: 58 });
+    // The challan carries only the packed line.
+    const challan = await challanWith(w, order.id, { pickListId: pick.id, lines: [{ pickLineId: p2.id, dispatchQty: 117 }] });
+    await w.dispatch(challan.id);
+    const sent = await h.prisma.dispatchLine.findMany({ where: { challanId: challan.id } });
+    expect(sent.map((l: any) => [l.lotId, Number(l.dispatchedQuantity)])).toEqual([[lot2.lotId, 117]]);
+    // Lot 1 was never picked: it is still held for the order and the next pick can take it.
+    const stillHeld = await h.prisma.lotReservation.findMany({ where: { salesOrderLineId: line.id, lotId: lot1.lotId, status: 'reserved' } });
+    expect(stillHeld.reduce((sum: number, r: any) => sum + Number(r.quantity), 0)).toBe(58);
+    const next = await createPick(w, order.id);
+    expect(next.errors).toBeUndefined();
+    expect(next.data.createPickList.lines.some((l: any) => l.lotId === lot1.lotId && Number(l.requestedQuantity) === 58)).toBe(true);
+    await expectStockBooksAgree(h, tile.id);
+  });
 });
