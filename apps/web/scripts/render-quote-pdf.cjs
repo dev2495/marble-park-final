@@ -79,8 +79,9 @@ const styles = StyleSheet.create({
   coverQuotationTab: { position: 'absolute', left: '20%', right: '20%', bottom: 195, backgroundColor: colors.charcoal, paddingVertical: 12, paddingHorizontal: 28, borderRadius: 0 },
   coverQuotationText: { fontSize: 26, fontWeight: 900, color: '#ffffff', textAlign: 'center', letterSpacing: 4 },
   coverRibbon: { position: 'absolute', bottom: 0, left: 0, right: 0, backgroundColor: colors.charcoal, color: '#ffffff', paddingVertical: 22, paddingHorizontal: 36 },
-  coverRibbonGrid: { flexDirection: 'row', justifyContent: 'space-between' },
-  coverRibbonCol: { flexDirection: 'column', gap: 8 },
+  coverRibbonGrid: { flexDirection: 'row', justifyContent: 'space-between', gap: 18 },
+  // Each column takes half: a long client name wraps instead of running into the date.
+  coverRibbonCol: { flexDirection: 'column', gap: 8, flex: 1 },
   coverRibbonLine: { fontSize: 11.5, color: '#ffffff' },
   coverRibbonStrong: { fontWeight: 800 },
   compactBanner: { marginTop: -18, marginLeft: -22, marginRight: -22, marginBottom: 10, height: 205, backgroundColor: colors.line },
@@ -174,6 +175,8 @@ const styles = StyleSheet.create({
   brandLogoTile: { width: 60, height: 30, borderWidth: 1, borderColor: colors.line, backgroundColor: '#ffffff', padding: 4, alignItems: 'center', justifyContent: 'center' },
   brandLogo: { width: 52, height: 21, objectFit: 'contain' },
   brandLogoName: { fontSize: 6, fontWeight: 800, color: colors.ink, textAlign: 'center' },
+  footerLeft: { maxWidth: '44%', fontWeight: 700 },
+  footerRight: { maxWidth: '50%', textAlign: 'right', paddingRight: 22 },
   footer: { position: 'absolute', bottom: 18, left: 28, right: 28, borderTopWidth: 1, borderTopColor: colors.line, paddingTop: 7, flexDirection: 'row', justifyContent: 'space-between', color: colors.tan, fontSize: 7.4 },
   pageNumber: { color: colors.tan, fontSize: 7.4 },
   // ---- Closing thank-you page ----
@@ -195,6 +198,16 @@ function discountPercent(rate) {
   return `${Number.isInteger(rounded) ? rounded.toFixed(0) : rounded.toFixed(1)}%`;
 }
 const ULID_LIKE = /^[0-9A-HJKMNP-TV-Z]{26}$/;
+/**
+ * The sales person on the quote (its owner) and their mobile from their profile, so the client
+ * knows whom to call. Without a mobile on the profile, the company phone from Settings stands in.
+ */
+function salesContact(quote, settings) {
+  const name = String(quote.owner?.name || '').trim() || 'Marble Park Team';
+  const phone = String(quote.owner?.phone || '').trim() || String((settings && settings.supportPhone) || '').trim();
+  return { name, phone, line: phone ? `${name} · ${phone}` : name };
+}
+
 function preparedByName(quote, quoteMeta) {
   const prepared = String(quoteMeta.preparedByName || '').trim() || (ULID_LIKE.test(String(quoteMeta.preparedBy || '')) ? '' : String(quoteMeta.preparedBy || '').trim());
   return prepared || quote.owner?.name || 'Marble Park Team';
@@ -542,21 +555,23 @@ function finishFor(line) {
   return String(line.name || '').toLowerCase().includes(finish.toLowerCase()) ? '' : finish;
 }
 
-function BrandStrip({ payload, quoteMeta, requestUrl }) {
+function BrandStrip({ payload, quoteMeta, requestUrl, dark = false, small = false }) {
   const e = React.createElement;
   const brands = selectedBrands(payload, quoteMeta);
   if (!brands.length) return null;
-  return e(View, { style: styles.brandStrip, wrap: false },
+  // On the dark closing page the heading is light so it can be read.
+  // Small: one-page selection quotes, where full-size tiles would push the logos onto a page of their own.
+  return e(View, { style: [styles.brandStrip, dark ? { borderTopColor: '#5a5a5a' } : null, small ? { marginTop: 5, paddingTop: 5 } : null], wrap: false },
     e(View, { style: styles.brandStripTitleRow },
-      e(Text, { style: styles.brandStripTitle }, 'Brands selected for this quotation'),
-      e(Text, { style: styles.brandStripHint }, `${brands.length} served brand${brands.length === 1 ? '' : 's'}`),
+      e(Text, { style: [styles.brandStripTitle, dark ? { color: '#f1dfd6' } : null] }, 'Brands we serve'),
+      e(Text, { style: [styles.brandStripHint, dark ? { color: '#bdbdbd' } : null] }, `${brands.length} brand${brands.length === 1 ? '' : 's'}`),
     ),
-    e(View, { style: styles.brandLogoGrid },
+    e(View, { style: [styles.brandLogoGrid, small ? { gap: 4 } : null] },
       ...brands.map((brand) => {
         const src = buildAbsoluteUrl(safeJson(brand.metadata, {}).logoUrl, requestUrl);
         if (!src) return null;
-        return e(View, { key: String(brand.id), style: styles.brandLogoTile },
-          e(Image, { src, style: styles.brandLogo }),
+        return e(View, { key: String(brand.id), style: [styles.brandLogoTile, small ? { width: 42, height: 22, padding: 2 } : null] },
+          e(Image, { src, style: [styles.brandLogo, small ? { width: 38, height: 16 } : null] }),
         );
       }),
     ),
@@ -649,8 +664,9 @@ function CoverPage({ quote, settings, requestUrl, quoteMeta }) {
   const customerName = party ? party.billTo.name : (quote.customer?.name || 'Premium Client');
   const customerMobile = quote.customer?.mobile || quote.customer?.phone || '';
   const architect = quote.architectName || quote.architect?.name || quoteMeta.architectName || quote.customer?.architectName || '';
-  const sales = quote.owner?.name || quoteMeta.preparedBy || 'Marble Park Team';
-  const salesPhone = quote.owner?.phone || (settings && settings.supportPhone) || '';
+  const contact = salesContact(quote, settings);
+  const sales = contact.name;
+  const salesPhone = contact.phone;
   const date = fmtDate(quote.createdAt) || fmtDate(new Date());
   const tagline = quoteMeta.tagline || (settings && settings.documentTagline) || 'Premium bath, tile and surface selections for considered spaces.';
 
@@ -710,8 +726,8 @@ function CoverPage({ quote, settings, requestUrl, quoteMeta }) {
           ),
           sales
             ? e(Text, { style: styles.coverRibbonLine },
-                e(Text, { style: styles.coverRibbonStrong }, 'Sales Manager. PH :- '),
-                `${sales}${salesPhone ? ` PH:- ${salesPhone}` : ''}`,
+                e(Text, { style: styles.coverRibbonStrong }, 'SALES PERSON :- '),
+                `${sales}${salesPhone ? ` · PH ${salesPhone}` : ''}`,
               )
             : null,
           quote.quoteNumber
@@ -796,6 +812,7 @@ function CompactSelectionDocument({ payload, requestUrl }) {
           : [quote.customer?.name || 'Premium Client']),
         quote.projectName || quote.title || '',
         fmtDate(quote.createdAt),
+        `Sales person: ${salesContact(quote, settings).line}`,
         `Prepared by ${preparedByName(quote, quoteMeta)}`,
       ].filter(Boolean).join('\n')),
     ),
@@ -803,6 +820,7 @@ function CompactSelectionDocument({ payload, requestUrl }) {
       ...rows.map((row, index) => e(SelectionCard, { key: row.sku || row.tileCode || index, row, requestUrl, brands: payload.brands, compact: true, tight: Boolean(banner) })),
     ),
     e(Text, { style: styles.compactSelectionTerms }, terms),
+    e(BrandStrip, { payload, quoteMeta, requestUrl, small: true }),
     e(View, { style: styles.footer },
       e(Text, null, `${settings.companyName || 'Marble Park'} · ${quoteTypeLabel(quote)} quotation`),
       e(Text, { render: ({ pageNumber, totalPages }) => `${pageNumber}/${totalPages}`, style: styles.pageNumber }),
@@ -838,8 +856,10 @@ function ClosingPage({ payload, settings, terms, bank, quoteMeta, requestUrl }) 
       e(Text, { style: styles.closingText }, terms),
       e(Text, { style: styles.closingTermsTitle }, 'Bank Details'),
       e(Text, { style: styles.closingText }, bank),
+      e(Text, { style: styles.closingTermsTitle }, 'Your Sales Person'),
+      e(Text, { style: styles.closingText }, salesContact(payload.quote, settings).line),
       settings?.supportEmail ? e(Text, { style: styles.closingText }, `For any questions: ${settings.supportEmail}${settings.supportPhone ? ` · ${settings.supportPhone}` : ''}`) : null,
-      e(BrandStrip, { payload, quoteMeta, requestUrl }),
+      e(BrandStrip, { payload, quoteMeta, requestUrl, dark: true }),
     ),
   );
 }
@@ -1067,7 +1087,8 @@ function PricedDocumentBody(payload, requestUrl) {
         e(Text, { style: [styles.label, { marginTop: 9 }] }, 'Valid Until'),
         e(Text, { style: styles.value }, fmtDate(quote.validUntil) || '30 days'),
         e(Text, { style: [styles.label, { marginTop: 9 }] }, 'Sales Person'),
-        e(Text, { style: styles.value }, quote.owner?.name || 'Marble Park Team'),
+        e(Text, { style: styles.value }, salesContact(quote, settings).name),
+        salesContact(quote, settings).phone ? e(Text, { style: styles.text }, `Mobile: ${salesContact(quote, settings).phone}`) : null,
         e(Text, { style: [styles.label, { marginTop: 9 }] }, 'Prepared By'),
         e(Text, { style: styles.text }, preparedByName(quote, quoteMeta)),
         confirmedByName(quoteMeta) ? e(Text, { style: [styles.label, { marginTop: 7 }] }, 'Confirmed By') : null,
@@ -1097,8 +1118,9 @@ function PricedDocumentBody(payload, requestUrl) {
     ),
     e(BrandStrip, { payload, quoteMeta, requestUrl }),
     e(View, { style: styles.footer },
-      e(Text, null, `Prepared by: ${preparedByName(quote, quoteMeta)}${confirmedByName(quoteMeta) ? ` · Confirmed by: ${confirmedByName(quoteMeta)}` : ''}`),
-      e(Text, null, settings.documentFooter || `Thank you for choosing ${settings.companyName || 'Marble Park'}. ${settings.supportEmail || ''}`),
+      // Who to call, on every page; prepared and confirmed by stay in the reference panel.
+      e(Text, { style: styles.footerLeft }, `Sales person: ${salesContact(quote, settings).line}`),
+      e(Text, { style: styles.footerRight }, settings.documentFooter || `Thank you for choosing ${settings.companyName || 'Marble Park'}. ${settings.supportEmail || ''}`),
       e(Text, { render: ({ pageNumber, totalPages }) => `${pageNumber}/${totalPages}`, style: styles.pageNumber }),
     ),
   );
