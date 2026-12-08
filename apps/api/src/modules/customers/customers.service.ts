@@ -114,7 +114,8 @@ export class CustomersService {
       : {};
     const customers = await this.prisma.customer.findMany({
       where,
-      orderBy: { name: 'asc' },
+      // Customers can share a name: the id keeps paging stable (no repeats or gaps between pages).
+      orderBy: [{ name: 'asc' }, { id: 'asc' }],
       take: Math.min(Math.max(Number(args?.take) || 50, 1), 101),
       skip: Math.max(Number(args?.skip) || 0, 0),
     });

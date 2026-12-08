@@ -176,6 +176,17 @@ export class LeadsResolver {
     return this.leads.findAll({ ownerId: canSeeAll ? ownerId : user.id, stage, search, take, skip });
   }
 
+  @Query(() => GraphQLJSON)
+  async leadSummary(
+    @Context() ctx: GraphqlRequestContext,
+    @Args('stage', { nullable: true }) stage?: string,
+    @Args('search', { nullable: true }) search?: string,
+  ) {
+    const user = await requireSession(this.prisma, ctx);
+    const canSeeAll = isPrivileged(user) || user.role === 'office_staff';
+    return this.leads.summary({ ownerId: canSeeAll ? undefined : user.id, stage, search });
+  }
+
   @Query(() => LeadOutput)
   async lead(@Args('id', { type: () => ID }) id: string, @Context() ctx: GraphqlRequestContext) {
     const user = await requireSession(this.prisma, ctx);

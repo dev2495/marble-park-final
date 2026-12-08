@@ -6,6 +6,7 @@ import { applyStockPostingTx, syncSalesOrderLinesForQuoteTx } from '../common/st
 import { Prisma } from '@prisma/client';
 import { mrpPerBaseUnit } from '../common/stock-units';
 import { computeStockAlertState, evaluateStockAlertTransitionsTx, isAlertingState, normalizeThreshold } from './stock-alerts';
+import { stockThreshold } from '../common/stock-status';
 import { inventoryTruthByProduct, zeroInventoryTruth } from '../common/inventory-truth';
 import { ACTIVE_DEMAND_STATUSES } from '../common/demand-status';
 
@@ -177,17 +178,25 @@ export class InventoryService {
         `)
       : [];
     const locationTotalByProduct = new Map(locationTotals.map((row: any) => [row.productId, row]));
+    // Ever stocked = has an active lot anywhere (the same test as the stock-state filter above).
+    const stockedGroups = productIds.length ? await (this.prisma.inventoryLot as any).groupBy({ by: ['productId'], where: { productId: { in: productIds }, status: 'active' }, _count: { _all: true } }) as any[] : [];
+    const everStocked = new Set(stockedGroups.map((group) => group.productId));
     return {
       items: page.map((row) => {
         const scoped = locationTotalByProduct.get(row.productId) || { onHand: 0, available: 0, reserved: 0, hold: 0, damaged: 0, onHandValue: 0, availableValue: 0, missingCostQuantity: 0 };
         const onHand = Number(scoped.onHand || 0);
         const available = Number(scoped.available || 0);
         const reserved = Number(scoped.reserved || 0);
-        const alertState = computeStockAlertState(available, row.lowStockThreshold, row.criticalStockThreshold);
+        // The same thresholds as the Low stock filter (effectiveLowThreshold): the category default
+        // stands in for the untouched default of 5, and a never-stocked item is never low or out.
+        const stocked = everStocked.has(row.productId);
+        const warning = stocked ? stockThreshold(row.product?.category, row.lowStockThreshold) : 0;
+        const alertState = computeStockAlertState(available, warning, stocked ? row.criticalStockThreshold : null);
         return ({
         ...row, onHand, available, reserved, hold: Number(scoped.hold || 0), damaged: Number(scoped.damaged || 0),
+        effectiveLowStockThreshold: warning,
         alertState,
-        stockState: available === 0 ? 'out_of_stock' : isAlertingState(alertState) ? 'low_stock' : reserved > 0 ? 'reserved' : 'available',
+        stockState: !stocked && onHand === 0 ? 'not_stocked' : available === 0 ? 'out_of_stock' : isAlertingState(alertState) ? 'low_stock' : reserved > 0 ? 'reserved' : 'available',
         onHandValue: Number(scoped.onHandValue || 0),
         availableValue: Number(scoped.availableValue || 0),
         retailValue: available * Number(row.product?.defaultNrpInclusive || 0),

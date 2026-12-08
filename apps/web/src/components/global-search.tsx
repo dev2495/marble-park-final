@@ -41,7 +41,11 @@ export function GlobalSearch() {
     ...group.items.map((item) => ({ id: `${group.key}-${item.kind}-${item.id}`, href: item.href, label: item.title, item })),
     ...(group.moreHref ? [{ id: `${group.key}-more`, href: group.moreHref, label: `See all in ${group.label}`, more: true }] : []),
   ]), [groups]);
-  useEffect(() => { setActive(0); }, [debounced]);
+  // The highlight goes back to the top whenever a new set of results arrives.
+  useEffect(() => { setActive(0); }, [debounced, rows.length]);
+  // Enter pressed before the results for what was typed have arrived: open the top result once they
+  // do, instead of the top result of the previous search still on screen (Dec 2026).
+  const [enterPending, setEnterPending] = useState(false);
 
   const close = useCallback(() => { setOpen(false); setSheet(false); }, []);
   const go = useCallback((href: string) => { close(); setQuery(''); router.push(href); }, [close, router]);
@@ -76,9 +80,21 @@ export function GlobalSearch() {
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key === 'ArrowDown') { event.preventDefault(); setOpen(true); setActive((index) => Math.min(index + 1, Math.max(rows.length - 1, 0))); }
     else if (event.key === 'ArrowUp') { event.preventDefault(); setActive((index) => Math.max(index - 1, 0)); }
-    else if (event.key === 'Enter') { const row = rows[active] || rows[0]; if (row) { event.preventDefault(); go(row.href); } }
+    else if (event.key === 'Enter') {
+      event.preventDefault();
+      if (waiting) { setEnterPending(true); return; }
+      const row = rows[active] || rows[0];
+      if (row) go(row.href);
+    }
     else if (event.key === 'Escape') { if (query) setQuery(''); else { close(); (event.target as HTMLInputElement).blur(); } }
   };
+
+  useEffect(() => {
+    if (!enterPending || waiting) return;
+    setEnterPending(false);
+    if (rows[0] && data) go(rows[0].href);
+  }, [enterPending, waiting, rows, data, go]);
+  useEffect(() => { setEnterPending(false); }, [query]);
 
   const results = (
     <Results listId={listId} term={term} ready={term.length >= 2} waiting={waiting} groups={groups} rows={rows} active={active} onHover={setActive} onGo={go} />

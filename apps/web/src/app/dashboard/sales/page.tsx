@@ -14,8 +14,14 @@ import { Skeleton } from '@/components/ui/skeleton';
 const SALES_DESK = gql`
   query SalesDesk($ownerId: String!) {
     salesDashboard(ownerId: $ownerId) { stats pendingFollowups recentQuotes }
-    leads(ownerId: $ownerId) { id title source stage expectedValue notes nextActionAt customer owner }
-    quotes(ownerId: $ownerId) { id quoteNumber title status lines customer createdAt }
+    stageNew: leads(ownerId: $ownerId, stage: "new", take: 100) { ...DeskLead }
+    stageContacted: leads(ownerId: $ownerId, stage: "contacted", take: 100) { ...DeskLead }
+    stageProposal: leads(ownerId: $ownerId, stage: "proposal", take: 100) { ...DeskLead }
+    stageNegotiation: leads(ownerId: $ownerId, stage: "negotiation", take: 100) { ...DeskLead }
+    stageWon: leads(ownerId: $ownerId, stage: "won", take: 20) { ...DeskLead }
+    quotes(ownerId: $ownerId, take: 5) { id quoteNumber title status lines customer createdAt }
+  }
+  fragment DeskLead on LeadOutput { id title source stage expectedValue notes nextActionAt customer owner
   }
 `;
 
@@ -45,11 +51,14 @@ export default function SalesDeskPage() {
   // One stage change at a time: a second tap while one is saving does nothing.
   const busyAction = useBusyAction();
   const moveLead = (lead: any, stage: string) => { void busyAction.run(`stage-${lead.id}`, async () => { await updateStage({ variables: { id: lead.id, stage } }); }).catch(() => undefined); };
-  const leads = useMemo<any[]>(() => data?.leads || [], [data?.leads]);
+  // Each stage is asked for on its own (up to 100 open leads a stage, the 20 latest won), so an older
+  // open lead is never pushed off the board by newer ones; it used to read only the newest 50 leads.
+  const leads = useMemo<any[]>(() => [...(data?.stageNew || []), ...(data?.stageContacted || []), ...(data?.stageProposal || []), ...(data?.stageNegotiation || []), ...(data?.stageWon || [])], [data]);
+  const openLeads = useMemo<any[]>(() => leads.filter((lead: any) => lead.stage !== 'won'), [leads]);
   const quotes = useMemo<any[]>(() => data?.quotes || [], [data?.quotes]);
   const stats = data?.salesDashboard?.stats || {};
-  const dueToday = useMemo(() => leads.filter((lead: any) => lead.nextActionAt && new Date(lead.nextActionAt) <= new Date(Date.now() + 86400000)), [leads]);
-  const pipeline = leads.reduce((sum: number, lead: any) => sum + Number(lead.expectedValue || 0), 0);
+  const dueToday = useMemo(() => openLeads.filter((lead: any) => lead.nextActionAt && new Date(lead.nextActionAt) <= new Date(Date.now() + 86400000)), [openLeads]);
+  const pipeline = openLeads.reduce((sum: number, lead: any) => sum + Number(lead.expectedValue || 0), 0);
   const quoteValue = quotes.reduce((sum: number, quote: any) => sum + quoteTotal(quote.lines), 0);
 
   return (

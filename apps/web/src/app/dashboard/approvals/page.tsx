@@ -4,18 +4,19 @@ import Link from 'next/link';
 import { gql, useMutation, useQuery } from '@apollo/client';
 import { CheckCircle2, ClipboardCheck, ShieldAlert } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { QueryErrorBanner } from '@/components/query-state';
 import { useBusyAction } from '@/hooks/use-busy-action';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { EmptyState } from '@/components/ui/empty-state';
+import { Pager } from '@/components/ui/pager';
 import { Field } from '@/components/ui/field';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Textarea } from '@/components/ui/textarea';
 
 const APPROVALS = gql`
-  query OwnerApprovals {
-    quotes(status: "pending_approval") { id quoteNumber title projectName discountPercent commercialTotal lines customer owner approvalStatus approval createdAt }
+  query OwnerApprovals($skip: Float, $take: Float) {
+    quotePage(status: "pending_approval", sort: "oldest", skip: $skip, take: $take)
   }
 `;
 const APPROVE_QUOTE = gql`mutation ApproveQuote($id: ID!, $note: String) { approveQuote(id: $id, note: $note) { id status approvalStatus } }`;
@@ -28,13 +29,19 @@ function total(lines: any[]) {
 function money(value: number) { return `₹${Math.round(value || 0).toLocaleString('en-IN')}`; }
 
 export default function ApprovalsPage() {
-  const { data, loading, error, refetch } = useQuery(APPROVALS, { fetchPolicy: 'cache-and-network' });
+  // Every pending quote, oldest waiting first, 25 a page (this used to stop at the newest 50).
+  const [page, setPage] = useState(1);
+  const pageSize = 25;
+  const { data, loading, error, refetch } = useQuery(APPROVALS, { variables: { skip: (page - 1) * pageSize, take: pageSize }, fetchPolicy: 'cache-and-network' });
   const [approveQuote, { error: approveQuoteError }] = useMutation(APPROVE_QUOTE, { onCompleted: () => refetch() });
   // Approving is final for the owner desk, so it is confirmed, with an optional note, and runs once.
   const busyAction = useBusyAction();
   const [target, setTarget] = useState<any>(null);
   const [note, setNote] = useState('');
-  const quotes = data?.quotes || [];
+  const quotes = data?.quotePage?.rows || [];
+  const pendingTotal = Number(data?.quotePage?.total ?? quotes.length);
+  // Deciding the last quote on a later page: step back to a page that still has some.
+  useEffect(() => { if (data && !quotes.length && page > 1) setPage((current) => Math.max(1, current - 1)); }, [data, quotes.length, page]);
   // Same rule as the API: owner and admin decide, or someone given "Price approvals" by hand.
   // Others (for example a sales manager) see the pending list only.
   const viewer = useQuery(APPROVER, { fetchPolicy: 'cache-first' });
@@ -66,7 +73,7 @@ export default function ApprovalsPage() {
       </section>
 
       <section className="grid gap-4 md:grid-cols-3">
-        <div className="mp-card rounded-r5 p-5"><p className="text-xs font-medium uppercase tracking-widest text-[var(--ink-4)]">Pending quote approvals</p><p className="mt-2 font-display text-4xl font-bold text-[var(--ink)]">{loading ? '...' : quotes.length}</p></div>
+        <div className="mp-card rounded-r5 p-5"><p className="text-xs font-medium uppercase tracking-widest text-[var(--ink-4)]">Pending quote approvals</p><p className="mt-2 font-display text-4xl font-bold text-[var(--ink)]">{loading && !data ? '...' : pendingTotal.toLocaleString('en-IN')}</p></div>
         <div className="mp-card rounded-r5 p-5"><p className="text-xs font-medium uppercase tracking-widest text-[var(--ink-4)]">Excel import approvals</p><p className="mt-2 font-display text-4xl font-bold text-[var(--ink)]">Removed</p></div>
         <div className="mp-card rounded-r5 p-5"><p className="text-xs font-medium uppercase tracking-widest text-[var(--ink-4)]">Image review approvals</p><p className="mt-2 font-display text-4xl font-bold text-[var(--ink)]">Removed</p></div>
       </section>
@@ -92,6 +99,7 @@ export default function ApprovalsPage() {
             </div>}
           </article>
         ))}
+        {pendingTotal > pageSize ? <div className="mp-card rounded-r5 px-5"><Pager page={page} pageSize={pageSize} total={pendingTotal} onPageChange={setPage} itemLabel="pending approvals" /></div> : null}
       </section>
 
       <ConfirmDialog

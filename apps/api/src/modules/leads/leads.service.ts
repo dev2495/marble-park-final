@@ -55,19 +55,44 @@ export class LeadsService {
    * DataLoader so listing 100 leads triggers 1 findMany + 1 batched
    * Customer/User load instead of 1 + 100 + 100 selects.
    */
-  async findAll(args?: { ownerId?: string; stage?: string; search?: string; take?: number; skip?: number }): Promise<any[]> {
+  /** The list's filter: owner, stage, and a search over title, notes, source and the customer (name or mobile). */
+  private leadWhere(args?: { ownerId?: string; stage?: string; search?: string }) {
     const where: any = {};
     if (args?.ownerId) where.ownerId = args.ownerId;
     if (args?.stage) where.stage = args.stage === 'proposal' ? { in: ['proposal', 'quoted'] } : args.stage;
-    if (args?.search) {
+    const search = String(args?.search || '').trim().slice(0, 80);
+    if (search) {
+      const digits = search.replace(/\D/g, '');
       where.OR = [
-        { title: { contains: args.search, mode: 'insensitive' } },
-        { notes: { contains: args.search, mode: 'insensitive' } },
+        { title: { contains: search, mode: 'insensitive' } },
+        { notes: { contains: search, mode: 'insensitive' } },
+        { source: { contains: search, mode: 'insensitive' } },
+        { customer: { is: { OR: [
+          { name: { contains: search, mode: 'insensitive' } },
+          ...(digits.length >= 4 ? [{ mobile: { contains: digits.slice(-10) } }] : []),
+        ] } } },
       ];
     }
+    return where;
+  }
+
+  /** Overdue follow-ups and open pipeline over every lead the list's filter matches (not one page). */
+  async summary(args?: { ownerId?: string; stage?: string; search?: string }) {
+    const where = this.leadWhere(args);
+    const open = { AND: [where, { stage: { notIn: ['won', 'lost'] } }] };
+    const [overdue, value, total] = await Promise.all([
+      this.prisma.lead.count({ where: { AND: [open, { nextActionAt: { lt: new Date() } }] } } as any),
+      this.prisma.lead.aggregate({ where: open, _sum: { expectedValue: true } } as any),
+      this.prisma.lead.count({ where } as any),
+    ]);
+    return { overdue, openValue: Number((value as any)?._sum?.expectedValue || 0), total };
+  }
+
+  async findAll(args?: { ownerId?: string; stage?: string; search?: string; take?: number; skip?: number }): Promise<any[]> {
+    const where = this.leadWhere(args);
     return this.prisma.lead.findMany({
       where,
-      orderBy: { createdAt: 'desc' },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       take: Math.min(Math.max(Number(args?.take) || 50, 1), 101),
       skip: Math.max(Number(args?.skip) || 0, 0),
     } as any) as any;

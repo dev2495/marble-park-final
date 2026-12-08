@@ -3,11 +3,13 @@ import { ulid } from 'ulid';
 import { AuditService } from '../audit/audit.service';
 import { nextDocumentNumber } from '../common/sequence';
 import { PrismaService } from '../prisma/prisma.service';
+import { Prisma } from '@prisma/client';
 import { stockFactor, tileBoxReading } from '../common/stock-units';
 import { invoiceGstSplit } from './gst-split';
 import { billToSnapshot, documentParty } from '@marble-park/pricing-contract/document-party';
 import { receivablePosition } from './receivable-position';
 import { withSerializableRetry } from '../common/serializable-retry';
+import { mobileKey } from '../common/phone';
 import { paymentDays } from './payment-terms';
 import { cashPaymentStatus, loadOrderMoney } from './order-money';
 
@@ -292,14 +294,16 @@ export class ReceivablesService {
 
   async invoiceableOrders(args?: { take?: number }) {
     const take = Math.min(Math.max(Number(args?.take || 80), 1), 300);
-    const dispatchLines = await this.prisma.dispatchLine.findMany({
-      where: { salesOrderId: { not: null }, status: { in: ['dispatched', 'delivered'] }, dispatchedQuantity: { gt: 0 } },
-      orderBy: { createdAt: 'desc' },
-      take: take * 10,
-    });
-    const ids = dispatchLines.map((row: any) => row.id);
-    const invoiced = ids.length ? await this.prisma.salesInvoiceLine.findMany({ where: { dispatchLineId: { in: ids } }, select: { dispatchLineId: true } }) : [];
-    const used = new Set(invoiced.map((row: any) => row.dispatchLineId));
+    // Every sent line not on an invoice yet, however old. This used to read only the newest
+    // take x 10 sent lines, so an older line never invoiced dropped off the list (Dec 2026).
+    const open: Array<{ id: string }> = await this.prisma.$queryRaw(Prisma.sql`
+      SELECT dl."id" FROM "DispatchLine" dl
+      WHERE dl."salesOrderId" IS NOT NULL AND dl."status" IN ('dispatched', 'delivered') AND dl."dispatchedQuantity" > 0
+        AND NOT EXISTS (SELECT 1 FROM "SalesInvoiceLine" il WHERE il."dispatchLineId" = dl."id")
+      ORDER BY dl."createdAt" DESC, dl."id" DESC
+      LIMIT 5000`);
+    const dispatchLines = open.length ? await this.prisma.dispatchLine.findMany({ where: { id: { in: open.map((row) => row.id) } }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }] }) : [];
+    const used = new Set<string>();
     // Goods returned before invoicing are not billed: a fully returned line has nothing left to invoice.
     const candidates = dispatchLines.filter((row: any) => !used.has(row.id) && billableQuantity(row) > 0);
     const orderIds = [...new Set(candidates.map((row: any) => row.salesOrderId).filter(Boolean))];
@@ -968,16 +972,31 @@ export class ReceivablesService {
     });
   }
 
-  async dashboard(args?: { search?: string; take?: number; skip?: number }) {
+  async dashboard(args?: { search?: string; take?: number; skip?: number; queueTake?: number; queueSkip?: number }) {
     const take = Math.min(Math.max(Number(args?.take || 120), 1), 300);
     const skip = Math.max(Math.trunc(Number(args?.skip || 0)), 0);
+    const queueTake = Math.min(Math.max(Number(args?.queueTake || take), 1), 300);
+    const queueSkip = Math.max(Math.trunc(Number(args?.queueSkip || 0)), 0);
+    // Only what can still be owed or used: open invoices, receipts and credit notes with money left
+    // to apply, open follow-ups. These used to be the newest 2,500 rows of each, so an old open
+    // invoice or unused advance dropped out of an account's overdue and credit (Dec 2026).
     const [balances, invoices, payments, creditNotes, tasks] = await Promise.all([
       (this.prisma as any).customerLedgerEntry.groupBy({ by: ['customerId'], _sum: { debit: true, credit: true } }),
-      this.prisma.salesInvoice.findMany({ where: { status: { in: ACTIVE_INVOICE } }, orderBy: { dueDate: 'asc' }, take: 2500 }),
-      this.prisma.customerPayment.findMany({ where: { status: 'posted' }, orderBy: { receivedAt: 'desc' }, take: 2500 }),
-      this.prisma.creditNote.findMany({ where: { status: 'issued', unappliedAmount: { gt: 0 } }, orderBy: { issuedAt: 'desc' }, take: 2500 }),
-      this.prisma.collectionTask.findMany({ where: { status: 'open' }, orderBy: { dueAt: 'asc' }, take: 500 }),
+      this.prisma.salesInvoice.findMany({ where: { status: { in: ACTIVE_INVOICE }, openAmount: { gt: 0 } }, orderBy: [{ dueDate: 'asc' }, { id: 'asc' }] }),
+      this.prisma.customerPayment.findMany({ where: { status: 'posted', unappliedAmount: { gt: 0 } }, orderBy: { receivedAt: 'desc' } }),
+      this.prisma.creditNote.findMany({ where: { status: 'issued', unappliedAmount: { gt: 0 } }, orderBy: { issuedAt: 'desc' } }),
+      this.prisma.collectionTask.findMany({ where: { status: 'open' }, orderBy: [{ dueAt: 'asc' }, { id: 'asc' }], take: 2000 }),
     ]);
+    const searchText = String(args?.search || '').trim().toLowerCase();
+    const searchDigits = searchText.replace(/[\s+()-]/g, '');
+    const phoneSearch = /^\d{4,}$/.test(searchDigits) ? (mobileKey(searchDigits) || searchDigits) : '';
+    // Name, mobile (typed any way), city or GSTIN of the customer, plus the bill-to name and invoice
+    // number for an invoice in the collection queue.
+    const matches = (customer: any, extra: string[] = []) => {
+      if (!searchText) return true;
+      if (phoneSearch && String(customer?.mobile || '').replace(/\D/g, '').includes(phoneSearch)) return true;
+      return [customer?.name, customer?.mobile, customer?.city, customer?.gstNo, ...extra].join(' ').toLowerCase().includes(searchText);
+    };
     const balanceRows = (balances as any[]).map((row) => ({ customerId: row.customerId, debit: Number(row._sum?.debit || 0), credit: Number(row._sum?.credit || 0) }));
     const customerIds = [...new Set([...balanceRows.map((row) => row.customerId), ...(invoices as any[]).map((row) => row.customerId), ...(creditNotes as any[]).map((row) => row.customerId), ...(tasks as any[]).map((row) => row.customerId)])];
     const customers = customerIds.length ? await this.prisma.customer.findMany({ where: { id: { in: customerIds } } }) : [];
@@ -1005,8 +1024,13 @@ export class ReceivablesService {
         openTaskCount: (tasksByCustomer.get(balance.customerId) || []).length,
         nextDueDate: customerInvoices.find((row) => Number(row.openAmount || 0) > 0)?.dueDate || null,
       };
-    }).filter((row) => row.customer && (!args?.search || [row.customer.name, row.customer.mobile, row.customer.city].join(' ').toLowerCase().includes(args.search.toLowerCase()))).sort((a, b) => b.balance - a.balance);
+    }).filter((row) => row.customer && matches(row.customer)).sort((a, b) => b.balance - a.balance || String(a.customerId).localeCompare(String(b.customerId)));
     const accounts = allAccounts.slice(skip, skip + take);
+    // Every open invoice, most overdue and largest first, searched like the accounts, in pages.
+    const queue = (invoices as any[])
+      .map((invoice) => ({ ...invoice, customer: customerById.get(invoice.customerId) || null, billToLabel: documentParty(invoice, customerById.get(invoice.customerId)).label, overdueDays: invoice.dueDate ? Math.max(0, Math.floor((now.getTime() - new Date(invoice.dueDate).getTime()) / 86400000)) : 0 }))
+      .filter((invoice) => matches(invoice.customer, [invoice.billToLabel, invoice.invoiceNumber]))
+      .sort((a, b) => b.overdueDays - a.overdueDays || Number(b.openAmount) - Number(a.openAmount) || String(a.id).localeCompare(String(b.id)));
     // Tiles are company-wide and server-side: the search box changes the list, never the totals.
     const monthStart = indiaMonthStart(now);
     const [position, monthReceipts, monthRefunds, monthBilling] = await Promise.all([
@@ -1027,7 +1051,8 @@ export class ReceivablesService {
       },
       accounts,
       accountsTotal: allAccounts.length,
-      collectionQueue: (invoices as any[]).filter((invoice) => Number(invoice.openAmount || 0) > 0).map((invoice) => ({ ...invoice, customer: customerById.get(invoice.customerId) || null, billToLabel: documentParty(invoice, customerById.get(invoice.customerId)).label, overdueDays: invoice.dueDate ? Math.max(0, Math.floor((now.getTime() - new Date(invoice.dueDate).getTime()) / 86400000)) : 0 })).sort((a, b) => b.overdueDays - a.overdueDays || Number(b.openAmount) - Number(a.openAmount)).slice(0, take),
+      collectionQueue: queue.slice(queueSkip, queueSkip + queueTake),
+      collectionQueueTotal: queue.length,
       tasks: tasks.map((task: any) => ({ ...task, customer: customerById.get(task.customerId) || null })),
     };
   }

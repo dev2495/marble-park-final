@@ -1,11 +1,15 @@
 "use client";
 
 import Link from "next/link";
-import { useDeferredValue, useEffect, useMemo, useState } from "react";
-import { gql, useMutation, useQuery } from "@apollo/client";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { gql, useApolloClient, useMutation, useQuery } from "@apollo/client";
+import { useDebouncedValue } from "@/hooks/use-debounced-value";
+import { useFilterUrl, type FilterValues } from "@/hooks/use-filter-url";
+import { SavedViews } from "@/components/saved-views";
+import { FilterChips, type ActiveFilter } from "@/components/filter-chips";
+import { describeApolloError } from "@/lib/apollo-errors";
 import {
   Camera,
-  Bookmark,
   Check,
   ChevronDown,
   ClipboardList,
@@ -15,7 +19,6 @@ import {
   PackageCheck,
   PackageSearch,
   Search,
-  SlidersHorizontal,
   Send,
   Truck,
   UserCheck,
@@ -54,6 +57,28 @@ function lineStockLabel(quantity: unknown, line: any) {
   return qty.isBoxed ? qty.fullLabel : String(qty.boxes);
 }
 
+/** Register filters, each a status the rows show; a line sits under exactly one (besides "Still to send" and "All"). */
+const REGISTER_TABS: Array<[string, string, string]> = [
+  ['open', 'Still to send', 'Every line with something still to dispatch'],
+  ['ready_to_pick', 'Ready to pick', 'All of it is in stock and held for the order'],
+  ['partial_ready', 'Part ready', 'Some is held, the rest is waiting for stock'],
+  ['pending_inward', 'Pending inward', 'Nothing held yet, waiting for stock to come in'],
+  ['needs_reservation', 'Needs reservation', 'Nothing held and nothing on order: reserve stock'],
+  ['partial_dispatch', 'Partly dispatched', 'Some has gone out'],
+  ['dispatched', 'Dispatched', 'All sent, not all delivered'],
+  ['delivered', 'Delivered', 'All delivered'],
+  ['cancelled', 'Cancelled', 'Lines of cancelled orders, or cancelled lines'],
+  ['all', 'All lines', 'Every line except cancelled ones'],
+];
+const REGISTER_DEFAULTS: FilterValues = { search: '', state: 'open', brand: '', category: '', location: '', sort: 'inward_first' };
+const REGISTER_PAGE = 24;
+const REGISTER_LINES = gql`
+  query DispatchRegisterPage($search: String, $status: String, $brand: String, $category: String, $locationId: String, $sort: String, $cursor: String, $take: Float) {
+    reservedDispatchLines(search: $search, status: $status, brand: $brand, category: $category, locationId: $locationId, sort: $sort, cursor: $cursor, take: $take)
+  }
+`;
+
+const JOB_PICKS = gql`query DispatchJobPicks($salesOrderIds: [ID!]) { pickLists(salesOrderIds: $salesOrderIds, take: 1000) }`;
 const CASH_BALANCES = gql`query DispatchCashBalances($salesOrderIds: [ID!]!) { cashOrderBalances(salesOrderIds: $salesOrderIds) }`;
 const DATA = gql`
   query DispatchWorkbench($salesOrderId: ID, $search: String, $status: String, $brand: String, $category: String, $locationId: String, $sort: String, $cursor: String, $take: Float) {
@@ -114,22 +139,19 @@ const stages = [
 
 /** The full register: every order line with reservation, inward demand, pick and dispatch figures. For owners and planners. */
 export default function DispatchRegister() {
-  const [registerSearch, setRegisterSearch] = useState("");
   // From the order page and the order book: ?order=<salesOrderId> shows that one order,
   // &action=pick or &action=challan takes you to the pick or opens the challan form for it.
   const [orderFilter, setOrderFilter] = useState("");
   const [pendingAction, setPendingAction] = useState("");
   useEffect(() => {
     const query = new URLSearchParams(window.location.search);
-    setRegisterSearch(query.get('search') || '');
     setOrderFilter(query.get('order') || '');
     setPendingAction(query.get('action') || '');
   }, []);
   const showOneOrder = (salesOrderId: string, action = '') => {
     setOrderFilter(salesOrderId);
     setPendingAction(action);
-    setRegisterSearch('');
-    setRegisterCursor('');
+    setRegFilters((current) => ({ ...current, search: '' }));
     const url = new URL(window.location.href);
     url.searchParams.set('order', salesOrderId);
     if (action) url.searchParams.set('action', action); else url.searchParams.delete('action');
@@ -140,20 +162,18 @@ export default function DispatchRegister() {
   const showAllOrders = () => {
     setOrderFilter('');
     setPendingAction('');
-    setRegisterCursor('');
     const url = new URL(window.location.href);
     url.searchParams.delete('order');
     url.searchParams.delete('action');
     window.history.replaceState(null, '', url.toString());
   };
-  const [registerStatus, setRegisterStatus] = useState("");
-  const [registerBrand, setRegisterBrand] = useState("");
-  const [registerCategory, setRegisterCategory] = useState("");
-  const [registerLocation, setRegisterLocation] = useState("");
-  const [registerSort, setRegisterSort] = useState("inward_first");
+  const [regFilters, setRegFilters] = useState<FilterValues>(REGISTER_DEFAULTS);
+  const [moreLinesError, setMoreLinesError] = useState('');
+  const { fromAddress: regFromAddress, ready: regAddressRead } = useFilterUrl(regFilters, REGISTER_DEFAULTS, setRegFilters);
+  const { search: registerSearch, state: registerStatus, brand: registerBrand, category: registerCategory, location: registerLocation, sort: registerSort } = regFilters;
+  const pickRegister = (patch: FilterValues) => { setMoreLinesError(''); setRegFilters((current) => ({ ...current, ...patch })); };
   const [expandedLine, setExpandedLine] = useState<Record<string, boolean>>({});
-  const [registerCursor, setRegisterCursor] = useState("");
-  const deferredRegisterSearch = useDeferredValue(registerSearch);
+  const debouncedRegisterSearch = useDebouncedValue(registerSearch.trim(), 300);
   const [locationByJob, setLocationByJob] = useState<Record<string, string>>(
     {},
   );
@@ -183,15 +203,16 @@ export default function DispatchRegister() {
       // With ?order=<id> the work queue loads that order's jobs, however old (not just the latest 80).
       salesOrderId: orderFilter || undefined,
       // One order is asked for by its id (the register matches it exactly); otherwise the typed search.
-      search: orderFilter || deferredRegisterSearch || undefined,
-      status: registerStatus || undefined,
+      search: orderFilter || debouncedRegisterSearch || undefined,
+      // One order: every line of it, whatever its state.
+      status: orderFilter ? 'all' : registerStatus || undefined,
       brand: registerBrand || undefined,
       category: registerCategory || undefined,
       locationId: registerLocation || undefined,
       sort: registerSort,
-      cursor: registerCursor || undefined,
-      take: 24,
+      take: REGISTER_PAGE,
     },
+    skip: !regAddressRead,
     pollInterval: 120000,
     skipPollAttempt: () => typeof document !== "undefined" && document.hidden,
     fetchPolicy: "cache-and-network",
@@ -225,9 +246,91 @@ export default function DispatchRegister() {
     () => data?.dispatchQueue || [],
     [data?.dispatchQueue],
   );
-  const picks = data?.pickLists || [];
+  // The newest picks come with the page; the picks of every order with a job card are asked for by
+  // order, so an older order's pick is never missing from its card.
+  const jobOrderIds = useMemo(() => Array.from(new Set(((data?.dispatchQueue || []) as any[]).map((job: any) => String(job.salesOrderId || '')).filter(Boolean))).sort(), [data?.dispatchQueue]);
+  const { data: jobPickData, refetch: refetchJobPicks } = useQuery(JOB_PICKS, { variables: { salesOrderIds: jobOrderIds }, skip: !jobOrderIds.length, fetchPolicy: 'cache-and-network', errorPolicy: 'ignore' });
+  // Whenever the page data refreshes (after any action, or the 2-minute refresh), read these again too.
+  const lastPageData = useRef<any>(null);
+  useEffect(() => {
+    if (!data || lastPageData.current === data) return;
+    const first = lastPageData.current === null;
+    lastPageData.current = data;
+    if (!first && jobOrderIds.length) void refetchJobPicks().catch(() => undefined);
+  }, [data, jobOrderIds.length, refetchJobPicks]);
+  const picks: any[] = useMemo(() => {
+    const seen = new Set<string>();
+    // The page's own picks first: they are the freshest after an action.
+    return [...(data?.pickLists || []), ...(jobPickData?.pickLists || [])].filter((pick: any) => (seen.has(pick.id) ? false : (seen.add(pick.id), true)))
+      .sort((a: any, b: any) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+  }, [jobPickData?.pickLists, data?.pickLists]);
   const reservedRegister = data?.reservedDispatchLines || { items: [], summary: {}, total: 0 };
-  const reservedRows = reservedRegister.items || [];
+  // Page one comes with the work queue above (and refreshes with it). Further pages are asked for
+  // after the cursor of the page before, kept here and added below page one. When page one refreshes
+  // for the same filters (after an action, or the 2-minute refresh), the pages kept are read again so
+  // no row shows an old state; new filters start the list over.
+  const apollo = useApolloClient();
+  const registerVariables = useMemo(() => ({ search: orderFilter || debouncedRegisterSearch || undefined, status: orderFilter ? 'all' : registerStatus || undefined, brand: registerBrand || undefined, category: registerCategory || undefined, locationId: registerLocation || undefined, sort: registerSort }), [orderFilter, debouncedRegisterSearch, registerStatus, registerBrand, registerCategory, registerLocation, registerSort]);
+  const registerKey = JSON.stringify(registerVariables);
+  const [morePages, setMorePages] = useState<{ key: string; items: any[]; nextCursor: string | null; pages: number }>({ key: '', items: [], nextCursor: null, pages: 0 });
+  const [loadingMoreLines, setLoadingMoreLines] = useState(false);
+  const fetchingLines = useRef(false);
+  const extrasCurrent = morePages.key === registerKey && morePages.pages > 0;
+  const registerNextCursor: string | null = extrasCurrent ? morePages.nextCursor : (data?.reservedDispatchLines?.nextCursor || null);
+  const reservedRows: any[] = useMemo(() => {
+    const seen = new Set<string>();
+    return [...(reservedRegister.items || []), ...(extrasCurrent ? morePages.items : [])].filter((row: any) => (seen.has(row.id) ? false : (seen.add(row.id), true)));
+  }, [reservedRegister.items, extrasCurrent, morePages.items]);
+  const readLinePages = useCallback(async (after: string | null, pages: number) => {
+    let items: any[] = [];
+    let cursor = after;
+    for (let index = 0; index < pages && cursor; index += 1) {
+      const result: any = await apollo.query({ query: REGISTER_LINES, variables: { ...registerVariables, cursor, take: REGISTER_PAGE }, fetchPolicy: 'no-cache' });
+      const page = result.data?.reservedDispatchLines || {};
+      items = items.concat(page.items || []);
+      cursor = page.nextCursor || null;
+    }
+    return { items, nextCursor: cursor };
+  }, [apollo, registerVariables]);
+  const loadMoreLines = useCallback(async () => {
+    if (!registerNextCursor || fetchingLines.current) return;
+    fetchingLines.current = true; setLoadingMoreLines(true); setMoreLinesError('');
+    const key = registerKey;
+    try {
+      const next = await readLinePages(registerNextCursor, 1);
+      setMorePages((current) => {
+        if (key !== registerKey) return current;
+        const prior = current.key === key ? current : { items: [], pages: 0 };
+        return { key, items: [...prior.items, ...next.items], nextCursor: next.nextCursor, pages: prior.pages + 1 };
+      });
+    } catch (failure) {
+      setMoreLinesError(describeApolloError(failure, 'DispatchRegisterPage').message);
+    } finally {
+      fetchingLines.current = false; setLoadingMoreLines(false);
+    }
+  }, [registerNextCursor, registerKey, readLinePages]);
+  // Page one refreshed for the same filters: read the kept pages again from its new cursor.
+  const firstRegisterPage = data?.reservedDispatchLines;
+  const lastFirstPage = useRef<any>(null);
+  useEffect(() => {
+    if (!firstRegisterPage || lastFirstPage.current === firstRegisterPage) return;
+    const previous = lastFirstPage.current;
+    lastFirstPage.current = firstRegisterPage;
+    if (!previous || morePages.key !== registerKey || !morePages.pages) return;
+    const pages = morePages.pages;
+    readLinePages(firstRegisterPage.nextCursor || null, pages)
+      .then((next) => setMorePages((current) => (current.key === registerKey ? { key: registerKey, items: next.items, nextCursor: next.nextCursor, pages } : current)))
+      .catch(() => undefined);
+  }, [firstRegisterPage, morePages.key, morePages.pages, registerKey, readLinePages]);
+  const registerCounts = reservedRegister.summary?.statusCounts || null;
+  const tabName = (value: string) => REGISTER_TABS.find(([key]) => key === value)?.[1] || value;
+  const registerChips: ActiveFilter[] = orderFilter ? [] : [
+    registerSearch ? { key: 'search', label: `Search: ${registerSearch}`, onRemove: () => pickRegister({ search: '' }) } : null,
+    registerStatus !== REGISTER_DEFAULTS.state ? { key: 'state', label: tabName(registerStatus), onRemove: () => pickRegister({ state: REGISTER_DEFAULTS.state }) } : null,
+    registerBrand ? { key: 'brand', label: `Brand: ${registerBrand}`, onRemove: () => pickRegister({ brand: '' }) } : null,
+    registerCategory ? { key: 'category', label: `Category: ${registerCategory}`, onRemove: () => pickRegister({ category: '' }) } : null,
+    registerLocation ? { key: 'location', label: `Location: ${(data?.stockLocations || []).find((row: any) => row.id === registerLocation)?.name || 'selected'}`, onRemove: () => pickRegister({ location: '' }) } : null,
+  ].filter(Boolean) as ActiveFilter[];
   const locations = (data?.stockLocations || []).filter(
     (row: any) => row.code !== "IN-TRANSIT",
   );
@@ -260,15 +363,29 @@ export default function DispatchRegister() {
     actionBusy();
   const firstLoad = loading && !data;
   useUnsavedChanges(Boolean(deliveryId && (delivery.receivedByName.trim() || delivery.receivedByPhone.trim() || delivery.notes.trim() || delivery.proofUrl)), "A delivery proof is half filled in. Leave without saving?");
-  useEffect(() => {
-    const saved = localStorage.getItem('mp.dispatch.view'); if (!saved) return;
-    try { const view = JSON.parse(saved); setRegisterStatus(view.status || ''); setRegisterBrand(view.brand || ''); setRegisterCategory(view.category || ''); setRegisterLocation(view.locationId || ''); setRegisterSort(view.sort || 'inward_first'); } catch { localStorage.removeItem('mp.dispatch.view'); }
-  }, []);
-  const saveRegisterView = () => localStorage.setItem('mp.dispatch.view', JSON.stringify({ status: registerStatus, brand: registerBrand, category: registerCategory, locationId: registerLocation, sort: registerSort }));
-  const exportRegister = () => {
+  // CSV of every line matching the filters (not only those loaded), read page by page.
+  const [exportingRegister, setExportingRegister] = useState(false);
+  const exportRegister = async () => {
+    if (exportingRegister) return;
+    setExportingRegister(true);
+    let rows: any[] = [];
+    try {
+      let cursor: string | null = null;
+      do {
+        const result: any = await apollo.query({ query: REGISTER_LINES, variables: { ...registerVariables, cursor: cursor || undefined, take: 100 }, fetchPolicy: 'no-cache' });
+        const page = result.data?.reservedDispatchLines || {};
+        rows = rows.concat(page.items || []);
+        cursor = page.nextCursor || null;
+      } while (cursor && rows.length < 5000);
+    } catch (failure) {
+      setMoreLinesError(`The CSV could not be made: ${describeApolloError(failure, 'DispatchRegisterPage').message}`);
+      setExportingRegister(false);
+      return;
+    }
+    setExportingRegister(false);
     const quote = (value: unknown) => `"${String(value ?? '').replaceAll('"', '""')}"`;
-    const csv = [['Order','Customer','SKU','Item','State','Ordered','Reserved','Backordered','Dispatched','Left'], ...reservedRows.map((row: any) => [row.order?.orderNumber,row.customer?.name,row.sku,row.name,row.status,row.orderedQuantity,row.reservedQuantity,row.backorderedQuantity,row.dispatchedQuantity,row.leftToDispatch])].map((line) => line.map(quote).join(',')).join('\n');
-    const link = document.createElement('a'); link.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' })); link.download = 'marble-park-dispatch-view.csv'; link.click(); URL.revokeObjectURL(link.href);
+    const csv = [['Order','Customer','SKU','Item','Brand','State','Ordered','Reserved','Waiting','Dispatched','Left'], ...rows.map((row: any) => [row.order?.orderNumber,row.customer?.name,row.sku,row.name,row.brand,tabName(row.status),row.orderedQuantity,row.reservedQuantity,row.backorderedQuantity,row.dispatchedQuantity,row.leftToDispatch])].map((line) => line.map(quote).join(',')).join('\n');
+    const link = document.createElement('a'); link.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' })); link.download = `marble-park-dispatch-lines-${new Date().toISOString().slice(0, 10)}.csv`; link.click(); URL.revokeObjectURL(link.href);
   };
   const uploadProof = async (file?: File) => {
     if (!file) return;
@@ -464,36 +581,35 @@ export default function DispatchRegister() {
             <button type="button" onClick={showAllOrders} className="inline-flex min-h-9 items-center rounded-lg border border-[var(--line)] bg-[var(--surface)] px-3 text-xs font-black uppercase">Show all orders</button>
           </div>
         ) : null}
-        <div className="grid gap-2 border-b border-[var(--line)] bg-[var(--muted)] p-4 sm:grid-cols-2 xl:grid-cols-7">
-          <label className="relative min-w-0 flex-1">
-            <span className="sr-only">Search reserved dispatch lines</span>
-            <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--ink-5)]" />
-            <Input value={registerSearch} onChange={(event) => { setRegisterSearch(event.target.value); setRegisterCursor(""); }} placeholder="Search order, customer, SKU or brand" className="h-10 rounded-xl bg-[var(--surface)] pl-10" />
-          </label>
-          <div className="flex items-center gap-2">
-            <SlidersHorizontal className="h-4 w-4 text-[var(--ink-5)]" />
-            <select value={registerStatus} onChange={(event) => { setRegisterStatus(event.target.value); setRegisterCursor(""); }} aria-label="Filter reserved dispatch status" className="h-10 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 text-sm font-bold text-[var(--ink)]">
-              <option value="">All line states</option>
-              <option value="ready_to_pick">Ready to pick</option>
-              <option value="partial_ready">Part ready</option>
-              <option value="pending_inward">Pending inward</option>
-              <option value="partial_dispatch">Partially dispatched</option>
-              <option value="needs_reservation">Needs reservation</option>
-              <option value="dispatched">Dispatched</option>
-              <option value="delivered">Delivered</option>
-            </select>
+        {orderFilter ? null : <div className="space-y-3 border-b border-[var(--line)] bg-[var(--muted)] p-4">
+          <div className="flex items-center gap-2 overflow-x-auto pb-1 custom-scrollbar" role="group" aria-label="Line state">
+            {REGISTER_TABS.map(([value, label, hint]) => { const count = registerCounts ? registerCounts[value] : undefined; return <button key={value} type="button" title={hint} aria-pressed={registerStatus === value} onClick={() => pickRegister({ state: value })} className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-black uppercase tracking-wider ${registerStatus === value ? 'bg-[var(--ink)] text-[var(--surface)]' : 'bg-[var(--surface)] text-[var(--ink-3)]'}`}>{label}{count !== undefined ? <span className={`rounded-full px-1.5 py-0.5 text-[10px] ${registerStatus === value ? 'bg-[var(--surface)]/20' : 'bg-[var(--muted)] text-[var(--ink-4)]'}`}>{Number(count).toLocaleString('en-IN')}</span> : null}</button>; })}
           </div>
-          <select value={registerBrand} onChange={(event) => { setRegisterBrand(event.target.value); setRegisterCursor(''); }} aria-label="Filter dispatch by brand" className="h-10 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 text-sm font-bold"><option value="">All brands</option>{registerBrands.map((value) => <option key={value}>{value}</option>)}</select>
-          <select value={registerCategory} onChange={(event) => { setRegisterCategory(event.target.value); setRegisterCursor(''); }} aria-label="Filter dispatch by category" className="h-10 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 text-sm font-bold"><option value="">All categories</option>{registerCategories.map((value) => <option key={value}>{value}</option>)}</select>
-          <select value={registerLocation} onChange={(event) => { setRegisterLocation(event.target.value); setRegisterCursor(''); }} aria-label="Filter dispatch by location" className="h-10 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 text-sm font-bold"><option value="">All locations</option>{locations.map((row: any) => <option key={row.id} value={row.id}>{row.name || row.code}</option>)}</select>
-          <select value={registerSort} onChange={(event) => { setRegisterSort(event.target.value); setRegisterCursor(''); }} aria-label="Sort dispatch lines" className="h-10 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 text-sm font-bold"><option value="inward_first">Exceptions first</option><option value="oldest">Oldest first</option><option value="newest">Newest first</option><option value="quantity_desc">Quantity high-low</option></select>
-          <button type="button" onClick={saveRegisterView} className="inline-flex h-10 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--surface)] text-xs font-black uppercase"><Bookmark className="mr-2 h-4 w-4" />Save view</button>
-          <button type="button" onClick={exportRegister} className="inline-flex h-10 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--surface)] text-xs font-black uppercase"><Download className="mr-2 h-4 w-4" />CSV</button>
-        </div>
+          <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-7">
+            <label className="relative min-w-0 flex-1 xl:col-span-2">
+              <span className="sr-only">Search dispatch lines</span>
+              <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--ink-5)]" />
+              <Input type="search" value={registerSearch} onChange={(event) => pickRegister({ search: event.target.value })} placeholder="Search order or quote no., customer, mobile, SKU or brand" className="h-10 rounded-xl bg-[var(--surface)] pl-10" />
+            </label>
+            <select value={registerBrand} onChange={(event) => pickRegister({ brand: event.target.value })} aria-label="Filter dispatch by brand" className="h-10 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 text-sm font-bold"><option value="">All brands</option>{registerBrands.map((value) => <option key={value}>{value}</option>)}</select>
+            <select value={registerCategory} onChange={(event) => pickRegister({ category: event.target.value })} aria-label="Filter dispatch by category" className="h-10 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 text-sm font-bold"><option value="">All categories</option>{registerCategories.map((value) => <option key={value}>{value}</option>)}</select>
+            <select value={registerLocation} onChange={(event) => pickRegister({ location: event.target.value })} aria-label="Filter dispatch by location" className="h-10 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 text-sm font-bold"><option value="">All locations</option>{locations.map((row: any) => <option key={row.id} value={row.id}>{row.name || row.code}</option>)}</select>
+            <select value={registerSort} onChange={(event) => pickRegister({ sort: event.target.value })} aria-label="Sort dispatch lines" className="h-10 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 text-sm font-bold"><option value="inward_first">Waiting for stock first</option><option value="oldest">Oldest first</option><option value="newest">Newest first</option><option value="quantity_desc">Quantity, high to low</option></select>
+            <div className="grid grid-cols-2 gap-2">
+              <SavedViews page="dispatch" filters={regFilters} defaults={REGISTER_DEFAULTS} onApply={(next) => { setMoreLinesError(''); setRegFilters(next); }} applyDefault={regAddressRead && !regFromAddress && !orderFilter} />
+              <button type="button" onClick={() => void exportRegister()} disabled={exportingRegister} aria-busy={exportingRegister || undefined} title="Download every line matching these filters" className="inline-flex h-11 items-center justify-center rounded-xl border border-[var(--line)] bg-[var(--surface)] text-xs font-black uppercase disabled:opacity-50"><Download className="mr-2 h-4 w-4" />{exportingRegister ? '…' : 'CSV'}</button>
+            </div>
+          </div>
+          <FilterChips filters={registerChips} onClearAll={() => { setMoreLinesError(''); setRegFilters({ ...REGISTER_DEFAULTS }); }} resultText={data?.reservedDispatchLines ? `${Number(reservedRegister.total || 0).toLocaleString('en-IN')} line${Number(reservedRegister.total || 0) === 1 ? '' : 's'}` : undefined} />
+        </div>}
         <div className="divide-y divide-[var(--line)]">
-          {reservedRows.length ? reservedRows.map((row: any) => <article key={row.id} className="p-4 lg:p-5"><div className="grid gap-4 lg:grid-cols-[1fr_1.3fr_1fr_1.2fr_auto] lg:items-center"><div><p className="font-black text-[var(--ink)]">{row.salesOrderId ? <Link href={`/dashboard/orders/${row.salesOrderId}`} className="hover:underline">{row.order?.orderNumber || row.salesOrderId}</Link> : (row.order?.orderNumber || row.salesOrderId)}</p><p className="text-xs font-semibold text-[var(--ink-4)]">{row.customer?.name || 'Customer'}{row.customer?.city ? ` · ${row.customer.city}` : ''}</p></div><div><p className="truncate font-bold text-[var(--ink)]">{row.name}</p><p className="text-xs font-semibold uppercase tracking-wider text-[var(--ink-4)]">{row.sku} · {row.brand || 'Unbranded'}</p></div><div className="grid grid-cols-3 gap-2 text-center"><div><p className="font-black">{sellingQtyLabel(row.orderedQuantity, row)}</p><p className="text-xs font-black uppercase text-[var(--ink-5)]">Ordered</p></div><div><p className="font-black text-blue-700">{sellingQtyLabel(row.reservedQuantity, row)}</p><p className="text-xs font-black uppercase text-[var(--ink-5)]">Reserved</p></div><div><p className="font-black text-amber-800">{sellingQtyLabel(row.leftToDispatch, row)}</p><p className="text-xs font-black uppercase text-[var(--ink-5)]">Left</p></div></div><div><StatusPill tone={row.status === 'ready_to_pick' ? 'success' : row.status === 'partial_ready' ? 'info' : row.status === 'pending_inward' ? 'warning' : 'neutral'}>{row.status === 'partial_ready' ? `Part ready: ${sellingQtyLabel(row.readyToPick, row)} can go now` : String(row.nextAction || row.status).replaceAll('_', ' ')}</StatusPill>{row.status === 'partial_ready' ? <p className="mt-1 text-xs font-semibold text-[var(--ink-4)]">{sellingQtyLabel(row.backorderedQuantity, row)} still waiting{row.purchaseDemand?.status ? ` (${String(row.purchaseDemand.status).replaceAll('_', ' ')})` : ''}</p> : null}</div><div className="flex gap-2">{row.status === 'pending_inward' || !row.salesOrderId ? <Button asChild size="sm"><Link href={row.nextActionHref || '/dashboard/dispatch'}><ExternalLink className="mr-2 h-3.5 w-3.5" />Act</Link></Button> : <Button size="sm" onClick={() => showOneOrder(row.salesOrderId, ['ready_to_pick', 'partial_ready'].includes(row.status) ? 'pick' : '')}><ExternalLink className="mr-2 h-3.5 w-3.5" />Act</Button>}<button type="button" aria-expanded={Boolean(expandedLine[row.id])} onClick={() => setExpandedLine((current) => ({ ...current, [row.id]: !current[row.id] }))} aria-label="Show line details" className="min-h-11 min-w-11 rounded-lg border border-[var(--line)] px-2"><ChevronDown className={`h-4 w-4 ${expandedLine[row.id] ? 'rotate-180' : ''}`} /></button></div></div>{expandedLine[row.id] ? <div className="mt-4 grid gap-3 border-t border-[var(--line)] pt-4 md:grid-cols-3"><div><p className="text-xs font-black uppercase text-[var(--ink-5)]">Lot reservations</p>{(row.lotAllocations || []).map((lot: any) => <p key={lot.id} className="mt-1 text-xs font-bold">{lot.lot?.lotNumber || lot.lotId} · {lot.location?.name || lot.locationId} · {lineStockLabel(lot.quantity, row)}</p>)}</div><div><p className="text-xs font-black uppercase text-[var(--ink-5)]">Open picks</p><p className="mt-1 text-xs font-bold">{(row.openPickLines || []).length} active pick line(s)</p></div><div><p className="text-xs font-black uppercase text-[var(--ink-5)]">Dispatch history</p><p className="mt-1 text-xs font-bold">{(row.dispatchLines || []).length} dispatch line(s) · {sellingQtyLabel(row.dispatchedQuantity, row)} sent</p></div></div> : null}</article>) : firstLoad ? <div className="space-y-3 p-5" aria-busy="true"><Skeleton className="h-16 w-full" /><Skeleton className="h-16 w-full" /><Skeleton className="h-16 w-full" /></div> : error ? <EmptyState title="Could not load the dispatch register" description="Check your connection and try again." action={<Button size="sm" variant="outline" onClick={() => refetch()}>Try again</Button>} /> : <div className="px-5 py-12 text-center text-sm font-semibold text-[var(--ink-4)]">No reserved or outstanding lines match this view.</div>}
+          {reservedRows.length ? reservedRows.map((row: any) => <article key={row.id} className="p-4 lg:p-5"><div className="grid gap-4 lg:grid-cols-[1fr_1.3fr_1fr_1.2fr_auto] lg:items-center"><div><p className="font-black text-[var(--ink)]">{row.salesOrderId ? <Link href={`/dashboard/orders/${row.salesOrderId}`} className="hover:underline">{row.order?.orderNumber || row.salesOrderId}</Link> : (row.order?.orderNumber || row.salesOrderId)}</p><p className="text-xs font-semibold text-[var(--ink-4)]">{row.customer?.name || 'Customer'}{row.customer?.city ? ` · ${row.customer.city}` : ''}</p></div><div><p className="truncate font-bold text-[var(--ink)]">{row.name}</p><p className="text-xs font-semibold uppercase tracking-wider text-[var(--ink-4)]">{row.sku} · {row.brand || 'Unbranded'}</p></div><div className="grid grid-cols-3 gap-2 text-center"><div><p className="font-black">{sellingQtyLabel(row.orderedQuantity, row)}</p><p className="text-xs font-black uppercase text-[var(--ink-5)]">Ordered</p></div><div><p className="font-black text-blue-700">{sellingQtyLabel(row.reservedQuantity, row)}</p><p className="text-xs font-black uppercase text-[var(--ink-5)]">Reserved</p></div><div><p className="font-black text-amber-800">{sellingQtyLabel(row.leftToDispatch, row)}</p><p className="text-xs font-black uppercase text-[var(--ink-5)]">Left</p></div></div><div><StatusPill tone={row.status === 'ready_to_pick' || row.status === 'delivered' ? 'success' : row.status === 'partial_ready' ? 'info' : row.status === 'pending_inward' ? 'warning' : row.status === 'cancelled' ? 'danger' : 'neutral'}>{row.status === 'partial_ready' ? `Part ready: ${sellingQtyLabel(row.readyToPick, row)} can go now` : row.status === 'cancelled' ? 'Cancelled' : row.status === 'delivered' ? 'Delivered' : String(row.nextAction || row.status).replaceAll('_', ' ')}</StatusPill>{row.status === 'partial_ready' ? <p className="mt-1 text-xs font-semibold text-[var(--ink-4)]">{sellingQtyLabel(row.backorderedQuantity, row)} still waiting{row.purchaseDemand?.status ? ` (${String(row.purchaseDemand.status).replaceAll('_', ' ')})` : ''}</p> : null}</div><div className="flex gap-2">{['cancelled', 'delivered'].includes(row.status) ? null : row.status === 'pending_inward' || !row.salesOrderId ? <Button asChild size="sm"><Link href={row.nextActionHref || '/dashboard/dispatch'}><ExternalLink className="mr-2 h-3.5 w-3.5" />Act</Link></Button> : <Button size="sm" onClick={() => showOneOrder(row.salesOrderId, ['ready_to_pick', 'partial_ready'].includes(row.status) ? 'pick' : '')}><ExternalLink className="mr-2 h-3.5 w-3.5" />Act</Button>}<button type="button" aria-expanded={Boolean(expandedLine[row.id])} onClick={() => setExpandedLine((current) => ({ ...current, [row.id]: !current[row.id] }))} aria-label="Show line details" className="min-h-11 min-w-11 rounded-lg border border-[var(--line)] px-2"><ChevronDown className={`h-4 w-4 ${expandedLine[row.id] ? 'rotate-180' : ''}`} /></button></div></div>{expandedLine[row.id] ? <div className="mt-4 grid gap-3 border-t border-[var(--line)] pt-4 md:grid-cols-3"><div><p className="text-xs font-black uppercase text-[var(--ink-5)]">Lot reservations</p>{(row.lotAllocations || []).map((lot: any) => <p key={lot.id} className="mt-1 text-xs font-bold">{lot.lot?.lotNumber || lot.lotId} · {lot.location?.name || lot.locationId} · {lineStockLabel(lot.quantity, row)}</p>)}</div><div><p className="text-xs font-black uppercase text-[var(--ink-5)]">Open picks</p><p className="mt-1 text-xs font-bold">{(row.openPickLines || []).length} active pick line(s)</p></div><div><p className="text-xs font-black uppercase text-[var(--ink-5)]">Dispatch history</p><p className="mt-1 text-xs font-bold">{(row.dispatchLines || []).length} dispatch line(s) · {sellingQtyLabel(row.dispatchedQuantity, row)} sent</p></div></div> : null}</article>) : firstLoad ? <div className="space-y-3 p-5" aria-busy="true"><Skeleton className="h-16 w-full" /><Skeleton className="h-16 w-full" /><Skeleton className="h-16 w-full" /></div> : error ? <EmptyState title="Could not load the dispatch register" description="Check your connection and try again." action={<Button size="sm" variant="outline" onClick={() => refetch()}>Try again</Button>} /> : <div className="px-5 py-12 text-center text-sm font-semibold text-[var(--ink-4)]">No reserved or outstanding lines match this view.</div>}
         </div>
-        {reservedRegister.nextCursor ? <div className="border-t border-[var(--line)] p-3 text-center"><button type="button" onClick={() => setRegisterCursor(reservedRegister.nextCursor)} className="rounded-xl border border-[var(--line)] bg-[var(--surface)] px-4 py-2 text-xs font-black uppercase tracking-wider text-[var(--brand-700)]">Load more lines</button></div> : null}
+        {reservedRows.length ? <div className="flex flex-wrap items-center justify-center gap-3 border-t border-[var(--line)] p-3 text-center">
+          <p className="text-xs font-bold text-[var(--ink-4)]" aria-live="polite">Showing {reservedRows.length.toLocaleString('en-IN')} of {Number(reservedRegister.total || reservedRows.length).toLocaleString('en-IN')} lines{registerNextCursor ? '' : ' · end of the list'}</p>
+          {registerNextCursor ? <button type="button" disabled={loadingMoreLines} aria-busy={loadingMoreLines || undefined} onClick={() => void loadMoreLines()} className="min-h-11 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-4 py-2 text-xs font-black uppercase tracking-wider text-[var(--brand-700)] disabled:opacity-50">{loadingMoreLines ? 'Loading more lines…' : moreLinesError ? 'Try again' : 'Load more lines'}</button> : null}
+          {moreLinesError ? <p role="alert" className="basis-full text-xs font-semibold text-[var(--danger-fg)]">{moreLinesError}</p> : null}
+        </div> : null}
       </section>
       <div className="grid gap-4 xl:grid-cols-2">
         {firstLoad ? <div className="col-span-full space-y-3" aria-busy="true"><Skeleton className="h-40 w-full" /><Skeleton className="h-40 w-full" /></div> : null}

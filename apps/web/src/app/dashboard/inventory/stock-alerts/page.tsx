@@ -3,7 +3,7 @@
 import { useDeferredValue, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { gql, useMutation, useQuery } from '@apollo/client';
+import { gql, useApolloClient, useMutation, useQuery } from '@apollo/client';
 import { BellRing, CheckCircle2, Download, Loader2, Save } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { QueryErrorBanner } from '@/components/query-state';
@@ -113,6 +113,11 @@ export default function StockAlertPolicyPage() {
   const [brand, setBrand] = useState('');
   const [alertState, setAlertState] = useState('');
   const [cursor, setCursor] = useState('');
+  // The cursor after the last page loaded. Apollo's fetchMore kept page one's cursor, so every
+  // "Load more" after the first asked for page two again (Dec 2026).
+  const [moreCursor, setMoreCursor] = useState<string | null>(null);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const apollo = useApolloClient();
   const [rows, setRows] = useState<any[]>([]);
   const [selected, setSelected] = useState<Record<string, boolean>>({});
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
@@ -138,7 +143,7 @@ export default function StockAlertPolicyPage() {
     } catch { /* ignore */ }
   }, []);
 
-  const { data, loading, error, refetch, fetchMore } = useQuery(POLICIES, {
+  const { data, loading, error, refetch } = useQuery(POLICIES, {
     skip: !allowed,
     variables: {
       search: deferredSearch || undefined,
@@ -194,9 +199,20 @@ export default function StockAlertPolicyPage() {
   };
 
   const loadMore = async () => {
-    if (!payload.nextCursor || loading) return;
-    const result = await fetchMore({ variables: { cursor: payload.nextCursor } });
+    const after = cursor ? moreCursor : payload.nextCursor;
+    if (!after || loading || loadingMore) return;
+    setLoadingMore(true);
+    let result: any;
+    try {
+      result = await apollo.query({ query: POLICIES, variables: { search: deferredSearch || undefined, category: category || undefined, brand: brand || undefined, alertState: alertState || undefined, take: 50, cursor: after }, fetchPolicy: 'no-cache' });
+    } catch (failure: any) {
+      setActionError(String(failure?.message || 'More items could not be loaded'));
+      setLoadingMore(false);
+      return;
+    }
+    setLoadingMore(false);
     const nextRows = result.data?.stockAlertPolicies?.items || [];
+    setMoreCursor(result.data?.stockAlertPolicies?.nextCursor || null);
     setRows((current) => {
       const merged = [...current];
       for (const row of nextRows) {
@@ -211,8 +227,9 @@ export default function StockAlertPolicyPage() {
       }
       return next;
     });
-    setCursor(payload.nextCursor);
+    setCursor(after);
   };
+  const nextPageCursor = cursor ? moreCursor : payload.nextCursor;
 
   const saveRow = (row: any) => runBusy(`row:${row.id}`, () => saveRowInner(row));
   const saveRowInner = async (row: any) => {
@@ -608,9 +625,9 @@ export default function StockAlertPolicyPage() {
           </table>
         </ScrollTable>
 
-        {payload.nextCursor ? (
+        {nextPageCursor ? (
           <div className="border-t border-[var(--line)] p-4 text-center">
-            <Button type="button" variant="outline" disabled={loading} onClick={() => void loadMore()}>
+            <Button type="button" variant="outline" disabled={loading || loadingMore} loading={loadingMore} onClick={() => void loadMore()}>
               Load more
             </Button>
           </div>

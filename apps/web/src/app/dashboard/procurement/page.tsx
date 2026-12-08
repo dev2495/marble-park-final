@@ -611,7 +611,9 @@ function ProcurementSuitePage() {
               setSort={setDSort}
               statuses={[
                 ["all", "All waiting on supplier"],
-                ["open", DEMAND_STATUS_LABEL.open],
+                ["open", "Still to order (all)"],
+                ["not_on_po", DEMAND_STATUS_LABEL.open],
+                ["part_on_po", "Part on a PO, rest to order"],
                 ["ordered", DEMAND_STATUS_LABEL.ordered],
                 ["partial_received", DEMAND_STATUS_LABEL.partial_received],
                 ["received", DEMAND_STATUS_LABEL.received],

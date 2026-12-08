@@ -107,6 +107,7 @@ model Customer {
   @@index([mobile])
   @@index([email])
   @@index([gstNo])
+  @@index([updatedAt(sort: Desc)])
 }
 
 /// A name the customer bills in (their own, or a company of theirs). Quotes, orders and
@@ -522,6 +523,7 @@ model Lead {
   @@index([stage])
   @@index([nextActionAt])
   @@index([createdAt(sort: Desc)])
+  @@index([updatedAt(sort: Desc)])
 }
 
 model LeadIntent {
@@ -1047,6 +1049,7 @@ model Quote {
   @@index([supersedesQuoteId])
   @@index([supersededByQuoteId])
   @@index([createdAt(sort: Desc)])
+  @@index([updatedAt(sort: Desc)])
 }
 
 model QuoteShare {
@@ -1149,6 +1152,9 @@ model SalesOrder {
   @@index([paymentMode])
   @@index([promisedDate, status])
   @@index([createdAt(sort: Desc)])
+  @@index([status])
+  @@index([ownerId, createdAt(sort: Desc)])
+  @@index([paymentStatus])
 }
 
 model QuoteLine {
@@ -1290,6 +1296,8 @@ model SalesOrderLine {
   @@index([mrp])
   @@index([createdAt(sort: Desc)])
   @@index([quoteLineId])
+  @@index([brand])
+  @@index([category])
 }
 
 model DocumentJob {
@@ -1435,6 +1443,7 @@ model SalesInvoice {
   @@index([dueDate])
   @@index([issueDate(sort: Desc)])
   @@index([quoteId])
+  @@index([createdAt(sort: Desc)])
 }
 
 model SalesInvoiceLine {
@@ -1505,6 +1514,7 @@ model CustomerPayment {
   @@index([salesOrderId])
   @@index([paymentMode])
   @@index([receivedAt(sort: Desc)])
+  @@index([createdAt(sort: Desc)])
 }
 
 model CustomerAllocation {

@@ -1,6 +1,9 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useDebouncedValue } from '@/hooks/use-debounced-value';
+import { useFilterUrl, type FilterValues } from '@/hooks/use-filter-url';
+import { SavedViews } from '@/components/saved-views';
 import { maskedMobile } from '@/lib/customer-display';
 import { documentParty } from '@marble-park/pricing-contract/document-party';
 import Link from 'next/link';
@@ -43,6 +46,16 @@ function dateValue(value?: string) {
   return value ? new Date(value).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : '—';
 }
 
+const QUOTE_FILTER_DEFAULTS: FilterValues = { search: '', status: 'all', type: 'all', architect: 'all', customer: '', owner: '', from: '', to: '', sort: 'newest' };
+
+// Every status a quote can have, each a tab (a tab with nothing in it stays hidden unless chosen).
+const QUOTE_TABS: Array<[string, string]> = [
+  ['all', 'All'], ['incomplete_pricing', 'Incomplete pricing'], ['draft', 'Draft'], ['pending_approval', 'Pending approval'],
+  ['approved', 'Approved'], ['sent', 'Sent'], ['customer_followup', 'Follow-up'], ['partially_ordered', 'Part ordered'],
+  ['confirmed', 'Confirmed'], ['won', 'Won'], ['closed', 'Closed'], ['lost', 'Lost'], ['expired', 'Expired'],
+  ['superseded', 'Revised'], ['cancelled', 'Cancelled'],
+];
+
 export default function QuotesRegisterPage() {
   const [user, setUser] = useState<any>(null);
   const [ready, setReady] = useState(false);
@@ -50,14 +63,24 @@ export default function QuotesRegisterPage() {
   const [quoteType, setQuoteType] = useState('all');
   const [architectId, setArchitectId] = useState('all');
   const [search, setSearch] = useState('');
-  // Global search links here with ?search=… so the page opens on that record.
-  useEffect(() => { const value = new URLSearchParams(window.location.search).get('search'); if (value) setSearch(value); }, []);
   const [customerSearch, setCustomerSearch] = useState('');
   const [ownerSearch, setOwnerSearch] = useState('');
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
   const [sort, setSort] = useState('newest');
   const [filtersOpen, setFiltersOpen] = useState(false);
+  // Every filter in the page address (a refresh or a copied link keeps them; the header search links
+  // here with ?search=) and in saved views.
+  const quoteFilters: FilterValues = { search, status, type: quoteType, architect: architectId, customer: customerSearch, owner: ownerSearch, from: dateFrom, to: dateTo, sort };
+  const applyQuoteFilters = useCallback((next: FilterValues) => {
+    setSearch(next.search || ''); setStatus(next.status || 'all'); setQuoteType(next.type || 'all'); setArchitectId(next.architect || 'all');
+    setCustomerSearch(next.customer || ''); setOwnerSearch(next.owner || ''); setDateFrom(next.from || ''); setDateTo(next.to || ''); setSort(next.sort || 'newest'); setPage(0);
+    if (next.customer || next.owner || next.from || next.to || (next.architect && next.architect !== 'all') || (next.type && next.type !== 'all')) setFiltersOpen(true);
+  }, []);
+  const { fromAddress, ready: addressRead } = useFilterUrl(quoteFilters, QUOTE_FILTER_DEFAULTS, applyQuoteFilters);
+  const searchText = useDebouncedValue(search.trim(), 300);
+  const customerText = useDebouncedValue(customerSearch.trim(), 300);
+  const ownerText = useDebouncedValue(ownerSearch.trim(), 300);
   const [page, setPage] = useState(0);
   const [pageSize, setPageSize] = useState(25);
 
@@ -67,9 +90,9 @@ export default function QuotesRegisterPage() {
 
   const ownerId = user?.role === 'sales' ? user.id : undefined;
   const variables = {
-    search: search.trim() || undefined,
-    customerSearch: customerSearch.trim() || undefined,
-    ownerSearch: ownerSearch.trim() || undefined,
+    search: searchText || undefined,
+    customerSearch: customerText || undefined,
+    ownerSearch: ownerText || undefined,
     ownerId,
     architectId: architectId === 'all' ? undefined : architectId,
     status: status === 'all' ? undefined : status,
@@ -80,7 +103,7 @@ export default function QuotesRegisterPage() {
     skip: page * pageSize,
     take: pageSize,
   };
-  const { data, loading, error, refetch } = useQuery(QUOTE_REGISTER, { variables, skip: !ready, fetchPolicy: 'cache-and-network' });
+  const { data, loading, error, refetch } = useQuery(QUOTE_REGISTER, { variables, skip: !ready || !addressRead, fetchPolicy: 'cache-and-network' });
   const [sendQuote, { error: sendError }] = useMutation(SEND_QUOTE, { onCompleted: () => refetch() });
   // One send at a time; a second tap while it runs does nothing.
   const busyAction = useBusyAction();
@@ -106,9 +129,9 @@ export default function QuotesRegisterPage() {
         <div className="grid basis-full gap-3 sm:grid-cols-2 xl:grid-cols-4">
           {[
             ['Filtered quotes', Number(result.total || 0), 'All matching records'],
-            ['Pipeline value', money(result.filteredValue || 0), 'Authoritative quote total'],
+            ['Live pipeline value', money(result.filteredValue || 0), 'Leaves out revised, lost, expired and cancelled'],
             ['Sent', Number(summary.sent?.count || 0), money(summary.sent?.value || 0)],
-            ['Confirmed', Number(summary.confirmed?.count || 0), money(summary.confirmed?.value || 0)],
+            ['Confirmed', Number(summary.confirmed?.count || 0) + Number(summary.partially_ordered?.count || 0), `${money(Number(summary.confirmed?.value || 0) + Number(summary.partially_ordered?.value || 0))} · part ordered included`],
           ].map(([label, value, note]) => <div key={String(label)} className="mp-card rounded-r4 border border-[var(--line)] p-4"><p className="text-2xl font-bold tabular-nums text-[var(--ink)]">{loading && !data ? '…' : value}</p><p className="mt-1 text-xs font-semibold uppercase tracking-[0.12em] text-[var(--brand-700)]">{label}</p><p className="mt-2 text-xs text-[var(--ink-4)]">{note}</p></div>)}
         </div>
       </section>
@@ -119,11 +142,12 @@ export default function QuotesRegisterPage() {
           <div className="flex flex-wrap gap-2">
             <Button type="button" variant="outline" onClick={() => setFiltersOpen((value) => !value)} className="h-12"><SlidersHorizontal className="mr-2 h-4 w-4"/>Filters{activeFilters ? <span className="ml-2 rounded-full bg-[#a52b23] px-2 py-0.5 text-xs text-white">{activeFilters}</span> : null}</Button>
             <select aria-label="Sort quotes" value={sort} onChange={(event) => chooseSort(event.target.value)} className="h-12 rounded-md border border-[#d4d4d8] bg-white px-3 text-sm font-semibold"><option value="newest">Newest first</option><option value="oldest">Oldest first</option><option value="value_desc">Highest value</option><option value="value_asc">Lowest value</option><option value="validity">Expiring first</option><option value="customer">Customer A–Z</option><option value="owner">Owner A–Z</option></select>
+            <SavedViews page="quotes" filters={quoteFilters} defaults={QUOTE_FILTER_DEFAULTS} onApply={applyQuoteFilters} applyDefault={addressRead && !fromAddress} />
             {activeFilters || status !== 'all' || sort !== 'newest' ? <Button type="button" variant="ghost" onClick={resetFilters} className="h-12"><X className="mr-2 h-4 w-4"/>Reset</Button> : null}
           </div>
         </div>
         <div className="mt-3 flex gap-2 overflow-x-auto pb-1 custom-scrollbar">
-          {['all', 'incomplete_pricing', 'draft', 'pending_approval', 'sent', 'confirmed', 'lost'].map((item) => <button key={item} type="button" aria-pressed={status === item} onClick={() => { setStatus(item); setPage(0); }} className={`whitespace-nowrap rounded-full px-4 py-3 sm:py-2 text-[11px] font-black uppercase tracking-wider transition ${status === item ? 'bg-[#18181b] text-white' : 'bg-[#f4f4f5] text-[#52525b] hover:bg-[#e4e4e7]'}`}>{item.replaceAll('_', ' ')}</button>)}
+          {QUOTE_TABS.filter(([item]) => item === 'all' || status === item || Number(summary[item]?.count || 0) > 0 || ['draft', 'sent', 'confirmed'].includes(item)).map(([item, label]) => { const count = item === 'all' ? Object.values(summary).reduce((sum: number, row: any) => sum + Number(row?.count || 0), 0) : Number(summary[item]?.count || 0); return <button key={item} type="button" aria-pressed={status === item} onClick={() => { setStatus(item); setPage(0); }} className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-4 py-3 sm:py-2 text-[11px] font-black uppercase tracking-wider transition ${status === item ? 'bg-[#18181b] text-white' : 'bg-[#f4f4f5] text-[#52525b] hover:bg-[#e4e4e7]'}`}>{label}{data ? <span className={`rounded-full px-1.5 text-[10px] ${status === item ? 'bg-white/20' : 'bg-white text-[#71717a]'}`}>{count.toLocaleString('en-IN')}</span> : null}</button>; })}
         </div>
         {filtersOpen ? <div className="mt-4 grid gap-3 rounded-xl border border-[#e4e4e7] bg-[#fafafa] p-4 md:grid-cols-2 xl:grid-cols-6">
           <label className="space-y-1"><span className="text-xs font-bold uppercase tracking-wider text-[#71717a]">Customer contains</span><Input value={customerSearch} onChange={(event) => { setCustomerSearch(event.target.value); setPage(0); }} placeholder="Customer name or mobile"/></label>

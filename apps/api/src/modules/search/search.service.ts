@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import type { SessionUser } from '../auth/session-context';
 import { customersByMobileKey, maskedMobile, mobileKey } from '../common/phone';
-import { matchRank, numberVariants, phoneDigits, searchTokens } from './search-match';
+import { matchRank, numberVariants, phoneDigits, phoneToken, searchTokens } from './search-match';
 import { ONE_OFF, oneOffStockReadings } from '../common/one-off';
 import { documentParty } from '@marble-park/pricing-contract/document-party';
 
@@ -112,6 +112,25 @@ export class SearchService {
     return [...byNumber, ...byWords].filter((row) => (seen.has(row.id) ? false : (seen.add(row.id), true)));
   }
 
+  /**
+   * Records whose main name starts with what was typed are fetched on their own first, then the
+   * word matches. A common word ("Patel", "60x60") used to fill the batch of 25 newest matches, so
+   * the exact record could be left out before ranking (Dec 2026).
+   */
+  private async prefixFirst<T extends { id: string }>(ctx: any, fields: string[], scope: any, find: (where: any) => Promise<T[]>, wordWhere: any) {
+    const byPrefix = await find({ AND: [scope, { OR: fields.map((field) => ({ [field]: { startsWith: ctx.query, mode: 'insensitive' } })) }] });
+    const byWords = await find({ AND: [scope, wordWhere] });
+    const seen = new Set<string>();
+    return [...byPrefix, ...byWords].filter((row) => (seen.has(row.id) ? false : (seen.add(row.id), true)));
+  }
+
+  /** A customer's mobile for a word that is part of a phone number ("Rakesh 98250"). */
+  private phoneField(token: string, path: 'self' | 'customer') {
+    const digits = phoneToken(token);
+    if (!digits) return [];
+    return path === 'self' ? [{ mobile: { contains: digits } }] : [{ customer: { mobile: { contains: digits } } }];
+  }
+
   private finish(key: string, label: string, items: SearchItem[], moreHref?: string): SearchGroup {
     const sorted = items.sort((a, b) => b.rank - a.rank || String(b.when || '').localeCompare(String(a.when || '')));
     return { key, label, items: sorted.slice(0, PER_GROUP), moreHref: sorted.length > PER_GROUP ? moreHref : undefined };
@@ -135,17 +154,19 @@ export class SearchService {
     const extra: any[] = [];
     if (ctx.phoneCustomerIds.length) extra.push({ id: { in: ctx.phoneCustomerIds } });
     else if (ctx.digits) extra.push({ mobile: { contains: ctx.digits } });
-    const rows = await this.prisma.customer.findMany({
-      // A company name or GSTIN the customer bills in finds the customer too.
-      where: this.tokenWhere(ctx.tokens, (t) => [{ name: ci(t) }, { email: ci(t) }, { city: ci(t) }, { gstNo: ci(t.replace(/\s+/g, '')) }, { architectName: ci(t) }, { siteAddress: ci(t) }, ...this.billingNameFields(t)], extra),
-      select: { id: true, name: true, mobile: true, city: true, gstNo: true, updatedAt: true, billingProfiles: { select: { name: true, gstin: true } } }, take: FETCH, orderBy: { updatedAt: 'desc' },
-    });
-    return this.finish('customers', 'Customers', rows.map((row) => {
-      const billedAs = row.billingProfiles.find((profile) => matchRank(ctx.query, [profile.name, profile.gstin]) > 0 || ctx.tokens.every((t: string) => `${profile.name} ${profile.gstin || ''}`.toLowerCase().includes(t.toLowerCase())));
+    const rows: any[] = await this.prefixFirst(ctx, ['name', 'gstNo'], {}, (where) => this.prisma.customer.findMany({
+      where,
+      select: { id: true, name: true, mobile: true, city: true, gstNo: true, updatedAt: true, billingProfiles: { select: { name: true, gstin: true } } }, take: FETCH, orderBy: [{ updatedAt: 'desc' }, { id: 'desc' }],
+    }) as any,
+      // A company name or GSTIN the customer bills in finds the customer too; a word of digits is
+      // matched against the mobile ("Rakesh 98250").
+      this.tokenWhere(ctx.tokens, (t) => [{ name: ci(t) }, { email: ci(t) }, { city: ci(t) }, { gstNo: ci(t.replace(/\s+/g, '')) }, { architectName: ci(t) }, { siteAddress: ci(t) }, ...this.billingNameFields(t), ...this.phoneField(t, 'self')], extra));
+    return this.finish('customers', 'Customers', rows.map((row: any) => {
+      const billedAs = row.billingProfiles.find((profile: any) => matchRank(ctx.query, [profile.name, profile.gstin]) > 0 || ctx.tokens.every((t: string) => `${profile.name} ${profile.gstin || ''}`.toLowerCase().includes(t.toLowerCase())));
       return {
         id: row.id, kind: 'customer', title: row.name, subtitle: join(maskedMobile(row.mobile), row.city, row.gstNo ? `GST ${row.gstNo}` : '', billedAs ? `Bills as ${billedAs.name}` : ''),
         href: `/dashboard/customers?search=${encodeURIComponent(mobileKey(row.mobile) || row.name)}`,
-        rank: Math.max(matchRank(ctx.query, [row.name, row.gstNo, ...row.billingProfiles.flatMap((profile) => [profile.name, profile.gstin])]), ctx.phoneCustomerIds.includes(row.id) ? 100 : 0), when: row.updatedAt.toISOString(),
+        rank: Math.max(matchRank(ctx.query, [row.name, row.gstNo, ...row.billingProfiles.flatMap((profile: any) => [profile.name, profile.gstin])]), ctx.phoneCustomerIds.includes(row.id) ? 100 : 0), when: row.updatedAt.toISOString(),
       };
     }), `/dashboard/customers?search=${encodeURIComponent(ctx.query)}`);
   }
@@ -161,7 +182,7 @@ export class SearchService {
     const rows: any[] = await this.numberFirst(ctx, 'quoteNumber', seeAll ? {} : { ownerId: user.id }, (where) => this.prisma.quote.findMany({
       where, take: FETCH, orderBy: { updatedAt: 'desc' },
       select: { id: true, quoteNumber: true, status: true, commercialTotal: true, updatedAt: true, supersededByQuoteId: true, projectName: true, billTo: true, customer: { select: { name: true, mobile: true } } },
-    } as any) as any, this.tokenWhere(ctx.tokens, (t) => [{ quoteNumber: ci(t) }, { title: ci(t) }, { projectName: ci(t) }, { architectName: ci(t) }, { customer: { name: ci(t) } }, { customer: { OR: this.billingNameFields(t) } }], this.customerFilter(ctx)));
+    } as any) as any, this.tokenWhere(ctx.tokens, (t) => [{ quoteNumber: ci(t) }, { title: ci(t) }, { projectName: ci(t) }, { architectName: ci(t) }, { customer: { name: ci(t) } }, { customer: { OR: this.billingNameFields(t) } }, ...this.phoneField(t, 'customer')], this.customerFilter(ctx)));
     return this.finish('quotes', 'Quotes', rows.map((row) => ({
       id: row.id, kind: 'quote', title: row.quoteNumber, subtitle: join(documentParty(row, row.customer).label, maskedMobile(row.customer?.mobile), row.projectName),
       meta: join(row.supersededByQuoteId ? 'replaced' : words(row.status), money(row.commercialTotal)), href: `/dashboard/quotes/${row.id}`,
@@ -175,7 +196,7 @@ export class SearchService {
     const rows: any[] = await this.numberFirst(ctx, 'orderNumber', seeAll ? {} : { ownerId: user.id }, (where) => this.prisma.salesOrder.findMany({
       where, take: FETCH, orderBy: { createdAt: 'desc' },
       select: { id: true, orderNumber: true, status: true, totalAmount: true, createdAt: true, billTo: true, customer: { select: { name: true, mobile: true } } },
-    }) as any, this.tokenWhere(ctx.tokens, (t) => [{ orderNumber: ci(t) }, { customer: { name: ci(t) } }, { customer: { OR: this.billingNameFields(t) } }], this.customerFilter(ctx)));
+    }) as any, this.tokenWhere(ctx.tokens, (t) => [{ orderNumber: ci(t) }, { customer: { name: ci(t) } }, { customer: { OR: this.billingNameFields(t) } }, ...this.phoneField(t, 'customer')], this.customerFilter(ctx)));
     return this.finish('orders', 'Sales orders', rows.map((row) => ({
       id: row.id, kind: 'order', title: row.orderNumber, subtitle: join(documentParty(row, row.customer).label, maskedMobile(row.customer?.mobile)), meta: join(words(row.status), money(row.totalAmount)),
       href: `/dashboard/orders/${row.id}`, rank: matchRank(ctx.query, [row.orderNumber]), when: row.createdAt.toISOString(),
@@ -185,36 +206,34 @@ export class SearchService {
   private async leads(ctx: any) {
     const user: SessionUser = ctx.user;
     const seeAll = privileged(user) || user.role === 'office_staff';
-    const rows: any[] = await this.prisma.lead.findMany({
-      where: { AND: [seeAll ? {} : { ownerId: user.id }, this.tokenWhere(ctx.tokens, (t) => [{ title: ci(t) }, { source: ci(t) }, { customer: { name: ci(t) } }], this.customerFilter(ctx))] },
-      take: FETCH, orderBy: { updatedAt: 'desc' },
+    const rows: any[] = await this.prefixFirst(ctx, ['title'], seeAll ? {} : { ownerId: user.id }, (where) => this.prisma.lead.findMany({
+      where, take: FETCH, orderBy: [{ updatedAt: 'desc' }, { id: 'desc' }],
       select: { id: true, title: true, stage: true, updatedAt: true, customer: { select: { name: true, mobile: true } } },
-    });
+    }) as any, this.tokenWhere(ctx.tokens, (t) => [{ title: ci(t) }, { source: ci(t) }, { customer: { name: ci(t) } }, ...this.phoneField(t, 'customer')], this.customerFilter(ctx)));
     return this.finish('leads', 'Leads', rows.map((row) => ({
       id: row.id, kind: 'lead', title: row.title, subtitle: join(row.customer?.name, maskedMobile(row.customer?.mobile)), meta: words(row.stage),
       href: `/dashboard/leads/${row.id}`, rank: matchRank(ctx.query, [row.title]), when: row.updatedAt.toISOString(),
-    })), `/dashboard/leads`);
+    })), `/dashboard/leads?search=${encodeURIComponent(ctx.query)}`);
   }
 
   private async catalogue(ctx: any) {
     const upper = (t: string) => t.toUpperCase();
-    const rows: any[] = await this.prisma.product.findMany({
-      where: {
-        status: 'active',
+    const rows: any[] = await this.prefixFirst(ctx, ['sku', 'internalCode', 'name'], { status: 'active' }, (where) => this.prisma.product.findMany({
+      where,
+      take: FETCH, orderBy: [{ internalCode: 'asc' }, { name: 'asc' }, { id: 'asc' }],
+      select: { id: true, sku: true, internalCode: true, name: true, brand: true, category: true, dimensions: true, finish: true, defaultMrpInclusive: true },
+    }) as any, {
         ...this.tokenWhere(ctx.tokens, (t) => [
           { sku: ci(t) }, { internalCode: ci(t) }, { name: ci(t) }, { brand: ci(t) }, { category: ci(t) }, { finish: ci(t) }, { dimensions: ci(t) },
           { aliases: { some: { normalizedValue: { contains: upper(t) }, status: 'active' } } },
           { tileDesignMaster: { OR: [{ name: ci(t) }, { designCode: ci(t) }, { collection: ci(t) }, { colour: ci(t) }] } },
         ], [{ sku: ci(ctx.query.replace(/\s+/g, '-')) }, { aliases: { some: { normalizedValue: { contains: upper(ctx.query).replace(/\s+/g, '-') }, status: 'active' } } }]),
-      } as any,
-      take: FETCH, orderBy: [{ internalCode: 'asc' }, { name: 'asc' }],
-      select: { id: true, sku: true, internalCode: true, name: true, brand: true, category: true, dimensions: true, finish: true, defaultMrpInclusive: true },
-    });
+      });
     return this.finish('products', 'Products & tiles', rows.map((row) => ({
       id: row.id, kind: 'product', title: join(row.internalCode || row.sku, row.name), subtitle: join(row.brand, row.category, row.dimensions, row.finish),
       meta: Number(row.defaultMrpInclusive) ? `MRP ${money(row.defaultMrpInclusive)}` : '', href: `/dashboard/products?product=${row.id}`,
       rank: matchRank(ctx.query, [row.sku, row.internalCode]) + (matchRank(ctx.query, [row.name]) >= 60 ? 10 : 0),
-    })), `/dashboard/products`);
+    })), `/dashboard/products?search=${encodeURIComponent(ctx.query)}`);
   }
 
   private async dispatch(ctx: any) {
@@ -230,7 +249,10 @@ export class SearchService {
   }
 
   private async money(ctx: any) {
-    const customerIds = ctx.phoneCustomerIds.length ? [{ customerId: { in: ctx.phoneCustomerIds } }] : [];
+    // The customer by phone, or by name (every word in the name): "Patel" finds Patel's invoices.
+    const named = ctx.phoneCustomerIds.length ? [] : await this.prisma.customer.findMany({ where: { AND: ctx.tokens.filter((t: string) => !phoneToken(t)).map((t: string) => ({ OR: [{ name: ci(t) }, ...this.billingNameFields(t)] })) }, select: { id: true }, take: 20, orderBy: { updatedAt: 'desc' } });
+    const ids = [...ctx.phoneCustomerIds, ...named.map((row) => row.id)];
+    const customerIds = ids.length && (ctx.phoneCustomerIds.length || ctx.tokens.some((t: string) => !phoneToken(t))) ? [{ customerId: { in: ids } }] : [];
     const [invoices, payments]: any[] = await Promise.all([
       (this.prisma as any).salesInvoice.findMany({ where: { OR: [...[ctx.query, ...ctx.numbers].map((n: string) => ({ invoiceNumber: ci(n) })), ...customerIds] }, take: FETCH, orderBy: { createdAt: 'desc' }, select: { id: true, invoiceNumber: true, customerId: true, status: true, totalAmount: true, openAmount: true, createdAt: true } }),
       (this.prisma as any).customerPayment.findMany({ where: { OR: [...[ctx.query, ...ctx.numbers].map((n: string) => ({ receiptNumber: ci(n) })), { reference: ci(ctx.query) }, ...customerIds] }, take: FETCH, orderBy: { createdAt: 'desc' }, select: { id: true, receiptNumber: true, customerId: true, status: true, amount: true, reference: true, paymentMode: true, createdAt: true } }),
@@ -247,7 +269,7 @@ export class SearchService {
     const [orders, receipts, vendors]: any[] = await Promise.all([
       this.prisma.purchaseOrder.findMany({ where: this.tokenWhere(ctx.tokens, (t) => [{ poNumber: ci(t) }, { vendorName: ci(t) }], ctx.numbers.map((n: string) => ({ poNumber: ci(n) }))), take: FETCH, orderBy: { createdAt: 'desc' }, select: { id: true, poNumber: true, vendorName: true, status: true, grandTotal: true, createdAt: true } }),
       this.prisma.goodsReceiptNote.findMany({ where: this.tokenWhere(ctx.tokens, (t) => [{ grnNumber: ci(t) }, { vendorName: ci(t) }, { supplierChallan: ci(t) }, { supplierBill: ci(t) }], ctx.numbers.map((n: string) => ({ grnNumber: ci(n) }))), take: FETCH, orderBy: { createdAt: 'desc' }, select: { id: true, grnNumber: true, vendorName: true, supplierBill: true, supplierChallan: true, status: true, receivedDate: true, createdAt: true, purchaseOrderId: true } }),
-      this.prisma.vendor.findMany({ where: this.tokenWhere(ctx.tokens, (t) => [{ name: ci(t) }, { contactPerson: ci(t) }, { city: ci(t) }, { gstNo: ci(t) }, { email: ci(t) }], ctx.digits ? [{ phone: { contains: ctx.digits } }] : []), take: FETCH, select: { id: true, name: true, city: true, phone: true, contactPerson: true, updatedAt: true } }),
+      this.prefixFirst(ctx, ['name'], {}, (where) => this.prisma.vendor.findMany({ where, take: FETCH, orderBy: [{ updatedAt: 'desc' }, { id: 'desc' }], select: { id: true, name: true, city: true, phone: true, contactPerson: true, updatedAt: true } }) as any, this.tokenWhere(ctx.tokens, (t) => [{ name: ci(t) }, { contactPerson: ci(t) }, { city: ci(t) }, { gstNo: ci(t) }, { email: ci(t) }], ctx.digits ? [{ phone: { contains: ctx.digits } }] : [])),
     ]);
     return this.finish('purchasing', 'Purchasing', [
       ...orders.map((row: any) => ({ id: row.id, kind: 'po', title: row.poNumber, subtitle: row.vendorName, meta: join('Purchase order', words(row.status), money(row.grandTotal)), href: `/dashboard/procurement/po/${row.id}`, rank: matchRank(ctx.query, [row.poNumber]), when: row.createdAt.toISOString() })),
@@ -257,11 +279,10 @@ export class SearchService {
   }
 
   private async architects(ctx: any) {
-    const rows = await this.prisma.architect.findMany({
-      where: this.tokenWhere(ctx.tokens, (t) => [{ name: ci(t) }, { firmName: ci(t) }, { city: ci(t) }, { email: ci(t) }, { registrationNo: ci(t) }], ctx.digits ? [{ phone: { contains: ctx.digits } }] : []),
-      take: FETCH, select: { id: true, name: true, firmName: true, city: true, phone: true, updatedAt: true },
-    });
-    return this.finish('architects', 'Architects', rows.map((row) => ({
+    const rows: any[] = await this.prefixFirst(ctx, ['name', 'firmName'], {}, (where) => this.prisma.architect.findMany({
+      where, take: FETCH, orderBy: [{ updatedAt: 'desc' }, { id: 'desc' }], select: { id: true, name: true, firmName: true, city: true, phone: true, updatedAt: true },
+    }) as any, this.tokenWhere(ctx.tokens, (t) => [{ name: ci(t) }, { firmName: ci(t) }, { city: ci(t) }, { email: ci(t) }, { registrationNo: ci(t) }], ctx.digits ? [{ phone: { contains: ctx.digits } }] : []));
+    return this.finish('architects', 'Architects', rows.map((row: any) => ({
       id: row.id, kind: 'architect', title: row.name, subtitle: join(row.firmName, row.city, maskedMobile(row.phone)),
       href: `/dashboard/master-data/architects?search=${encodeURIComponent(row.name)}`, rank: matchRank(ctx.query, [row.name, row.firmName]), when: row.updatedAt.toISOString(),
     })), `/dashboard/master-data/architects?search=${encodeURIComponent(ctx.query)}`);

@@ -5,6 +5,7 @@ import { assertInventoryPeriodOpenTx, isTileSelectionLine, normalizeJsonLines, q
 import { applyLotStockPostingTx } from '../common/lot-stock-posting';
 import { fillBackordersTx, type BackorderFill } from '../common/backorder-fill';
 import { withSerializableRetry } from '../common/serializable-retry';
+import { indiaDateWhere, parseDayKey } from '../common/india-time';
 import { ACTIVE_DEMAND_STATUSES, TERMINAL_DEMAND_STATUSES, activeDemandStatus, closeFinishedDemandsTx, demandNotOnPoQuantity, demandOnPoQuantity, demandOnPurchaseOrder, demandStillToCome, notOnPoQuantity } from '../common/demand-status';
 import { pricePoLines } from '../common/po-pricing';
 import { PrismaService } from '../prisma/prisma.service';
@@ -85,6 +86,11 @@ export class ProcurementService {
     const value = String(status || '').trim();
     if (!value || value === 'all' || value === 'active') return { status: { in: ACTIVE_DEMAND_STATUSES } };
     if (value === 'everything') return {};
+    // "open" rows split the way their pill reads: nothing on a PO yet, or part on a PO with the rest
+    // still to order. "Not on a PO yet" used to list both (Dec 2026).
+    const f = (this.prisma as any).purchaseDemand.fields;
+    if (value === 'not_on_po') return { status: 'open', orderedQuantity: { lte: f.receivedQuantity } };
+    if (value === 'part_on_po') return { status: 'open', orderedQuantity: { gt: f.receivedQuantity } };
     return { status: value };
   }
 
@@ -141,9 +147,9 @@ export class ProcurementService {
     const take = this.limit(args?.take, 40);
     const skip = Math.max(0, Number(args?.skip || 0));
     const orderBy: any = args?.sort === 'oldest' ? [{ createdAt: 'asc' }, { id: 'asc' }]
-      : args?.sort === 'sku_asc' ? [{ sku: 'asc' }, { createdAt: 'asc' }]
-      : args?.sort === 'shortage_desc' ? [{ quantity: 'desc' }, { createdAt: 'asc' }]
-      : args?.sort === 'eta_asc' ? [{ expectedDate: { sort: 'asc', nulls: 'last' } }, { createdAt: 'asc' }]
+      : args?.sort === 'sku_asc' ? [{ sku: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }]
+      : args?.sort === 'shortage_desc' ? [{ quantity: 'desc' }, { createdAt: 'asc' }, { id: 'asc' }]
+      : args?.sort === 'eta_asc' ? [{ expectedDate: { sort: 'asc', nulls: 'last' } }, { createdAt: 'asc' }, { id: 'asc' }]
       : [{ priority: 'desc' }, { createdAt: 'asc' }, { id: 'asc' }];
     const [rows, total] = await Promise.all([
       (this.prisma as any).purchaseDemand.findMany({ where, orderBy, skip, take }),
@@ -190,9 +196,9 @@ export class ProcurementService {
     const skip = Math.max(0, Number(args?.skip || 0));
     const orderBy: any = args?.sort === 'oldest' ? [{ createdAt: 'asc' }, { id: 'asc' }]
       : args?.sort === 'po_asc' ? [{ poNumber: 'asc' }, { id: 'asc' }]
-      : args?.sort === 'vendor_asc' ? [{ vendorName: 'asc' }, { createdAt: 'desc' }]
-      : args?.sort === 'value_desc' ? [{ grandTotal: 'desc' }, { createdAt: 'desc' }]
-      : args?.sort === 'eta_asc' ? [{ expectedDate: { sort: 'asc', nulls: 'last' } }, { createdAt: 'desc' }]
+      : args?.sort === 'vendor_asc' ? [{ vendorName: 'asc' }, { createdAt: 'desc' }, { id: 'desc' }]
+      : args?.sort === 'value_desc' ? [{ grandTotal: 'desc' }, { createdAt: 'desc' }, { id: 'desc' }]
+      : args?.sort === 'eta_asc' ? [{ expectedDate: { sort: 'asc', nulls: 'last' } }, { createdAt: 'desc' }, { id: 'desc' }]
       : [{ createdAt: 'desc' }, { id: 'desc' }];
     const count = (statuses?: string[]) => (this.prisma as any).purchaseOrder.count({ where: statuses ? { ...base, status: { in: statuses } } : base });
     const [rows, total, waiting, partial, received, cancelled, all] = await Promise.all([
@@ -304,7 +310,7 @@ export class ProcurementService {
     const skip = Math.max(0, Number(args?.skip || 0));
     const orderBy: any = args?.sort === 'oldest' ? [{ receivedDate: 'asc' }, { id: 'asc' }]
       : args?.sort === 'grn_asc' ? [{ grnNumber: 'asc' }, { id: 'asc' }]
-      : args?.sort === 'vendor_asc' ? [{ vendorName: 'asc' }, { receivedDate: 'desc' }]
+      : args?.sort === 'vendor_asc' ? [{ vendorName: 'asc' }, { receivedDate: 'desc' }, { id: 'desc' }]
       : [{ receivedDate: 'desc' }, { id: 'desc' }];
     const [rows, total] = await Promise.all([
       (this.prisma as any).goodsReceiptNote.findMany({ where, orderBy, skip, take }),
@@ -2480,13 +2486,12 @@ export class ProcurementService {
     return Math.max(1, Math.min(500, Number(value) || fallback));
   }
 
+  /** From-to India days, both included (common/india-time.ts). */
   private dateWindow(dateFrom?: string, dateTo?: string) {
-    const from = dateFrom ? new Date(`${dateFrom}T00:00:00.000Z`) : null;
-    const to = dateTo ? new Date(`${dateTo}T23:59:59.999Z`) : null;
-    if (from && !Number.isFinite(from.getTime())) throw new BadRequestException('Invalid start date');
-    if (to && !Number.isFinite(to.getTime())) throw new BadRequestException('Invalid end date');
-    if (from && to && from > to) throw new BadRequestException('Start date cannot be after end date');
-    return from || to ? { ...(from ? { gte: from } : {}), ...(to ? { lte: to } : {}) } : null;
+    if (dateFrom && !parseDayKey(dateFrom)) throw new BadRequestException('Invalid start date');
+    if (dateTo && !parseDayKey(dateTo)) throw new BadRequestException('Invalid end date');
+    if (dateFrom && dateTo && String(dateFrom) > String(dateTo)) throw new BadRequestException('Start date cannot be after end date');
+    return indiaDateWhere(null, dateFrom, dateTo);
   }
 
   /** The supplier with this name (case ignored), or a new active supplier made from a manual GRN. */

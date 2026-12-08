@@ -60,7 +60,7 @@ export class IntentsService {
     return this.attachRelations([intent]).then((rows) => rows[0]);
   }
 
-  async list(args: { status?: string; leadId?: string; ownerId?: string; lockedBy?: string; pendingOnly?: boolean; mineOnly?: boolean; userId?: string }) {
+  async list(args: { status?: string; leadId?: string; ownerId?: string; lockedBy?: string; pendingOnly?: boolean; mineOnly?: boolean; userId?: string; search?: string }) {
     const where: any = {};
     if (args.status) where.status = args.status;
     if (args.pendingOnly) where.status = { in: ['pending_quote', 'in_quote'] };
@@ -68,7 +68,24 @@ export class IntentsService {
     if (args.ownerId) where.ownerId = args.ownerId;
     if (args.lockedBy) where.lockedBy = args.lockedBy;
     if (args.mineOnly && args.userId) where.ownerId = args.userId;
-    const rows = await this.prisma.leadIntent.findMany({ where, orderBy: { createdAt: 'desc' }, take: 200 });
+    // Search on the server (lead title, customer name or mobile, notes), so an older intent is found
+    // too; the page used to search only the 200 rows it had loaded.
+    const search = String(args.search || '').trim().slice(0, 80);
+    if (search) {
+      const digits = search.replace(/\D/g, '');
+      const [leads, customers] = await Promise.all([
+        this.prisma.lead.findMany({ where: { title: { contains: search, mode: 'insensitive' } }, select: { id: true }, take: 500 } as any),
+        this.prisma.customer.findMany({ where: { OR: [{ name: { contains: search, mode: 'insensitive' } }, ...(digits.length >= 4 ? [{ mobile: { contains: digits.slice(-10) } }] : [])] }, select: { id: true }, take: 500 } as any),
+      ]);
+      where.OR = [
+        { notes: { contains: search, mode: 'insensitive' } },
+        ...((leads as any[]).length ? [{ leadId: { in: (leads as any[]).map((row) => row.id) } }] : []),
+        ...((customers as any[]).length ? [{ customerId: { in: (customers as any[]).map((row) => row.id) } }] : []),
+      ];
+    }
+    // The waiting work (pending or being quoted) is listed in full; history is the latest 200.
+    const active = args.pendingOnly || ['pending_quote', 'in_quote', 'draft'].includes(String(args.status || ''));
+    const rows = await this.prisma.leadIntent.findMany({ where, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], ...(active ? {} : { take: 200 }) });
     const released = await Promise.all(rows.map((row) => this.maybeAutoRelease(row)));
     return this.attachRelations(released);
   }

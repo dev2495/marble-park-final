@@ -239,6 +239,18 @@ export class SystemResolver {
     return this.system.vendors({ search, status, take });
   }
 
+  @Query(() => GraphQLJSON)
+  async vendorCounts(@Context() ctx: GraphqlRequestContext) {
+    await requireAnyPermission(this.prisma, ctx, ['procurement.manage', 'quotes.manage'], ['admin', 'owner', 'inventory_manager', 'sales_manager', 'sales', 'dispatch_ops', 'office_staff']);
+    return this.system.masterCounts('vendor');
+  }
+
+  @Query(() => GraphQLJSON)
+  async architectCounts(@Context() ctx: GraphqlRequestContext) {
+    await requirePermission(this.prisma, ctx, 'quotes.manage', ['admin', 'owner', 'inventory_manager', 'sales_manager', 'sales', 'office_staff']);
+    return this.system.masterCounts('architect');
+  }
+
   @Mutation(() => SystemJsonOutput)
   async saveVendor(@Args('input') input: VendorInput, @Context() ctx: GraphqlRequestContext) {
     const user = await requirePermission(this.prisma, ctx, 'master_data.manage');

@@ -61,9 +61,11 @@ export class ReceivablesResolver {
     @Args('search', { nullable: true }) search?: string,
     @Args('take', { type: () => Int, nullable: true }) take?: number,
     @Args('skip', { type: () => Int, nullable: true }) skip?: number,
+    @Args('queueTake', { type: () => Int, nullable: true }) queueTake?: number,
+    @Args('queueSkip', { type: () => Int, nullable: true }) queueSkip?: number,
   ) {
     await requirePermission(this.prisma, ctx, 'payments.manage');
-    return this.receivables.dashboard({ search, take, skip });
+    return this.receivables.dashboard({ search, take, skip, queueTake, queueSkip });
   }
 
   @Query(() => GraphQLJSON)

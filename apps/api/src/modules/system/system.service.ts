@@ -407,13 +407,22 @@ export class SystemService {
         { phone: { contains: args.search, mode: 'insensitive' } },
         { email: { contains: args.search, mode: 'insensitive' } },
         { gstNo: { contains: args.search, mode: 'insensitive' } },
+        { city: { contains: args.search, mode: 'insensitive' } },
+        { contactPerson: { contains: args.search, mode: 'insensitive' } },
       ];
     }
     return this.prisma.vendor.findMany({
       where,
-      orderBy: { name: 'asc' },
-      take: args?.take || 100,
+      orderBy: [{ name: 'asc' }, { id: 'asc' }],
+      take: Math.min(Math.max(Number(args?.take) || 100, 1), 1000),
     });
+  }
+
+  /** Active and total vendors, for the master page header (not limited by the list's page size). */
+  async masterCounts(kind: 'vendor' | 'architect') {
+    const model = kind === 'vendor' ? this.prisma.vendor : (this.prisma as any).architect;
+    const [total, inactive] = await Promise.all([model.count(), model.count({ where: { status: 'inactive' } })]);
+    return { total, active: total - inactive };
   }
 
   async upsertVendor(input: any, actorUserId: string) {
@@ -456,8 +465,8 @@ export class SystemService {
     }
     return (this.prisma as any).architect.findMany({
       where,
-      orderBy: { name: 'asc' },
-      take: args?.take || 100,
+      orderBy: [{ name: 'asc' }, { id: 'asc' }],
+      take: Math.min(Math.max(Number(args?.take) || 100, 1), 1000),
     });
   }
 

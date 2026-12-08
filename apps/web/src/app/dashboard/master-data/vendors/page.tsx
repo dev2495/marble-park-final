@@ -7,23 +7,28 @@ import { Button } from '@/components/ui/button';
 import { useUnsavedChanges } from '@/hooks/use-unsaved-changes';
 import { Input } from '@/components/ui/input';
 import { QueryErrorBanner } from '@/components/query-state';
+import { useDebouncedValue } from '@/hooks/use-debounced-value';
 import { MasterQuickAdd } from '@/components/quick-add/quick-add';
 
-const DATA = gql`query { vendors(take: 200) }`;
+const DATA = gql`query VendorsMaster($search: String) { vendors(search: $search, take: 500) vendorCounts }`;
 const SAVE = gql`mutation($input: VendorInput!) { saveVendor(input:$input){ data } }`;
 const empty = { id: '', name: '', phone: '', email: '', gstNo: '', address: '', city: '', state: '', contactPerson: '', category: '', status: 'active', notes: '' };
 
 export default function VendorMasterPage() {
-  const { data, loading, error, refetch } = useQuery(DATA, { fetchPolicy: 'cache-and-network' });
+  const [search, setSearch] = useState('');
+  // Searched on the server, so a record past the first page is still found (a header-search link
+  // to it used to show nothing when it was not among the first 200 by name).
+  const serverSearch = useDebouncedValue(search.trim(), 250);
+  const { data, loading, error, refetch } = useQuery(DATA, { variables: { search: serverSearch || undefined }, fetchPolicy: 'cache-and-network' });
   const [form, setForm] = useState<any>(empty);
   useUnsavedChanges(!form.id && JSON.stringify(form) !== JSON.stringify(empty), 'This form has details that are not saved yet. Leave without saving?');
-  const [search, setSearch] = useState('');
   // Global search links here with ?search=… so the page opens on that record.
   useEffect(() => { const value = new URLSearchParams(window.location.search).get('search'); if (value) setSearch(value); }, []);
   const [save, { loading: saving, error: saveError }] = useMutation(SAVE, { onCompleted: () => { void refetch(); setForm(empty); } });
   const vendors = useMemo<any[]>(() => data?.vendors || [], [data?.vendors]);
-  const filtered = vendors.filter((vendor) => `${vendor.name} ${vendor.phone} ${vendor.email} ${vendor.gstNo} ${vendor.city}`.toLowerCase().includes(search.toLowerCase()));
-  const active = vendors.filter((vendor) => vendor.status !== 'inactive').length;
+  const filtered = vendors.filter((vendor) => `${vendor.name} ${vendor.phone} ${vendor.email} ${vendor.gstNo} ${vendor.city} ${vendor.contactPerson || ''}`.toLowerCase().includes(search.trim().toLowerCase()));
+  const counts = data?.vendorCounts || {};
+  const active = Number(counts.active ?? vendors.filter((vendor) => vendor.status !== 'inactive').length);
   const submit = () => save({ variables: { input: { ...form, id: form.id || undefined } } });
 
   return (
@@ -39,7 +44,7 @@ export default function VendorMasterPage() {
           </div>
           <div className="grid grid-cols-2 gap-3">
             <div className="rounded-r4 border border-[var(--line)] bg-[var(--surface)] p-4"><p className="text-xs font-semibold uppercase tracking-wider text-[var(--ink-5)]">Active</p><p className="mt-2 font-display text-3xl font-bold text-[var(--ink)]">{active}</p></div>
-            <div className="rounded-r4 border border-[var(--line)] bg-[var(--surface)] p-4"><p className="text-xs font-semibold uppercase tracking-wider text-[var(--ink-5)]">Total</p><p className="mt-2 font-display text-3xl font-bold text-[var(--ink)]">{vendors.length}</p></div>
+            <div className="rounded-r4 border border-[var(--line)] bg-[var(--surface)] p-4"><p className="text-xs font-semibold uppercase tracking-wider text-[var(--ink-5)]">Total</p><p className="mt-2 font-display text-3xl font-bold text-[var(--ink)]">{Number(counts.total ?? vendors.length).toLocaleString('en-IN')}</p></div>
           </div>
         </div>
       </section>

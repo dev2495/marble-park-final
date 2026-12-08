@@ -1039,12 +1039,16 @@ export class OperationsService {
     return { periodKey: `${start}-${endShort}`, periodEnd: monthEnd(start + 1, 3) };
   }
 
-  async returnOrders(args?: { status?: string; take?: number }) {
+  async returnOrders(args?: { status?: string; take?: number; search?: string }) {
     const where: any = {};
     if (args?.status && args.status !== 'all') where.status = args.status;
+    // A return number, order number, challan number or customer (name or mobile): the header search
+    // links here with ?search=RTN…, which used to match nothing in this list.
+    const search = String(args?.search || '').trim().slice(0, 80);
+    if (search) where.OR = await this.returnSearchTerms(search, 'return');
     const orders = await (this.prisma as any).returnOrder.findMany({
       where,
-      orderBy: { createdAt: 'desc' },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       take: this.limit(args?.take, 80),
     });
     const ids = orders.map((order: any) => order.id);
@@ -1053,16 +1057,47 @@ export class OperationsService {
     return orders.map((order: any) => ({ ...order, lines: byReturn.get(order.id) || [] }));
   }
 
+  /** Order, challan and customer matches for the returns page search (shared by both lists). */
+  private async returnSearchTerms(search: string, kind: 'return' | 'line'): Promise<any[]> {
+    const digits = search.replace(/\D/g, '');
+    const [orders, challans, customers] = await Promise.all([
+      this.prisma.salesOrder.findMany({ where: { orderNumber: { contains: search, mode: 'insensitive' } }, select: { id: true }, take: 200 } as any),
+      this.prisma.dispatchChallan.findMany({ where: { challanNumber: { contains: search, mode: 'insensitive' } }, select: { id: true }, take: 200 } as any),
+      this.prisma.customer.findMany({ where: { OR: [{ name: { contains: search, mode: 'insensitive' } }, ...(digits.length >= 4 ? [{ mobile: { contains: digits.slice(-10) } }] : [])] }, select: { id: true }, take: 300 } as any),
+    ]);
+    const orderIds = (orders as any[]).map((row) => row.id);
+    const challanIds = (challans as any[]).map((row) => row.id);
+    const customerIds = (customers as any[]).map((row) => row.id);
+    if (kind === 'return') {
+      return [
+        { returnNumber: { contains: search, mode: 'insensitive' } },
+        { reason: { contains: search, mode: 'insensitive' } },
+        ...(orderIds.length ? [{ salesOrderId: { in: orderIds } }] : []),
+        ...(challanIds.length ? [{ challanId: { in: challanIds } }] : []),
+        ...(customerIds.length ? [{ customerId: { in: customerIds } }] : []),
+      ];
+    }
+    const customerOrders = customerIds.length ? await this.prisma.salesOrder.findMany({ where: { customerId: { in: customerIds } }, select: { id: true }, take: 2000 } as any) : [];
+    const lineOrders = [...orderIds, ...(customerOrders as any[]).map((row) => row.id)];
+    return [
+      ...(lineOrders.length ? [{ salesOrderId: { in: lineOrders } }] : []),
+      ...(challanIds.length ? [{ challanId: { in: challanIds } }] : []),
+    ];
+  }
+
   async returnableDispatchLines(args?: { search?: string; take?: number }) {
-    const search = String(args?.search || '').trim();
+    const search = String(args?.search || '').trim().slice(0, 80);
     const lines = await this.prisma.dispatchLine.findMany({
       where: {
         status: 'delivered',
         deliveredQuantity: { gt: 0 },
-        ...(search ? { OR: [{ sku: { contains: search, mode: 'insensitive' } }, { name: { contains: search, mode: 'insensitive' } }] } : {}),
+        // Only lines with something left to return, before the page size applies (fully returned
+        // lines used to take up places in the list).
+        returnedQuantity: { lt: (this.prisma as any).dispatchLine.fields.deliveredQuantity },
+        ...(search ? { OR: [{ sku: { contains: search, mode: 'insensitive' } }, { name: { contains: search, mode: 'insensitive' } }, ...(await this.returnSearchTerms(search, 'line'))] } : {}),
       },
       include: { lot: true, location: true },
-      orderBy: { updatedAt: 'desc' },
+      orderBy: [{ updatedAt: 'desc' }, { id: 'desc' }],
       take: this.limit(args?.take, 120),
     });
     const challanIds = Array.from(new Set(lines.map((line: any) => line.challanId).filter(Boolean))) as string[];

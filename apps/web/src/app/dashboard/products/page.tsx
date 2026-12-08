@@ -337,6 +337,9 @@ export default function ProductsPage() {
   useEffect(() => {
     setMounted(true);
     setRequestedProductId(new URLSearchParams(window.location.search).get('product') || '');
+    // The header search's "See all" links here with ?search=.
+    const linkedSearch = new URLSearchParams(window.location.search).get('search');
+    if (linkedSearch) setSearch(linkedSearch);
   }, []);
   useEffect(() => { if (requestedData?.product) setOpenProduct(requestedData.product); }, [requestedData?.product]);
 

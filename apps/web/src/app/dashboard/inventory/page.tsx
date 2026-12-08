@@ -1,10 +1,15 @@
 'use client';
 import { statusLabel } from '@/lib/utils';
 
-import { useDeferredValue, useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { useDebouncedValue } from '@/hooks/use-debounced-value';
+import { useFilterUrl, type FilterValues } from '@/hooks/use-filter-url';
+import { useMorePages } from '@/hooks/use-more-pages';
+import { SavedViews } from '@/components/saved-views';
+import { FilterChips, type ActiveFilter } from '@/components/filter-chips';
 import Link from 'next/link';
-import { gql, useMutation, useQuery } from '@apollo/client';
-import { AlertTriangle, Bookmark, Boxes, ChevronDown, CircleDollarSign, Download, PackageCheck, PackageOpen, PackagePlus, RotateCcw, Search, SlidersHorizontal, Warehouse } from 'lucide-react';
+import { gql, useApolloClient, useMutation, useQuery } from '@apollo/client';
+import { AlertTriangle, Boxes, ChevronDown, CircleDollarSign, Download, PackageCheck, PackageOpen, PackagePlus, RotateCcw, Search, SlidersHorizontal, Warehouse } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { QueryErrorBanner } from '@/components/query-state';
 import { ProductImageFrame } from '@/components/product-image-frame';
@@ -56,6 +61,9 @@ const CORRECT_MISSING_LOT_COST = gql`
   }
 `;
 
+/** Every inventory filter, as it goes in the page address and in a saved view. */
+const INVENTORY_DEFAULTS: FilterValues = { search: '', category: '', brand: '', stockState: '', locationId: '', lotState: '', sort: 'updated_desc' };
+
 const stockFilters = [
   ['', 'All stock'],
   ['available', 'Available'],
@@ -92,48 +100,45 @@ function productImage(product: any) {
 }
 
 export default function InventoryPage() {
-  const [search, setSearch] = useState('');
-  const [category, setCategory] = useState('');
-  const [brand, setBrand] = useState('');
-  const [stockState, setStockState] = useState('');
-  const [locationId, setLocationId] = useState('');
-  const [lotState, setLotState] = useState('');
-  const [sort, setSort] = useState('updated_desc');
+  const [filters, setFilters] = useState<FilterValues>(INVENTORY_DEFAULTS);
+  const { fromAddress, ready: addressRead } = useFilterUrl(filters, INVENTORY_DEFAULTS, setFilters);
+  const { search, category, brand, stockState, locationId, lotState, sort } = filters;
+  const pick = (patch: FilterValues) => setFilters((current) => ({ ...current, ...patch }));
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
-  const [cursor, setCursor] = useState('');
-  const [rows, setRows] = useState<any[]>([]);
   const [costEditorLotId, setCostEditorLotId] = useState('');
   useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    setSearch(params.get('search') || ''); setCostEditorLotId(params.get('lotId') || '');
+    setCostEditorLotId(new URLSearchParams(window.location.search).get('lotId') || '');
   }, []);
   const [costCorrection, setCostCorrection] = useState({ unitCost: '', reason: '' });
   const { isBusy, run: runBusy } = useBusyAction();
   useUnsavedChanges(Boolean(costCorrection.unitCost || costCorrection.reason), 'A lot cost is typed but not saved. Leave without saving?');
-  const deferredSearch = useDeferredValue(search.trim());
+  const deferredSearch = useDebouncedValue(search.trim(), 300);
 
   const { data: meData } = useQuery(ME);
   const canConfigureAlerts = meData?.me?.role === 'admin' || meData?.me?.role === 'owner';
   const canViewCost = ['admin', 'owner'].includes(meData?.me?.role || '');
   const canCorrectCost = canViewCost;
 
-  const { data, loading, error, refetch, fetchMore } = useQuery(INVENTORY_CONTROL_TOWER, {
-    variables: {
-      search: deferredSearch || undefined,
-      category: category || undefined,
-      brand: brand || undefined,
-      stockState: stockState || undefined,
-      locationId: locationId || undefined,
-      lotState: lotState || undefined,
-      sort,
-      take: 30,
-    },
+  const towerVariables = useMemo(() => ({
+    search: deferredSearch || undefined,
+    category: category || undefined,
+    brand: brand || undefined,
+    stockState: stockState || undefined,
+    locationId: locationId || undefined,
+    lotState: lotState || undefined,
+    sort,
+    take: 30,
+  }), [deferredSearch, category, brand, stockState, locationId, lotState, sort]);
+  const { data, loading, error, refetch } = useQuery(INVENTORY_CONTROL_TOWER, {
+    variables: towerVariables,
     notifyOnNetworkStatusChange: true,
+    skip: !addressRead,
   });
+  const apollo = useApolloClient();
   const { data: filterData, error: filterError } = useQuery(GET_FILTERS);
   const { data: lowStockData, error: lowStockError } = useQuery(GET_LOW_STOCK, { variables: { take: 24 } });
   const [correctMissingCost, costCorrectionState] = useMutation(CORRECT_MISSING_LOT_COST, {
-    onCompleted: async () => { setCostEditorLotId(''); setCostCorrection({ unitCost: '', reason: '' }); setCursor(''); setRows([]); await refetch(); },
+    onCompleted: async () => { setCostEditorLotId(''); setCostCorrection({ unitCost: '', reason: '' }); await refetch(); },
   });
 
   const tower = data?.inventoryControlTower || { items: [], summary: {}, total: 0 };
@@ -143,63 +148,43 @@ export default function InventoryPage() {
   const locations = useMemo<any[]>(() => (filterData?.stockLocations || []).filter((row: any) => row.code !== 'IN-TRANSIT'), [filterData?.stockLocations]);
   const lowStockRows: any[] = lowStockData?.lowStockBalances || [];
 
-  useEffect(() => {
-    if (!cursor && !loading) setRows(tower.items || []);
-  }, [tower.items, cursor, loading]);
+  const more = useMorePages<any>(data?.inventoryControlTower || null, async (after) => (await apollo.query({ query: INVENTORY_CONTROL_TOWER, variables: { ...towerVariables, cursor: after }, fetchPolicy: 'no-cache' })).data?.inventoryControlTower);
+  const rows = more.items;
   useEffect(() => {
     if (costEditorLotId && tower.items?.length) setExpanded(Object.fromEntries(tower.items.map((row: any) => [row.id, true])));
   }, [costEditorLotId, tower.items]);
 
-  const resetPage = (next: () => void) => {
-    setCursor('');
-    setRows([]);
-    next();
-  };
+  const clearFilters = () => setFilters({ ...INVENTORY_DEFAULTS });
+  const stateName = (value: string) => stockFilters.find(([key]) => key === value)?.[1] || value;
+  const activeFilters: ActiveFilter[] = [
+    search ? { key: 'search', label: `Search: ${search}`, onRemove: () => pick({ search: '' }) } : null,
+    stockState ? { key: 'stockState', label: stateName(stockState), onRemove: () => pick({ stockState: '' }) } : null,
+    category ? { key: 'category', label: `Category: ${category}`, onRemove: () => pick({ category: '' }) } : null,
+    brand ? { key: 'brand', label: `Brand: ${brand}`, onRemove: () => pick({ brand: '' }) } : null,
+    locationId ? { key: 'locationId', label: `Location: ${locations.find((row: any) => row.id === locationId)?.name || 'selected'}`, onRemove: () => pick({ locationId: '' }) } : null,
+    lotState ? { key: 'lotState', label: lotState === 'hold' ? 'On hold' : 'Damaged', onRemove: () => pick({ lotState: '' }) } : null,
+  ].filter(Boolean) as ActiveFilter[];
+  const [exporting, setExporting] = useState(false);
 
-  const loadMore = async () => {
-    if (!tower.nextCursor || loading) return;
-    const result = await fetchMore({ variables: { cursor: tower.nextCursor } });
-    const nextRows = result.data?.inventoryControlTower?.items || [];
-    setRows((current) => [...current, ...nextRows.filter((row: any) => !current.some((existing) => existing.id === row.id))]);
-    setCursor(tower.nextCursor);
-  };
-
-  const clearFilters = () => {
-    setSearch('');
-    setCategory('');
-    setBrand('');
-    setStockState('');
-    setLocationId('');
-    setLotState('');
-    setSort('updated_desc');
-    setCursor('');
-    setRows([]);
-  };
-
-  const saveView = () => {
-    localStorage.setItem('mp.inventory.view', JSON.stringify({ category, brand, stockState, locationId, lotState, sort }));
-  };
-
-  useEffect(() => {
-    // A link such as ?stockState=missing_cost (from the dashboard) wins over the saved view.
-    const linkedState = new URLSearchParams(window.location.search).get('stockState') || '';
-    const saved = localStorage.getItem('mp.inventory.view');
-    if (saved) {
-      try {
-        const view = JSON.parse(saved);
-        setCategory(view.category || ''); setBrand(view.brand || ''); setStockState(view.stockState || '');
-        setLocationId(view.locationId || ''); setLotState(view.lotState || ''); setSort(view.sort || 'updated_desc');
-      } catch { localStorage.removeItem('mp.inventory.view'); }
+  const exportCsv = async () => {
+    if (exporting) return;
+    setExporting(true);
+    let allRows: any[] = [];
+    try {
+      let after: string | null = null;
+      do {
+        const result: any = await apollo.query({ query: INVENTORY_CONTROL_TOWER, variables: { ...towerVariables, take: 100, cursor: after || undefined }, fetchPolicy: 'no-cache' });
+        const page = result.data?.inventoryControlTower || {};
+        allRows = allRows.concat(page.items || []);
+        after = page.nextCursor || null;
+      } while (after && allRows.length < 10000);
+    } catch {
+      allRows = rows;
+    } finally {
+      setExporting(false);
     }
-    if (stockFilters.some(([value]) => value && value === linkedState)) setStockState(linkedState);
-    const query = new URLSearchParams(window.location.search);
-    if (query.get('brand') !== null) setBrand(query.get('brand') || '');
-    if (query.get('category') !== null) setCategory(query.get('category') || '');
-  }, []);
-
-  const exportCsv = () => {
     const cells = (value: unknown) => `"${String(value ?? '').replaceAll('"', '""')}"`;
-    const csv = [['SKU','Product','Brand','Category','On hand','Available','Reserved','Hold','Damaged','Cost value','Retail value'], ...rows.map((row: any) => [row.product?.sku,row.product?.name,row.product?.brand,row.product?.category,row.onHand,row.available,row.reserved,row.hold,row.damaged,row.onHandValue,row.retailValue])].map((line) => line.map(cells).join(',')).join('\n');
+    const csv = [['SKU','Product','Brand','Category','On hand','Available','Reserved','Hold','Damaged','Cost value','Retail value'], ...allRows.map((row: any) => [row.product?.sku,row.product?.name,row.product?.brand,row.product?.category,row.onHand,row.available,row.reserved,row.hold,row.damaged,row.onHandValue,row.retailValue])].map((line) => line.map(cells).join(',')).join('\n');
     const link = document.createElement('a'); link.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' })); link.download = 'marble-park-inventory-view.csv'; link.click(); URL.revokeObjectURL(link.href);
   };
 
@@ -235,7 +220,7 @@ export default function InventoryPage() {
 
       <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4 2xl:grid-cols-8">
         {stats.map(([Icon, title, value, caption, iconTone, state]) => (
-          <button type="button" onClick={() => state && resetPage(() => setStockState(state))} key={title} className="mp-card rounded-r5 border border-[var(--line)] p-4 text-left shadow-sm transition hover:-translate-y-0.5 hover:border-[var(--brand-300)] disabled:cursor-default">
+          <button type="button" onClick={() => state && pick({ stockState: state })} key={title} className="mp-card rounded-r5 border border-[var(--line)] p-4 text-left shadow-sm transition hover:-translate-y-0.5 hover:border-[var(--brand-300)] disabled:cursor-default">
             <Icon className={`h-5 w-5 ${iconTone}`} />
             <p className="mt-4 truncate text-2xl font-black text-[var(--ink)]">{loading && !rows.length ? '...' : value}</p>
             <p className="mt-1 text-xs font-black uppercase tracking-[0.14em] text-[var(--ink-4)]">{title}</p>
@@ -274,24 +259,25 @@ export default function InventoryPage() {
         <div className="flex flex-col gap-4">
           <div className="relative w-full">
             <Search className="absolute left-4 top-1/2 h-5 w-5 -translate-y-1/2 text-[var(--ink-5)]" />
-            <input value={search} onChange={(event) => resetPage(() => setSearch(event.target.value))} placeholder="Search SKU, internal code, product or brand" aria-label="Search inventory" className="h-12 w-full rounded-2xl border border-[var(--line)] bg-[var(--surface)] pl-12 pr-4 text-sm font-semibold text-[var(--ink)] outline-none focus:border-[var(--brand-500)] focus:ring-4 focus:ring-[var(--ring)]" />
+            <input value={search} onChange={(event) => pick({ search: event.target.value })} placeholder="Search SKU, internal code, product or brand" aria-label="Search inventory" className="h-12 w-full rounded-2xl border border-[var(--line)] bg-[var(--surface)] pl-12 pr-4 text-sm font-semibold text-[var(--ink)] outline-none focus:border-[var(--brand-500)] focus:ring-4 focus:ring-[var(--ring)]" />
           </div>
           <div className="flex flex-wrap gap-2">
-            <select value={category} onChange={(event) => resetPage(() => setCategory(event.target.value))} aria-label="Filter by category" className="h-12 min-w-44 rounded-2xl border border-[var(--line)] bg-[var(--surface)] px-3 text-sm font-bold text-[var(--ink)] outline-none focus:border-[var(--brand-500)]"><option value="">All categories</option>{categories.map((value) => <option key={value} value={value}>{value}</option>)}</select>
-            <select value={brand} onChange={(event) => resetPage(() => setBrand(event.target.value))} aria-label="Filter by brand" className="h-12 min-w-40 rounded-2xl border border-[var(--line)] bg-[var(--surface)] px-3 text-sm font-bold text-[var(--ink)] outline-none focus:border-[var(--brand-500)]"><option value="">All brands</option>{brands.map((value) => <option key={value} value={value}>{value}</option>)}</select>
-            <select value={locationId} onChange={(event) => resetPage(() => setLocationId(event.target.value))} aria-label="Filter by location" className="h-12 min-w-40 rounded-2xl border border-[var(--line)] bg-[var(--surface)] px-3 text-sm font-bold text-[var(--ink)]"><option value="">All locations</option>{locations.map((row: any) => <option key={row.id} value={row.id}>{row.name || row.code}</option>)}</select>
-            <select value={lotState} onChange={(event) => resetPage(() => setLotState(event.target.value))} aria-label="Filter by lot state" className="h-12 rounded-2xl border border-[var(--line)] bg-[var(--surface)] px-3 text-sm font-bold"><option value="">All quality states</option><option value="hold">On hold</option><option value="damaged">Damaged</option></select>
-            <select value={sort} onChange={(event) => resetPage(() => setSort(event.target.value))} aria-label="Sort inventory" className="h-12 rounded-2xl border border-[var(--line)] bg-[var(--surface)] px-3 text-sm font-bold"><option value="updated_desc">Recently updated</option><option value="updated_asc">Oldest update</option><option value="available_desc">Available high-low</option><option value="available_asc">Available low-high</option><option value="value_desc">Stock quantity high-low</option></select>
-            <button type="button" onClick={saveView} title="Save this filter view" className="inline-flex h-12 items-center rounded-2xl border border-[var(--line)] px-4 text-xs font-black uppercase"><Bookmark className="mr-2 h-4 w-4" /> Save view</button>
-            <button type="button" onClick={exportCsv} title="Export loaded rows" className="inline-flex h-12 items-center rounded-2xl border border-[var(--line)] px-4 text-xs font-black uppercase"><Download className="mr-2 h-4 w-4" /> CSV</button>
+            <select value={category} onChange={(event) => pick({ category: event.target.value })} aria-label="Filter by category" className="h-12 min-w-44 rounded-2xl border border-[var(--line)] bg-[var(--surface)] px-3 text-sm font-bold text-[var(--ink)] outline-none focus:border-[var(--brand-500)]"><option value="">All categories</option>{categories.map((value) => <option key={value} value={value}>{value}</option>)}</select>
+            <select value={brand} onChange={(event) => pick({ brand: event.target.value })} aria-label="Filter by brand" className="h-12 min-w-40 rounded-2xl border border-[var(--line)] bg-[var(--surface)] px-3 text-sm font-bold text-[var(--ink)] outline-none focus:border-[var(--brand-500)]"><option value="">All brands</option>{brands.map((value) => <option key={value} value={value}>{value}</option>)}</select>
+            <select value={locationId} onChange={(event) => pick({ locationId: event.target.value })} aria-label="Filter by location" className="h-12 min-w-40 rounded-2xl border border-[var(--line)] bg-[var(--surface)] px-3 text-sm font-bold text-[var(--ink)]"><option value="">All locations</option>{locations.map((row: any) => <option key={row.id} value={row.id}>{row.name || row.code}</option>)}</select>
+            <select value={lotState} onChange={(event) => pick({ lotState: event.target.value })} aria-label="Filter by lot state" className="h-12 rounded-2xl border border-[var(--line)] bg-[var(--surface)] px-3 text-sm font-bold"><option value="">All quality states</option><option value="hold">On hold</option><option value="damaged">Damaged</option></select>
+            <select value={sort} onChange={(event) => pick({ sort: event.target.value })} aria-label="Sort inventory" className="h-12 rounded-2xl border border-[var(--line)] bg-[var(--surface)] px-3 text-sm font-bold"><option value="updated_desc">Recently updated</option><option value="updated_asc">Oldest update</option><option value="available_desc">Available high-low</option><option value="available_asc">Available low-high</option><option value="value_desc">Stock quantity high-low</option></select>
+            <SavedViews page="inventory" filters={filters} defaults={INVENTORY_DEFAULTS} onApply={setFilters} applyDefault={addressRead && !fromAddress} />
+            <button type="button" onClick={() => void exportCsv()} disabled={exporting} title="Download every balance matching these filters" className="inline-flex h-12 items-center rounded-2xl border border-[var(--line)] px-4 text-xs font-black uppercase disabled:opacity-50"><Download className="mr-2 h-4 w-4" /> {exporting ? 'Preparing…' : 'CSV'}</button>
             <button type="button" onClick={clearFilters} className="inline-flex h-12 items-center gap-2 rounded-2xl border border-[var(--line)] bg-[var(--surface)] px-4 text-xs font-black uppercase tracking-wider text-[var(--ink-3)] hover:border-[var(--brand-500)]"><RotateCcw className="h-4 w-4" /> Reset</button>
           </div>
         </div>
         <div className="mt-4 flex items-center gap-2 overflow-x-auto pb-1 custom-scrollbar">
           <SlidersHorizontal className="mr-1 h-4 w-4 shrink-0 text-[var(--ink-5)]" />
-          {stockFilters.map(([value, title]) => <button key={value || 'all'} type="button" onClick={() => resetPage(() => setStockState(value))} className={`shrink-0 rounded-xl px-3 py-2 text-xs font-black uppercase tracking-wider ${stockState === value ? 'bg-[var(--ink)] text-[var(--surface)]' : 'bg-[var(--muted)] text-[var(--ink-3)]'}`}>{title}</button>)}
+          {stockFilters.map(([value, title]) => <button key={value || 'all'} type="button" onClick={() => pick({ stockState: value })} className={`shrink-0 rounded-xl px-3 py-2 text-xs font-black uppercase tracking-wider ${stockState === value ? 'bg-[var(--ink)] text-[var(--surface)]' : 'bg-[var(--muted)] text-[var(--ink-3)]'}`}>{title}</button>)}
           <span className="ml-auto hidden shrink-0 text-xs font-bold text-[var(--ink-4)] md:block">{Number(tower.total || 0).toLocaleString('en-IN')} matching balance(s)</span>
         </div>
+        {activeFilters.length ? <div className="mt-2"><FilterChips filters={activeFilters} onClearAll={clearFilters} /></div> : null}
       </section>
 
       <section className="overflow-hidden rounded-r5 border border-[var(--line)] bg-[var(--surface)] shadow-md-soft">
@@ -302,7 +288,7 @@ export default function InventoryPage() {
           {rows.map((row: any) => <article key={row.id} className="p-5">
             <div className="grid gap-4 lg:grid-cols-[1.5fr_0.85fr_0.65fr_0.65fr_0.65fr_0.9fr_0.9fr] lg:items-center">
             <div className="flex min-w-0 items-center gap-3"><ProductImageFrame src={productImage(row.product)} alt={row.product?.name || 'Product'} className="h-14 w-14 shrink-0 rounded-2xl" imageClassName="p-1" /><div className="min-w-0"><p className="truncate text-sm font-black text-[var(--ink)]">{row.product?.name || 'Unnamed product'}</p><p className="truncate text-xs font-bold uppercase tracking-wider text-[var(--ink-4)]">{row.product?.sku || 'No SKU'} · {row.product?.brand || 'Unbranded'}</p><p className="mt-1 text-xs font-semibold text-[var(--ink-5)]">{row.product?.category || 'Uncategorised'} · {row.product?.unit || 'PC'}</p></div></div>
-            <div><StatusPill tone={row.stockState === 'available' ? 'success' : row.stockState === 'reserved' ? 'info' : row.stockState === 'low_stock' ? 'warning' : 'danger'}>{label(row.stockState)}</StatusPill><p className="mt-2 text-xs font-bold uppercase tracking-wider text-[var(--ink-5)]">Updated {row.updatedAt ? new Date(row.updatedAt).toLocaleDateString('en-IN') : '—'}</p></div>
+            <div><StatusPill tone={row.stockState === 'available' ? 'success' : row.stockState === 'reserved' ? 'info' : row.stockState === 'low_stock' ? 'warning' : row.stockState === 'not_stocked' ? 'neutral' : 'danger'}>{row.stockState === 'not_stocked' ? 'Never stocked' : label(row.stockState)}</StatusPill><p className="mt-2 text-xs font-bold uppercase tracking-wider text-[var(--ink-5)]">Updated {row.updatedAt ? new Date(row.updatedAt).toLocaleDateString('en-IN') : '—'}</p></div>
             <div className="text-left lg:text-center"><span className="text-lg font-black text-[var(--ink)]">{qty(row.onHand)}</span><p className="text-xs font-bold uppercase text-[var(--ink-5)]">units</p></div>
             <div className="text-left lg:text-center"><span className="text-lg font-black text-emerald-700">{qty(row.available)}</span><p className="text-xs font-bold uppercase text-[var(--ink-5)]">ready</p></div>
             <div className="text-left lg:text-center"><span className="text-lg font-black text-blue-700">{qty(row.reserved)}</span><p className="text-xs font-bold uppercase text-[var(--ink-5)]">held</p></div>
@@ -317,7 +303,11 @@ export default function InventoryPage() {
             {expanded[row.id] && Number(row.reserved || 0) > 0 ? <HeldForList productId={row.product?.id || row.productId} /> : null}
           </article>)}
         </div>
-        {tower.nextCursor ? <div className="border-t border-[var(--line)] p-4 text-center"><button type="button" disabled={loading} onClick={loadMore} className="rounded-xl border border-[var(--line)] bg-[var(--surface)] px-4 py-2 text-xs font-black uppercase tracking-wider text-[var(--brand-700)] disabled:opacity-50">{loading ? 'Loading...' : 'Load more balances'}</button></div> : null}
+        {rows.length ? <div ref={more.endRef} className="flex flex-wrap items-center justify-center gap-3 border-t border-[var(--line)] p-4 text-center">
+          <p className="text-xs font-bold text-[var(--ink-4)]" aria-live="polite">Showing {rows.length.toLocaleString('en-IN')} of {Number(tower.total || rows.length).toLocaleString('en-IN')} items{more.nextCursor ? '' : ' · end of the list'}</p>
+          {more.nextCursor ? <button type="button" disabled={more.loadingMore} onClick={() => { more.clearError(); void more.loadMore(); }} className="min-h-11 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-4 py-2 text-xs font-black uppercase tracking-wider text-[var(--brand-700)] disabled:opacity-50">{more.loadingMore ? 'Loading more…' : more.error ? 'Try again' : 'Load more balances'}</button> : null}
+          {more.error ? <p role="alert" className="basis-full text-xs font-semibold text-[var(--danger-fg)]">{more.error}</p> : null}
+        </div> : null}
       </section>
     </div>
   );

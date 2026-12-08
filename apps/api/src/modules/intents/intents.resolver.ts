@@ -41,6 +41,7 @@ export class IntentsResolver {
     @Args('leadId', { nullable: true }) leadId?: string,
     @Args('pendingOnly', { nullable: true }) pendingOnly?: boolean,
     @Args('mineOnly', { nullable: true }) mineOnly?: boolean,
+    @Args('search', { nullable: true }) search?: string,
   ) {
     const user = await requirePermission(this.prisma, ctx, 'quotes.manage', ['admin', 'owner', 'sales_manager', 'sales', 'office_staff']);
     const isPrivileged = ['admin', 'owner', 'sales_manager', 'office_staff'].includes(user.role) || user.effectivePermissions.includes('quotes.manage');
@@ -50,6 +51,7 @@ export class IntentsResolver {
       pendingOnly,
       mineOnly: !!mineOnly || !isPrivileged,
       userId: user.id,
+      search,
     });
   }
 

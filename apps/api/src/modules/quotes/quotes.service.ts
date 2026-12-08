@@ -24,6 +24,8 @@ import { ACTIVE_DEMAND_STATUSES, demandNotOnPoQuantity, demandOnPurchaseOrder, s
 import { addToUnits, loadWaitingSupply, unitLabel, unitsText, waitingDetail, type UnitQuantity } from '../fulfilment/order-readings';
 import { takeStockForNewOrderTx } from '../fulfilment/order-changes.service';
 import { loadOrderMoney } from '../receivables/order-money';
+import { indiaDateWhere } from '../common/india-time';
+import { CUSTOMER_MOBILE_KEY_SQL, mobileKey } from '../common/phone';
 
 export interface CreateQuoteInput {
   quoteType?: string;
@@ -175,6 +177,52 @@ const EXPIRABLE_QUOTE_STATUSES = ['incomplete_pricing', 'draft', 'pending_approv
 // the GraphQL resolver layer where DataLoaders kick in). Resolver-driven reads
 // should rely on per-field DataLoader resolution and pass `quoteInclude: false`
 // (or use `findRaw`) so we don't double-fetch.
+/**
+ * Order book tabs by the order's own status (the pill on each row). One tab per status, plus
+ * "left to dispatch" for everything still to go out. An order sits in exactly one status tab.
+ */
+const ORDER_TAB_STATUSES: Record<string, string[]> = {
+  ready_to_pick: ['ready_to_pick'],
+  partial_ready: ['partial_ready'],
+  pending_inward: ['pending_inward'],
+  partial_dispatch: ['partial_dispatch'],
+  left_to_dispatch: ['ready_to_pick', 'partial_ready', 'pending_inward', 'partial_dispatch', 'open', 'confirmed'],
+  dispatched: ['dispatched'],
+  delivered: ['delivered', 'closed'],
+  cancelled: ['cancelled'],
+};
+
+/**
+ * SQL for deriveControlTowerStatus: the same rule, over the summed quantities of the order's lines.
+ * Keep the two identical (an integration test checks every tab against the pill).
+ */
+const ORDER_STATUS_SQL = `
+  SELECT so."id",
+    CASE
+      WHEN so."status" = 'cancelled' THEN 'cancelled'
+      WHEN COALESCE(m."ordered", 0) <= 0 THEN COALESCE(NULLIF(so."status", ''), 'open')
+      WHEN m."delivered" >= m."ordered" THEN 'delivered'
+      WHEN m."dispatched" >= m."ordered" THEN 'dispatched'
+      WHEN m."dispatched" > 0 THEN 'partial_dispatch'
+      WHEN m."ready" > 0 AND m."backordered" > 0 THEN 'partial_ready'
+      WHEN m."backordered" > 0 THEN 'pending_inward'
+      WHEN m."ready" > 0 THEN 'ready_to_pick'
+      ELSE COALESCE(NULLIF(so."status", ''), 'open')
+    END AS "status"
+  FROM "SalesOrder" so
+  LEFT JOIN (
+    SELECT "salesOrderId",
+      SUM(COALESCE("orderedQuantity", 0)) AS "ordered",
+      SUM(COALESCE("reservedQuantity", 0)) + SUM(COALESCE("allocatedQuantity", 0)) AS "ready",
+      SUM(COALESCE("backorderedQuantity", 0)) AS "backordered",
+      SUM(COALESCE("dispatchedQuantity", 0)) AS "dispatched",
+      SUM(COALESCE("deliveredQuantity", 0)) AS "delivered"
+    FROM "SalesOrderLine" GROUP BY "salesOrderId"
+  ) m ON m."salesOrderId" = so."id"`;
+
+/** Quotes that are no longer live: they are not part of the pipeline value. */
+const DEAD_QUOTE_STATUSES = ['superseded', 'lost', 'expired', 'cancelled'];
+
 const quoteInclude = {
   customer: true,
   lead: true,
@@ -281,23 +329,30 @@ export class QuotesService {
     if (ownerSearch) and.push({ owner: { name: { contains: ownerSearch, mode: 'insensitive' } } });
     if (and.length) where.AND = and;
     const sort = String(args?.sort || 'newest');
-    const orderBy: any = sort === 'oldest' ? { createdAt: 'asc' }
-      : sort === 'validity' ? [{ validUntil: 'asc' }, { createdAt: 'desc' }]
-        : sort === 'value_desc' ? [{ commercialTotal: 'desc' }, { createdAt: 'desc' }]
-          : sort === 'value_asc' ? [{ commercialTotal: 'asc' }, { createdAt: 'desc' }]
-            : sort === 'customer' ? [{ customer: { name: 'asc' } }, { createdAt: 'desc' }]
-              : sort === 'owner' ? [{ owner: { name: 'asc' } }, { createdAt: 'desc' }]
-                : sort === 'architect' ? [{ architectName: 'asc' }, { createdAt: 'desc' }]
-                  : sort === 'status' ? [{ status: 'asc' }, { createdAt: 'desc' }]
-        : sort === 'quote_asc' ? { quoteNumber: 'asc' }
-          : sort === 'quote_desc' ? { quoteNumber: 'desc' } : { createdAt: 'desc' };
+    // Every sort ends on the id, so quotes that tie (same customer, value or day) never repeat or
+    // go missing between pages.
+    const orderBy: any = sort === 'oldest' ? [{ createdAt: 'asc' }, { id: 'asc' }]
+      : sort === 'validity' ? [{ validUntil: 'asc' }, { createdAt: 'desc' }, { id: 'desc' }]
+        : sort === 'value_desc' ? [{ commercialTotal: 'desc' }, { createdAt: 'desc' }, { id: 'desc' }]
+          : sort === 'value_asc' ? [{ commercialTotal: 'asc' }, { createdAt: 'desc' }, { id: 'desc' }]
+            : sort === 'customer' ? [{ customer: { name: 'asc' } }, { createdAt: 'desc' }, { id: 'desc' }]
+              : sort === 'owner' ? [{ owner: { name: 'asc' } }, { createdAt: 'desc' }, { id: 'desc' }]
+                : sort === 'architect' ? [{ architectName: 'asc' }, { createdAt: 'desc' }, { id: 'desc' }]
+                  : sort === 'status' ? [{ status: 'asc' }, { createdAt: 'desc' }, { id: 'desc' }]
+        : sort === 'quote_asc' ? [{ quoteNumber: 'asc' }, { id: 'asc' }]
+          : sort === 'quote_desc' ? [{ quoteNumber: 'desc' }, { id: 'desc' }] : [{ createdAt: 'desc' }, { id: 'desc' }];
     const take = Math.min(Math.max(Number(args?.take) || 30, 1), 100);
     const skip = Math.max(Number(args?.skip) || 0, 0);
+    // Status counts for the tabs come from the same filters without the status itself, so every tab
+    // shows how many it holds. Pipeline value leaves out quotes that are no longer live (revised,
+    // lost, expired, cancelled): a revised quote used to count once per revision (Dec 2026).
+    const { status: _status, ...tabWhere } = where;
+    const liveWhere = { AND: [where, { status: { notIn: DEAD_QUOTE_STATUSES } }] };
     const [rows, total, valueAggregate, statusGroups] = await this.prisma.$transaction([
       this.prisma.quote.findMany({ where, orderBy, take, skip, include: quoteInclude } as any),
       this.prisma.quote.count({ where }),
-      this.prisma.quote.aggregate({ where, _sum: { commercialTotal: true } }),
-      this.prisma.quote.groupBy({ by: ['status'], where, orderBy: { status: 'asc' }, _count: { _all: true }, _sum: { commercialTotal: true } }),
+      this.prisma.quote.aggregate({ where: liveWhere, _sum: { commercialTotal: true } } as any),
+      this.prisma.quote.groupBy({ by: ['status'], where: tabWhere, orderBy: { status: 'asc' }, _count: { _all: true }, _sum: { commercialTotal: true } }),
     ]);
     return {
       rows: (rows as any[]).map((quote) => {
@@ -315,7 +370,7 @@ export class QuotesService {
         };
       }),
       total,
-      filteredValue: Number(valueAggregate._sum.commercialTotal || 0),
+      filteredValue: Number((valueAggregate as any)?._sum?.commercialTotal || 0),
       statusSummary: Object.fromEntries((statusGroups as any[]).map((row) => [row.status, { count: row._count._all, value: Number(row._sum.commercialTotal || 0) }])),
       hasNext: skip + take < total,
       page: Math.floor(skip / take) + 1,
@@ -1863,33 +1918,30 @@ export class QuotesService {
     sort?: string;
     /** Next pages of the order book: rows only. The totals over the whole filtered book come with page one. */
     pageOnly?: boolean;
+    /** India days, "YYYY-MM-DD", both included. */
+    dateFrom?: string;
+    dateTo?: string;
+    /** Salesperson filter for users who see every order (others are already limited by ownerId). */
+    salesOwnerId?: string;
+    /** Cash orders by money in: paid | part_paid | unpaid (stored paymentStatus follows the money reading). */
+    paymentStatus?: string;
   }) {
     const limit = Math.max(1, Math.min(100, Math.trunc(Number(args?.take || 25))));
-    const search = String(args?.search || '').trim();
+    const search = String(args?.search || '').trim().slice(0, 120);
     const where: any = {};
     if (args?.paymentMode) where.paymentMode = String(args.paymentMode).toLowerCase();
     if (args?.ownerId) where.ownerId = args.ownerId;
-    const createdAt = this.rangeWhere(args?.range);
+    else if (args?.salesOwnerId) where.ownerId = args.salesOwnerId;
+    const paymentStatus = String(args?.paymentStatus || '').trim().toLowerCase();
+    if (paymentStatus === 'paid') where.paymentStatus = 'paid';
+    else if (paymentStatus === 'part_paid') where.paymentStatus = { in: ['advance', 'partial'] };
+    else if (paymentStatus === 'unpaid') where.paymentStatus = { in: ['pending_cash', 'awaiting_payment'] };
+    const createdAt = indiaDateWhere(args?.range, args?.dateFrom, args?.dateTo);
     if (createdAt) where.createdAt = createdAt;
 
-    if (search) {
-      where.OR = [
-        { id: { contains: search, mode: 'insensitive' } },
-        { orderNumber: { contains: search, mode: 'insensitive' } },
-        { quoteId: { contains: search, mode: 'insensitive' } },
-        { customer: { is: { OR: [
-          { name: { contains: search, mode: 'insensitive' } },
-          { email: { contains: search, mode: 'insensitive' } },
-          { mobile: { contains: search, mode: 'insensitive' } },
-          { gstNo: { contains: search, mode: 'insensitive' } },
-        ] } } },
-        { lineItems: { some: { OR: [
-          { sku: { contains: search, mode: 'insensitive' } },
-          { name: { contains: search, mode: 'insensitive' } },
-          { brand: { contains: search, mode: 'insensitive' } },
-        ] } } },
-      ];
-    }
+    // An order or quote id matches exactly (notification links and other pages open the book with
+    // ?search=<order id>); everything else goes through the text search.
+    if (search) where.OR = [{ id: search }, { quoteId: search }, ...(await this.orderSearchTerms(search))];
 
     const lineFilters: any[] = [];
     if (args?.brand) lineFilters.push({ brand: args.brand });
@@ -1912,19 +1964,17 @@ export class QuotesService {
       where.promisedDate = null;
     }
 
+    // Status tabs read the order's own status: the same rule as the pill on each row
+    // (deriveControlTowerStatus), so an order sits in exactly one tab. They used to match an order
+    // when ANY line had the status, so a part-ready order showed under Ready to pick, Part ready and
+    // Pending inward at once (Dec 2026).
+    const baseWhere = { ...where, ...(where.AND ? { AND: [...where.AND] } : {}) };
     const requestedStatus = String(args?.fulfillmentStatus || '').trim().toLowerCase();
+    const statusById = await this.orderStatusById();
     if (requestedStatus && requestedStatus !== 'all') {
-      const statusMap: Record<string, string[]> = {
-        pending_inward: ['pending_inward'],
-        partial_ready: ['partial_ready'],
-        ready_to_pick: ['ready', 'partial_ready'],
-        partial_dispatch: ['partial_dispatched'],
-        dispatched: ['dispatched'],
-        delivered: ['delivered'],
-        left_to_dispatch: ['open', 'ready', 'partial_ready', 'pending_inward', 'partial_dispatched'],
-      };
-      const lineStatuses = statusMap[requestedStatus] || [requestedStatus];
-      where.AND = [...(where.AND || []), { lineItems: { some: { status: { in: lineStatuses } } } }];
+      const wanted = ORDER_TAB_STATUSES[requestedStatus] || [requestedStatus];
+      const ids = Array.from(statusById.entries()).filter(([, status]) => wanted.includes(status)).map(([id]) => id);
+      where.AND = [...(where.AND || []), { id: { in: ids } }];
     }
 
     const cursor = String(args?.cursor || '').trim();
@@ -1932,6 +1982,7 @@ export class QuotesService {
       oldest: [{ createdAt: 'asc' }, { id: 'asc' }],
       promise: [{ promisedDate: { sort: 'asc', nulls: 'last' } }, { id: 'asc' }],
       value_desc: [{ totalAmount: 'desc' }, { id: 'desc' }],
+      value_asc: [{ totalAmount: 'asc' }, { id: 'asc' }],
       newest: [{ createdAt: 'desc' }, { id: 'desc' }],
     };
     const query: any = {
@@ -2091,8 +2142,7 @@ export class QuotesService {
     // KPI totals are database aggregates over the exact filtered population;
     // only the visible page is hydrated with customer, line and document data.
     const lineScope: any = { order: { is: where } };
-    const statusScope = (statuses: string[]) => ({ AND: [where, { lineItems: { some: { status: { in: statuses } } } }] });
-    const [orderAggregate, lineAggregate, overdueOrders, dueSoonOrders, missingPromiseOrders, unpricedOrders, pendingOrders, readyOrders, partialOrders, dispatchedOrders, deliveredOrders] = await Promise.all([
+    const [orderAggregate, lineAggregate, overdueOrders, dueSoonOrders, missingPromiseOrders, unpricedOrders] = await Promise.all([
       this.prisma.salesOrder.aggregate({ where, _count: true, _sum: { totalAmount: true, advanceAmount: true } } as any),
       this.prisma.salesOrderLine.aggregate({ where: lineScope, _sum: { orderedQuantity: true, reservedQuantity: true, allocatedQuantity: true, backorderedQuantity: true, dispatchedQuantity: true, deliveredQuantity: true } } as any),
       this.prisma.salesOrder.count({ where: { AND: [where, { promisedDate: { lt: now } }, { status: { notIn: ['delivered', 'cancelled'] } }] } } as any),
@@ -2103,11 +2153,6 @@ export class QuotesService {
           AND: [where, { lineItems: { some: { OR: [{ mrpInclusive: null }, { mrpConfirmedAt: null }, { nrpInclusive: null }] } } }],
         },
       } as any),
-      this.prisma.salesOrder.count({ where: statusScope(['pending_inward']) } as any),
-      this.prisma.salesOrder.count({ where: statusScope(['ready', 'partial_ready']) } as any),
-      this.prisma.salesOrder.count({ where: statusScope(['partial_dispatched']) } as any),
-      this.prisma.salesOrder.count({ where: statusScope(['dispatched']) } as any),
-      this.prisma.salesOrder.count({ where: statusScope(['delivered']) } as any),
     ]);
     const summaryMetrics = (lineAggregate as any)?._sum || {};
     // The same totals per unit, so the cards never add boxes, pieces and sets together.
@@ -2125,7 +2170,14 @@ export class QuotesService {
       addToUnits(byUnit.pendingInward, group.unit, Number(sum.backorderedQuantity || 0));
       addToUnits(byUnit.delivered, group.unit, Number(sum.deliveredQuantity || 0));
     }
-    const partialReadyOrders = await this.prisma.salesOrder.count({ where: statusScope(['partial_ready']) } as any);
+    // Tab counts over the same filters minus the tab itself, by the same rule as the tabs.
+    const tabIds: Array<{ id: string }> = await this.prisma.salesOrder.findMany({ where: baseWhere, select: { id: true } } as any);
+    const tabCounts: Record<string, number> = Object.fromEntries(Object.keys(ORDER_TAB_STATUSES).map((key) => [key, 0]));
+    tabCounts.all = tabIds.length;
+    for (const row of tabIds) {
+      const status = statusById.get(row.id) || 'open';
+      for (const [key, statuses] of Object.entries(ORDER_TAB_STATUSES)) if (statuses.includes(status)) tabCounts[key] += 1;
+    }
     const totalOrders = Number((orderAggregate as any)?._count || 0);
     const totalAmount = Number((orderAggregate as any)?._sum?.totalAmount || 0);
     const advanceAmount = Number((orderAggregate as any)?._sum?.advanceAmount || 0);
@@ -2147,7 +2199,7 @@ export class QuotesService {
         dueSoonOrders,
         missingPromiseOrders,
         unpricedOrders,
-        statusCounts: { pending_inward: pendingOrders, partial_ready: partialReadyOrders, ready_to_pick: readyOrders, partial_dispatch: partialOrders, dispatched: dispatchedOrders, delivered: deliveredOrders },
+        statusCounts: tabCounts,
         byUnit,
         unitText: Object.fromEntries(Object.entries(byUnit).map(([key, list]) => [key, unitsText(list)])),
       },
@@ -2168,6 +2220,63 @@ export class QuotesService {
         unitText: { readyToPick: '0', leftToDispatch: '0', pendingInward: '0', delivered: '0' },
       },
     };
+  }
+
+  /** Every order's tab status (ORDER_STATUS_SQL), read in one query. */
+  private async orderStatusById(): Promise<Map<string, string>> {
+    const rows: Array<{ id: string; status: string }> = await this.prisma.$queryRawUnsafe(ORDER_STATUS_SQL);
+    return new Map(rows.map((row) => [row.id, String(row.status)]));
+  }
+
+  /**
+   * What the order book search box matches: order number, quote number, customer (name, email,
+   * GSTIN, billing names, mobile however typed), the order's own bill-to name, and line SKU, name,
+   * brand. Each word must match somewhere ("patel 60x60" = Patel's orders with a 60x60 line).
+   */
+  private async orderSearchTerms(search: string): Promise<any[]> {
+    const phone = mobileKey(search);
+    const digits = search.replace(/[\s+()-]/g, '');
+    const words = search.split(/\s+/).filter((word) => word.length >= 2).slice(0, 6);
+    const termsFor = async (text: string) => {
+      const gst = text.replace(/\s+/g, '');
+      const [quotes, billTo] = await Promise.all([
+        this.prisma.quote.findMany({ where: { quoteNumber: { contains: text, mode: 'insensitive' } }, select: { id: true }, take: 200 } as any),
+        this.prisma.$queryRaw<Array<{ id: string }>>(Prisma.sql`
+          SELECT "id" FROM "SalesOrder"
+          WHERE "billTo" IS NOT NULL AND position(lower(${text}) in lower(COALESCE("billTo"->>'name', ''))) > 0
+          LIMIT 500`),
+      ]);
+      return [
+        { orderNumber: { contains: text, mode: 'insensitive' } },
+        ...((quotes as any[]).length ? [{ quoteId: { in: (quotes as any[]).map((row) => row.id) } }] : []),
+        ...(billTo.length ? [{ id: { in: billTo.map((row) => row.id) } }] : []),
+        { customer: { is: { OR: [
+          { name: { contains: text, mode: 'insensitive' } },
+          { email: { contains: text, mode: 'insensitive' } },
+          { gstNo: { contains: gst, mode: 'insensitive' } },
+          { billingProfiles: { some: { archivedAt: null, OR: [{ name: { contains: text, mode: 'insensitive' } }, { gstin: { contains: gst, mode: 'insensitive' } }] } } },
+        ] } } },
+        { lineItems: { some: { OR: [
+          { sku: { contains: text, mode: 'insensitive' } },
+          { name: { contains: text, mode: 'insensitive' } },
+          { brand: { contains: text, mode: 'insensitive' } },
+        ] } } },
+      ];
+    };
+    // A full mobile number, typed any way (+91, spaces, dashes): the customer phone key.
+    if (phone && /^\d{10,13}$/.test(digits)) {
+      const ids: Array<{ id: string }> = await this.prisma.$queryRawUnsafe(
+        `SELECT "id" FROM "Customer" WHERE ${CUSTOMER_MOBILE_KEY_SQL} = $1 LIMIT 50`, phone);
+      return [{ customerId: { in: ids.map((row) => row.id) } }, { orderNumber: { contains: search, mode: 'insensitive' } }];
+    }
+    // Part of a mobile number (4-9 digits): customer mobile contains those digits, or the order matches as text.
+    if (/^\d{4,9}$/.test(digits)) {
+      return [{ customer: { is: { mobile: { contains: digits } } } }, ...(await termsFor(search))];
+    }
+    if (words.length <= 1) return termsFor(search);
+    // Several words: the whole text, or every word matching somewhere.
+    const perWord = await Promise.all(words.map(async (word) => ({ OR: await termsFor(word) })));
+    return [...(await termsFor(search)), { AND: perWord }];
   }
 
   private deriveControlTowerStatus(orderStatus: string, metrics: { ordered: number; reserved: number; allocated: number; backordered: number; dispatched: number; delivered: number }) {
@@ -3616,15 +3725,9 @@ export class QuotesService {
     }, { timeout: 15000 });
   }
 
+  /** today / week / month in India days (common/india-time.ts). */
   private rangeWhere(range?: string) {
-    if (!range || range === 'all') return null;
-    const now = new Date();
-    const from = new Date(now);
-    if (range === 'today') from.setHours(0, 0, 0, 0);
-    else if (range === 'week') from.setDate(now.getDate() - 7);
-    else if (range === 'month') from.setDate(now.getDate() - 30);
-    else return null;
-    return { gte: from };
+    return indiaDateWhere(range);
   }
 
   private async audit(actorUserId: string, action: string, entityId: string, summary: string, metadata: any) {

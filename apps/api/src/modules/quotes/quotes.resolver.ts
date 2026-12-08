@@ -657,6 +657,17 @@ export class QuotesResolver {
     return this.quotes.salesOrderStats({ range });
   }
 
+  /** Salespeople who own orders, for the order book's salesperson filter. Empty for users who see only their own. */
+  @Query(() => GraphQLJSON)
+  async orderBookOwners(@Context() ctx: GraphqlRequestContext) {
+    const user = await requireRoles(this.prisma, ctx, ['admin', 'owner', 'sales_manager', 'sales', 'office_staff', 'dispatch_ops']);
+    if (!(isPrivileged(user) || user.role === 'office_staff' || user.role === 'dispatch_ops')) return [];
+    const groups = await this.prisma.salesOrder.groupBy({ by: ['ownerId'], _count: { _all: true } } as any) as any[];
+    const owners = await this.prisma.user.findMany({ where: { id: { in: groups.map((row) => row.ownerId) } }, select: { id: true, name: true, active: true } });
+    const countBy = new Map(groups.map((row) => [row.ownerId, Number(row._count?._all || 0)]));
+    return owners.map((owner) => ({ ...owner, orders: countBy.get(owner.id) || 0 })).sort((a, b) => a.name.localeCompare(b.name));
+  }
+
   @Query(() => GraphQLJSON)
   async salesOrderControlTower(
     @Context() ctx: GraphqlRequestContext,
@@ -673,10 +684,14 @@ export class QuotesResolver {
     @Args('cursor', { nullable: true }) cursor?: string,
     @Args('take', { type: () => Number, nullable: true }) take?: number,
     @Args('pageOnly', { type: () => Boolean, nullable: true }) pageOnly?: boolean,
+    @Args('dateFrom', { nullable: true }) dateFrom?: string,
+    @Args('dateTo', { nullable: true }) dateTo?: string,
+    @Args('salesOwnerId', { nullable: true }) salesOwnerId?: string,
+    @Args('paymentStatus', { nullable: true }) paymentStatus?: string,
   ) {
     const user = await requireRoles(this.prisma, ctx, ['admin', 'owner', 'sales_manager', 'sales', 'office_staff', 'dispatch_ops']);
     return this.quotes.salesOrderControlTower({
-      pageOnly,
+      pageOnly, dateFrom, dateTo, salesOwnerId, paymentStatus,
       search,
       fulfillmentStatus,
       paymentMode,

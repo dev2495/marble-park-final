@@ -48,8 +48,8 @@ export class DispatchBoardService {
 
     const [ready, outCount, deliveredCount, salespeople] = await Promise.all([
       this.readyOrders({ search, ownerId }),
-      this.prisma.dispatchChallan.count({ where: this.challanWhere(OUT_STATUSES, search, ownerId) }),
-      this.prisma.dispatchChallan.count({ where: this.challanWhere(['delivered'], search, ownerId) }),
+      this.prisma.dispatchChallan.count({ where: await this.challanWhere(OUT_STATUSES, search, ownerId) }),
+      this.prisma.dispatchChallan.count({ where: await this.challanWhere(['delivered'], search, ownerId) }),
       this.salespeople(),
     ]);
     const counts = { ready: ready.length, out: outCount, delivered: deliveredCount };
@@ -205,16 +205,24 @@ export class DispatchBoardService {
       .sort((a, b) => String(b.arrivedAt || '').localeCompare(String(a.arrivedAt || '')) || String(b.orderNumber).localeCompare(String(a.orderNumber)));
   }
 
-  private challanWhere(statuses: string[], search?: string, ownerId?: string) {
+  private async challanWhere(statuses: string[], search?: string, ownerId?: string) {
     const where: any = { status: { in: statuses } };
     const and: any[] = [];
     if (ownerId) and.push({ salesOrder: { is: { ownerId } } });
     if (search) {
+      // A product on the challan (SKU or name), as the search box promises, through its sent lines.
+      const productLines = await this.prisma.dispatchLine.findMany({
+        where: { OR: [{ sku: { contains: search, mode: 'insensitive' } }, { name: { contains: search, mode: 'insensitive' } }] },
+        select: { challanId: true }, distinct: ['challanId'], take: 500,
+      } as any);
+      const challanIds = (productLines as any[]).map((row) => row.challanId).filter(Boolean);
+      const digits = search.replace(/\D/g, '');
       and.push({ OR: [
         { challanNumber: { contains: search, mode: 'insensitive' } },
         { vehicleNumber: { contains: search, mode: 'insensitive' } },
-        { customer: { is: { OR: [{ name: { contains: search, mode: 'insensitive' } }, { mobile: { contains: search } }] } } },
+        { customer: { is: { OR: [{ name: { contains: search, mode: 'insensitive' } }, ...(digits.length >= 4 ? [{ mobile: { contains: digits.slice(-10) } }] : [])] } } },
         { salesOrder: { is: { orderNumber: { contains: search, mode: 'insensitive' } } } },
+        ...(challanIds.length ? [{ id: { in: challanIds } }] : []),
       ] });
     }
     if (and.length) where.AND = and;
@@ -223,7 +231,7 @@ export class DispatchBoardService {
 
   private async challanRows(statuses: string[], search: string, ownerId: string | undefined, skip: number, take: number, delivered: boolean) {
     const challans = await this.prisma.dispatchChallan.findMany({
-      where: this.challanWhere(statuses, search, ownerId),
+      where: await this.challanWhere(statuses, search, ownerId),
       orderBy: delivered ? [{ deliveredAt: 'desc' }, { createdAt: 'desc' }] : [{ createdAt: 'desc' }],
       skip,
       take,

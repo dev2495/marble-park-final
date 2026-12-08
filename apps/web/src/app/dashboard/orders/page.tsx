@@ -1,13 +1,16 @@
 'use client';
 
-import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useDebouncedValue } from '@/hooks/use-debounced-value';
+import { changedFilters, useFilterUrl, type FilterValues } from '@/hooks/use-filter-url';
+import { SavedViews } from '@/components/saved-views';
 import Link from 'next/link';
 import { gql, useApolloClient, useMutation, useQuery } from '@apollo/client';
 import { useBusyAction } from '@/hooks/use-busy-action';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { Button } from '@/components/ui/button';
 import { describeApolloError } from '@/lib/apollo-errors';
-import { AlertTriangle, ArrowUp, Bookmark, ChevronDown, Download, IndianRupee, PackageCheck, PackageOpen, Plus, Receipt, RefreshCw, RotateCcw, Search, Truck, WalletCards } from 'lucide-react';
+import { AlertTriangle, ArrowUp, ChevronDown, Download, IndianRupee, PackageCheck, PackageOpen, Plus, Receipt, RefreshCw, Search, Truck, WalletCards, X } from 'lucide-react';
 import { QueryErrorBanner } from '@/components/query-state';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -17,13 +20,14 @@ import { CANCEL_ROLES, CancelOrderDialog } from './_components/cancel-order-dial
 import { NextStepAction, reserveNowText, type FreeStockRow, type NextStep } from './_components/next-step';
 import { dateText, money, qtyText } from './_components/order-format';
 import { CashDueBoard } from '@/components/cash-orders/cash-due-board';
+import { FilterChips, type ActiveFilter } from '@/components/filter-chips';
 
 const CONTROL_TOWER = gql`
-  query SalesOrderControlTower($search: String, $fulfillmentStatus: String, $paymentMode: String, $range: String, $brand: String, $category: String, $locationId: String, $promisedRisk: String, $completeness: String, $sort: String, $cursor: String, $take: Float, $pageOnly: Boolean) {
-    salesOrderControlTower(search: $search, fulfillmentStatus: $fulfillmentStatus, paymentMode: $paymentMode, range: $range, brand: $brand, category: $category, locationId: $locationId, promisedRisk: $promisedRisk, completeness: $completeness, sort: $sort, cursor: $cursor, take: $take, pageOnly: $pageOnly)
+  query SalesOrderControlTower($search: String, $fulfillmentStatus: String, $paymentMode: String, $range: String, $brand: String, $category: String, $locationId: String, $promisedRisk: String, $completeness: String, $sort: String, $cursor: String, $take: Float, $pageOnly: Boolean, $dateFrom: String, $dateTo: String, $salesOwnerId: String, $paymentStatus: String) {
+    salesOrderControlTower(search: $search, fulfillmentStatus: $fulfillmentStatus, paymentMode: $paymentMode, range: $range, brand: $brand, category: $category, locationId: $locationId, promisedRisk: $promisedRisk, completeness: $completeness, sort: $sort, cursor: $cursor, take: $take, pageOnly: $pageOnly, dateFrom: $dateFrom, dateTo: $dateTo, salesOwnerId: $salesOwnerId, paymentStatus: $paymentStatus)
   }
 `;
-const FILTERS = gql`query OrderControlFilters { productCategories productBrands stockLocations(status: "active") }`;
+const FILTERS = gql`query OrderControlFilters { productCategories productBrands stockLocations(status: "active") orderBookOwners }`;
 const ME = gql`query OrderBookMe { me { id role } }`;
 const NEXT_STEPS = gql`query OrderBookNextSteps($orderIds: [ID!]!) { orderNextSteps(orderIds: $orderIds) }`;
 // Waiting lines that could be filled from free stock right now, for the orders on screen (one query).
@@ -34,6 +38,17 @@ const RERUN_ROLES = ['admin', 'owner'];
 
 function qty(value: number) {
   return Math.round(Number(value || 0)).toLocaleString('en-IN');
+}
+
+const RANGE_LABELS: Record<string, string> = { all: 'All dates', today: 'Today', week: 'Last 7 days', month: 'Last 30 days' };
+const PAID_LABELS: Record<string, string> = { paid: 'Cash: fully paid', part_paid: 'Cash: part paid', unpaid: 'Cash: nothing received' };
+const PROMISE_LABELS: Record<string, string> = { overdue: 'Promise date passed', due_7: 'Promise due in 7 days', missing: 'No promise date' };
+const PRICING_LABELS: Record<string, string> = { unpriced: 'Any pricing gap', missing_mrp: 'MRP not confirmed', missing_nrp: 'NRP missing' };
+const SELECT_CLASS = 'h-11 w-full min-w-0 max-w-full rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 text-sm font-bold';
+/** "8 Dec 2026" for a "2026-12-08" date-input value. */
+function dateLabel(value: string) {
+  const date = new Date(`${value}T00:00:00`);
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
 }
 
 // Orders asked for per page. Later pages come in as the list is scrolled to its end.
@@ -64,28 +79,35 @@ function statusTone(value: string): StatusTone {
   return 'neutral';
 }
 
-const statusFilters = [
-  ['all', 'All orders'],
-  ['ready_to_pick', 'Ready to pick'],
-  ['partial_ready', 'Part ready'],
-  ['pending_inward', 'Pending inward'],
-  ['partial_dispatch', 'Partially dispatched'],
-  ['left_to_dispatch', 'Left to dispatch'],
-  ['dispatched', 'Dispatched'],
-  ['delivered', 'Delivered'],
+// Each order sits in exactly one of these tabs (its status pill); "Left to dispatch" is every order
+// with anything still to go out, so it overlaps the first four on purpose.
+const statusFilters: Array<[string, string, string]> = [
+  ['all', 'All orders', 'Every order matching the other filters'],
+  ['ready_to_pick', 'Ready to pick', 'Everything still to send is in stock and held for the order'],
+  ['partial_ready', 'Part ready', 'Some is held for the order, the rest is waiting for stock'],
+  ['pending_inward', 'Pending inward', 'Nothing held yet: waiting for stock to come in'],
+  ['partial_dispatch', 'Partially dispatched', 'Some has gone out, some is still to send'],
+  ['left_to_dispatch', 'Left to dispatch', 'Anything still to send (the four tabs before, together)'],
+  ['dispatched', 'Dispatched', 'Everything has gone out, not all delivered yet'],
+  ['delivered', 'Delivered', 'Everything delivered'],
+  ['cancelled', 'Cancelled', 'Cancelled orders'],
 ];
 
+/** Every filter on the order book, as it goes in the page address and in a saved view. */
+const ORDER_FILTER_DEFAULTS: FilterValues = {
+  search: '', status: 'all', range: 'all', from: '', to: '', payment: '', paid: '', owner: '',
+  brand: '', category: '', location: '', promise: '', pricing: '', sort: 'newest',
+};
+
 export default function OrdersPage() {
-  const [range, setRange] = useState('all');
-  const [paymentMode, setPaymentMode] = useState('');
-  const [fulfillmentStatus, setFulfillmentStatus] = useState('all');
-  const [search, setSearch] = useState('');
+  const [filters, setFilters] = useState<FilterValues>(ORDER_FILTER_DEFAULTS);
+  const setFilter = (patch: FilterValues) => setFilters((current) => ({ ...current, ...patch }));
+  const { fromAddress, ready: addressRead } = useFilterUrl(filters, ORDER_FILTER_DEFAULTS, setFilters);
+  const { search, status: fulfillmentStatus, range, from: dateFrom, to: dateTo, payment: paymentMode, paid: paymentStatus, owner: salesOwnerId, brand, category, location: locationId, promise: promisedRisk, pricing: completeness, sort } = filters;
   // "book" = the whole order book; "due" = cash orders with money still due (Payment due).
   const [view, setView] = useState<'book' | 'due'>('book');
   useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    setSearch(params.get('search') || '');
-    if (params.get('view') === 'due') setView('due');
+    if (new URLSearchParams(window.location.search).get('view') === 'due') setView('due');
   }, []);
   const chooseView = (next: 'book' | 'due') => {
     setView(next);
@@ -93,19 +115,15 @@ export default function OrdersPage() {
     if (next === 'due') url.searchParams.set('view', 'due'); else url.searchParams.delete('view');
     window.history.replaceState(null, '', url.toString());
   };
-  const [brand, setBrand] = useState('');
-  const [category, setCategory] = useState('');
-  const [locationId, setLocationId] = useState('');
-  const [promisedRisk, setPromisedRisk] = useState('');
-  const [completeness, setCompleteness] = useState('');
-  const [sort, setSort] = useState('newest');
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
-  const deferredSearch = useDeferredValue(search);
-  const towerVariables = useMemo(() => ({ search: deferredSearch || undefined, fulfillmentStatus, paymentMode: paymentMode || undefined, range, brand: brand || undefined, category: category || undefined, locationId: locationId || undefined, promisedRisk: promisedRisk || undefined, completeness: completeness || undefined, sort, take: PAGE_SIZE }), [deferredSearch, fulfillmentStatus, paymentMode, range, brand, category, locationId, promisedRisk, completeness, sort]);
+  // Typing waits a moment before asking the server, so each key press is not its own request.
+  const debouncedSearch = useDebouncedValue(search.trim(), 300);
+  const towerVariables = useMemo(() => ({ search: debouncedSearch || undefined, fulfillmentStatus, paymentMode: paymentMode || undefined, paymentStatus: paymentStatus || undefined, salesOwnerId: salesOwnerId || undefined, range, dateFrom: dateFrom || undefined, dateTo: dateTo || undefined, brand: brand || undefined, category: category || undefined, locationId: locationId || undefined, promisedRisk: promisedRisk || undefined, completeness: completeness || undefined, sort, take: PAGE_SIZE }), [debouncedSearch, fulfillmentStatus, paymentMode, paymentStatus, salesOwnerId, range, dateFrom, dateTo, brand, category, locationId, promisedRisk, completeness, sort]);
   const { data, loading, error, refetch } = useQuery(CONTROL_TOWER, {
     variables: towerVariables,
     notifyOnNetworkStatusChange: true,
-    skip: view === 'due',
+    // Wait until filters from the page address are read, so the first request is the right one.
+    skip: view === 'due' || !addressRead,
   });
   const { data: filterData, error: filterError } = useQuery(FILTERS, { skip: view === 'due' });
   const { data: meData } = useQuery(ME);
@@ -224,16 +242,51 @@ export default function OrdersPage() {
   const locations: any[] = (filterData?.stockLocations || []).filter((row: any) => row.code !== 'IN-TRANSIT');
   // A filter change asks for a new page one; the pages kept for the old one stop showing by themselves.
   const resetPage = (next: () => void) => { setMoreError(''); next(); };
-  useEffect(() => {
-    const saved = localStorage.getItem('mp.orders.view'); if (!saved) return;
-    try { const view = JSON.parse(saved); setBrand(view.brand || ''); setCategory(view.category || ''); setLocationId(view.locationId || ''); setPromisedRisk(view.promisedRisk || ''); setCompleteness(view.completeness || ''); setSort(view.sort || 'newest'); } catch { localStorage.removeItem('mp.orders.view'); }
-  }, []);
-  const saveView = () => localStorage.setItem('mp.orders.view', JSON.stringify({ brand, category, locationId, promisedRisk, completeness, sort }));
-  const clearAdvanced = () => { setBrand(''); setCategory(''); setLocationId(''); setPromisedRisk(''); setCompleteness(''); setSort('newest'); setMoreError(''); };
-  const exportCsv = () => {
+  const owners: any[] = Array.isArray(filterData?.orderBookOwners) ? filterData.orderBookOwners : [];
+  const clearAll = () => { setMoreError(''); setFilters({ ...ORDER_FILTER_DEFAULTS }); };
+  const pick = (patch: FilterValues) => resetPage(() => setFilter(patch));
+  const statusName = (value: string) => statusFilters.find(([key]) => key === value)?.[1] || value;
+  const activeFilters: ActiveFilter[] = [
+    search ? { key: 'search', label: `Search: ${search}`, onRemove: () => pick({ search: '' }) } : null,
+    fulfillmentStatus !== 'all' ? { key: 'status', label: statusName(fulfillmentStatus), onRemove: () => pick({ status: 'all' }) } : null,
+    range !== 'all' ? { key: 'range', label: RANGE_LABELS[range] || range, onRemove: () => pick({ range: 'all' }) } : null,
+    dateFrom || dateTo ? { key: 'dates', label: `Placed ${dateFrom ? `from ${dateLabel(dateFrom)}` : ''}${dateFrom && dateTo ? ' ' : ''}${dateTo ? `to ${dateLabel(dateTo)}` : ''}`, onRemove: () => pick({ from: '', to: '' }) } : null,
+    paymentMode ? { key: 'payment', label: paymentMode === 'cash' ? 'Cash orders' : 'Credit orders', onRemove: () => pick({ payment: '', paid: '' }) } : null,
+    paymentStatus ? { key: 'paid', label: PAID_LABELS[paymentStatus] || paymentStatus, onRemove: () => pick({ paid: '' }) } : null,
+    salesOwnerId ? { key: 'owner', label: `Salesperson: ${owners.find((row) => row.id === salesOwnerId)?.name || 'selected'}`, onRemove: () => pick({ owner: '' }) } : null,
+    brand ? { key: 'brand', label: `Brand: ${brand}`, onRemove: () => pick({ brand: '' }) } : null,
+    category ? { key: 'category', label: `Category: ${category}`, onRemove: () => pick({ category: '' }) } : null,
+    locationId ? { key: 'location', label: `Location: ${locations.find((row) => row.id === locationId)?.name || 'selected'}`, onRemove: () => pick({ location: '' }) } : null,
+    promisedRisk ? { key: 'promise', label: PROMISE_LABELS[promisedRisk] || promisedRisk, onRemove: () => pick({ promise: '' }) } : null,
+    completeness ? { key: 'pricing', label: PRICING_LABELS[completeness] || completeness, onRemove: () => pick({ pricing: '' }) } : null,
+  ].filter(Boolean) as ActiveFilter[];
+  const tabCount = (key: string) => {
+    const counts = summary.statusCounts || {};
+    return counts[key] === undefined ? null : Number(counts[key] || 0);
+  };
+  // CSV of every order matching the filters (not only the rows loaded), read page by page, rows only.
+  const [exporting, setExporting] = useState(false);
+  const exportCsv = async () => {
+    if (exporting) return;
+    setExporting(true);
+    let rows: any[] = [];
+    try {
+      let after: string | null = null;
+      do {
+        const result: any = await apollo.query({ query: CONTROL_TOWER, variables: { ...towerVariables, take: 100, cursor: after || undefined, pageOnly: true }, fetchPolicy: 'no-cache' });
+        const page = result.data?.salesOrderControlTower || {};
+        rows = rows.concat(page.items || []);
+        after = page.nextCursor || null;
+      } while (after && rows.length < 5000);
+    } catch (failure) {
+      setNotice(`The CSV could not be made: ${describeApolloError(failure, 'SalesOrderControlTower').message}`);
+      setExporting(false);
+      return;
+    }
+    setExporting(false);
     const quote = (value: unknown) => `"${String(value ?? '').replaceAll('"', '""')}"`;
-    const csv = [['Order','Placed on','Customer','Status','Payment','Total','Advance','Left to dispatch','Waiting for stock'], ...items.map((row: any) => [row.orderNumber,dateText(row.createdAt),documentParty(row, row.customer).label,row.fulfillmentStatus,row.paymentMode,row.totalAmount,row.advanceAmount,row.quantityText?.leftToDispatch,row.quantityText?.waiting])].map((line) => line.map(quote).join(',')).join('\n');
-    const link = document.createElement('a'); link.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' })); link.download = 'marble-park-order-view.csv'; link.click(); URL.revokeObjectURL(link.href);
+    const csv = [['Order','Placed on','Customer','Salesperson','Status','Payment','Payment status','Total','Received','Due','Promise date','Left to dispatch','Waiting for stock'], ...rows.map((row: any) => [row.orderNumber,dateText(row.createdAt),documentParty(row, row.customer).label,row.owner?.name || '',statusLabel(row.fulfillmentStatus),row.paymentMode,row.paymentStatus,row.totalAmount,row.receivedAmount ?? row.advanceAmount,row.balanceDue ?? '',row.promisedDate ? dateText(row.promisedDate) : '',row.quantityText?.leftToDispatch,row.quantityText?.waiting])].map((line) => line.map(quote).join(',')).join('\n');
+    const link = document.createElement('a'); link.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' })); link.download = `marble-park-orders-${new Date().toISOString().slice(0, 10)}.csv`; link.click(); URL.revokeObjectURL(link.href);
   };
 
   return (
@@ -280,27 +333,34 @@ export default function OrdersPage() {
       </div>
 
       {view === 'due' ? <CashDueBoard variant="orders" /> : <>
-      <section className="mp-card flex flex-col gap-3 rounded-r5 border border-[var(--line)] p-3 shadow-sm lg:flex-row lg:items-center">
-        <div className="relative min-w-[16rem] flex-1">
-          <Search className="absolute left-4 top-1/2 h-5 w-5 -translate-y-1/2 text-[var(--ink-5)]" />
-          <input value={search} onChange={(event) => resetPage(() => setSearch(event.target.value))} placeholder="Search order, quote, customer, SKU or brand" aria-label="Search orders" className="h-12 w-full rounded-2xl border border-[var(--line)] bg-[var(--surface)] pl-12 pr-4 text-sm font-semibold text-[var(--ink)] outline-none focus:border-[var(--brand-500)] focus:ring-4 focus:ring-[var(--ring)]" />
+      <section className="mp-card space-y-3 rounded-r5 border border-[var(--line)] p-3 shadow-sm">
+        <div className="flex flex-col gap-3 lg:flex-row lg:items-center">
+          <div className="relative min-w-[16rem] flex-1">
+            <Search className="absolute left-4 top-1/2 h-5 w-5 -translate-y-1/2 text-[var(--ink-5)]" aria-hidden="true" />
+            <input type="search" value={search} onChange={(event) => pick({ search: event.target.value })} placeholder="Search order or quote no., customer, mobile, GSTIN, SKU or brand" aria-label="Search orders" className="h-12 w-full rounded-2xl border border-[var(--line)] bg-[var(--surface)] pl-12 pr-10 text-sm font-semibold text-[var(--ink)] outline-none focus:border-[var(--brand-500)] focus:ring-4 focus:ring-[var(--ring)]" />
+            {search ? <button type="button" onClick={() => pick({ search: '' })} aria-label="Clear search" className="absolute right-3 top-1/2 -translate-y-1/2 rounded-full p-1 text-[var(--ink-4)] hover:bg-[var(--muted)]"><X className="h-4 w-4" /></button> : null}
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {Object.entries(RANGE_LABELS).map(([value, label]) => <button key={value} type="button" aria-pressed={range === value} onClick={() => pick({ range: value })} className={`rounded-xl px-3 py-2 text-xs font-black uppercase tracking-wider ${range === value ? 'bg-[var(--ink)] text-[var(--surface)]' : 'bg-[var(--muted)] text-[var(--ink-3)]'}`}>{label}</button>)}
+            <span className="mx-1 hidden h-8 w-px bg-[var(--line)] sm:block" />
+            {[['', 'All payment'], ['cash', 'Cash'], ['credit', 'Credit']].map(([value, label]) => <button key={label} type="button" aria-pressed={paymentMode === value} onClick={() => pick({ payment: value, ...(value === 'credit' ? { paid: '' } : {}) })} className={`rounded-xl px-3 py-2 text-xs font-black uppercase tracking-wider ${paymentMode === value ? 'bg-[var(--brand-600)] text-white' : 'bg-[var(--muted)] text-[var(--ink-3)]'}`}>{label}</button>)}
+          </div>
         </div>
-        <div className="flex flex-wrap gap-2">
-          {['all', 'today', 'week', 'month'].map((value) => <button key={value} type="button" aria-pressed={range === value} onClick={() => resetPage(() => setRange(value))} className={`rounded-xl px-3 py-2 text-xs font-black uppercase tracking-wider ${range === value ? 'bg-[var(--ink)] text-[var(--surface)]' : 'bg-[var(--muted)] text-[var(--ink-3)]'}`}>{value}</button>)}
-          <span className="mx-1 hidden h-8 w-px bg-[var(--line)] sm:block" />
-          {[['', 'All payment'], ['cash', 'Cash'], ['credit', 'Credit']].map(([value, label]) => <button key={label} type="button" aria-pressed={paymentMode === value} onClick={() => resetPage(() => setPaymentMode(value))} className={`rounded-xl px-3 py-2 text-xs font-black uppercase tracking-wider ${paymentMode === value ? 'bg-[var(--brand-600)] text-white' : 'bg-[var(--muted)] text-[var(--ink-3)]'}`}>{label}</button>)}
+        <div className="grid min-w-0 gap-2 sm:grid-cols-2 lg:grid-cols-4 2xl:grid-cols-6">
+          <label className="flex min-w-0 items-center gap-2 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 text-xs font-black uppercase tracking-wider text-[var(--ink-4)]">From<input type="date" value={dateFrom} max={dateTo || undefined} onChange={(event) => pick({ from: event.target.value })} aria-label="Placed on or after" className="h-11 min-w-0 flex-1 bg-transparent text-sm font-bold normal-case tracking-normal text-[var(--ink)] outline-none" /></label>
+          <label className="flex min-w-0 items-center gap-2 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 text-xs font-black uppercase tracking-wider text-[var(--ink-4)]">To<input type="date" value={dateTo} min={dateFrom || undefined} onChange={(event) => pick({ to: event.target.value })} aria-label="Placed on or before" className="h-11 min-w-0 flex-1 bg-transparent text-sm font-bold normal-case tracking-normal text-[var(--ink)] outline-none" /></label>
+          {owners.length ? <select value={salesOwnerId} onChange={(event) => pick({ owner: event.target.value })} aria-label="Filter orders by salesperson" className={SELECT_CLASS}><option value="">All salespeople</option>{owners.map((row) => <option key={row.id} value={row.id}>{row.name}{row.active === false ? ' (inactive)' : ''} · {row.orders}</option>)}</select> : null}
+          {paymentMode !== 'credit' ? <select value={paymentStatus} onChange={(event) => pick({ paid: event.target.value, ...(event.target.value ? { payment: 'cash' } : {}) })} aria-label="Filter cash orders by money received" className={SELECT_CLASS}><option value="">Any money received</option>{Object.entries(PAID_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select> : null}
+          <select value={brand} onChange={(event) => pick({ brand: event.target.value })} aria-label="Filter orders by brand" className={SELECT_CLASS}><option value="">All brands</option>{brands.map((value) => <option key={value}>{value}</option>)}</select>
+          <select value={category} onChange={(event) => pick({ category: event.target.value })} aria-label="Filter orders by category" className={SELECT_CLASS}><option value="">All categories</option>{categories.map((value) => <option key={value}>{value}</option>)}</select>
+          <select value={locationId} onChange={(event) => pick({ location: event.target.value })} aria-label="Filter orders by stock location" className={SELECT_CLASS}><option value="">All locations</option>{locations.map((row) => <option key={row.id} value={row.id}>{row.name || row.code}</option>)}</select>
+          <select value={promisedRisk} onChange={(event) => pick({ promise: event.target.value })} aria-label="Filter promise risk" className={SELECT_CLASS}><option value="">All promise dates</option>{Object.entries(PROMISE_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select>
+          <select value={completeness} onChange={(event) => pick({ pricing: event.target.value })} aria-label="Filter commercial completeness" className={SELECT_CLASS}><option value="">All pricing</option>{Object.entries(PRICING_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select>
+          <select value={sort} onChange={(event) => pick({ sort: event.target.value })} aria-label="Sort orders" className={SELECT_CLASS}><option value="newest">Newest first</option><option value="oldest">Oldest first</option><option value="promise">Promise date, soonest first</option><option value="value_desc">Value, high to low</option><option value="value_asc">Value, low to high</option></select>
+          <SavedViews page="orders" filters={filters} defaults={ORDER_FILTER_DEFAULTS} onApply={(next) => { setMoreError(''); setFilters(next); }} applyDefault={addressRead && !fromAddress} />
+          <button type="button" title="Download every order matching these filters" onClick={() => void exportCsv()} disabled={exporting} aria-busy={exporting || undefined} className="inline-flex h-11 min-w-0 items-center justify-center rounded-xl border border-[var(--line)] text-xs font-black uppercase disabled:opacity-50"><Download className="mr-1 h-4 w-4" />{exporting ? 'Preparing CSV…' : 'CSV'}</button>
         </div>
-      </section>
-
-      <section className="mp-card grid min-w-0 gap-2 overflow-hidden rounded-r5 border border-[var(--line)] p-3 shadow-sm sm:grid-cols-2 lg:grid-cols-4 2xl:grid-cols-8">
-        <select value={brand} onChange={(event) => resetPage(() => setBrand(event.target.value))} aria-label="Filter orders by brand" className="h-11 w-full min-w-0 max-w-full rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 text-sm font-bold"><option value="">All brands</option>{brands.map((value) => <option key={value}>{value}</option>)}</select>
-        <select value={category} onChange={(event) => resetPage(() => setCategory(event.target.value))} aria-label="Filter orders by category" className="h-11 w-full min-w-0 max-w-full rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 text-sm font-bold"><option value="">All categories</option>{categories.map((value) => <option key={value}>{value}</option>)}</select>
-        <select value={locationId} onChange={(event) => resetPage(() => setLocationId(event.target.value))} aria-label="Filter orders by stock location" className="h-11 w-full min-w-0 max-w-full rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 text-sm font-bold"><option value="">All locations</option>{locations.map((row) => <option key={row.id} value={row.id}>{row.name || row.code}</option>)}</select>
-        <select value={promisedRisk} onChange={(event) => resetPage(() => setPromisedRisk(event.target.value))} aria-label="Filter promise risk" className="h-11 w-full min-w-0 max-w-full rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 text-sm font-bold"><option value="">All promises</option><option value="overdue">Overdue</option><option value="due_7">Due in 7 days</option><option value="missing">Promise missing</option></select>
-        <select value={completeness} onChange={(event) => resetPage(() => setCompleteness(event.target.value))} aria-label="Filter commercial completeness" className="h-11 w-full min-w-0 max-w-full rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 text-sm font-bold"><option value="">All commercial data</option><option value="unpriced">Any pricing gap</option><option value="missing_mrp">MRP confirmation missing</option><option value="missing_nrp">NRP missing</option></select>
-        <select value={sort} onChange={(event) => resetPage(() => setSort(event.target.value))} aria-label="Sort orders" className="h-11 w-full min-w-0 max-w-full rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 text-sm font-bold"><option value="newest">Newest first</option><option value="oldest">Oldest first</option><option value="promise">Promise date</option><option value="value_desc">Value high-low</option></select>
-        <button type="button" onClick={saveView} className="inline-flex h-11 min-w-0 items-center justify-center rounded-xl border border-[var(--line)] text-xs font-black uppercase"><Bookmark className="mr-2 h-4 w-4" />Save view</button>
-        <div className="flex min-w-0 gap-2"><button type="button" title="Export loaded rows" aria-label="Export the loaded orders as CSV" onClick={exportCsv} className="inline-flex h-11 min-w-0 flex-1 items-center justify-center rounded-xl border border-[var(--line)] text-xs font-black uppercase"><Download className="mr-1 h-4 w-4" />CSV</button><button type="button" title="Reset advanced filters" aria-label="Reset advanced filters" onClick={clearAdvanced} className="h-11 w-11 shrink-0 rounded-xl border border-[var(--line)] px-3"><RotateCcw className="h-4 w-4" /></button></div>
+        <FilterChips filters={activeFilters} onClearAll={clearAll} resultText={firstPage ? `${Number(tower.total || 0).toLocaleString('en-IN')} matching order${Number(tower.total || 0) === 1 ? '' : 's'}` : undefined} />
       </section>
 
       <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4 2xl:grid-cols-8">
@@ -313,12 +373,12 @@ export default function OrdersPage() {
           [PackageOpen, 'Pending inward', summary.unitText?.pendingInward ?? qty(summary.pendingInwardQty), 'in each unit', 'pending_inward'],
           [AlertTriangle, 'Promise risk', qty(Number(summary.overdueOrders || 0) + Number(summary.dueSoonOrders || 0)), 'overdue / due soon', 'promise'],
           [AlertTriangle, 'Pricing gaps', qty(summary.unpricedOrders), 'orders', 'unpriced'],
-        ].map(([Icon, label, value, caption, action]: any) => <button type="button" onClick={() => action === 'promise' ? resetPage(() => setPromisedRisk('overdue')) : action === 'unpriced' ? resetPage(() => setCompleteness('unpriced')) : action ? resetPage(() => setFulfillmentStatus(action)) : undefined} key={label} className="mp-card rounded-r5 border border-[var(--line)] p-4 text-left shadow-sm transition hover:border-[var(--brand-300)]"><Icon className="h-5 w-5 text-[var(--brand-600)]" /><p className="mt-4 break-words text-xl font-black leading-tight text-[var(--ink)]">{loading && !items.length ? '...' : value}</p><p className="mt-1 text-xs font-black uppercase tracking-[0.14em] text-[var(--ink-4)]">{label}</p><p className="mt-1 text-xs font-semibold text-[var(--ink-5)]">{caption}</p></button>)}
+        ].map(([Icon, label, value, caption, action]: any) => <button type="button" onClick={() => action === 'promise' ? pick({ promise: 'overdue' }) : action === 'unpriced' ? pick({ pricing: 'unpriced' }) : action ? pick({ status: action }) : undefined} key={label} className="mp-card rounded-r5 border border-[var(--line)] p-4 text-left shadow-sm transition hover:border-[var(--brand-300)]"><Icon className="h-5 w-5 text-[var(--brand-600)]" /><p className="mt-4 break-words text-xl font-black leading-tight text-[var(--ink)]">{loading && !items.length ? '...' : value}</p><p className="mt-1 text-xs font-black uppercase tracking-[0.14em] text-[var(--ink-4)]">{label}</p><p className="mt-1 text-xs font-semibold text-[var(--ink-5)]">{caption}</p></button>)}
       </section>
 
       <section className="mp-card rounded-r5 border border-[var(--line)] p-3 shadow-sm">
         <div className="flex items-center gap-2 overflow-x-auto pb-2 custom-scrollbar">
-          {statusFilters.map(([value, label]) => <button key={value} type="button" aria-pressed={fulfillmentStatus === value} onClick={() => resetPage(() => setFulfillmentStatus(value))} className={`shrink-0 rounded-xl px-3 py-2 text-xs font-black uppercase tracking-wider ${fulfillmentStatus === value ? 'bg-[var(--ink)] text-[var(--surface)]' : 'bg-[var(--muted)] text-[var(--ink-3)]'}`}>{label}</button>)}
+          {statusFilters.map(([value, label, hint]) => { const count = tabCount(value); return <button key={value} type="button" title={hint} aria-pressed={fulfillmentStatus === value} onClick={() => pick({ status: value })} className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-black uppercase tracking-wider ${fulfillmentStatus === value ? 'bg-[var(--ink)] text-[var(--surface)]' : 'bg-[var(--muted)] text-[var(--ink-3)]'}`}>{label}{count !== null ? <span className={`rounded-full px-1.5 py-0.5 text-[10px] ${fulfillmentStatus === value ? 'bg-[var(--surface)]/20' : 'bg-[var(--surface)] text-[var(--ink-4)]'}`}>{count.toLocaleString('en-IN')}</span> : null}</button>; })}
         </div>
       </section>
 

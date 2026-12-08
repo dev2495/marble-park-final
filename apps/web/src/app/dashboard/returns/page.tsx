@@ -10,12 +10,13 @@ import { QueryErrorBanner, QueryLoading } from '@/components/query-state';
 import { NoAccessState, isAccessRefused } from '@/components/no-access-state';
 import { useBusyAction } from '@/hooks/use-busy-action';
 import { useUnsavedChanges } from '@/hooks/use-unsaved-changes';
+import { useDebouncedValue } from '@/hooks/use-debounced-value';
 import { StatusPill } from '@/components/ui/status-pill';
 
 const DATA = gql`
   query ReturnsPage($search: String) {
     returnableDispatchLines(search: $search, take: 120)
-    returnOrders(take: 60)
+    returnOrders(take: 60, search: $search)
     stockLocations(status: "active")
   }
 `;
@@ -40,7 +41,8 @@ export default function ReturnsPage() {
   const [refundMode, setRefundMode] = useState('none');
   const [refundAmount, setRefundAmount] = useState('');
   const [returnKey, setReturnKey] = useState(() => crypto.randomUUID());
-  const { data, loading, error, refetch } = useQuery(DATA, { variables: { search: search || undefined }, fetchPolicy: 'cache-and-network' });
+  const searchText = useDebouncedValue(search.trim(), 300);
+  const { data, loading, error, refetch } = useQuery(DATA, { variables: { search: searchText || undefined }, fetchPolicy: 'cache-and-network' });
   const [create, createState] = useMutation(CREATE, {
     onCompleted: () => {
       setSelectedLineId(''); setQty('1'); setReason(''); setDisposition('inspect'); setRefundMode('none'); setRefundAmount(''); setReturnKey(crypto.randomUUID()); refetch();
@@ -90,7 +92,7 @@ export default function ReturnsPage() {
     {createState.error ? <QueryErrorBanner error={createState.error} /> : null}
     <section className="grid gap-4 xl:grid-cols-[1.1fr_0.9fr]">
       <div className="mp-panel overflow-hidden">
-        <div className="border-b border-[var(--line)] p-4"><div className="flex h-10 items-center rounded-md border border-[var(--line)] bg-[var(--bg-soft)] px-3"><Search className="mr-2 h-4 w-4 text-[var(--ink-4)]"/><input value={search} onChange={(event) => setSearch(event.target.value)} aria-label="Search delivered SKU or product name" placeholder="Search SKU or product name" className="w-full bg-transparent text-sm outline-none"/></div></div>
+        <div className="border-b border-[var(--line)] p-4"><div className="flex h-10 items-center rounded-md border border-[var(--line)] bg-[var(--bg-soft)] px-3"><Search className="mr-2 h-4 w-4 text-[var(--ink-4)]"/><input value={search} onChange={(event) => setSearch(event.target.value)} aria-label="Search returns by order, challan, customer, mobile, SKU or return number" placeholder="Order, challan, customer, mobile, SKU or return no." className="w-full bg-transparent text-sm outline-none"/></div></div>
         {loading && !lines.length ? <div className="p-5"><QueryLoading label="Loading delivered items..."/></div> : null}
         <div className="max-h-[38rem] divide-y divide-[var(--line)] overflow-y-auto">{lines.map((line: any) => <button key={line.id} type="button" onClick={() => { setSelectedLineId(line.id); setQty('1'); revealForm(); }} className={`grid w-full gap-3 p-4 text-left sm:grid-cols-[1fr_auto] ${selectedLineId === line.id ? 'bg-[var(--brand-50)]' : 'hover:bg-[var(--bg-soft)]'}`}><div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><span className="font-semibold text-[var(--ink)]">{line.sku}</span><span className="rounded bg-[var(--bg-soft)] px-2 py-1 text-xs text-[var(--ink-4)]">{line.lot?.lotNumber}</span></div><p className="mt-1 truncate text-sm text-[var(--ink-3)]">{line.name}</p><p className="mt-2 text-xs text-[var(--ink-4)]">{line.challan?.challanNumber} · {line.salesOrder?.orderNumber} · {line.challan?.customer?.name}</p></div><div className="text-left sm:text-right"><p className="text-xl font-semibold tabular-nums text-[var(--ink)]">{line.returnableQuantity}</p><p className="text-xs text-[var(--ink-4)]">returnable</p><p className="mt-2 text-xs text-[var(--ink-4)]">{line.location?.code}</p></div></button>)}</div>
         {!loading && !error && !lines.length ? <div className="grid min-h-56 place-items-center p-6 text-center"><div><CheckCircle2 className="mx-auto h-8 w-8 text-emerald-700"/><p className="mt-3 font-semibold text-[var(--ink)]">No delivered quantity is awaiting return</p></div></div> : null}

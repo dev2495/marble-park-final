@@ -11,10 +11,11 @@ import { EmptyState } from '@/components/ui/empty-state';
 import { Skeleton } from '@/components/ui/skeleton';
 import { StatusPill, type StatusTone } from '@/components/ui/status-pill';
 import { QueryErrorBanner } from '@/components/query-state';
+import { useDebouncedValue } from '@/hooks/use-debounced-value';
 
 const INTENTS = gql`
-  query Intents($status: String, $pendingOnly: Boolean, $mineOnly: Boolean) {
-    intents(status: $status, pendingOnly: $pendingOnly, mineOnly: $mineOnly)
+  query Intents($status: String, $pendingOnly: Boolean, $mineOnly: Boolean, $search: String) {
+    intents(status: $status, pendingOnly: $pendingOnly, mineOnly: $mineOnly, search: $search)
   }
 `;
 
@@ -58,12 +59,15 @@ export default function IntentDeskPage() {
   const [me, setMe] = useState<any>(null);
   useEffect(() => { try { setMe(JSON.parse(localStorage.getItem('user') || 'null')); } catch { setMe(null); } }, []);
 
+  // Searched on the server too, so the answer never depends on which rows happen to be loaded.
+  const serverSearch = useDebouncedValue(search.trim(), 300);
   const variables = useMemo(() => {
-    if (tab === 'pending') return { status: 'pending_quote' };
-    if (tab === 'in_quote') return { status: 'in_quote' };
-    if (tab === 'mine') return { mineOnly: true, pendingOnly: true };
-    return { pendingOnly: true };
-  }, [tab]);
+    const text = serverSearch || undefined;
+    if (tab === 'pending') return { status: 'pending_quote', search: text };
+    if (tab === 'in_quote') return { status: 'in_quote', search: text };
+    if (tab === 'mine') return { mineOnly: true, pendingOnly: true, search: text };
+    return { pendingOnly: true, search: text };
+  }, [tab, serverSearch]);
 
   const { data, loading, error, refetch } = useQuery(INTENTS, {
     variables,

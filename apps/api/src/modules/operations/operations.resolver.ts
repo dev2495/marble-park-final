@@ -429,9 +429,10 @@ export class OperationsResolver {
     @Context() ctx: GraphqlRequestContext,
     @Args('status', { nullable: true }) status?: string,
     @Args('take', { type: () => Int, nullable: true }) take?: number,
+    @Args('search', { nullable: true }) search?: string,
   ) {
     const user = await requireSession(this.prisma, ctx);
-    return inventoryCostView(await this.operations.returnOrders({ status, take }), user);
+    return inventoryCostView(await this.operations.returnOrders({ status, take, search }), user);
   }
 
   @Query(() => [GraphQLJSON])

@@ -15,6 +15,7 @@ import { batchWarningsTx } from '../fulfilment/order-changes.service';
 import { sellingText } from '../common/backorder-fill';
 import { addToUnits, unitsText, type UnitQuantity } from '../fulfilment/order-readings';
 import { withSerializableRetry } from '../common/serializable-retry';
+import { CUSTOMER_MOBILE_KEY_SQL, mobileKey } from '../common/phone';
 
 export interface CreateDispatchJobInput {
   quoteId?: string;
@@ -98,6 +99,32 @@ export interface CreatePickListInput {
   lines?: any;
 }
 
+/** Register filters with a count each ("all" = every line not cancelled). */
+const REGISTER_STATUSES = ['all', 'open', 'ready_to_pick', 'partial_ready', 'pending_inward', 'needs_reservation', 'partial_dispatch', 'dispatched', 'delivered', 'cancelled'];
+
+/**
+ * The status a register row shows, from the line's quantities: cancelled (line or order cancelled,
+ * or nothing ordered), delivered, dispatched, part dispatched, part ready, pending inward, ready to
+ * pick, or needs reservation. registerStatusWhere is the same rule as a database filter.
+ */
+export function registerLineStatus(line: any, order?: any): string {
+  const ordered = Math.max(0, Number(line.orderedQuantity || 0));
+  const reserved = Math.max(0, Number(line.reservedQuantity || 0));
+  const allocated = Math.max(0, Number(line.allocatedQuantity || 0));
+  const backordered = Math.max(0, Number(line.backorderedQuantity || 0));
+  const dispatched = Math.max(0, Number(line.dispatchedQuantity || 0));
+  const delivered = Math.max(0, Number(line.deliveredQuantity || 0));
+  if (line.status === 'cancelled' || order?.status === 'cancelled' || ordered <= 0) return 'cancelled';
+  if (delivered >= ordered) return 'delivered';
+  if (dispatched >= ordered) return 'dispatched';
+  if (dispatched > 0) return 'partial_dispatch';
+  const held = reserved + allocated > 0;
+  if (held && backordered > 0) return 'partial_ready';
+  if (backordered > 0) return 'pending_inward';
+  if (held) return 'ready_to_pick';
+  return 'needs_reservation';
+}
+
 @Injectable()
 export class DispatchService {
   constructor(private prisma: PrismaService, private notifications: NotificationsService) {}
@@ -128,7 +155,8 @@ export class DispatchService {
       where,
       include: { customer: true, quote: true, salesOrder: true },
       orderBy: { updatedAt: 'desc' },
-      take: args?.salesOrderId ? 200 : 80,
+      // Every live job (pending, packed or on the road); one order's jobs when asked for one.
+      take: args?.salesOrderId ? 200 : 500,
     } as any) as any[];
     if (!jobs.length) return [];
 
@@ -341,6 +369,15 @@ export class DispatchService {
     const lineWhere: any = {};
 
     if (search) {
+      // Quote number (orders keep only the quote id) and mobile however it was typed (+91, spaces).
+      const phone = mobileKey(search);
+      const digits = search.replace(/[\s+()-]/g, '');
+      const [quotes, phoneCustomers] = await Promise.all([
+        this.prisma.quote.findMany({ where: { quoteNumber: { contains: search, mode: 'insensitive' } }, select: { id: true }, take: 200 } as any),
+        phone && /^\d{10,13}$/.test(digits)
+          ? this.prisma.$queryRawUnsafe(`SELECT "id" FROM "Customer" WHERE ${CUSTOMER_MOBILE_KEY_SQL} = $1 LIMIT 50`, phone) as Promise<Array<{ id: string }>>
+          : Promise.resolve([] as Array<{ id: string }>),
+      ]);
       lineWhere.OR = [
         { sku: { contains: search, mode: 'insensitive' } },
         { name: { contains: search, mode: 'insensitive' } },
@@ -349,11 +386,13 @@ export class DispatchService {
         { salesOrderId: search },
         { order: { is: { OR: [
           { orderNumber: { contains: search, mode: 'insensitive' } },
-          { quoteId: { contains: search, mode: 'insensitive' } },
+          ...((quotes as any[]).length ? [{ quoteId: { in: (quotes as any[]).map((row) => row.id) } }] : []),
+          ...(phoneCustomers.length ? [{ customerId: { in: phoneCustomers.map((row) => row.id) } }] : []),
           { customer: { is: { OR: [
             { name: { contains: search, mode: 'insensitive' } },
-            { mobile: { contains: search, mode: 'insensitive' } },
+            ...(/^\d{4,9}$/.test(digits) ? [{ mobile: { contains: digits } }] : []),
             { email: { contains: search, mode: 'insensitive' } },
+            { billingProfiles: { some: { archivedAt: null, name: { contains: search, mode: 'insensitive' } } } },
           ] } } },
         ] } } },
       ];
@@ -370,25 +409,13 @@ export class DispatchService {
       ];
     }
 
+    // Each filter is the status the row shows (registerLineStatus), read from the line's quantities,
+    // so a line sits under exactly one filter. They used to read the stored line status, so "Ready to
+    // pick" also showed lines needing reservation and part-ready lines, part-delivered lines sat under
+    // no filter, and lines of cancelled orders showed as "Reserve stock" under All (Dec 2026).
     const status = String(args?.status || '').trim().toLowerCase();
-    // A line with some stock ready and some still waiting is "partial_ready": it can go in part now.
-    // "pending_inward" is only what has nothing ready at all.
-    if (status === 'pending_inward') { lineWhere.backorderedQuantity = { gt: 0 }; lineWhere.reservedQuantity = 0; lineWhere.allocatedQuantity = 0; }
-    else if (status === 'partial_ready') {
-      lineWhere.backorderedQuantity = { gt: 0 };
-      lineWhere.AND = [...(lineWhere.AND || []), { OR: [{ reservedQuantity: { gt: 0 } }, { allocatedQuantity: { gt: 0 } }] }];
-    }
-    else if (status === 'ready_to_pick') lineWhere.status = { in: ['open', 'reserved', 'ready', 'partial_ready'] };
-    else if (status === 'partial_dispatch') lineWhere.status = 'partial_dispatched';
-    else if (status === 'dispatched') lineWhere.status = 'dispatched';
-    else if (status === 'delivered') lineWhere.status = 'delivered';
-    // Sent, delivered and cancelled lines hold nothing and need nothing.
-    else if (status === 'needs_reservation') {
-      lineWhere.reservedQuantity = 0;
-      lineWhere.allocatedQuantity = 0;
-      lineWhere.backorderedQuantity = 0;
-      lineWhere.status = { notIn: ['dispatched', 'delivered', 'cancelled', 'partial_dispatched', 'partial_delivered'] };
-    }
+    const baseWhere = { ...lineWhere, ...(lineWhere.AND ? { AND: [...lineWhere.AND] } : {}) };
+    lineWhere.AND = [...(lineWhere.AND || []), this.registerStatusWhere(status || 'all')];
 
     const sortMap: Record<string, any[]> = {
       oldest: [{ createdAt: 'asc' }, { id: 'asc' }],
@@ -406,8 +433,9 @@ export class DispatchService {
       query.cursor = { id: cursor };
       query.skip = 1;
     }
+    const countsFor = (keys: string[]) => Promise.all(keys.map((key) => this.prisma.salesOrderLine.count({ where: { AND: [baseWhere, this.registerStatusWhere(key)] } } as any)));
     const sumFields = { orderedQuantity: true, reservedQuantity: true, allocatedQuantity: true, backorderedQuantity: true, dispatchedQuantity: true, deliveredQuantity: true, returnedQuantity: true };
-    const [rawLines, aggregate, total, byUnit] = await Promise.all([
+    const [rawLines, aggregate, total, byUnit, tabCountList] = await Promise.all([
       this.prisma.salesOrderLine.findMany(query) as any,
       this.prisma.salesOrderLine.aggregate({
         where: lineWhere,
@@ -416,12 +444,15 @@ export class DispatchService {
       this.prisma.salesOrderLine.count({ where: lineWhere }),
       // The header chips read per selling unit (boxes and pieces are never added together).
       (this.prisma.salesOrderLine as any).groupBy({ by: ['unit'], where: lineWhere, _sum: sumFields }) as Promise<any[]>,
+      // Counts on the filter, over the same search and filters minus the status itself.
+      args?.cursor ? Promise.resolve([] as number[]) : countsFor(REGISTER_STATUSES),
     ]);
+    const statusCounts = args?.cursor ? null : Object.fromEntries(REGISTER_STATUSES.map((key, index) => [key, tabCountList[index]]));
     const unitSummary = this.dispatchUnitText(byUnit);
     const hasNextPage = rawLines.length > limit;
     const page = hasNextPage ? rawLines.slice(0, limit) : rawLines;
     if (!page.length) {
-      return { items: [], nextCursor: null, total, summary: { ...this.dispatchLineSummary(aggregate?._sum || {}), unitText: unitSummary } };
+      return { items: [], nextCursor: null, total, summary: { ...this.dispatchLineSummary(aggregate?._sum || {}), unitText: unitSummary, statusCounts } };
     }
 
     const orderIds = Array.from(new Set(page.map((line: any) => line.salesOrderId).filter(Boolean))) as string[];
@@ -459,19 +490,7 @@ export class DispatchService {
       const returned = Math.max(0, Number(line.returnedQuantity || 0));
       const leftToDispatch = Math.max(0, ordered + returned - dispatched);
       const readyToPick = Math.max(0, Math.min(leftToDispatch, reserved + allocated));
-      const status = delivered >= ordered && ordered > 0
-        ? 'delivered'
-        : dispatched >= ordered && ordered > 0
-          ? 'dispatched'
-          : dispatched > 0
-            ? 'partial_dispatch'
-            : readyToPick > 0 && backordered > 0
-              ? 'partial_ready'
-              : backordered > 0
-                ? 'pending_inward'
-                : readyToPick > 0
-                  ? 'ready_to_pick'
-                  : 'needs_reservation';
+      const status = registerLineStatus(line, order);
       const lineReservations = reservationsByLine.get(line.id) || [];
       const lineAllocations = allocationsByLine.get(line.id) || [];
       const linePicks = picksByLine.get(line.id) || [];
@@ -519,8 +538,34 @@ export class DispatchService {
       items,
       nextCursor: hasNextPage ? page[page.length - 1].id : null,
       total,
-      summary: { ...this.dispatchLineSummary(aggregate?._sum || {}), unitText: unitSummary },
+      summary: { ...this.dispatchLineSummary(aggregate?._sum || {}), unitText: unitSummary, statusCounts },
     };
+  }
+
+  /**
+   * Prisma filter for one register status, the same rule as registerLineStatus. "all" is every line
+   * that is not cancelled. Column-to-column comparisons use field references.
+   */
+  private registerStatusWhere(status: string): any {
+    const f = (this.prisma as any).salesOrderLine.fields;
+    const cancelled = { OR: [{ status: 'cancelled' }, { orderedQuantity: { lte: 0 } }, { order: { is: { status: 'cancelled' } } }] };
+    if (status === 'cancelled') return cancelled;
+    const live = { NOT: cancelled };
+    const notSent = { dispatchedQuantity: 0 };
+    const nothingHeld = { reservedQuantity: 0, allocatedQuantity: 0 };
+    const somethingHeld = { OR: [{ reservedQuantity: { gt: 0 } }, { allocatedQuantity: { gt: 0 } }] };
+    switch (status) {
+      case 'delivered': return { AND: [live, { deliveredQuantity: { gte: f.orderedQuantity } }] };
+      case 'dispatched': return { AND: [live, { dispatchedQuantity: { gte: f.orderedQuantity } }, { deliveredQuantity: { lt: f.orderedQuantity } }] };
+      case 'partial_dispatch': return { AND: [live, { dispatchedQuantity: { gt: 0 } }, { dispatchedQuantity: { lt: f.orderedQuantity } }, { deliveredQuantity: { lt: f.orderedQuantity } }] };
+      case 'partial_ready': return { AND: [live, notSent, { backorderedQuantity: { gt: 0 } }, somethingHeld] };
+      case 'pending_inward': return { AND: [live, notSent, { backorderedQuantity: { gt: 0 } }, nothingHeld] };
+      case 'ready_to_pick': return { AND: [live, notSent, { backorderedQuantity: 0 }, somethingHeld] };
+      case 'needs_reservation': return { AND: [live, notSent, { backorderedQuantity: 0 }, nothingHeld] };
+      // Everything still to send: not cancelled and not all sent.
+      case 'open': return { AND: [live, { dispatchedQuantity: { lt: f.orderedQuantity } }] };
+      default: return live;
+    }
   }
 
   private groupByKey(rows: any[], key: string) {
@@ -635,9 +680,11 @@ export class DispatchService {
     } as any) as any;
   }
 
-  async pickLists(args?: { salesOrderId?: string; status?: string; take?: number }) {
+  async pickLists(args?: { salesOrderId?: string; status?: string; take?: number; salesOrderIds?: string[] }) {
     const where: any = {};
     if (args?.salesOrderId) where.salesOrderId = args.salesOrderId;
+    // The picks of the orders on screen, however old (the newest-N list could miss an older order's pick).
+    else if (args?.salesOrderIds?.length) where.salesOrderId = { in: args.salesOrderIds.slice(0, 500) };
     if (args?.status && args.status !== 'all') where.status = args.status;
     return this.prisma.pickList.findMany({
       where,
@@ -646,8 +693,8 @@ export class DispatchService {
         location: true,
         lines: { include: { salesOrderLine: true, product: true, lot: true, location: true }, orderBy: { createdAt: 'asc' } },
       },
-      orderBy: { createdAt: 'desc' },
-      take: Math.max(1, Math.min(200, Number(args?.take) || 80)),
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      take: Math.max(1, Math.min(args?.salesOrderIds?.length ? 1000 : 200, Number(args?.take) || 80)),
     });
   }
 

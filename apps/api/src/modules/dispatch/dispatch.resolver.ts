@@ -263,9 +263,10 @@ export class DispatchResolver {
     @Args('salesOrderId', { nullable: true }) salesOrderId?: string,
     @Args('status', { nullable: true }) status?: string,
     @Args('take', { nullable: true }) take?: number,
+    @Args('salesOrderIds', { type: () => [ID], nullable: true }) salesOrderIds?: string[],
   ) {
     await requirePermission(this.prisma, ctx, 'dispatch.manage');
-    return this.dispatch.pickLists({ salesOrderId, status, take });
+    return this.dispatch.pickLists({ salesOrderId, status, take, salesOrderIds });
   }
 
   @Mutation(() => DispatchOutput)

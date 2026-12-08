@@ -115,7 +115,8 @@ export class ReportingService {
   presets(user: SessionUser, reportId?: string) {
     return (this.prisma as any).reportPreset.findMany({
       where: {
-        ...(reportId ? { reportId } : {}),
+        // Saved list views (list-views.resolver.ts) share this table under "list:<page>".
+        ...(reportId ? { reportId } : { NOT: { reportId: { startsWith: 'list:' } } }),
         OR: [{ ownerId: user.id }, { sharedRole: user.role }],
       },
       orderBy: [{ isDefault: 'desc' }, { updatedAt: 'desc' }],

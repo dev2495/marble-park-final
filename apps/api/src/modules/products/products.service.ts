@@ -88,6 +88,10 @@ export class ProductsService {
         { sku: { contains: args.search, mode: 'insensitive' } },
         { internalCode: { contains: args.search, mode: 'insensitive' } },
         { brand: { contains: args.search, mode: 'insensitive' } },
+        // The search box also promises finish and size.
+        { finish: { contains: args.search, mode: 'insensitive' } },
+        { dimensions: { contains: args.search, mode: 'insensitive' } },
+        { category: { contains: args.search, mode: 'insensitive' } },
         { aliases: { some: { normalizedValue: { contains: String(args.search).trim().toUpperCase() }, status: 'active' } } },
       ];
     }

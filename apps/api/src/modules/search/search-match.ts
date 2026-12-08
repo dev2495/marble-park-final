@@ -3,9 +3,17 @@
 
 /** Words of the query, longest first, at most 6. "ram  patel" -> ["patel", "ram"]. */
 export function searchTokens(query: string) {
-  return Array.from(new Set(String(query || '').trim().split(/\s+/).filter(Boolean)))
-    .sort((a, b) => b.length - a.length)
-    .slice(0, 6);
+  const all = Array.from(new Set(String(query || '').trim().split(/\s+/).filter(Boolean)));
+  // A one-character word ("Rakesh 27 1") would match almost every record as "contains"; it still
+  // counts through the number variants ("Rakesh-27-0001"). A query of one short word stays as it is.
+  const kept = all.length > 1 ? all.filter((token) => token.length >= 2) : all;
+  return (kept.length ? kept : all).sort((a, b) => b.length - a.length).slice(0, 6);
+}
+
+/** A word of the query that is part of a phone number (4+ digits), for "Rakesh 98250" style queries. */
+export function phoneToken(token: string) {
+  const digits = String(token || '').replace(/[\s+()-]/g, '');
+  return /^\d{4,}$/.test(digits) ? (digits.length > 10 ? digits.slice(-10) : digits) : '';
 }
 
 /**
