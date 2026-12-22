@@ -4,17 +4,19 @@ const INVENTORY_COST_KEYS = new Set([
   'capturedCost', 'margin', 'marginPercent', 'grossMargin',
   'stockValue', 'totalValue', 'varianceValue', 'inventoryValue', 'activePurchaseOrderValue',
   'openCommitment', 'commitment',
+  'enteredRate', 'poUnitCost', 'poNetUnitCost', 'poEnteredRate', 'normalizedBaseUnitCost', 'netBaseUnitCost', 'preDiscountBaseUnitCost',
 ]);
 
 const PROCUREMENT_VALUE_KEYS = new Set([
   ...INVENTORY_COST_KEYS,
   'subtotal', 'discountAmount', 'taxableValue', 'taxAmount', 'grandTotal',
-  'lineGross', 'lineDiscount', 'poUnitCost', 'poNetUnitCost', 'poEnteredRate', 'enteredRate', 'normalizedBaseUnitCost', 'netBaseUnitCost',
+  'lineGross', 'lineDiscount', 'lineTotal', // a line total divided by its quantity is the rate
 ]);
 
 function redact(value: any, blocked: Set<string>): any {
   if (Array.isArray(value)) return value.map((item) => redact(item, blocked));
   if (!value || typeof value !== 'object' || value instanceof Date) return value;
+  if (typeof value.toJSON === 'function') return value; // a database decimal: keep it whole
   return Object.fromEntries(
     Object.entries(value)
       .filter(([key]) => !blocked.has(key))

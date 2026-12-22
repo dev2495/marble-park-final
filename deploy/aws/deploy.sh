@@ -53,4 +53,10 @@ docker compose --env-file .env exec -T caddy caddy reload --config /etc/caddy/Ca
 docker compose --env-file .env exec -T api npm run db:seed --workspace=apps/api
 docker compose --env-file .env ps
 
+# Each build leaves several GB behind. Once the new release is healthy, drop build cache not used
+# for a week and untagged images older than a week. Tagged rollback images, volumes and data are not touched.
+docker builder prune --force --filter until=168h || echo "WARNING: old build cache was not removed" >&2
+docker image prune --force --filter until=168h || echo "WARNING: untagged images were not removed" >&2
+df -h /
+
 echo "Deployment healthy. Complete authenticated release smoke checks before handover."

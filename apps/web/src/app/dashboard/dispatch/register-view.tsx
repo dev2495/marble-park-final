@@ -1,5 +1,6 @@
 "use client";
 
+import { uploadDeliveryProof } from '@/lib/image-upload';
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { gql, useApolloClient, useMutation, useQuery } from "@apollo/client";
@@ -187,6 +188,7 @@ export default function DispatchRegister() {
     notes: "",
   });
   const [uploadingProof, setUploadingProof] = useState(false);
+  const [proofError, setProofError] = useState("");
   const [jobsShown, setJobsShown] = useState(10);
   const { isBusy: actionBusy, run: runAction } = useBusyAction();
   // Blocks a second tap on any floor action until the first one finishes.
@@ -390,18 +392,12 @@ export default function DispatchRegister() {
   const uploadProof = async (file?: File) => {
     if (!file) return;
     setUploadingProof(true);
+    setProofError("");
     try {
-      const form = new FormData();
-      form.append("file", file);
-      form.append("scope", "delivery-proof");
-      const response = await fetch("/api/upload", {
-        method: "POST",
-        body: form,
-      });
-      const json = await response.json();
-      if (!response.ok || !json.publicUrl)
-        throw new Error(json.error || "Proof upload failed");
-      setDelivery((current) => ({ ...current, proofUrl: json.publicUrl }));
+      const proofUrl = await uploadDeliveryProof(file);
+      setDelivery((current) => ({ ...current, proofUrl }));
+    } catch (caught: any) {
+      setProofError(caught?.message || "Photo upload failed");
     } finally {
       setUploadingProof(false);
     }
@@ -1086,6 +1082,7 @@ export default function DispatchRegister() {
                               />
                             )}
                           </div>
+                          {proofError ? <p role="alert" className="mt-2 text-sm text-[var(--danger-fg)]">{proofError}</p> : null}
                           <div className="mt-3 flex justify-end">
                             <Button
                               size="sm"

@@ -14,7 +14,7 @@ import { ProductsService } from '../products/products.service';
 import { ulid } from 'ulid';
 import { randomBytes } from 'crypto';
 import { StoredImageService } from '../assets/stored-image.service';
-import { ReceivablesService } from '../receivables/receivables.service';
+import { ReceivablesService, refundedFrom } from '../receivables/receivables.service';
 import { tileCoveragePerPack, tilePricingChoice } from '../common/tile-pricing-unit';
 import { quoteLineKey as sharedQuoteLineKey } from '@marble-park/pricing-contract/quote-line-key';
 import { Prisma } from '@prisma/client';
@@ -2490,9 +2490,10 @@ export class QuotesService {
       const familyOrderIds = (await tx.salesOrder.findMany({ where: { quoteId: { in: family.ids } }, select: { id: true } })).map((row: any) => row.id);
       const receipts = familyOrderIds.length ? await tx.customerPayment.findMany({
         where: { status: 'posted', salesOrderId: { in: familyOrderIds } },
-        select: { id: true, metadata: true },
+        select: { id: true, metadata: true, unappliedAmount: true },
       }) : [];
-      const blockingReceipts = receipts.filter((row: any) => !(row.metadata as any)?.advanceRefund && !(row.metadata as any)?.movedToAccount);
+      // A receipt only partly paid back (extra money returned after a reduction) still holds this order's money.
+      const blockingReceipts = receipts.filter((row: any) => !((row.metadata as any)?.advanceRefund && Number(row.unappliedAmount || 0) <= 0));
       if (blockingReceipts.length) {
         throw new BadRequestException('This quote has a receipt (advance) on its order. Cancel the order first, then refund the advance or move it to the customer\'s account, then cancel the quote.');
       }
@@ -2784,9 +2785,10 @@ export class QuotesService {
     if (freedProductIds.length) await fillBackordersForProductsTx(tx, freedProductIds, { actorUserId, source: 'order_cancelled' });
 
     // Money already received stays posted; it is reported so it can be refunded or used elsewhere.
-    const receipts = await tx.customerPayment.findMany({ where: { salesOrderId: orderId, status: 'posted' }, select: { id: true, receiptNumber: true, amount: true, unappliedAmount: true } });
+    const receipts = await tx.customerPayment.findMany({ where: { salesOrderId: orderId, status: 'posted' }, select: { id: true, receiptNumber: true, amount: true, unappliedAmount: true, metadata: true } });
     const advance = {
-      amount: Number(receipts.reduce((sum: number, row: any) => sum + Number(row.amount || 0), 0).toFixed(2)),
+      // Money still held: what was already paid back is no longer an advance.
+      amount: Number(receipts.reduce((sum: number, row: any) => sum + Number(row.amount || 0) - refundedFrom(row), 0).toFixed(2)),
       unapplied: Number(receipts.reduce((sum: number, row: any) => sum + Number(row.unappliedAmount || 0), 0).toFixed(2)),
       receipts: receipts.map((row: any) => ({ id: row.id, receiptNumber: row.receiptNumber, amount: Number(row.amount || 0), unappliedAmount: Number(row.unappliedAmount || 0) })),
     };

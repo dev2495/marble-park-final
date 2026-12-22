@@ -205,8 +205,8 @@ export class OperationsResolver {
     @Args('productId', { nullable: true }) productId?: string,
     @Args('take', { type: () => Int, nullable: true }) take?: number,
   ) {
-    await requireSession(this.prisma, ctx);
-    return this.operations.stockLocationBalances({ locationId, productId, take });
+    const user = await requireSession(this.prisma, ctx);
+    return inventoryCostView(await this.operations.stockLocationBalances({ locationId, productId, take }), user);
   }
 
   @Mutation(() => GraphQLJSON)
@@ -244,8 +244,8 @@ export class OperationsResolver {
     @Args('status', { nullable: true }) status?: string,
     @Args('take', { type: () => Int, nullable: true }) take?: number,
   ) {
-    await requireSession(this.prisma, ctx);
-    return this.operations.stockCountSessions({ status, take, recordId });
+    const user = await requireSession(this.prisma, ctx);
+    return inventoryCostView(await this.operations.stockCountSessions({ status, take, recordId }), user);
   }
 
   @Query(() => [GraphQLJSON])
@@ -353,8 +353,8 @@ export class OperationsResolver {
     @Args('status', { nullable: true }) status?: string,
     @Args('take', { type: () => Int, nullable: true }) take?: number,
   ) {
-    await requirePermission(this.prisma, ctx, 'transfers.manage');
-    return this.operations.stockTransfers({ status, take });
+    const user = await requirePermission(this.prisma, ctx, 'transfers.manage');
+    return inventoryCostView(await this.operations.stockTransfers({ status, take }), user);
   }
 
   @Mutation(() => GraphQLJSON)
@@ -393,13 +393,13 @@ export class OperationsResolver {
   @Mutation(() => GraphQLJSON)
   async createStockCountSession(@Args('input') input: StockCountInput, @Context() ctx: GraphqlRequestContext) {
     const user = await requirePermission(this.prisma, ctx, 'stock_counts.manage');
-    return this.operations.createStockCountSession(input as any, user.id);
+    return inventoryCostView(await this.operations.createStockCountSession(input as any, user.id), user);
   }
 
   @Mutation(() => GraphQLJSON)
   async approveStockCountSession(@Args('id', { type: () => ID }) id: string, @Context() ctx: GraphqlRequestContext) {
     const user = await requirePermission(this.prisma, ctx, 'stock_counts.manage');
-    return this.operations.approveStockCountSession(id, user.id);
+    return inventoryCostView(await this.operations.approveStockCountSession(id, user.id), user);
   }
 
   @Mutation(() => GraphQLJSON)
@@ -410,7 +410,7 @@ export class OperationsResolver {
   ) {
     // Same people who can approve a count can reject it.
     const user = await requirePermission(this.prisma, ctx, 'stock_counts.manage');
-    return this.operations.rejectStockCountSession(id, reason, user.id);
+    return inventoryCostView(await this.operations.rejectStockCountSession(id, reason, user.id), user);
   }
 
   @Mutation(() => GraphQLJSON)
@@ -538,7 +538,7 @@ export class OperationsResolver {
     @Context() ctx: GraphqlRequestContext,
   ) {
     const user = await requireSession(this.prisma, ctx);
-    return this.operations.scanInternalLabel(labelCode, input as any, user.id);
+    return inventoryCostView(await this.operations.scanInternalLabel(labelCode, input as any, user.id), user);
   }
 
   @Mutation(() => GraphQLJSON)

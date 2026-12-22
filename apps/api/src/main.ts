@@ -3,6 +3,7 @@ import { NestFactory } from '@nestjs/core';
 import { ValidationPipe } from '@nestjs/common';
 import { randomUUID } from 'crypto';
 import { AppModule } from './app.module';
+import { rejectLongQuery } from './modules/common/query-size';
 
 async function bootstrap() {
   const express = require('express');
@@ -25,6 +26,7 @@ async function bootstrap() {
   // Keep the global cap bounded while allowing the explicitly validated image path.
   app.use(express.json({ limit: process.env.JSON_BODY_LIMIT || '8mb' }));
   app.use(express.urlencoded({ extended: true, limit: process.env.JSON_BODY_LIMIT || '8mb' }));
+  app.use('/graphql', rejectLongQuery);
   const catalogueImageRoot = process.env.CATALOGUE_IMAGE_STORAGE_DIR || path.resolve(process.cwd(), '../../apps/web/public/catalogue-images');
   const manualImageDir = path.join(catalogueImageRoot, 'manual');
   fs.mkdirSync(manualImageDir, { recursive: true });

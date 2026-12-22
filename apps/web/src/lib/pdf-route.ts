@@ -4,9 +4,12 @@ import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { NextRequest, NextResponse } from 'next/server';
 import { documentNumberFromRendererLog, pdfContentDisposition, pdfDownloadName } from './pdf-filename';
+import { QueueFullError, createRenderQueue } from './render-queue';
+import { SERVER_API_URL, sessionIsLive } from './server-api';
 
 const MAX_PDF_BYTES = 80 * 1024 * 1024;
 const PDF_RENDER_TIMEOUT_MS = 60_000;
+const inRenderQueue = createRenderQueue(Number(process.env.PDF_MAX_RUNNING || 3), Number(process.env.PDF_MAX_WAITING || 20));
 
 type RenderPdfInput = {
   id: string;
@@ -67,9 +70,8 @@ function rendererUserMessage(error: unknown) {
 }
 
 async function executeRenderer(input: RenderPdfInput, sessionToken: string) {
-  const apiUrl = process.env.QUOTE_PDF_API_URL || process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/graphql';
   const args = [rendererPath(input.scriptName), input.id, input.request.url];
-  if (input.includeApiUrl) args.push(apiUrl);
+  if (input.includeApiUrl) args.push(SERVER_API_URL);
 
   return new Promise<{ buffer: Buffer; documentNumber: string }>((resolve, reject) => {
     execFile(
@@ -108,7 +110,7 @@ async function recordCommercialResult(input: RenderPdfInput, sessionToken: strin
   // Public links cannot mutate private workflow state. Telemetry must never block a valid PDF.
   if (!entityType || !sessionToken || input.publicShareToken || input.skipCommercialRecord) return;
   try {
-    const response = await fetch(process.env.QUOTE_PDF_API_URL || process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/graphql', {
+    const response = await fetch(SERVER_API_URL, {
       method: 'POST', cache: 'no-store', signal: AbortSignal.timeout(3000),
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${sessionToken}` },
       body: JSON.stringify({ query: 'mutation PdfResult($entityType:String!,$id:ID!,$success:Boolean!){recordCommercialPdfResult(entityType:$entityType,id:$id,success:$success)}', variables: { entityType, id: input.id, success } }),
@@ -120,23 +122,30 @@ async function recordCommercialResult(input: RenderPdfInput, sessionToken: strin
   }
 }
 
+function refusal(status: number, code: string, error: string, action: string, ref: string) {
+  return NextResponse.json({ error, code, action, ref }, {
+    status, headers: { 'Cache-Control': 'private, no-store', 'X-Request-Id': ref, ...(status === 503 ? { 'Retry-After': '5' } : {}) },
+  });
+}
+
 export async function servePdf(input: RenderPdfInput) {
   const requestId = randomUUID();
   const sessionToken = requestSessionToken(input.request);
-  if (!sessionToken && !input.publicShareToken) {
-    return NextResponse.json(
-      {
-        error: 'Sign in again before opening this document.',
-        code: 'UNAUTHENTICATED',
-        action: input.action,
-        ref: requestId,
-      },
-      { status: 401, headers: { 'Cache-Control': 'private, no-store', 'X-Request-Id': requestId } },
-    );
+  // The sign-in is checked before a renderer starts, so a made-up cookie costs the server nothing.
+  // A shared link was already checked by its own route.
+  let signedIn = Boolean(input.publicShareToken);
+  if (!signedIn && sessionToken) {
+    try {
+      signedIn = await sessionIsLive(sessionToken);
+    } catch (error) {
+      console.error(`[${input.action}] ref=${requestId} sign-in check failed`, error);
+      return refusal(503, 'SERVICE_UNAVAILABLE', 'The server is not answering. Wait a few seconds and try again.', input.action, requestId);
+    }
   }
+  if (!signedIn) return refusal(401, 'UNAUTHENTICATED', 'Sign in again before opening this document.', input.action, requestId);
 
   try {
-    const { buffer, documentNumber } = await executeRenderer(input, sessionToken);
+    const { buffer, documentNumber } = await inRenderQueue(() => executeRenderer(input, sessionToken));
     await recordCommercialResult(input, sessionToken, true);
     const disposition = input.request.nextUrl.searchParams.get('download') === '1' ? 'attachment' : 'inline';
     return new NextResponse(buffer as unknown as BodyInit, {
@@ -150,6 +159,7 @@ export async function servePdf(input: RenderPdfInput) {
       },
     });
   } catch (error) {
+    if (error instanceof QueueFullError) return refusal(503, 'BUSY', error.message, input.action, requestId);
     const status = rendererErrorStatus(error);
     // Pricing has its own actionable rule; auth/not-found errors are not render failures.
     if (status === 500) await recordCommercialResult(input, sessionToken, false);

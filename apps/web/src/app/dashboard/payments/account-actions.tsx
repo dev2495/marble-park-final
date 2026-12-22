@@ -56,7 +56,11 @@ export function VoidDialog({ target, onClose, onDone }: { target: VoidTarget; on
   const title = isInvoice ? `Void invoice ${number}?` : `Void receipt ${number}?`;
   const explain = isInvoice
     ? 'The invoice stays on record marked void. Any payment applied to it goes back to the customer as unused credit, and the dispatched goods can be invoiced again.'
-    : 'The receipt stays on record marked void. The money is taken off the customer account and off any invoice it paid, so those invoices become due again.';
+    : target.row.metadata?.splitFrom
+      ? `This money was moved here from ${target.row.metadata.splitFrom.receiptNumber}. Voiding undoes the move: the money goes back to that receipt, and this order becomes due again.`
+      : target.row.metadata?.movedToOrder
+      ? 'This removes the payment itself. It does not move the money back to where it came from. Only void it if the money was never received.'
+      : 'The receipt stays on record marked void. The money is taken off the customer account and off any invoice it paid, so those invoices become due again.';
   const ready = reason.trim().length >= 3;
 
   async function confirm() {
@@ -95,71 +99,112 @@ export function VoidDialog({ target, onClose, onDone }: { target: VoidTarget; on
 }
 
 const REFUND_ADVANCE = gql`
-  mutation RefundOrderAdvance($paymentId: ID!, $reason: String!, $refundMode: String) { refundOrderAdvance(paymentId: $paymentId, reason: $reason, refundMode: $refundMode) }
+  mutation RefundOrderAdvance($paymentId: ID!, $reason: String!, $refundMode: String, $shownAmount: Float) { refundOrderAdvance(paymentId: $paymentId, reason: $reason, refundMode: $refundMode, shownAmount: $shownAmount) }
 `;
 
 const MOVE_ADVANCE = gql`
   mutation MoveAdvanceToAccount($paymentId: ID!, $reason: String!) { moveAdvanceToAccount(paymentId: $paymentId, reason: $reason) }
 `;
 
+const MOVE_TO_ORDER = gql`
+  mutation MoveReceiptToOrder($paymentId: ID!, $salesOrderId: ID!, $reason: String!, $shownAmount: Float) { moveReceiptToOrder(paymentId: $paymentId, salesOrderId: $salesOrderId, reason: $reason, shownAmount: $shownAmount) }
+`;
+
+type SpareAction = 'refund' | 'account' | 'order';
+
 /**
- * Advances still sitting on a cancelled order (gaps lane): pay the money back,
- * or move it onto the customer's account so it pays their oldest open bill.
- * Refund is for owner and admin only (same as voiding a receipt).
+ * Money the customer paid that no order needs now: the advance of a cancelled order, what was paid
+ * above an order's bill after it was reduced, or money kept on the account. Pay it back, or use it
+ * on another order. Refund is for owner and admin only (same as voiding a receipt).
  */
-export function CancelledOrderAdvances({ account, canRefund, onDone }: { account: any; canRefund: boolean; onDone: () => Promise<unknown> | void }) {
-  // The server leaves refunded advances out of this list, so Refund and Move never show on one.
-  const rows: any[] = account?.cancelledOrderAdvances || [];
-  const [target, setTarget] = useState<{ kind: 'refund' | 'move'; row: any } | null>(null);
+export function SpareMoney({ account, canRefund, onDone }: { account: any; canRefund: boolean; onDone: () => Promise<unknown> | void }) {
+  const orders: any[] = account?.ordersWithBalance || [];
+  const targetsFor = (row: any) => orders.filter((order) => order.id !== row.salesOrderId);
+  const actionsFor = (row: any): SpareAction[] => [
+    ...(targetsFor(row).length ? ['order' as const] : []),
+    ...(row.kind === 'cancelled' ? ['account' as const] : []),
+    ...(canRefund && row.kind !== 'account' ? ['refund' as const] : []),
+  ];
+  const rows: any[] = (account?.spareReceipts || []).filter((row: any) => row.kind !== 'account' || actionsFor(row).length);
+  const [target, setTarget] = useState<{ kind: SpareAction; row: any } | null>(null);
   const [reason, setReason] = useState('');
   const [mode, setMode] = useState('cash');
+  const [orderId, setOrderId] = useState('');
   const [refund, refundState] = useMutation(REFUND_ADVANCE);
   const [move, moveState] = useMutation(MOVE_ADVANCE);
-  const busy = refundState.loading || moveState.loading;
-  const error = refundState.error || moveState.error;
+  const [moveToOrder, orderState] = useMutation(MOVE_TO_ORDER);
+  const busy = refundState.loading || moveState.loading || orderState.loading;
+  const error = refundState.error || moveState.error || orderState.error;
   if (!rows.length) return null;
-  const open = (kind: 'refund' | 'move', row: any) => { refundState.reset(); moveState.reset(); setReason(''); setMode('cash'); setTarget({ kind, row }); };
+  const open = (kind: SpareAction, row: any) => {
+    refundState.reset(); moveState.reset(); orderState.reset();
+    const choices = targetsFor(row);
+    setReason(''); setMode('cash'); setOrderId(choices.length === 1 ? choices[0].id : ''); setTarget({ kind, row });
+  };
+  const ready = reason.trim().length >= 3 && (target?.kind !== 'order' || Boolean(orderId));
+  const chosen = orders.find((order) => order.id === orderId);
+  const amount = target ? (target.kind === 'order' && chosen ? Math.min(Number(target.row.spare), Number(chosen.balance)) : Number(target.row.spare)) : 0;
   async function confirm() {
-    if (!target || reason.trim().length < 3 || busy) return;
+    if (!target || !ready || busy) return;
     try {
-      if (target.kind === 'refund') await refund({ variables: { paymentId: target.row.paymentId, reason: reason.trim(), refundMode: mode } });
-      else await move({ variables: { paymentId: target.row.paymentId, reason: reason.trim() } });
+      if (target.kind === 'refund') await refund({ variables: { paymentId: target.row.paymentId, reason: reason.trim(), refundMode: mode, shownAmount: amount } });
+      else if (target.kind === 'account') await move({ variables: { paymentId: target.row.paymentId, reason: reason.trim() } });
+      else await moveToOrder({ variables: { paymentId: target.row.paymentId, salesOrderId: orderId, reason: reason.trim(), shownAmount: amount } });
       await onDone();
       setTarget(null);
     } catch {
       // shown in the dialog
     }
   }
-  return <section className="mt-5 overflow-hidden rounded-lg border border-amber-200">
-    <div className="border-b border-amber-200 bg-amber-50 px-4 py-3"><h3 className="font-bold text-[var(--ink)]">Advance on cancelled order</h3><p className="mt-1 text-xs text-[var(--ink-3)]">This money was paid for an order that was later cancelled. Pay it back, or keep it on the customer&apos;s account to pay their oldest open bill.</p></div>
+  const why = (row: any) => row.kind === 'cancelled' ? `order cancelled${row.cancelReason ? `: ${row.cancelReason}` : ''}` : row.kind === 'extra' ? 'paid above the order\'s bill' : 'kept on the account';
+  const words: Record<SpareAction, { button: string; title: string; text: string; confirm: string }> = {
+    refund: { button: 'Refund', title: `Refund ${money(amount)} to the customer?`, text: `Records that this money from ${target?.row.receiptNumber} was paid back to the customer. It shows as money going out this month.`, confirm: 'Record refund' },
+    account: { button: 'Move to account', title: `Move ${money(amount)} to the customer's account?`, text: `The money from ${target?.row.receiptNumber} is no longer tied to order ${target?.row.orderNumber}. It pays the oldest open bill now, and any rest is used on the next bill.`, confirm: 'Move to account' },
+    order: { button: 'Use on another order', title: chosen ? `Use ${money(amount)} on ${chosen.orderNumber}?` : 'Use this money on another order', text: chosen && amount < Number(target?.row.spare) ? `${chosen.orderNumber} needs only ${money(amount)}. The other ${money(Number(target?.row.spare) - amount)} stays where it is.` : `Takes the money from ${target?.row.receiptNumber} and counts it as received for the order you choose.`, confirm: 'Use on this order' },
+  };
+  return <section className="overflow-hidden rounded-lg border border-amber-200">
+    <div className="border-b border-amber-200 bg-amber-50 px-4 py-3"><h3 className="font-bold text-[var(--ink)]">Money not needed by its order</h3><p className="mt-1 text-xs text-[var(--ink-3)]">The customer has paid this, but no order is using it. Use it on another order, or pay it back.</p></div>
     <div className="divide-y divide-[var(--line)]">{rows.map((row) => <div key={row.paymentId} className="flex flex-wrap items-center justify-between gap-3 p-4">
-      <div><p className="font-bold text-[var(--ink)]">{row.receiptNumber} · order {row.salesOrderId ? <Link href={`/dashboard/orders/${row.salesOrderId}`} className="text-[var(--brand-700)] hover:underline">{row.orderNumber}</Link> : row.orderNumber}</p><p className="mt-1 text-xs text-[var(--ink-4)]">{String(row.paymentMode || '').toUpperCase()} · received {date(row.receivedAt)}{row.cancelReason ? ` · cancelled: ${row.cancelReason}` : ''}</p></div>
-      <div className="flex items-center gap-2"><p className="font-bold tabular-nums text-[var(--ink)]">{money(row.unappliedAmount)}</p>
-        <Button type="button" size="sm" variant="outline" onClick={() => open('move', row)}>Move to account</Button>
-        {canRefund ? <Button type="button" size="sm" variant="outline" onClick={() => open('refund', row)}>Refund</Button> : null}
+      <div className="min-w-0"><p className="font-bold text-[var(--ink)]">{row.receiptNumber}{row.salesOrderId ? <> · order <Link href={`/dashboard/orders/${row.salesOrderId}`} className="text-[var(--brand-700)] hover:underline">{row.orderNumber}</Link></> : null}</p><p className="mt-1 text-xs text-[var(--ink-4)]">{String(row.paymentMode || '').replaceAll('_', ' ').toUpperCase()} · received {date(row.receivedAt)} · {why(row)}</p></div>
+      <div className="flex flex-wrap items-center gap-2"><p className="font-bold tabular-nums text-[var(--ink)]">{money(row.spare)}</p>
+        {actionsFor(row).map((kind) => <Button key={kind} type="button" size="sm" variant="outline" onClick={() => open(kind, row)}>{words[kind].button}<span className="sr-only"> {row.receiptNumber}</span></Button>)}
       </div>
     </div>)}</div>
     <ConfirmDialog
       open={!!target}
       onOpenChange={(next) => { if (!next) setTarget(null); }}
-      title={target?.kind === 'refund' ? `Refund ${money(target?.row.unappliedAmount)} to the customer?` : `Move ${money(target?.row.unappliedAmount)} to the customer's account?`}
-      description={target?.kind === 'refund'
-        ? `Records that this money from ${target?.row.receiptNumber} was paid back to the customer. It shows as money going out this month.`
-        : `The money from ${target?.row.receiptNumber} is no longer tied to order ${target?.row.orderNumber}. It pays the oldest open bill now, and any rest is used on the next bill.`}
-      confirmLabel={target?.kind === 'refund' ? 'Record refund' : 'Move to account'}
+      title={target ? words[target.kind].title : ''}
+      description={target ? words[target.kind].text : ''}
+      confirmLabel={target ? words[target.kind].confirm : ''}
       tone={target?.kind === 'refund' ? 'danger' : 'default'}
       busy={busy}
-      confirmDisabled={reason.trim().length < 3}
+      confirmDisabled={!ready}
       onConfirm={confirm}
     >
       {target?.kind === 'refund' ? <label className="block text-sm font-semibold text-[var(--ink-2)]" htmlFor="advance-refund-mode">Paid back by
         <select id="advance-refund-mode" value={mode} onChange={(event) => setMode(event.target.value)} className="mt-1 h-9 w-full rounded-md border border-[var(--line)] bg-[var(--surface)] px-3 text-sm font-normal"><option value="cash">Cash</option><option value="upi">UPI</option><option value="neft">NEFT</option><option value="rtgs">RTGS</option><option value="cheque">Cheque</option><option value="bank_transfer">Bank transfer</option></select>
       </label> : null}
+      {target?.kind === 'order' ? <label className="block text-sm font-semibold text-[var(--ink-2)]" htmlFor="spare-order">Order <span className="text-rose-700">*</span>
+        <select id="spare-order" value={orderId} onChange={(event) => setOrderId(event.target.value)} className="mt-1 h-9 w-full rounded-md border border-[var(--line)] bg-[var(--surface)] px-3 text-sm font-normal"><option value="">Choose the order</option>{targetsFor(target.row).map((order) => <option key={order.id} value={order.id}>{order.orderNumber} · {money(order.balance)} to pay</option>)}</select>
+      </label> : null}
       <label className="mt-3 block text-sm font-semibold text-[var(--ink-2)]" htmlFor="advance-reason">Reason <span className="text-rose-700">*</span>
-        <textarea id="advance-reason" value={reason} onChange={(event) => setReason(event.target.value)} required minLength={3} maxLength={500} className="mt-1 min-h-20 w-full rounded-md border border-[var(--line)] bg-[var(--surface)] p-3 text-sm font-normal" placeholder={target?.kind === 'refund' ? 'For example: customer asked for the money back' : 'For example: customer will buy other items'} />
+        <textarea id="advance-reason" value={reason} onChange={(event) => setReason(event.target.value)} required minLength={3} maxLength={500} className="mt-1 min-h-20 w-full rounded-md border border-[var(--line)] bg-[var(--surface)] p-3 text-sm font-normal" placeholder={target?.kind === 'refund' ? 'For example: customer asked for the money back' : 'For example: customer asked to use it on the next order'} />
       </label>
       {error ? <div className="mt-3"><QueryErrorBanner error={error} /></div> : null}
     </ConfirmDialog>
+  </section>;
+}
+
+/** Orders whose goods have left and are not fully paid, billed or not. */
+export function SentUnpaidOrders({ account }: { account: any }) {
+  const rows: any[] = account?.sentDueOrders || [];
+  const summary = account?.summary || {};
+  return <section className="overflow-hidden rounded-lg border border-[var(--line)]">
+    <div className="flex items-center justify-between gap-3 border-b border-[var(--line)] bg-[var(--bg-soft)] px-4 py-3"><div><h3 className="font-bold text-[var(--ink)]">Orders sent, not fully paid</h3><p className="mt-1 text-xs text-[var(--ink-4)]">Goods that have left the shop, with or without an invoice.{Number(summary.held) > 0 && rows.length ? ` ${money(summary.held)} held for this customer is taken off the total.` : ''}</p></div><span className="text-sm font-bold tabular-nums text-[var(--ink)]">{money(summary.sentDue)}</span></div>
+    <div className="divide-y divide-[var(--line)]">{rows.map((row) => <div key={row.salesOrderId} className="flex flex-wrap items-center justify-between gap-3 p-4">
+      <div className="min-w-0"><p className="font-bold"><Link href={`/dashboard/orders/${row.salesOrderId}?tab=money`} className="text-[var(--brand-700)] hover:underline">{row.orderNumber}</Link></p><p className="mt-1 text-xs text-[var(--ink-4)]">{row.paymentMode === 'credit' ? 'Credit order' : 'Cash order'} · {date(row.createdAt)} · sent {money(row.sentValue)}{row.fullySent ? '' : ' so far'} · received {money(row.received)}</p></div>
+      <p className="font-bold tabular-nums text-[var(--danger-fg)]">{money(row.due)}</p>
+    </div>)}{!rows.length ? <p className="p-6 text-center text-sm text-[var(--ink-4)]">Nothing is due on goods already sent.</p> : null}</div>
   </section>;
 }
 
@@ -180,7 +225,7 @@ export function StatementSection({ customerId }: { customerId: string }) {
   const pdfHref = `/api/pdf/customer-statement/${customerId}${query.toString() ? `?${query}` : ''}`;
   return <section className="overflow-hidden rounded-lg border border-[var(--line)]">
     <div className="flex flex-wrap items-end justify-between gap-3 border-b border-[var(--line)] bg-[var(--bg-soft)] px-4 py-3">
-      <div><h3 className="font-bold text-[var(--ink)]">Statement</h3><p className="mt-1 text-xs text-[var(--ink-4)]">Leave the dates empty for the whole account.</p></div>
+      <div><h3 className="font-bold text-[var(--ink)]">Statement</h3><p className="mt-1 text-xs text-[var(--ink-4)]">Invoices and receipts only. Orders not billed here are in the Monthly tab. Leave the dates empty for the whole account.</p></div>
       <div className="flex flex-wrap items-end gap-2">
         <label className="text-xs font-semibold text-[var(--ink-3)]">From<Input className="mt-1 h-9" type="date" value={from} onChange={(event) => { setFrom(event.target.value); setPage(1); }} /></label>
         <label className="text-xs font-semibold text-[var(--ink-3)]">To<Input className="mt-1 h-9" type="date" value={to} onChange={(event) => { setTo(event.target.value); setPage(1); }} /></label>

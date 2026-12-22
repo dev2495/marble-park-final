@@ -1,9 +1,23 @@
 name: marble-park
 
+# Container logs are kept to 5 files of 20 MB each, so they can never fill the disk.
+x-logging: &bounded-logs
+  driver: json-file
+  options:
+    max-size: "20m"
+    max-file: "5"
+
+# Memory limits stop one runaway job from taking down the whole 4 GB server: that container is
+# restarted (it may not spill into swap) and the others keep running. They are well above the highest use seen (Dec 2026:
+# api 0.6 GB, web 0.4 GB, postgres 0.5 GB).
+
 services:
   postgres:
     image: postgres:16.9-bookworm
     restart: unless-stopped
+    logging: *bounded-logs
+    mem_limit: 1500m
+    oom_score_adj: -500
     environment:
       POSTGRES_DB: ${POSTGRES_DB}
       POSTGRES_USER: ${POSTGRES_USER}
@@ -24,9 +38,14 @@ services:
       context: ../..
       dockerfile: apps/api/Dockerfile
     restart: unless-stopped
+    logging: *bounded-logs
+    mem_limit: 2g
+    memswap_limit: 2g
     environment:
       NODE_ENV: production
       PORT: 4000
+      # Same working memory as before the container limit (Node would otherwise halve it).
+      NODE_OPTIONS: --max-old-space-size=1536
       DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}?schema=public
       JWT_SECRET: ${JWT_SECRET}
       CORS_ORIGIN: https://${APP_HOST}
@@ -59,9 +78,17 @@ services:
         NEXT_PUBLIC_API_URL: https://${APP_HOST}/graphql
         NEXT_PUBLIC_CATALOGUE_IMAGE_ORIGIN: http://api:4000
     restart: unless-stopped
+    logging: *bounded-logs
+    mem_limit: 1800m
+    memswap_limit: 1800m
     environment:
       NODE_ENV: production
       PORT: 3000
+      # Also applies to each PDF renderer this container starts.
+      NODE_OPTIONS: --max-old-space-size=1024
+      # PDFs prepared at once, and how many more may wait.
+      PDF_MAX_RUNNING: ${PDF_MAX_RUNNING:-3}
+      PDF_MAX_WAITING: ${PDF_MAX_WAITING:-20}
       NEXT_PUBLIC_API_URL: https://${APP_HOST}/graphql
       QUOTE_PDF_API_URL: http://api:4000/graphql
     depends_on:
@@ -73,6 +100,9 @@ services:
   caddy:
     image: caddy:2.10.0-alpine
     restart: unless-stopped
+    logging: *bounded-logs
+    mem_limit: 256m
+    memswap_limit: 256m
     environment:
       APP_HOST: ${APP_HOST}
       LEGACY_APP_HOST: ${LEGACY_APP_HOST:-65-1-24-110.sslip.io}

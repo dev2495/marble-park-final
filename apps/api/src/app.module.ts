@@ -25,7 +25,7 @@ import { AuditModule } from './modules/audit/audit.module';
 import { IntentsModule } from './modules/intents/intents.module';
 import { ReceivablesModule } from './modules/receivables/receivables.module';
 import { ReportingModule } from './modules/reporting/reporting.module';
-import { graphqlLimitRule } from './modules/common/graphql-limits';
+import { graphqlLimitRule, graphqlMaxTokens } from './modules/common/graphql-limits';
 import { HealthController } from './health.controller';
 
 import { SearchModule } from './modules/search/search.module';
@@ -34,6 +34,7 @@ import { AssetsModule } from './modules/assets/assets.module';
 import { FulfilmentModule } from './modules/fulfilment/fulfilment.module';
 import { BillingPartiesModule } from './modules/billing-parties/billing-parties.module';
 import { databaseErrorReply } from './modules/common/database-error';
+import { stripSecrets } from './modules/common/public-user';
 
 /** A Prisma client error (unique key, foreign key, timeout ...) rather than a message meant for staff. */
 export function isDatabaseError(error: any) {
@@ -52,6 +53,7 @@ export function isDatabaseError(error: any) {
         autoSchemaFile: true,
         // Depth and size limit per request (see graphql-limits.ts).
         validationRules: [graphqlLimitRule],
+        parseOptions: { maxTokens: graphqlMaxTokens() },
         // The production API is browser-cookie authenticated. Keep schema
         // discovery and the interactive IDE unavailable on the public edge.
         graphiql: process.env.NODE_ENV !== 'production',
@@ -98,6 +100,11 @@ export function isDatabaseError(error: any) {
                 for (const error of errors || []) {
                   error.extensions = { ...(error.extensions || {}), requestId };
                 }
+              },
+              async willSendResponse({ response, operationName, contextValue }: any) {
+                if (response?.body?.kind !== 'single') return;
+                const removed = stripSecrets(response.body.singleResult?.data);
+                if (removed) console.error(`[graphql] removed ${removed} sign-in secret(s) from the reply to ${operationName || 'an unnamed request'} ${contextValue?.requestId || ''}`);
               },
             };
           },

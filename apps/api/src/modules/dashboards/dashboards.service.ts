@@ -1,3 +1,4 @@
+import { PUBLIC_USER_SELECT } from '../common/public-user';
 import { stockStatus, stockThreshold } from '../common/stock-status';
 import { Injectable } from '@nestjs/common';
 import { inventoryTruthByProduct, zeroInventoryTruth } from '../common/inventory-truth';
@@ -113,7 +114,8 @@ export class DashboardsService {
     });
     
     const recentLeadsOwners = await this.prisma.user.findMany({
-      where: { id: { in: recentLeadsRaw.map(l => l.ownerId) } }
+      where: { id: { in: recentLeadsRaw.map(l => l.ownerId) } },
+      select: PUBLIC_USER_SELECT,
     });
 
     const recentLeads = recentLeadsRaw.map(l => ({

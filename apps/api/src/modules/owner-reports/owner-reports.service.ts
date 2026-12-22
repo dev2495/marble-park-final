@@ -4,6 +4,7 @@ import { stockStatus, stockThreshold } from '../common/stock-status';
 import { mrpPerBaseUnit } from '../common/stock-units';
 import { isQuoteConfirmed, isQuoteDraft, isQuoteSent, quoteValue } from './quote-value';
 import { receivablePosition } from '../receivables/receivable-position';
+import { loadSentDue } from '../receivables/sent-due';
 import { documentParty } from '@marble-park/pricing-contract/document-party';
 
 export type ReportFilters = { preset?: string; from?: string; to?: string; brand?: string; category?: string; ownerId?: string; locationId?: string; tab?: string; days?: string; search?: string; status?: string; due?: string };
@@ -387,13 +388,14 @@ export class OwnerReportsService {
   private async ordersInvoices(filters: ReportFilters, viewer: Viewer) {
     const range = this.range(filters);
     const where = { gte: range.from, lt: range.to };
-    const [orders, invoices, payments, grns, confirmed, openInvoices]: any[] = await Promise.all([
+    const [orders, invoices, payments, grns, confirmed, openInvoices, sentDue]: any[] = await Promise.all([
       this.prisma.salesOrder.findMany({ where: { createdAt: where, status: { not: 'cancelled' } }, include: { customer: { select: { name: true } }, owner: { select: { name: true } } }, orderBy: { createdAt: 'desc' }, take: 3000 } as any),
       this.prisma.salesInvoice.findMany({ where: { issueDate: where, voidedAt: null }, orderBy: { issueDate: 'desc' }, take: 3000 } as any),
       this.prisma.customerPayment.findMany({ where: { receivedAt: where, voidedAt: null }, select: { amount: true, receivedAt: true } } as any),
       (this.prisma as any).goodsReceiptNote.findMany({ where: { createdAt: where }, select: { id: true, grnNumber: true, vendorName: true, createdAt: true, lines: { select: { acceptedQuantity: true, unitCost: true } } } }).catch(() => []),
       this.loadQuotes(range.from, range.to, filters, viewer),
       receivablePosition(this.prisma),
+      loadSentDue(this.prisma),
     ]);
     const refunds = await (this.prisma as any).customerLedgerEntry.aggregate({ where: { sourceType: { in: ['CreditNoteRefund', 'AdvanceRefund'] }, effectiveAt: where }, _sum: { debit: true }, _count: { _all: true } });
     const refunded = n(refunds._sum?.debit);
@@ -408,7 +410,7 @@ export class OwnerReportsService {
       kpis: [
         { key: 'conf', label: 'Confirmed quotes', value: a.conf, format: 'inr', sub: `${a.confN} quotes`, href: '/dashboard/reports/sales-quotes' }, { key: 'orders', label: 'Orders booked', value: sum(orders, 'totalAmount'), format: 'inr', sub: `${orders.length} orders` },
         { key: 'inv', label: 'Invoiced', value: sum(invoices, 'totalAmount'), format: 'inr', sub: `${invoices.length} invoices` }, { key: 'paid', label: 'Payments received', value: round(sum(payments, 'amount') - refunded), format: 'inr', sub: refunded > 0 ? `${payments.length} receipts, less ${inr(refunded)} refunded in cash` : `${payments.length} receipts` },
-        { key: 'due', label: 'Still to collect', value: openInvoices.receivable, format: 'inr', sub: 'open on invoices, less customer credit' }, ...(received == null ? [] : [{ key: 'grn', label: 'Purchases received', value: received, format: 'inr', sub: `${grns.length} GRNs at cost` }]),
+        { key: 'due', label: 'Still to collect', value: sentDue.total, format: 'inr', sub: `goods sent and not paid for, billed or not${openInvoices.receivable > 0 ? ` · ${inr(openInvoices.receivable)} of it on invoices` : ''}` }, ...(received == null ? [] : [{ key: 'grn', label: 'Purchases received', value: received, format: 'inr', sub: `${grns.length} GRNs at cost` }]),
       ],
       charts: [
         { key: 'flow', type: 'bars', span: 2, title: 'Sales flow, by day', sub: 'Confirmed quotes, orders and invoices', kind: 'inr', cats: buckets.map((b) => b.label), series: [{ name: 'Confirmed quotes', color: 'c4', data: buckets.map((b) => round(confirmed.filter((q: any) => this.isConfirmed(q) && inB(b, q.when)).reduce((t: number, q: any) => t + q.taxable, 0))) }, { name: 'Orders', color: 'c1', data: buckets.map((b) => round(orders.filter((o: any) => inB(b, o.createdAt)).reduce((t: number, o: any) => t + n(o.totalAmount), 0))) }, { name: 'Invoiced', color: 'c2', data: buckets.map((b) => round(invoices.filter((i: any) => inB(b, i.issueDate)).reduce((t: number, i: any) => t + n(i.totalAmount), 0))) }] },
@@ -730,13 +732,16 @@ export class OwnerReportsService {
     const capped = fetched.length > cap;
     const orders = capped ? fetched.slice(0, cap) : fetched;
     const ids = orders.map((order) => order.id);
-    const [invoices, payments]: any[] = ids.length ? await Promise.all([
+    const [invoices, payments, sentDue]: any[] = ids.length ? await Promise.all([
       this.prisma.salesInvoice.findMany({
         where: { salesOrderId: { in: ids }, status: { not: 'void' } },
         select: { id: true, salesOrderId: true, status: true, totalAmount: true, openAmount: true, dueDate: true, allocations: { where: { sourceType: 'CustomerPayment', status: 'posted' }, select: { amount: true } } },
       } as any),
       this.prisma.customerPayment.findMany({ where: { salesOrderId: { in: ids }, status: 'posted' }, select: { salesOrderId: true, unappliedAmount: true } }),
-    ]) : [[], []];
+      loadSentDue(this.prisma, { salesOrderIds: ids }),
+    ]) : [[], [], null];
+    const sentDueBy = new Map<string, number>();
+    sentDue?.byCustomer.forEach((entry: any) => entry.orders.forEach((row: any) => sentDueBy.set(row.salesOrderId, row.due)));
     const invoicesBy = new Map<string, any[]>();
     invoices.forEach((invoice: any) => invoicesBy.set(invoice.salesOrderId, [...(invoicesBy.get(invoice.salesOrderId) || []), invoice]));
     const unappliedBy = new Map<string, number>();
@@ -765,12 +770,12 @@ export class OwnerReportsService {
       return {
         id: order.id, number: order.orderNumber, date: istDay(new Date(order.createdAt)), customer: order.customer?.name || '', mobile: order.customer?.mobile || '',
         billedTo: party.billTo.source === 'document' && party.isOtherName ? party.billTo.name : '', owner: order.owner?.name || '', status: order.status, terms: order.paymentTerms || '',
-        dispatch, sentValue, sentText: dispatch === 'Part sent' ? `${inr(sentValue)} sent` : '', value, invoiced, received, outstanding, overdueAmount,
+        dispatch, sentValue, sentText: dispatch === 'Part sent' ? `${inr(sentValue)} sent` : '', value, invoiced, received, outstanding, overdueAmount, sentDue: sentDueBy.get(order.id) || 0,
         due: due ? istDay(due) : null, late: due && overdueAmount > 0 ? Math.max(0, Math.floor((now - due.getTime()) / DAY)) : null,
         notInvoiced: order.status !== 'cancelled' && !mine.length, href: `/dashboard/orders/${order.id}`,
       };
     }).filter((row) => (!term || [row.number, row.customer, row.mobile, row.billedTo].some((text) => String(text).toLowerCase().includes(term)))
-      && (filters.due !== 'outstanding' || row.outstanding > 0) && (filters.due !== 'overdue' || row.overdueAmount > 0));
+      && (filters.due !== 'sent' || row.sentDue > 0) && (filters.due !== 'outstanding' || row.outstanding > 0) && (filters.due !== 'overdue' || row.overdueAmount > 0));
     const cappedText = capped ? `Showing the first ${cap.toLocaleString('en-IN')} orders (newest first); totals cover these only. Narrow the dates to see the rest.` : null;
     return { rows, range, cappedText };
   }
@@ -785,7 +790,7 @@ export class OwnerReportsService {
     const byCustomer = top(groupSum(rows.filter((row) => row.outstanding > 0), (row) => row.billedTo || row.customer, (row) => row.outstanding), 10);
     const filtered = Boolean(filters.search || filters.status || filters.due || filters.ownerId);
     return {
-      notices: [...(cappedText ? [{ level: 'partial', text: cappedText }] : []), ...(unbilled.length ? [{ level: 'info', text: `${unbilled.length} credit order${unbilled.length === 1 ? ' has' : 's have'} no invoice yet (${inr(sum(unbilled, 'value'))}). Outstanding counts invoices only, so ${unbilled.length === 1 ? 'it shows' : 'they show'} nothing owed until billed.` }] : [])],
+      notices: [...(cappedText ? [{ level: 'partial', text: cappedText }] : []), ...(unbilled.length ? [{ level: 'info', text: `${unbilled.length} credit order${unbilled.length === 1 ? ' has' : 's have'} no invoice yet (${inr(sum(unbilled, 'value'))}). “Due on goods sent” counts them as soon as goods leave; “Outstanding” counts invoices only.` }] : [])],
       empty: rows.length ? null : filtered
         ? { title: 'No credit orders match these filters', body: 'Try a longer period, another salesperson or status, or clear the search.' }
         : { title: 'No credit orders in this period', body: 'Orders booked with payment mode “Credit” appear here, newest first.', href: '/dashboard/orders', action: 'Open orders' },
@@ -793,6 +798,7 @@ export class OwnerReportsService {
         { key: 'n', label: 'Credit orders', value: rows.length, format: 'num', sub: live.length === rows.length ? `${unbilled.length} not invoiced yet` : `${rows.length - live.length} cancelled` },
         { key: 'value', label: 'Order value', value: sum(rows, 'value'), format: 'inr', sub: 'GST included' },
         { key: 'inv', label: 'Invoiced', value: sum(rows, 'invoiced'), format: 'inr', sub: `received ${inr(sum(rows, 'received'))}` },
+        { key: 'sent', label: 'Due on goods sent', value: sum(rows, 'sentDue'), format: 'inr', sub: `${rows.filter((row) => row.sentDue > 0).length} orders, billed or not`, href: '/dashboard/payments?tab=accounts' },
         { key: 'out', label: 'Outstanding', value: sum(rows, 'outstanding'), format: 'inr', sub: `${rows.filter((row) => row.outstanding > 0).length} orders with money due`, href: '/dashboard/payments' },
         { key: 'over', label: 'Overdue', value: sum(overdue, 'overdueAmount'), format: 'inr', sub: overdue.length ? `${overdue.length} orders past due` : 'nothing past due', warn: overdue.length > 0 },
       ],
@@ -805,7 +811,7 @@ export class OwnerReportsService {
         columns: [
           { key: 'number', label: 'Order', mono: true }, { key: 'date', label: 'Date', kind: 'date' }, { key: 'customer', label: 'Customer', sub: 'billedTo' }, { key: 'owner', label: 'Salesperson' },
           { key: 'status', label: 'Status', kind: 'chip' }, { key: 'dispatch', label: 'Dispatch', kind: 'chip', sub: 'sentText' }, { key: 'value', label: 'Order ₹', kind: 'inr' }, { key: 'invoiced', label: 'Invoiced ₹', kind: 'inr' },
-          { key: 'received', label: 'Received ₹', kind: 'inr' }, { key: 'outstanding', label: 'Outstanding ₹', kind: 'inr' }, { key: 'due', label: 'Due', kind: 'date' }, { key: 'late', label: 'Days overdue', kind: 'num' }, { key: 'terms', label: 'Terms' },
+          { key: 'received', label: 'Received ₹', kind: 'inr' }, { key: 'sentDue', label: 'Due on sent ₹', kind: 'inr' }, { key: 'outstanding', label: 'Outstanding ₹', kind: 'inr' }, { key: 'due', label: 'Due', kind: 'date' }, { key: 'late', label: 'Days overdue', kind: 'num' }, { key: 'terms', label: 'Terms' },
         ],
         rows: rows.map(({ notInvoiced: _notInvoiced, ...row }) => row),
       },
@@ -826,7 +832,7 @@ export class OwnerReportsService {
       { label: 'Customer', width: 28, value: (r) => r.customer }, { label: 'Billed to', width: 28, value: (r) => r.billedTo }, { label: 'Salesperson', width: 18, value: (r) => r.owner },
       { label: 'Status', width: 12, value: (r) => r.status.replace(/^\w/, (c: string) => c.toUpperCase()) }, { label: 'Payment terms', width: 16, value: (r) => r.terms }, { label: 'Dispatch', width: 12, value: (r) => r.dispatch },
       { label: 'Order value', width: 15, value: (r) => r.value, kind: 'inr' }, { label: 'Sent value', width: 15, value: (r) => r.sentValue, kind: 'inr' }, { label: 'Invoiced', width: 15, value: (r) => r.invoiced, kind: 'inr' },
-      { label: 'Received', width: 15, value: (r) => r.received, kind: 'inr' }, { label: 'Outstanding', width: 15, value: (r) => r.outstanding, kind: 'inr' }, { label: 'Overdue', width: 15, value: (r) => r.overdueAmount, kind: 'inr' },
+      { label: 'Received', width: 15, value: (r) => r.received, kind: 'inr' }, { label: 'Due on goods sent', width: 17, value: (r) => r.sentDue, kind: 'inr' }, { label: 'Outstanding', width: 15, value: (r) => r.outstanding, kind: 'inr' }, { label: 'Overdue', width: 15, value: (r) => r.overdueAmount, kind: 'inr' },
       { label: 'Due date', width: 13, value: (r) => asDate(r.due), kind: 'date' }, { label: 'Days overdue', width: 13, value: (r) => r.late, kind: 'num' },
     ];
     const owner = filters.ownerId && viewer.role !== 'sales' ? await this.prisma.user.findUnique({ where: { id: filters.ownerId }, select: { name: true } }) : null;
@@ -835,7 +841,7 @@ export class OwnerReportsService {
     const used: Array<[string, string]> = [
       ['Order date', period], ['Salesperson', viewer.role === 'sales' ? 'My orders' : owner?.name || 'All'],
       ['Status', status === 'all' ? 'All, cancelled too' : CREDIT_ORDER_STATUSES.includes(status) ? status.replace(/^\w/, (c) => c.toUpperCase()) : 'All except cancelled'],
-      ['Customer search', String(filters.search || '').trim() || '—'], ['Showing', filters.due === 'overdue' ? 'Overdue only' : filters.due === 'outstanding' ? 'Outstanding only' : 'All'],
+      ['Customer search', String(filters.search || '').trim() || '—'], ['Showing', filters.due === 'overdue' ? 'Overdue only' : filters.due === 'sent' ? 'Due on goods sent only' : filters.due === 'outstanding' ? 'Outstanding only' : 'All'],
       ['As of', new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })],
       ...(cappedText ? [['Note', cappedText] as [string, string]] : []),
     ];

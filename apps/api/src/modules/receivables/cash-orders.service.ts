@@ -8,7 +8,7 @@ import { isPrivileged, type SessionUser } from '../auth/session-context';
 import { indianMobile } from '../common/phone';
 import { withSerializableRetry } from '../common/serializable-retry';
 import { ADVANCE_KEY_PREFIX, loadOrderMoney, resyncCashPaymentStatuses, type OrderMoney } from './order-money';
-import { ReceivablesService, assertSamePayment } from './receivables.service';
+import { ReceivablesService, assertSamePayment, refundEntries } from './receivables.service';
 import { dayText, indiaDay, paymentDate } from './payment-date';
 
 // Cash orders: the customer pays the shop for the order (advance, then the rest), unlike
@@ -151,7 +151,7 @@ export class CashOrdersService implements OnApplicationBootstrap {
     const ownSet = new Set(ownIds);
     const outsideIds = Array.from(new Set((onOrderInvoices as any[]).filter((row) => !ownSet.has(row.sourceId)).map((row) => row.sourceId))) as string[];
     const outside: any[] = outsideIds.length ? await this.prisma.customerPayment.findMany({ where: { id: { in: outsideIds } } }) : [];
-    const people = Array.from(new Set([...(ownPayments as any[]), ...outside].flatMap((row) => [row.createdBy, row.voidedBy]).concat((creditNotes as any[]).map((row) => row.createdBy)).filter(Boolean))) as string[];
+    const people = Array.from(new Set([...(ownPayments as any[]), ...outside].flatMap((row) => [row.createdBy, row.voidedBy, ...refundEntries(row).map((refund) => refund.paidBy)]).concat((creditNotes as any[]).map((row) => row.createdBy)).filter(Boolean))) as string[];
     const users: any[] = people.length ? await this.prisma.user.findMany({ where: { id: { in: people } }, select: { id: true, name: true } }) : [];
     const nameOf = new Map(users.map((row) => [row.id, row.name]));
 
@@ -168,7 +168,7 @@ export class CashOrdersService implements OnApplicationBootstrap {
       const isAdvance = String(payment.idempotencyKey || '') === `${ADVANCE_KEY_PREFIX}${order.id}`;
       const meta = (payment.metadata || {}) as any;
       const base = { paymentId: payment.id, receiptNumber: payment.receiptNumber, paymentMode: payment.paymentMode, reference: payment.reference || null, by: nameOf.get(payment.createdBy) || null, posted: iso(payment.createdAt)! };
-      const title = isAdvance ? 'Advance received' : 'Payment received';
+      const title = isAdvance ? 'Advance received' : meta.splitFrom ? 'Payment moved from another order' : 'Payment received';
       if (payment.status === 'void') {
         rows.push({ id: `pay:${payment.id}`, at: iso(payment.receivedAt)!, kind: 'void', title: `${title} (voided)`, detail: `${payment.receiptNumber}${meta.voidReason ? ` · ${meta.voidReason}` : ''}`, amount: Number(payment.amount || 0), effect: 0, status: 'void', ...base });
         continue;
@@ -176,7 +176,9 @@ export class CashOrdersService implements OnApplicationBootstrap {
       const counted = paise(payment.amount) - (elsewhereBy.get(payment.id) || 0);
       rows.push({ id: `pay:${payment.id}`, at: iso(payment.receivedAt)!, kind: isAdvance ? 'advance' : 'payment', title, detail: [payment.receiptNumber, payment.notes && !isAdvance ? payment.notes : null, meta.backdated ? `Backdated, entered ${indiaDay(payment.createdAt)}: ${meta.backdated.reason}` : null].filter(Boolean).join(' · '), amount: counted / 100, effect: -counted, status: 'posted', ...base });
       if (elsewhereBy.get(payment.id)) rows.push({ id: `moved:${payment.id}`, at: iso(payment.updatedAt)!, kind: 'note', title: 'Part used on another order', detail: `${payment.receiptNumber}: ${(elsewhereBy.get(payment.id)! / 100).toFixed(2)} applied to another order's invoice`, amount: 0, effect: 0, by: null });
-      if (meta.advanceRefund?.amount) rows.push({ id: `refund:${payment.id}`, at: meta.advanceRefund.paidAt || iso(payment.updatedAt)!, kind: 'refund', title: 'Advance refunded', detail: `${payment.receiptNumber} · ${String(meta.advanceRefund.paymentMode || 'cash').replaceAll('_', ' ')}`, amount: Number(meta.advanceRefund.amount), effect: paise(meta.advanceRefund.amount), by: nameOf.get(meta.advanceRefund.paidBy) || null });
+      // An advance shows no notes, so a part moved away gets its own line.
+      if (isAdvance) (Array.isArray(meta.splits) ? meta.splits : []).filter((row: any) => !row.returned).forEach((row: any) => rows.push({ id: `split:${row.paymentId}`, at: row.at || iso(payment.updatedAt)!, kind: 'note', title: 'Part moved to another order', detail: `${Number(row.amount).toFixed(2)} of ${payment.receiptNumber} moved to ${row.toOrderNumber || 'the customer account'} as ${row.receiptNumber}`, amount: 0, effect: 0, by: null }));
+      refundEntries(payment).forEach((refund, index) => rows.push({ id: `refund:${payment.id}${index ? `:${index + 1}` : ''}`, at: refund.paidAt || iso(payment.updatedAt)!, kind: 'refund', title: refund.kind === 'extra' ? 'Extra payment refunded' : 'Advance refunded', detail: `${payment.receiptNumber} · ${String(refund.paymentMode || 'cash').replaceAll('_', ' ')}`, amount: Number(refund.amount), effect: paise(refund.amount), by: nameOf.get(refund.paidBy) || null }));
     }
     const fromOutside = new Map<string, number>();
     for (const row of onOrderInvoices as any[]) if (!ownSet.has(row.sourceId)) fromOutside.set(row.sourceId, (fromOutside.get(row.sourceId) || 0) + paise(row.amount));

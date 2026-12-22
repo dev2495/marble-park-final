@@ -1,10 +1,11 @@
-import { Args, Context, Field, ID, InputType, Int, Mutation, Query, Resolver } from '@nestjs/graphql';
+import { Args, Context, Field, Float, ID, InputType, Int, Mutation, Query, Resolver } from '@nestjs/graphql';
 import { GraphQLJSON } from 'graphql-scalars';
 import { ForbiddenException } from '@nestjs/common';
 import { GraphqlRequestContext, isPrivileged, requirePermission, requireRoles } from '../auth/session-context';
 import { PrismaService } from '../prisma/prisma.service';
 import { MoneyAmount, TextLimit } from '../common/input-rules';
 import { ReceivablesService } from './receivables.service';
+import { customerMonths } from './customer-months';
 
 @InputType()
 class IssueSalesInvoiceInput {
@@ -133,9 +134,10 @@ export class ReceivablesResolver {
     @Args('reason', { type: () => String }) reason: string,
     @Context() ctx: GraphqlRequestContext,
     @Args('refundMode', { type: () => String, nullable: true }) refundMode?: string,
+    @Args('shownAmount', { type: () => Float, nullable: true, description: 'The amount the person confirmed; refused if it changed.' }) shownAmount?: number,
   ) {
     const user = await requireRoles(this.prisma, ctx, ['admin', 'owner']);
-    return this.receivables.refundOrderAdvance(paymentId, reason, user.id, refundMode);
+    return this.receivables.refundOrderAdvance(paymentId, reason, user.id, refundMode, shownAmount);
   }
 
   /** Re-applies a receipt, so the same right as allocating one. */
@@ -147,6 +149,19 @@ export class ReceivablesResolver {
   ) {
     const user = await requirePermission(this.prisma, ctx, 'payments.manage');
     return this.receivables.moveAdvanceToAccount(paymentId, reason, user.id);
+  }
+
+  /** Moves money between orders of one customer, nothing goes out: the same right as allocating a receipt. */
+  @Mutation(() => GraphQLJSON)
+  async moveReceiptToOrder(
+    @Args('paymentId', { type: () => ID }) paymentId: string,
+    @Args('salesOrderId', { type: () => ID }) salesOrderId: string,
+    @Args('reason', { type: () => String }) reason: string,
+    @Context() ctx: GraphqlRequestContext,
+    @Args('shownAmount', { type: () => Float, nullable: true, description: 'The amount the person confirmed; refused if it changed.' }) shownAmount?: number,
+  ) {
+    const user = await requirePermission(this.prisma, ctx, 'payments.manage');
+    return this.receivables.moveReceiptToOrder(paymentId, salesOrderId, reason, user.id, shownAmount);
   }
 
   /** Same roles as voiding a receipt (its closest sibling). */
@@ -171,6 +186,19 @@ export class ReceivablesResolver {
   ) {
     await requirePermission(this.prisma, ctx, 'payments.manage');
     return this.receivables.customerStatement(customerId, { from, to, skip, take });
+  }
+
+  /** Every customer's month: opening, ordered, received, returned, closing. */
+  @Query(() => GraphQLJSON)
+  async customerMonths(
+    @Context() ctx: GraphqlRequestContext,
+    @Args('month', { type: () => String, nullable: true }) month?: string,
+    @Args('search', { type: () => String, nullable: true }) search?: string,
+    @Args('skip', { type: () => Int, nullable: true }) skip?: number,
+    @Args('take', { type: () => Int, nullable: true }) take?: number,
+  ) {
+    await requirePermission(this.prisma, ctx, 'payments.manage');
+    return customerMonths(this.prisma, { month, search, skip, take });
   }
 
   /** For the sales order PDF "Sent" and "Bal" columns: same access as reading the order. */

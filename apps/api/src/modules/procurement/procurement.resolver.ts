@@ -182,7 +182,7 @@ export class ProcurementResolver {
     @Args('take', { nullable: true }) take?: number,
   ) {
     const user = await requireSession(this.prisma, ctx);
-    return inventoryCostView(await this.procurement.goodsReceiptNotes({ purchaseOrderId, take }), user);
+    return inventoryCostView(procurementCostView(await this.procurement.goodsReceiptNotes({ purchaseOrderId, take }), user), user);
   }
 
   @Query(() => GraphQLJSON)
@@ -232,7 +232,7 @@ export class ProcurementResolver {
     @Args('take', { type: () => Int, nullable: true }) take?: number,
   ) {
     const user = await requireAnyPermission(this.prisma, ctx, ['procurement.manage', 'goods_receipts.manage'], ['admin', 'owner', 'inventory_manager', 'sales_manager', 'office_staff', 'dispatch_ops']);
-    return inventoryCostView(await this.procurement.goodsReceiptPage({ search, source, sort, dateFrom, dateTo, skip, take }), user);
+    return inventoryCostView(procurementCostView(await this.procurement.goodsReceiptPage({ search, source, sort, dateFrom, dateTo, skip, take }), user), user);
   }
 
   @Query(() => GraphQLJSON)
@@ -296,6 +296,6 @@ export class ProcurementResolver {
   @Mutation(() => GraphQLJSON)
   async correctGoodsReceipt(@Args('input') input: CorrectGoodsReceiptInput, @Context() ctx: GraphqlRequestContext) {
     const user = await requireRoles(this.prisma, ctx, ['admin', 'owner']);
-    return inventoryCostView(await this.procurement.correctGoodsReceipt(input as any, user.id), user);
+    return inventoryCostView(procurementCostView(await this.procurement.correctGoodsReceipt(input as any, user.id), user), user);
   }
 }

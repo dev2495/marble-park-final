@@ -4,6 +4,7 @@ import { DispatchBoardService } from './dispatch-board.service';
 import { GraphQLJSON } from 'graphql-scalars';
 import { GraphqlRequestContext, requirePermission, requireSession } from '../auth/session-context';
 import { PrismaService } from '../prisma/prisma.service';
+import { inventoryCostView } from '../common/cost-visibility';
 import { OptionalPhone, Quantity, TextLimit } from '../common/input-rules';
 
 @ObjectType()
@@ -205,8 +206,8 @@ export class DispatchResolver {
 
   @Query(() => [DispatchOutput])
   async dispatchJobs(@Args('status', { type: () => String, nullable: true }) status: string | undefined, @Context() ctx: GraphqlRequestContext) {
-    await requireSession(this.prisma, ctx);
-    return this.dispatch.findAllJobs({ status });
+    const user = await requireSession(this.prisma, ctx);
+    return inventoryCostView(await this.dispatch.findAllJobs({ status }), user);
   }
 
   @Query(() => [GraphQLJSON])
@@ -215,8 +216,8 @@ export class DispatchResolver {
     @Args('salesOrderId', { type: () => ID, nullable: true }) salesOrderId: string | undefined,
     @Context() ctx: GraphqlRequestContext,
   ) {
-    await requireSession(this.prisma, ctx);
-    return this.dispatch.dispatchQueue({ status, salesOrderId: salesOrderId || undefined });
+    const user = await requireSession(this.prisma, ctx);
+    return inventoryCostView(await this.dispatch.dispatchQueue({ status, salesOrderId: salesOrderId || undefined }), user);
   }
 
   @Query(() => GraphQLJSON)
@@ -231,14 +232,14 @@ export class DispatchResolver {
     @Args('take', { type: () => Number, nullable: true }) take: number | undefined,
     @Context() ctx: GraphqlRequestContext,
   ) {
-    await requirePermission(this.prisma, ctx, 'dispatch.manage', ['admin', 'owner', 'sales_manager', 'dispatch_ops', 'inventory_manager', 'office_staff']);
-    return this.dispatch.reservedDispatchLines({ search, status, brand, category, locationId, sort, cursor, take });
+    const user = await requirePermission(this.prisma, ctx, 'dispatch.manage', ['admin', 'owner', 'sales_manager', 'dispatch_ops', 'inventory_manager', 'office_staff']);
+    return inventoryCostView(await this.dispatch.reservedDispatchLines({ search, status, brand, category, locationId, sort, cursor, take }), user);
   }
 
   @Query(() => DispatchOutput)
   async dispatchJob(@Args('id', { type: () => ID }) id: string, @Context() ctx: GraphqlRequestContext) {
-    await requireSession(this.prisma, ctx);
-    return this.dispatch.findJobById(id);
+    const user = await requireSession(this.prisma, ctx);
+    return inventoryCostView(await this.dispatch.findJobById(id), user);
   }
 
   @Query(() => [DispatchOutput])
@@ -247,14 +248,14 @@ export class DispatchResolver {
     @Args('status', { nullable: true }) status?: string,
     @Args('dispatchJobId', { nullable: true }) dispatchJobId?: string,
   ) {
-    await requirePermission(this.prisma, ctx, 'dispatch.manage', ['admin', 'owner', 'sales_manager', 'dispatch_ops', 'inventory_manager', 'office_staff']);
-    return this.dispatch.findAllChallans({ status, dispatchJobId });
+    const user = await requirePermission(this.prisma, ctx, 'dispatch.manage', ['admin', 'owner', 'sales_manager', 'dispatch_ops', 'inventory_manager', 'office_staff']);
+    return inventoryCostView(await this.dispatch.findAllChallans({ status, dispatchJobId }), user);
   }
 
   @Query(() => GraphQLJSON)
   async dispatchChallan(@Args('id', { type: () => ID }) id: string, @Context() ctx: GraphqlRequestContext) {
-    await requirePermission(this.prisma, ctx, 'dispatch.manage', ['admin', 'owner', 'sales_manager', 'dispatch_ops', 'inventory_manager', 'office_staff']);
-    return this.dispatch.findChallanById(id);
+    const user = await requirePermission(this.prisma, ctx, 'dispatch.manage', ['admin', 'owner', 'sales_manager', 'dispatch_ops', 'inventory_manager', 'office_staff']);
+    return inventoryCostView(await this.dispatch.findChallanById(id), user);
   }
 
   @Query(() => [GraphQLJSON])
@@ -265,8 +266,8 @@ export class DispatchResolver {
     @Args('take', { nullable: true }) take?: number,
     @Args('salesOrderIds', { type: () => [ID], nullable: true }) salesOrderIds?: string[],
   ) {
-    await requirePermission(this.prisma, ctx, 'dispatch.manage');
-    return this.dispatch.pickLists({ salesOrderId, status, take, salesOrderIds });
+    const user = await requirePermission(this.prisma, ctx, 'dispatch.manage');
+    return inventoryCostView(await this.dispatch.pickLists({ salesOrderId, status, take, salesOrderIds }), user);
   }
 
   @Mutation(() => DispatchOutput)
@@ -325,7 +326,7 @@ export class DispatchResolver {
   @Mutation(() => GraphQLJSON)
   async createPickList(@Args('input') input: CreatePickListInput, @Context() ctx: GraphqlRequestContext) {
     const user = await requirePermission(this.prisma, ctx, 'dispatch.manage');
-    return this.dispatch.createPickList(input as any, user.id);
+    return inventoryCostView(await this.dispatch.createPickList(input as any, user.id), user);
   }
 
   @Mutation(() => GraphQLJSON)
@@ -336,7 +337,7 @@ export class DispatchResolver {
     @Context() ctx: GraphqlRequestContext,
   ) {
     const user = await requirePermission(this.prisma, ctx, 'dispatch.manage');
-    return this.dispatch.transitionPickList(id, action, input as any, user.id);
+    return inventoryCostView(await this.dispatch.transitionPickList(id, action, input as any, user.id), user);
   }
 
   @Mutation(() => DispatchOutput)

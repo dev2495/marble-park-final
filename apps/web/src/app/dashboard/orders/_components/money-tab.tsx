@@ -41,6 +41,7 @@ export function MoneyTab({ detail, onChanged }: { detail: any; onChanged?: () =>
             <Fact label="Credit notes" value={money(m.creditNoteTotal)} />
             <Fact label="Balance due" value={money(m.due)} tone={Number(m.due) > 0 ? 'danger' : 'success'} />
           </div>
+          {Number(m.extraPaid) > 0 ? <p className="rounded-lg border border-[var(--line)] bg-[var(--bg-soft)] px-4 py-3 text-sm font-semibold text-[var(--ink-2)]">The customer has paid {money(m.extraPaid)} more than this order's bill. It can be refunded or used on another order from the customer account.</p> : null}
           <p className="text-xs font-semibold text-[var(--ink-4)]">{statusLabel(m.paymentMode)} order · {statusLabel(m.paymentStatus)}{m.paymentTerms ? ` · ${m.paymentTerms}` : ''}. Credit orders are billed by invoice and collected on the customer account. {detail.customer?.id ? <Link href={`/dashboard/payments?customerId=${encodeURIComponent(detail.customer.id)}`} className="font-black text-[var(--brand-700)] underline">Open customer account</Link> : null}</p>
           <Block title="Receipts" hint="Payments received for this order.">
             {m.receipts?.length ? <div className="divide-y divide-[var(--line)] rounded-xl border border-[var(--line)] bg-[var(--surface)]">{m.receipts.map((row: any) => (
@@ -118,7 +119,7 @@ function CashLedger({ orderId, onChanged }: { orderId: string; onChanged?: () =>
               <span>Received <b className="tabular-nums text-[var(--success-fg)]">{rupees(om.received)}</b></span>
               {Number(om.returnedBeforeInvoice) > 0 ? <span>Returned before invoice <b className="tabular-nums text-[var(--ink)]">{rupees(om.returnedBeforeInvoice)}</b> (order {rupees(om.orderTotal)})</span> : null}
               {Number(om.credits) ? <span>Returns / credit <b className="tabular-nums text-[var(--ink)]">{rupees(om.credits)}</b></span> : null}
-              {Number(om.extraPaid) > 0 ? <span>Extra paid <b className="tabular-nums text-[var(--ink)]">{rupees(om.extraPaid)}</b> (on the customer account)</span> : null}
+              {Number(om.extraPaid) > 0 ? <span>Extra paid <b className="tabular-nums text-[var(--ink)]">{rupees(om.extraPaid)}</b> {om.canRecordPayment && om.customer?.id ? <Link href={`/dashboard/payments?customerId=${encodeURIComponent(om.customer.id)}`} className="font-black text-[var(--brand-700)] underline">Refund or use on another order</Link> : '(ask a manager to refund it or use it on another order)'}</span> : null}
             </div>
             {due ? <div className="mt-3 space-y-1 text-xs font-semibold">
               <p className="text-[var(--ink-4)]"><MessageCircle className="mr-1 inline h-3.5 w-3.5" aria-hidden="true" />{om.lastReminder ? `Last reminded ${daysAgo(om.lastReminder.at)}${om.lastReminder.by ? ` by ${om.lastReminder.by}` : ''}${om.reminderCount > 1 ? ` · ${om.reminderCount} reminders` : ''}${om.lastReminder.payBy ? ` · asked to pay by ${dayLabel(om.lastReminder.payBy)}` : ''}` : 'No reminder sent yet'}</p>

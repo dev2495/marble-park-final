@@ -3,6 +3,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { QuotesService } from '../quotes/quotes.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { ulid } from 'ulid';
+import { PUBLIC_USER_SELECT } from '../common/public-user';
 
 export interface CreateLeadInput {
   customerId: string;
@@ -108,7 +109,7 @@ export class LeadsService {
   async findById(id: string): Promise<any> {
     const lead = await this.prisma.lead.findUnique({
       where: { id },
-      include: { customer: true, owner: true, quotes: true, followUps: true, activities: { orderBy: { createdAt: 'desc' } } },
+      include: { customer: true, owner: { select: PUBLIC_USER_SELECT }, quotes: true, followUps: true, activities: { orderBy: { createdAt: 'desc' } } },
     } as any) as any;
     if (!lead) throw new NotFoundException('Lead not found');
     const intents = await this.prisma.leadIntent.findMany({ where: { leadId: id }, orderBy: { createdAt: 'desc' } }).catch(() => []);
@@ -132,7 +133,7 @@ export class LeadsService {
           notes: data.notes || '',
           updatedAt: new Date(),
         },
-        include: { customer: true, owner: true },
+        include: { customer: true, owner: { select: PUBLIC_USER_SELECT } },
       } as any) as any;
 
       if (intentRows.length) {
@@ -192,7 +193,7 @@ export class LeadsService {
     const updated = await this.prisma.lead.update({
       where: { id },
       data,
-      include: { customer: true, owner: true },
+      include: { customer: true, owner: { select: PUBLIC_USER_SELECT } },
     } as any) as any;
     await this.recordLeadAudit(actorUserId, 'lead.update', id, `Lead "${before.title}" updated`, { fields: Object.keys(data || {}) });
     return updated;
@@ -206,7 +207,7 @@ export class LeadsService {
     const updated = await this.prisma.lead.update({
       where: { id },
       data: { stage, lastContactAt: new Date() },
-      include: { customer: true, owner: true },
+      include: { customer: true, owner: { select: PUBLIC_USER_SELECT } },
     } as any) as any;
     await this.recordLeadAudit(actorUserId, 'lead.stage.change', id, `Lead "${before.title}" moved from ${before.stage} to ${stage}`, { from: before.stage, to: stage });
     return updated;

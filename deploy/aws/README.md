@@ -86,6 +86,25 @@ instance profile that allows `s3:PutObject`. If the owner knowingly accepts
 server-only backups, set `BACKUP_ALLOW_LOCAL_ONLY=1` to turn the failure into a
 warning line.
 
+#### Turning on the off-server copy
+
+Any S3-compatible store works (Amazon S3, Cloudflare R2, Backblaze B2). A person with access to
+the store does this once; the keys are typed on the server and never go into git.
+
+1. Create a **private** bucket used only for these backups. Add a lifecycle rule that deletes
+   objects after 30 days: each nightly copy is about 3.5 GB, so 30 days is roughly 105 GB.
+2. Create a key that can only write to and list that bucket (`s3:PutObject`, `s3:ListBucket`), or
+   attach an instance profile with the same rights. A write-only key means that someone who gets
+   into the server still cannot delete the copies.
+3. Install the AWS CLI if `aws --version` fails: `sudo snap install aws-cli --classic`.
+4. In `deploy/aws/.env` set `BACKUP_S3_URI=s3://<bucket>/marble-park/`. For a store that is not
+   Amazon, also set `AWS_ENDPOINT_URL` and `AWS_DEFAULT_REGION`. With a key instead of an instance
+   profile, set `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` there too, and keep the file at
+   mode 600.
+5. Run it the way the nightly timer does: `sudo systemctl start marble-park-backup.service`, then
+   `systemctl status marble-park-backup.service`. The log must end with `Backup complete`. Then download that folder on another
+   computer and check it with `sha256sum --check SHA256SUMS`.
+
 ### Bounded local backup retention
 
 The existing nightly timer runs at 02:15 UTC plus up to 15 minutes of jitter

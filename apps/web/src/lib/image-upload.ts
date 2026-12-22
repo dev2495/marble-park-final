@@ -133,3 +133,15 @@ export async function uploadCompressedImage(upload: UploadFn, source: Blob, base
   const thumbnail = await send(prepared.thumb, '-thumb');
   return { url, thumbnailUrl: thumbnail, bytes: prepared.full.size, originalBytes: prepared.originalBytes };
 }
+
+/** A delivery photo from a phone or computer: compressed here, then saved. Returns its address. */
+export async function uploadDeliveryProof(file: File): Promise<string> {
+  const prepared = await prepareImage(file);
+  const form = new FormData();
+  form.append('file', new File([prepared.full], `delivery-proof.${prepared.extension}`, { type: prepared.full.type }));
+  form.append('scope', 'delivery-proof');
+  const response = await fetch('/api/upload', { method: 'POST', body: form });
+  const reply = await response.json().catch(() => ({}));
+  if (!response.ok || !reply.publicUrl) throw new Error(reply.error || 'Photo upload failed. Check the connection and try again.');
+  return String(reply.publicUrl);
+}

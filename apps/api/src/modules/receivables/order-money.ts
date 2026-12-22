@@ -158,12 +158,30 @@ export function cashPaymentStatus(money: OrderMoney): string {
 export async function loadReturnedBeforeInvoice(db: any, orderIds: string[]): Promise<Map<string, number>> {
   const result = new Map<string, number>();
   if (!orderIds.length) return result;
+  for (const row of await returnsBeforeInvoice(db, orderIds)) result.set(row.orderId, (result.get(row.orderId) || 0) + row.value);
+  return result;
+}
+
+/** The same returns for every order that is not cancelled, each with its customer and the day it came back. */
+export async function listReturnedBeforeInvoice(db: any): Promise<Array<{ customerId: string; at: Date; value: number }>> {
+  const rows = await returnsBeforeInvoice(db, null);
+  const ids = Array.from(new Set(rows.map((row) => row.orderId)));
+  const orders: any[] = ids.length ? await db.salesOrder.findMany({ where: { id: { in: ids }, status: { not: 'cancelled' } }, select: { id: true, customerId: true } }) : [];
+  const customerOf = new Map(orders.map((row) => [row.id, row.customerId]));
+  return rows.filter((row) => customerOf.has(row.orderId)).map((row) => ({ customerId: customerOf.get(row.orderId)!, at: row.at, value: row.value }));
+}
+
+async function returnsBeforeInvoice(db: any, orderIds: string[] | null): Promise<Array<{ orderId: string; at: Date; value: number }>> {
+  const result: Array<{ orderId: string; at: Date; value: number }> = [];
   const rows: any[] = await db.returnLine.findMany({
-    where: { status: 'received', dispatchLine: { is: { salesOrderId: { in: orderIds } } } },
-    select: { quantity: true, grossLineTotal: true, metadata: true, dispatchLine: { select: { salesOrderId: true, salesOrderLineId: true } } },
+    where: { status: 'received', dispatchLine: { is: { salesOrderId: orderIds ? { in: orderIds } : { not: null } } } },
+    select: { quantity: true, grossLineTotal: true, metadata: true, returnOrderId: true, dispatchLine: { select: { salesOrderId: true, salesOrderLineId: true } } },
+    orderBy: { id: 'asc' },
   });
   const before = rows.filter((row) => !(row.metadata as any)?.sourceInvoiceLineId && row.dispatchLine?.salesOrderId);
   if (!before.length) return result;
+  const returnOrders: any[] = await db.returnOrder.findMany({ where: { id: { in: Array.from(new Set(before.map((row) => row.returnOrderId))) } }, select: { id: true, receivedAt: true, createdAt: true } });
+  const cameBackAt = new Map<string, Date>(returnOrders.map((row) => [row.id, new Date(row.receivedAt || row.createdAt)]));
   const lineIds = Array.from(new Set(before.map((row) => row.dispatchLine.salesOrderLineId).filter(Boolean))) as string[];
   const [lines, sentRows]: any[] = await Promise.all([
     lineIds.length ? db.salesOrderLine.findMany({ where: { id: { in: lineIds } }, select: { id: true, productId: true, orderedQuantity: true } }) : [],
@@ -175,10 +193,11 @@ export async function loadReturnedBeforeInvoice(db: any, orderIds: string[]): Pr
   const lineById = new Map((lines as any[]).map((row) => [row.id, row]));
   const sentBy = new Map((sentRows as any[]).map((row) => [row.salesOrderLineId, Number(row._sum?.dispatchedQuantity || 0)]));
   // Per order line: returned value and quantity (base units, like the challan lines).
-  const byLine = new Map<string, { orderId: string; value: number; quantity: number; lineId: string | null }>();
+  const byLine = new Map<string, { orderId: string; value: number; quantity: number; lineId: string | null; parts: Array<{ at: Date; value: number }> }>();
   for (const row of before) {
     const key = row.dispatchLine.salesOrderLineId || `order:${row.dispatchLine.salesOrderId}`;
-    const entry = byLine.get(key) || { orderId: row.dispatchLine.salesOrderId, value: 0, quantity: 0, lineId: row.dispatchLine.salesOrderLineId || null };
+    const entry = byLine.get(key) || { orderId: row.dispatchLine.salesOrderId, value: 0, quantity: 0, lineId: row.dispatchLine.salesOrderLineId || null, parts: [] as Array<{ at: Date; value: number }> };
+    entry.parts.push({ at: cameBackAt.get(row.returnOrderId) || new Date(), value: paise(row.grossLineTotal) });
     entry.value += paise(row.grossLineTotal);
     entry.quantity += Number(row.quantity || 0);
     byLine.set(key, entry);
@@ -191,7 +210,13 @@ export async function loadReturnedBeforeInvoice(db: any, orderIds: string[]): Pr
       const resent = Math.max(0, (sentBy.get(line.id) || 0) - orderedBase);
       share = Math.max(0, entry.quantity - resent) / entry.quantity;
     }
-    result.set(entry.orderId, (result.get(entry.orderId) || 0) + Math.round(entry.value * share));
+    // Split the counted value over the returns it came from; the last one takes the rounding.
+    let left = Math.round(entry.value * share);
+    entry.parts.forEach((part, index) => {
+      const value = index === entry.parts.length - 1 ? left : Math.min(left, Math.round(part.value * share));
+      left -= value;
+      if (value) result.push({ orderId: entry.orderId, at: part.at, value });
+    });
   }
   return result;
 }

@@ -1332,7 +1332,7 @@ export class OperationsService {
       if (input.receive && refundAmount > 0 && refundAmount > invoicedRefundAmount + 0.01) {
         throw new BadRequestException(invoicedRefundAmount > 0
           ? `Only ${invoicedRefundAmount.toFixed(2)} of these goods has been invoiced, so the credit or refund cannot be more than that. The invoice leaves out anything returned before it is made.`
-          : 'These goods have not been invoiced yet. The invoice will leave out the returned quantity, so choose "No refund now". To give back advance money, void the receipt on Customer Accounts and record the right amount.');
+          : 'These goods have not been invoiced yet. The invoice will leave out the returned quantity, so choose "No refund now". The money then shows as extra on Customer Accounts, where it can be refunded or used on another order.');
       }
       if (input.receive && refundAmount > 0) {
         const creditNoteNumber = await nextDocumentNumber(tx, 'credit_note', 'CN', new Date(), {

@@ -12,6 +12,7 @@ import { withSerializableRetry } from '../common/serializable-retry';
 import { mobileKey } from '../common/phone';
 import { paymentDays } from './payment-terms';
 import { cashPaymentStatus, loadOrderMoney } from './order-money';
+import { loadHeldMoney, loadSentDue } from './sent-due';
 import { indiaDay, paymentDate } from './payment-date';
 
 type InvoiceInput = {
@@ -82,6 +83,7 @@ function sourceLabel(type: string) {
   if (type === 'CreditNote') return 'Credit note';
   if (type === 'CreditNoteRefund') return 'Refund';
   if (type === 'AdvanceRefund') return 'Advance refund';
+  if (type === 'ReceiptSplit') return 'Moved to another order';
   if (type === 'CustomerPaymentVoid') return 'Receipt reversal';
   return type;
 }
@@ -100,6 +102,35 @@ export function assertSamePayment(existing: any, input: { customerId?: string | 
     && text(existing.reference) === text(input.reference);
   if (!same) throw new BadRequestException(`This payment was already saved as ${existing.receiptNumber} for ₹${Number(existing.amount || 0).toLocaleString('en-IN')}. Close the form and open it again to record another payment.`);
   return existing;
+}
+
+/** Money of a receipt already paid back to the customer. */
+export function refundedFrom(payment: any) {
+  return Number((payment?.metadata as any)?.advanceRefund?.amount || 0);
+}
+
+/**
+ * What each receipt of one live order can give up when the customer has paid above its bill:
+ * the newest receipt first, so the money that paid the order stays where it is. The screen and
+ * the refund both use this, so the amount shown is the amount recorded.
+ */
+export function spareByReceipt(receipts: any[], extraPaid: number): Map<string, number> {
+  const newestFirst = [...receipts].sort((a, b) => new Date(b.receivedAt).getTime() - new Date(a.receivedAt).getTime() || new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime() || String(b.id).localeCompare(String(a.id)));
+  let left = roundMoney(extraPaid);
+  const spare = new Map<string, number>();
+  for (const row of newestFirst) {
+    const take = Math.max(0, roundMoney(Math.min(Number(row.unappliedAmount || 0), left)));
+    left = roundMoney(left - take);
+    spare.set(row.id, take);
+  }
+  return spare;
+}
+
+/** Every pay-back from a receipt, oldest first (older records hold a single one). */
+export function refundEntries(payment: any): any[] {
+  const refund = (payment?.metadata as any)?.advanceRefund;
+  if (!refund) return [];
+  return Array.isArray(refund.entries) && refund.entries.length ? refund.entries : [refund];
 }
 
 @Injectable()
@@ -255,7 +286,8 @@ export class ReceivablesService {
     const allocated = allocations.reduce((sum: number, row: any) => sum + Number(row.amount || 0), 0);
     return tx.customerPayment.update({
       where: { id: paymentId },
-      data: { unappliedAmount: Math.max(0, roundMoney(Number(payment.amount || 0) - allocated)), updatedAt: new Date() },
+      // Money already paid back from this receipt is gone: it must not become free again when an invoice is voided.
+      data: { unappliedAmount: Math.max(0, roundMoney(Number(payment.amount || 0) - allocated - refundedFrom(payment))), updatedAt: new Date() },
     });
   }
 
@@ -609,12 +641,16 @@ export class ReceivablesService {
       if (payment.status === 'void') return payment;
       // A refunded advance already has its money-out debit on the ledger; a void would charge the customer twice.
       if ((payment.metadata as any)?.advanceRefund) throw new BadRequestException('This advance was already refunded. It cannot be voided.');
+      const movedPart = await tx.customerPayment.findFirst({ where: { status: 'posted', metadata: { path: ['splitFrom', 'paymentId'], equals: id } }, select: { receiptNumber: true } });
+      if (movedPart) throw new BadRequestException(`Part of ${payment.receiptNumber} was moved to another order as ${movedPart.receiptNumber}. Void ${movedPart.receiptNumber} first, then this one.`);
       changed = true;
       const allocations = await tx.customerAllocation.findMany({ where: { sourceType: 'CustomerPayment', sourceId: id, status: ACTIVE_ALLOCATION } });
       await tx.customerAllocation.updateMany({ where: { id: { in: allocations.map((row: any) => row.id) } }, data: { status: 'void', updatedAt: new Date() } });
       // Mark the receipt void first so the order figures below no longer count it.
       const voided = await tx.customerPayment.update({ where: { id }, data: { status: 'void', unappliedAmount: 0, voidedAt: new Date(), voidedBy: actorUserId, updatedAt: new Date(), metadata: { ...((payment.metadata as any) || {}), ...(note ? { voidReason: note } : {}) } } });
+      const returnedTo = await this.returnSplitTx(tx, payment, actorUserId);
       const orderIds = new Set<string>();
+      if (returnedTo?.salesOrderId) orderIds.add(returnedTo.salesOrderId);
       for (const allocation of allocations) {
         const invoice = await this.syncInvoiceOpenAmountTx(tx, allocation.salesInvoiceId);
         if (invoice?.salesOrderId) orderIds.add(invoice.salesOrderId);
@@ -631,24 +667,103 @@ export class ReceivablesService {
     return payment;
   }
 
-  /** A posted receipt still linked to a cancelled order with money not yet used (gaps lane). */
-  private async cancelledOrderAdvanceTx(tx: any, paymentId: string) {
+  /**
+   * Money on a receipt that its order does not need, and so may be paid back or moved:
+   *  - on a cancelled order: everything not used;
+   *  - on a live order: only what the customer paid above the bill (after the order was reduced
+   *    or goods came back). The money the order needs stays with it;
+   *  - on the customer's account (no order): everything not used.
+   */
+  private async spareMoneyTx(tx: any, paymentId: string) {
     const payment = await tx.customerPayment.findUnique({ where: { id: paymentId } });
     if (!payment) throw new NotFoundException('Receipt not found.');
     if (payment.status !== 'posted') throw new BadRequestException(`Receipt ${payment.receiptNumber} is void, so there is nothing to refund or move.`);
-    if (!payment.salesOrderId) return { payment, order: null };
+    const free = Math.max(0, roundMoney(Number(payment.unappliedAmount || 0)));
+    if (!payment.salesOrderId) return { payment, order: null, spare: free, kind: 'account' as const };
     const order = await tx.salesOrder.findUnique({ where: { id: payment.salesOrderId }, select: { id: true, orderNumber: true, status: true } });
-    if (!order || order.status !== 'cancelled') throw new BadRequestException(`Receipt ${payment.receiptNumber} belongs to a live order. Only an advance on a cancelled order can be refunded or moved here.`);
-    return { payment, order };
+    if (order?.status === 'cancelled') return { payment, order, spare: free, kind: 'cancelled' as const };
+    const extra = order ? Number((await loadOrderMoney(tx, [order.id])).get(order.id)?.extraPaid || 0) : 0;
+    const receipts = extra > 0 ? await tx.customerPayment.findMany({ where: { salesOrderId: payment.salesOrderId, status: 'posted', unappliedAmount: { gt: 0 } } }) : [];
+    return { payment, order, spare: spareByReceipt(receipts, extra).get(payment.id) || 0, kind: 'extra' as const };
+  }
+
+  /** The person confirmed one amount; if the money changed meanwhile, nothing is recorded. */
+  private assertShownAmount(amount: number, shown?: number | null) {
+    if (shown == null || Math.round(Number(shown) * 100) === Math.round(amount * 100)) return;
+    throw new BadRequestException(`The amount is now ₹${amount.toLocaleString('en-IN')}, not ₹${Number(shown).toLocaleString('en-IN')}. Close this, refresh the customer and check again.`);
   }
 
   /**
-   * Pay back the unused advance of a receipt on a cancelled order. Recorded as money
-   * going out, the same way a cash refund on a return is: a debit on the customer
-   * ledger (marked moneyOut) that cancels the receipt's credit. The receipt keeps
-   * its history; its free amount becomes 0.
+   * Takes part of a receipt out as its own receipt, with the same date, mode and account, so
+   * collections for every day and month stay the same. On the statement the two lines cancel out.
    */
-  async refundOrderAdvance(paymentId: string, reason: string, actorUserId: string, refundMode?: string | null) {
+  private async splitReceiptTx(tx: any, payment: any, amount: number, to: { id: string; orderNumber: string } | null, trail: any, actorUserId: string) {
+    const now = new Date();
+    const meta = (payment.metadata as any) || {};
+    const place = to ? to.orderNumber : "the customer's account";
+    const receiptNumber = await this.nextNumber(tx, 'customer_receipt', 'RCPT', 'customerPayment', 'receiptNumber', payment.receivedAt);
+    const part = await tx.customerPayment.create({
+      data: {
+        id: ulid(), receiptNumber, customerId: payment.customerId, salesOrderId: to?.id || null, paymentMode: payment.paymentMode, moneyAccount: payment.moneyAccount,
+        amount, unappliedAmount: amount, status: 'posted', receivedAt: payment.receivedAt, valueDate: payment.valueDate, reference: payment.reference,
+        notes: `Moved from receipt ${payment.receiptNumber}: ${trail.reason}`, attachmentUrls: payment.attachmentUrls as any, createdBy: payment.createdBy, postedAt: now, updatedAt: now,
+        metadata: { source: 'receipt_split', splitFrom: { paymentId: payment.id, receiptNumber: payment.receiptNumber, ...trail }, ...(meta.backdated ? { backdated: meta.backdated } : {}) },
+      },
+    });
+    await tx.customerPayment.update({
+      where: { id: payment.id },
+      data: {
+        amount: roundMoney(Number(payment.amount || 0) - amount), unappliedAmount: roundMoney(Number(payment.unappliedAmount || 0) - amount), updatedAt: now,
+        notes: [String(payment.notes || '').trim(), `₹${amount.toLocaleString('en-IN')} of this receipt was moved to ${place} as ${receiptNumber}.`].filter(Boolean).join(' '),
+        metadata: { ...meta, splits: [...(Array.isArray(meta.splits) ? meta.splits : []), { ...trail, paymentId: part.id, receiptNumber }] },
+      },
+    });
+    await this.ledgerEntry(tx, {
+      customerId: payment.customerId, sourceType: 'ReceiptSplit', sourceId: payment.id, sourceKey: `receipt-split:${part.id}`, effectiveAt: now, debit: amount,
+      narration: `Moved from ${payment.receiptNumber} to ${place}`, createdBy: actorUserId, metadata: { receiptNumber: payment.receiptNumber, salesOrderId: payment.salesOrderId || null, toPaymentId: part.id },
+    });
+    await this.ledgerEntry(tx, {
+      customerId: payment.customerId, sourceType: 'CustomerPayment', sourceId: part.id, sourceKey: `payment:${part.id}`, effectiveAt: now, credit: amount,
+      narration: `Receipt ${receiptNumber} (moved from ${payment.receiptNumber})`, createdBy: actorUserId, metadata: { receiptNumber, paymentMode: payment.paymentMode, salesOrderId: to?.id || null, movedFrom: payment.id },
+    });
+    return part;
+  }
+
+  /** Voiding a moved part undoes the move: its money goes back to the receipt it came from. */
+  private async returnSplitTx(tx: any, part: any, actorUserId: string) {
+    const from = (part.metadata as any)?.splitFrom;
+    if (!from?.paymentId) return null;
+    const source = await tx.customerPayment.findUnique({ where: { id: from.paymentId } });
+    if (!source || source.status !== 'posted') return null;
+    const amount = roundMoney(Number(part.amount || 0));
+    const meta = (source.metadata as any) || {};
+    await tx.customerPayment.update({
+      where: { id: source.id },
+      data: {
+        amount: roundMoney(Number(source.amount || 0) + amount), updatedAt: new Date(),
+        notes: `${String(source.notes || '').trim()} ₹${amount.toLocaleString('en-IN')} came back when ${part.receiptNumber} was voided.`.trim(),
+        metadata: { ...meta, splits: (Array.isArray(meta.splits) ? meta.splits : []).map((row: any) => (row.paymentId === part.id ? { ...row, returned: true } : row)) },
+      },
+    });
+    await this.updatePaymentUnappliedTx(tx, source.id);
+    await this.ledgerEntry(tx, {
+      customerId: part.customerId, sourceType: 'ReceiptSplit', sourceId: source.id, sourceKey: `receipt-split-back:${part.id}`, credit: amount,
+      narration: `Back to ${source.receiptNumber} from ${part.receiptNumber} (voided)`, createdBy: actorUserId, metadata: { receiptNumber: source.receiptNumber, fromPaymentId: part.id },
+    });
+    return source;
+  }
+
+  private liveOrderRefusal(payment: any, order: any) {
+    return new BadRequestException(`Receipt ${payment.receiptNumber} belongs to a live order${order ? ` (${order.orderNumber})` : ''}, and that order needs this money. Only money paid above the order's bill, or on a cancelled order, can be refunded or moved.`);
+  }
+
+  /**
+   * Pay money back from a receipt: the unused advance of a cancelled order, or what the
+   * customer paid above the bill of a live one. Recorded as money going out, the same way a
+   * cash refund on a return is: a debit on the customer ledger (marked moneyOut) that cancels
+   * that part of the receipt's credit. The receipt keeps its amount and its history.
+   */
+  async refundOrderAdvance(paymentId: string, reason: string, actorUserId: string, refundMode?: string | null, shownAmount?: number | null) {
     const note = String(reason || '').replace(/\s+/g, ' ').trim().slice(0, 500);
     if (note.length < 3) throw new BadRequestException('Give a short reason for the refund.');
     const mode = String(refundMode || 'cash').trim().toLowerCase();
@@ -657,29 +772,86 @@ export class ReceivablesService {
     let refunded = 0;
     const result = await withSerializableRetry(() => this.prisma.$transaction(async (tx) => {
       changed = false;
-      const { payment, order } = await this.cancelledOrderAdvanceTx(tx, paymentId);
-      if ((payment.metadata as any)?.advanceRefund) return payment; // already refunded: a double click does nothing
+      const { payment, order, spare: amount, kind } = await this.spareMoneyTx(tx, paymentId);
+      const before = refundEntries(payment);
+      if (before.length && amount <= 0) return payment; // already refunded: a double click does nothing
       if (!order) throw new BadRequestException(`Receipt ${payment.receiptNumber} is not on a cancelled order. It is already on the customer's account.`);
-      const amount = roundMoney(Number(payment.unappliedAmount || 0));
-      if (amount <= 0) throw new BadRequestException(`Receipt ${payment.receiptNumber} has no unused money left to refund.`);
+      if (amount <= 0) throw kind === 'extra' ? this.liveOrderRefusal(payment, order) : new BadRequestException(`Receipt ${payment.receiptNumber} has no unused money left to refund.`);
+      this.assertShownAmount(amount, shownAmount);
       const paidAt = new Date();
       const moneyAccount = mode === 'cash' ? 'cash_drawer' : 'bank';
       await this.ledgerEntry(tx, {
-        customerId: payment.customerId, sourceType: 'AdvanceRefund', sourceId: payment.id, sourceKey: `advance-refund:${payment.id}`,
-        effectiveAt: paidAt, debit: amount, narration: `Advance refunded from ${payment.receiptNumber} (order ${order.orderNumber} cancelled): ${note}`,
+        customerId: payment.customerId, sourceType: 'AdvanceRefund', sourceId: payment.id, sourceKey: `advance-refund:${payment.id}${before.length ? `:${before.length + 1}` : ''}`,
+        effectiveAt: paidAt, debit: amount,
+        narration: `${kind === 'extra' ? `Extra payment refunded from ${payment.receiptNumber} (order ${order.orderNumber})` : `Advance refunded from ${payment.receiptNumber} (order ${order.orderNumber} cancelled)`}: ${note}`,
         createdBy: actorUserId, metadata: { moneyOut: true, moneyAccount, paymentMode: mode, salesOrderId: order.id, receiptNumber: payment.receiptNumber },
       });
+      const entry = { amount, paidAt: paidAt.toISOString(), paidBy: actorUserId, reason: note, paymentMode: mode, moneyAccount, salesOrderId: order.id, kind };
+      const total = roundMoney(refundedFrom(payment) + amount);
       const updated = await tx.customerPayment.update({
         where: { id: payment.id },
-        data: { unappliedAmount: 0, updatedAt: paidAt, metadata: { ...((payment.metadata as any) || {}), advanceRefund: { amount, paidAt: paidAt.toISOString(), paidBy: actorUserId, reason: note, paymentMode: mode, moneyAccount, salesOrderId: order.id } } },
+        data: { unappliedAmount: roundMoney(Number(payment.unappliedAmount || 0) - amount), updatedAt: paidAt, metadata: { ...((payment.metadata as any) || {}), advanceRefund: { ...entry, amount: total, entries: [...before, entry] } } },
       });
       await this.syncSalesOrderPaymentStatusTx(tx, order.id);
       changed = true;
       refunded = amount;
       return updated;
     }, { isolationLevel: 'Serializable', timeout: 30000 }));
-    if (changed) await this.audit.record({ actorUserId, action: 'payment.advance_refund', entityType: 'CustomerPayment', entityId: paymentId, summary: `Refunded advance ${refunded.toFixed(2)} from ${result.receiptNumber}`, metadata: { amount: refunded, reason: note, paymentMode: mode, salesOrderId: result.salesOrderId } });
+    if (changed) await this.audit.record({ actorUserId, action: 'payment.advance_refund', entityType: 'CustomerPayment', entityId: paymentId, summary: `Refunded ${refunded.toFixed(2)} from ${result.receiptNumber}`, metadata: { amount: refunded, reason: note, paymentMode: mode, salesOrderId: result.salesOrderId } });
     return this.customerPayment(paymentId);
+  }
+
+  /**
+   * Use spare money on another order of the same customer: what was paid above a live order's
+   * bill, the unused advance of a cancelled order, or money kept on the account. Never more
+   * than the other order still owes. When the whole receipt moves, only its order changes.
+   * When part of it moves, that part becomes its own receipt with the same date and mode, so
+   * collections for every day and month stay exactly the same.
+   */
+  async moveReceiptToOrder(paymentId: string, salesOrderId: string, reason: string, actorUserId: string, shownAmount?: number | null) {
+    const note = String(reason || '').replace(/\s+/g, ' ').trim().slice(0, 500);
+    if (note.length < 3) throw new BadRequestException('Give a short reason for moving this money.');
+    let moved: { amount: number; from: string | null; to: string; receiptNumber: string } | null = null;
+    const resultId = await withSerializableRetry(() => this.prisma.$transaction(async (tx) => {
+      moved = null;
+      const { payment, order, spare, kind } = await this.spareMoneyTx(tx, paymentId);
+      if (payment.salesOrderId === salesOrderId) {
+        if ((payment.metadata as any)?.movedToOrder) return payment.id; // a double click does nothing
+        throw new BadRequestException(`Receipt ${payment.receiptNumber} is already on this order.`);
+      }
+      const target = await tx.salesOrder.findUnique({ where: { id: salesOrderId }, select: { id: true, orderNumber: true, status: true, customerId: true } });
+      if (!target || target.customerId !== payment.customerId) throw new BadRequestException('Choose an order of the same customer.');
+      if (target.status === 'cancelled') throw new BadRequestException(`${target.orderNumber} is cancelled. Nothing is due on it.`);
+      const last = ((payment.metadata as any)?.splits || []).at(-1);
+      // The same request again within a minute is a double click; anything later is a new wish and gets a true answer.
+      const again = last && last.toSalesOrderId === target.id && !last.returned && Date.now() - new Date(last.at).getTime() < 60000
+        && (shownAmount == null || Math.round(Number(shownAmount) * 100) === Math.round(Number(last.amount) * 100)) ? String(last.paymentId) : null;
+      if (spare <= 0) {
+        if (again) return again; // a double click: the money has just been moved there
+        throw kind === 'extra' ? this.liveOrderRefusal(payment, order) : new BadRequestException(`Receipt ${payment.receiptNumber} has no unused money left to move.`);
+      }
+      const due = Number((await loadOrderMoney(tx, [target.id])).get(target.id)?.balance || 0);
+      if (due <= 0) { if (again) return again; throw new BadRequestException(`${target.orderNumber} is already paid in full.`); }
+      const amount = roundMoney(Math.min(spare, due));
+      this.assertShownAmount(amount, shownAmount);
+      const now = new Date();
+      const trail = { amount, fromSalesOrderId: order?.id || null, fromOrderNumber: order?.orderNumber || null, toSalesOrderId: target.id, toOrderNumber: target.orderNumber, at: now.toISOString(), by: actorUserId, reason: note };
+      let onTarget: any;
+      if (amount === roundMoney(Number(payment.amount || 0))) {
+        onTarget = await tx.customerPayment.update({ where: { id: payment.id }, data: { salesOrderId: target.id, updatedAt: now, metadata: { ...((payment.metadata as any) || {}), movedToOrder: trail } } });
+      } else {
+        onTarget = await this.splitReceiptTx(tx, payment, amount, target, trail, actorUserId);
+      }
+      const open = await tx.salesInvoice.findMany({ where: { salesOrderId: target.id, customerId: payment.customerId, status: { in: ACTIVE_INVOICE }, openAmount: { gt: 0 } }, select: { id: true } });
+      await this.allocateSourceTx(tx, { customerId: payment.customerId, sourceType: 'CustomerPayment', sourceId: onTarget.id, amount, createdBy: actorUserId, invoiceIds: open.map((row: any) => row.id) });
+      await this.updatePaymentUnappliedTx(tx, onTarget.id);
+      for (const id of [order?.id, target.id].filter(Boolean)) await this.syncSalesOrderPaymentStatusTx(tx, String(id));
+      moved = { amount, from: order?.orderNumber || null, to: target.orderNumber, receiptNumber: onTarget.receiptNumber };
+      return onTarget.id as string;
+    }, { isolationLevel: 'Serializable', timeout: 30000 }));
+    const done = moved as { amount: number; from: string | null; to: string; receiptNumber: string } | null;
+    if (done) await this.audit.record({ actorUserId, action: 'payment.move_to_order', entityType: 'CustomerPayment', entityId: paymentId, summary: `Moved ${done.amount.toFixed(2)} from ${done.from || 'the customer account'} to ${done.to}`, metadata: { ...done, reason: note, salesOrderId, resultPaymentId: resultId } });
+    return this.customerPayment(resultId);
   }
 
   /**
@@ -695,16 +867,24 @@ export class ReceivablesService {
     let applied = 0;
     const result = await withSerializableRetry(() => this.prisma.$transaction(async (tx) => {
       changed = false;
-      const { payment, order } = await this.cancelledOrderAdvanceTx(tx, paymentId);
+      const { payment, order, spare, kind } = await this.spareMoneyTx(tx, paymentId);
       if (!order) return payment; // already on account: a double click does nothing
-      if ((payment.metadata as any)?.advanceRefund) throw new BadRequestException(`The advance on ${payment.receiptNumber} was already refunded.`);
+      if (kind === 'extra') throw this.liveOrderRefusal(payment, order);
+      const refundedBefore = refundEntries(payment).length > 0;
+      const lastSplit = ((payment.metadata as any)?.splits || []).at(-1);
+      if (spare <= 0 && lastSplit && !lastSplit.toSalesOrderId && !lastSplit.returned) return payment; // already moved: a double click does nothing
+      if (spare <= 0 && refundedBefore) throw new BadRequestException(`The advance on ${payment.receiptNumber} was already refunded.`);
       const now = new Date();
-      await tx.customerPayment.update({
+      // A receipt already partly paid back stays on its order with that refund; only the rest moves.
+      const moving = refundedBefore
+        ? await this.splitReceiptTx(tx, payment, spare, null, { amount: spare, fromSalesOrderId: order.id, fromOrderNumber: order.orderNumber, toSalesOrderId: null, toOrderNumber: null, at: now.toISOString(), by: actorUserId, reason: note }, actorUserId)
+        : payment;
+      if (!refundedBefore) await tx.customerPayment.update({
         where: { id: payment.id },
         data: { salesOrderId: null, updatedAt: now, metadata: { ...((payment.metadata as any) || {}), movedToAccount: { fromSalesOrderId: order.id, fromOrderNumber: order.orderNumber, at: now.toISOString(), by: actorUserId, reason: note } } },
       });
-      const allocation = await this.allocateSourceTx(tx, { customerId: payment.customerId, sourceType: 'CustomerPayment', sourceId: payment.id, amount: Number(payment.unappliedAmount || 0), createdBy: actorUserId });
-      const updated = await this.updatePaymentUnappliedTx(tx, payment.id);
+      const allocation = await this.allocateSourceTx(tx, { customerId: payment.customerId, sourceType: 'CustomerPayment', sourceId: moving.id, amount: spare, createdBy: actorUserId });
+      const updated = await this.updatePaymentUnappliedTx(tx, moving.id);
       const touched = allocation.invoiceIds.length ? await tx.salesInvoice.findMany({ where: { id: { in: allocation.invoiceIds } }, select: { salesOrderId: true } }) : [];
       for (const orderId of new Set<string>([order.id, ...touched.map((row: any) => row.salesOrderId).filter(Boolean)])) await this.syncSalesOrderPaymentStatusTx(tx, orderId);
       changed = true;
@@ -869,14 +1049,11 @@ export class ReceivablesService {
     ]);
     const debit = Number(ledgerTotals._sum.debit || 0);
     const credit = Number(ledgerTotals._sum.credit || 0);
+    const spare = await this.spareReceipts(customerId);
     // Unused advances still tied to a cancelled order: the screen offers refund or move to account.
-    const advanceRows = await this.prisma.customerPayment.findMany({ where: { customerId, status: 'posted', salesOrderId: { not: null }, unappliedAmount: { gt: 0 } }, orderBy: { receivedAt: 'asc' } });
-    const advanceOrders = advanceRows.length ? await this.prisma.salesOrder.findMany({ where: { id: { in: advanceRows.map((row: any) => row.salesOrderId) }, status: 'cancelled' }, select: { id: true, orderNumber: true, documents: true } }) : [];
-    const cancelledById = new Map((advanceOrders as any[]).map((row) => [row.id, row]));
-    const cancelledOrderAdvances = (advanceRows as any[]).filter((row) => cancelledById.has(row.salesOrderId) && !(row.metadata as any)?.advanceRefund).map((row) => {
-      const order: any = cancelledById.get(row.salesOrderId);
-      return { paymentId: row.id, receiptNumber: row.receiptNumber, receivedAt: row.receivedAt, paymentMode: row.paymentMode, amount: Number(row.amount || 0), unappliedAmount: Number(row.unappliedAmount || 0), salesOrderId: order.id, orderNumber: order.orderNumber, cancelledAt: order.documents?.cancellation?.cancelledAt || null, cancelReason: order.documents?.cancellation?.reason || null };
-    });
+    const cancelledOrderAdvances = spare.receipts.filter((row) => row.kind === 'cancelled');
+    const sentDue = (await loadSentDue(this.prisma, { customerId })).byCustomer.get(customerId);
+    const held = ((await loadHeldMoney(this.prisma, [customerId])).get(customerId) || 0) / 100;
     const now = new Date();
     const aging = { current: 0, d1to30: 0, d31to60: 0, d61plus: 0 };
     for (const invoice of invoices as any[]) {
@@ -891,10 +1068,45 @@ export class ReceivablesService {
     }
     return {
       customer, profile: profile || { creditLimit: 0, defaultPaymentTerms: '', creditHold: false, holdReason: '' },
-      summary: { debit: roundMoney(debit), credit: roundMoney(credit), balance: roundMoney(debit - credit), openInvoices: roundMoney(invoices.filter((row: any) => ACTIVE_INVOICE.includes(row.status)).reduce((sum: number, row: any) => sum + Number(row.openAmount || 0), 0)), unallocatedCredit: roundMoney(payments.filter((row: any) => row.status === 'posted').reduce((sum: number, row: any) => sum + Number(row.unappliedAmount || 0), 0) + creditNotes.reduce((sum: number, row: any) => sum + Number(row.unappliedAmount || 0), 0)), aging: Object.fromEntries(Object.entries(aging).map(([key, value]) => [key, roundMoney(value)])) },
+      // spareMoney: what the shop holds for this customer that no order needs.
+      summary: { spareMoney: held, sentDue: sentDue?.due || 0, sentDueOnOrders: sentDue?.onOrders || 0, held, debit: roundMoney(debit), credit: roundMoney(credit), balance: roundMoney(debit - credit), openInvoices: roundMoney(invoices.filter((row: any) => ACTIVE_INVOICE.includes(row.status)).reduce((sum: number, row: any) => sum + Number(row.openAmount || 0), 0)), unallocatedCredit: roundMoney(payments.filter((row: any) => row.status === 'posted').reduce((sum: number, row: any) => sum + Number(row.unappliedAmount || 0), 0) + creditNotes.reduce((sum: number, row: any) => sum + Number(row.unappliedAmount || 0), 0)), aging: Object.fromEntries(Object.entries(aging).map(([key, value]) => [key, roundMoney(value)])) },
       invoices: (invoices as any[]).map((row) => ({ ...row, billToLabel: documentParty(row, customer).label })),
       payments: await this.withPaymentLabels(payments as any[], customer),
-      creditNotes, salesOrders: (salesOrders as any[]).map((row) => ({ ...row, billToLabel: documentParty(row, customer).label })), cancelledOrderAdvances, ledger: ledger.map((entry: any) => ({ ...entry, sourceLabel: sourceLabel(entry.sourceType) })), tasks,
+      creditNotes, salesOrders: (salesOrders as any[]).map((row) => ({ ...row, billToLabel: documentParty(row, customer).label })), cancelledOrderAdvances, spareReceipts: spare.receipts, ordersWithBalance: spare.ordersWithBalance,
+      sentDueOrders: (sentDue?.orders || []).map(({ billTo, ...row }) => ({ ...row, billToLabel: documentParty({ billTo }, customer).label })), ledger: ledger.map((entry: any) => ({ ...entry, sourceLabel: sourceLabel(entry.sourceType) })), tasks,
+    };
+  }
+
+  /**
+   * Money the customer has paid that no order needs right now (see spareMoneyTx), and the live
+   * orders that still owe something, so the screen can offer to use one on the other.
+   */
+  private async spareReceipts(customerId: string) {
+    const [receipts, orders] = await Promise.all([
+      this.prisma.customerPayment.findMany({ where: { customerId, status: 'posted', unappliedAmount: { gt: 0 } }, orderBy: [{ receivedAt: 'asc' }, { createdAt: 'asc' }] }),
+      this.prisma.salesOrder.findMany({ where: { customerId }, select: { id: true, orderNumber: true, status: true, documents: true, createdAt: true }, orderBy: { createdAt: 'asc' } }),
+    ]) as [any[], any[]];
+    const orderBy = new Map(orders.map((row) => [row.id, row]));
+    const money = await loadOrderMoney(this.prisma, orders.filter((row) => row.status !== 'cancelled').map((row) => row.id));
+    const spareOf = new Map<string, number>();
+    for (const row of receipts) {
+      const order = row.salesOrderId ? orderBy.get(row.salesOrderId) : null;
+      if (!order || order.status === 'cancelled') spareOf.set(row.id, roundMoney(Number(row.unappliedAmount || 0)));
+    }
+    for (const row of money.values()) {
+      if (row.extraPaid > 0) spareByReceipt(receipts.filter((receipt) => receipt.salesOrderId === row.salesOrderId), row.extraPaid).forEach((value, id) => spareOf.set(id, value));
+    }
+    return {
+      receipts: receipts.filter((row) => (spareOf.get(row.id) || 0) > 0).map((row) => {
+        const order = row.salesOrderId ? orderBy.get(row.salesOrderId) : null;
+        const cancellation = order?.documents?.cancellation;
+        return {
+          paymentId: row.id, receiptNumber: row.receiptNumber, receivedAt: row.receivedAt, paymentMode: row.paymentMode, amount: Number(row.amount || 0), unappliedAmount: Number(row.unappliedAmount || 0), spare: spareOf.get(row.id)!,
+          kind: !order ? 'account' as const : order.status === 'cancelled' ? 'cancelled' as const : 'extra' as const,
+          salesOrderId: order?.id || null, orderNumber: order?.orderNumber || null, cancelledAt: cancellation?.cancelledAt || null, cancelReason: cancellation?.reason || null,
+        };
+      }),
+      ordersWithBalance: orders.filter((row) => (money.get(row.id)?.balance || 0) > 0).map((row) => ({ id: row.id, orderNumber: row.orderNumber, balance: money.get(row.id)!.balance })),
     };
   }
 
@@ -1030,6 +1242,10 @@ export class ReceivablesService {
       return [customer?.name, customer?.mobile, customer?.city, customer?.gstNo, ...extra].join(' ').toLowerCase().includes(searchText);
     };
     const balanceRows = (balances as any[]).map((row) => ({ customerId: row.customerId, debit: Number(row._sum?.debit || 0), credit: Number(row._sum?.credit || 0) }));
+    const sentDue = await loadSentDue(this.prisma);
+    // A customer whose goods went out on credit has no ledger entry until they pay or are billed; they still owe.
+    const listed = new Set(balanceRows.map((row) => row.customerId));
+    for (const customerId of sentDue.byCustomer.keys()) if (!listed.has(customerId)) balanceRows.push({ customerId, debit: 0, credit: 0 });
     const customerIds = [...new Set([...balanceRows.map((row) => row.customerId), ...(invoices as any[]).map((row) => row.customerId), ...(creditNotes as any[]).map((row) => row.customerId), ...(tasks as any[]).map((row) => row.customerId)])];
     const customers = customerIds.length ? await this.prisma.customer.findMany({ where: { id: { in: customerIds } } }) : [];
     const profiles = customerIds.length ? await this.prisma.customerCreditProfile.findMany({ where: { customerId: { in: customerIds } } }) : [];
@@ -1048,6 +1264,7 @@ export class ReceivablesService {
       const overdue = customerInvoices.filter((row) => row.dueDate && new Date(row.dueDate) < now).reduce((sum, row) => sum + Number(row.openAmount || 0), 0);
       return {
         customerId: balance.customerId, customer, profile: profile || null,
+        sentDue: sentDue.byCustomer.get(balance.customerId)?.due || 0, sentDueOrders: sentDue.byCustomer.get(balance.customerId)?.orders.length || 0,
         balance: roundMoney(balance.debit - balance.credit), openInvoices: roundMoney(openInvoices), overdue: roundMoney(overdue),
         unallocatedCredit: roundMoney(
           (payments as any[]).filter((row) => row.customerId === balance.customerId).reduce((sum, row) => sum + Number(row.unappliedAmount || 0), 0)
@@ -1056,7 +1273,7 @@ export class ReceivablesService {
         openTaskCount: (tasksByCustomer.get(balance.customerId) || []).length,
         nextDueDate: customerInvoices.find((row) => Number(row.openAmount || 0) > 0)?.dueDate || null,
       };
-    }).filter((row) => row.customer && matches(row.customer)).sort((a, b) => b.balance - a.balance || String(a.customerId).localeCompare(String(b.customerId)));
+    }).filter((row) => row.customer && matches(row.customer)).sort((a, b) => b.sentDue - a.sentDue || b.balance - a.balance || String(a.customerId).localeCompare(String(b.customerId)));
     const accounts = allAccounts.slice(skip, skip + take);
     // Every open invoice, most overdue and largest first, searched like the accounts, in pages.
     const queue = (invoices as any[])
@@ -1075,6 +1292,8 @@ export class ReceivablesService {
     const currentMonthRefunds = Number(monthRefunds._sum?.debit || 0);
     return {
       kpis: {
+        // What customers owe for goods already sent, billed or not. "receivable" is the part on invoices.
+        sentDue: sentDue.total, sentDueOrders: sentDue.orderCount,
         receivable: position.receivable, overdue: position.overdue,
         currentMonthCollections: roundMoney(Number(monthReceipts._sum?.amount || 0) - currentMonthRefunds),
         currentMonthReceipts: roundMoney(Number(monthReceipts._sum?.amount || 0)), currentMonthRefunds: roundMoney(currentMonthRefunds),

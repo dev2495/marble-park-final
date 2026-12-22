@@ -1,5 +1,6 @@
 "use client";
 
+import { uploadDeliveryProof } from '@/lib/image-upload';
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { gql, useMutation, useQuery } from "@apollo/client";
@@ -415,13 +416,7 @@ function OutCard({
     setUploading(true);
     setUploadError("");
     try {
-      const form = new FormData();
-      form.append("file", file);
-      form.append("scope", "delivery-proof");
-      const response = await fetch("/api/upload", { method: "POST", body: form });
-      const json = await response.json().catch(() => ({}));
-      if (!response.ok || !json.publicUrl) throw new Error(json.error || "Photo upload failed");
-      setPhotoUrl(json.publicUrl);
+      setPhotoUrl(await uploadDeliveryProof(file));
     } catch (caught: any) {
       setUploadError(caught?.message || "Photo upload failed");
     } finally {

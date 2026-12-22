@@ -1722,7 +1722,8 @@ export class DispatchService {
           const factor = stockFactor(product);
           let nextDispatched = Number(orderLine.dispatchedQuantity || 0) + quantity;
           if (factor > 1) {
-            const sent = await tx.dispatchLine.aggregate({ where: { salesOrderLineId: orderLine.id, status: { in: ['dispatched', 'delivered'] } }, _sum: { dispatchedQuantity: true } });
+            // A failed delivery still counts: its goods have left and are either on the way back or go out again.
+            const sent = await tx.dispatchLine.aggregate({ where: { salesOrderLineId: orderLine.id, status: { in: ['dispatched', 'delivered', 'failed_delivery'] } }, _sum: { dispatchedQuantity: true } });
             nextDispatched = Math.floor(Number(sent._sum?.dispatchedQuantity || 0) / factor + 1e-9);
           }
           nextDispatched = Math.min(Number(orderLine.orderedQuantity || 0), nextDispatched);

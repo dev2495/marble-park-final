@@ -802,7 +802,8 @@ export class OrderChangesService {
       const finishedText = freshOrder?.status === 'delivered' && order.status !== 'delivered' ? ' Nothing is left to send: the order is now delivered.'
         : freshOrder?.status === 'dispatched' && order.status !== 'dispatched' ? ' Nothing is left to send: everything is on its way.' : '';
       const advance = n(freshOrder?.advanceAmount);
-      const paidOver = Math.max(0, round2(n((await tx.customerPayment.aggregate({ where: { salesOrderId: order.id, status: 'posted' }, _sum: { amount: true } }))?._sum?.amount) - newOrderTotal));
+      // The one money reading: refunds already paid back and goods returned are taken into account.
+      const paidOver = (await loadOrderMoney(tx, [order.id])).get(order.id)?.extraPaid || 0;
       const fromText = product ? sellingText(product, toBaseQty(product, oldQty)) : `${oldQty} ${unitWord}`;
       const toText = product ? sellingText(product, toBaseQty(product, newQty)) : `${newQty} ${unitWord}`;
       const filled = fills.map((fill) => ({ salesOrderId: fill.salesOrderId, orderNumber: fill.orderNumber, quantity: fill.sellingQuantity, unit: fill.unit, text: fill.text }));
@@ -817,7 +818,7 @@ export class OrderChangesService {
         releasedHeldText: releasedHeld > 0 ? sellingText(product, releasedHeld) : '', lots, filled, onPurchaseOrder, demandsCancelled,
         oldLineTotal: round2(oldLineTotal), newLineTotal: lineMoney.grossLineTotal, oldOrderTotal: round2(oldOrderTotal), newOrderTotal,
         advanceAmount: advance, paidOver, paymentStatus: freshOrder?.paymentStatus || order.paymentStatus, lastOpenLine, orderStatus: freshOrder?.status || order.status,
-        message: `${line.sku} on ${order.orderNumber} ${newQty === 0 ? 'cancelled' : `reduced from ${fromText} to ${toText}`}. Order value ${money(round2(oldOrderTotal))} → ${money(newOrderTotal)}.${stockParts.length ? ` ${stockParts.join('; ')}.` : ''}${onPoText}${paidOver > 0 ? ` The customer has paid ${money(paidOver)} more than the new order value; refund it or keep it on their account.` : ''}${lastOpenLine ? ' This was the last open line. Use Cancel order to close the order.' : ''}${finishedText}`,
+        message: `${line.sku} on ${order.orderNumber} ${newQty === 0 ? 'cancelled' : `reduced from ${fromText} to ${toText}`}. Order value ${money(round2(oldOrderTotal))} → ${money(newOrderTotal)}.${stockParts.length ? ` ${stockParts.join('; ')}.` : ''}${onPoText}${paidOver > 0 ? ` The customer has paid ${money(paidOver)} more than this order needs. Refund it or use it on another order, from Customer Accounts.` : ''}${lastOpenLine ? ' This was the last open line. Use Cancel order to close the order.' : ''}${finishedText}`,
       };
       await tx.auditEvent.create({
         data: {
