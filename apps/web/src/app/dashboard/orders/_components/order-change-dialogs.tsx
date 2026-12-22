@@ -17,6 +17,7 @@ import { money, qtyText } from './order-format';
 export const MOVE_ORDER_STOCK = gql`mutation MoveOrderStock($input: MoveOrderStockInput!) { moveOrderStock(input: $input) }`;
 export const RELEASE_ORDER_STOCK = gql`mutation ReleaseOrderStock($input: ReleaseOrderStockInput!) { releaseOrderStock(input: $input) }`;
 export const REDUCE_ORDER_LINE = gql`mutation ReduceOrderLine($input: ReduceOrderLineInput!) { reduceOrderLine(input: $input) }`;
+export const INCREASE_ORDER_LINE = gql`mutation IncreaseOrderLine($input: IncreaseOrderLineInput!) { increaseOrderLine(input: $input) }`;
 export const SET_DELIVER_COMPLETE = gql`mutation SetOrderDeliverComplete($salesOrderId: ID!, $value: Boolean!, $reason: String) { setOrderDeliverComplete(salesOrderId: $salesOrderId, value: $value, reason: $reason) }`;
 const WAITING_FOR = gql`query OrderLinesWaitingFor($productId: ID!, $excludeSalesOrderId: ID) { orderLinesWaitingFor(productId: $productId, excludeSalesOrderId: $excludeSalesOrderId) }`;
 
@@ -224,6 +225,62 @@ export function ReduceLineDialog({ open, line, order, onChanged, notify, onClose
           </div>
         ) : null}
         <ReasonBox id="reduce-reason" value={reason} onChange={setReason} placeholder="For example: customer measured again" />
+        <ErrorText text={error} />
+      </div>
+    </ConfirmDialog>
+  );
+}
+
+/** Order more of one line at the order's own rate, with a preview of the money change. */
+export function IncreaseLineDialog({ open, line, order, onChanged, notify, onClose }: Done & { open: boolean; line: any; order: any }) {
+  const [increase] = useMutation(INCREASE_ORDER_LINE);
+  const busy = useBusyAction();
+  const [quantity, setQuantity] = useState('');
+  const [reason, setReason] = useState('');
+  const [error, setError] = useState('');
+  const [key, setKey] = useState(newKey);
+  useEffect(() => {
+    if (!open) return;
+    setReason(''); setError(''); setKey(newKey()); setQuantity(String(Number(line?.ordered || 0)));
+  }, [open, line?.id, line?.ordered]);
+  const ordered = Number(line?.ordered || 0);
+  const qty = wholeNumber(quantity);
+  const more = qty > ordered;
+  const lineTotal = Number(line?.lineTotal || 0);
+  const newLineTotal = more && ordered > 0 ? (lineTotal * qty) / ordered : lineTotal;
+  const orderTotal = Number(order?.totalAmount || 0);
+  const confirm = () => busy.run('increase', async () => {
+    setError('');
+    try {
+      const result = (await increase({ variables: { input: { salesOrderLineId: line.id, newQuantity: qty, reason: reason.trim(), idempotencyKey: key } } })).data?.increaseOrderLine;
+      await onChanged();
+      notify(result?.message || 'Line changed.');
+      onClose();
+    } catch (failure) {
+      setError(describeApolloError(failure, 'IncreaseOrderLine').message);
+    }
+  });
+  return (
+    <ConfirmDialog
+      open={open}
+      onOpenChange={(next) => { if (!next) onClose(); }}
+      title={`Increase ${line?.sku || 'this line'}`}
+      description={`Ordered ${qtyText(ordered, line)}. The extra is added at this order's own rate. Free stock is held for it first; the rest waits and shows in Procurement, To order.`}
+      confirmLabel="Increase line"
+      busy={busy.isBusy('increase')}
+      confirmDisabled={!more || !reason.trim()}
+      onConfirm={confirm}
+    >
+      <div className="space-y-3">
+        <Field label={`New total quantity (${line?.unitLabel || 'units'})`} htmlFor="increase-qty" hint={more ? `${qtyText(qty - ordered, line)} more` : `Enter more than ${ordered}`}>
+          <Input id="increase-qty" type="number" min={ordered + 1} step={1} inputMode="numeric" value={quantity} onChange={(event) => setQuantity(event.target.value)} />
+        </Field>
+        {more ? (
+          <div className="rounded-lg border border-[var(--line)] bg-[var(--bg-soft)] px-3 py-2 text-xs font-semibold text-[var(--ink-3)]" aria-live="polite">
+            <p>Line {money(lineTotal)} → <b className="text-[var(--ink)]">{money(newLineTotal)}</b> · Order {money(orderTotal)} → <b className="text-[var(--ink)]">{money(orderTotal - lineTotal + newLineTotal)}</b></p>
+          </div>
+        ) : null}
+        <ReasonBox id="increase-reason" value={reason} onChange={setReason} placeholder="For example: customer needs more for the balcony" />
         <ErrorText text={error} />
       </div>
     </ConfirmDialog>

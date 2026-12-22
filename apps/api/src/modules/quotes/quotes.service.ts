@@ -25,6 +25,7 @@ import { ACTIVE_DEMAND_STATUSES, demandNotOnPoQuantity, demandOnPurchaseOrder, s
 import { addToUnits, loadWaitingSupply, unitLabel, unitsText, waitingDetail, type UnitQuantity } from '../fulfilment/order-readings';
 import { takeStockForNewOrderTx } from '../fulfilment/order-changes.service';
 import { loadOrderMoney } from '../receivables/order-money';
+import { assertCustomerCreditAvailableTx, customerCreditPositionTx } from '../receivables/credit-position';
 import { indiaDateWhere } from '../common/india-time';
 import { CUSTOMER_MOBILE_KEY_SQL, mobileKey } from '../common/phone';
 
@@ -1198,60 +1199,11 @@ export class QuotesService {
     } as any) as any;
   }
 
-  // What a customer already owes or has committed on credit, against their limit.
-  private async customerCreditPositionTx(tx: any, customerId: string) {
-    const profile = await tx.customerCreditProfile.findUnique({ where: { customerId } });
-    const creditLimit = Number(profile?.creditLimit || 0);
-    const [ledger, creditOrders] = await Promise.all([
-      tx.customerLedgerEntry.aggregate({
-        where: { customerId },
-        _sum: { debit: true, credit: true },
-      }),
-      tx.salesOrder.findMany({
-        where: { customerId, paymentMode: 'credit', status: { not: 'cancelled' } },
-        select: { id: true, totalAmount: true },
-      }),
-    ]);
-    const orderIds = creditOrders.map((order: any) => order.id);
-    const billed = orderIds.length
-      ? await tx.salesInvoice.groupBy({
-          by: ['salesOrderId'],
-          where: { salesOrderId: { in: orderIds }, status: { not: 'void' } },
-          _sum: { totalAmount: true },
-        })
-      : [];
-    const billedByOrder = new Map(billed.map((row: any) => [row.salesOrderId, Number(row._sum?.totalAmount || 0)]));
-    const unbilledCommitment = creditOrders.reduce(
-      (sum: number, order: any) => sum + Math.max(0, Number(order.totalAmount || 0) - Number(billedByOrder.get(order.id) || 0)),
-      0,
-    );
-    const ledgerExposure = Number(ledger._sum.debit || 0) - Number(ledger._sum.credit || 0);
-    const exposure = Math.max(0, ledgerExposure + unbilledCommitment);
-    return {
-      creditHold: Boolean(profile?.creditHold),
-      holdReason: profile?.holdReason || '',
-      creditLimit,
-      exposure: Number(exposure.toFixed(2)),
-      available: creditLimit > 0 ? Number(Math.max(0, creditLimit - exposure).toFixed(2)) : null,
-    };
-  }
-
   /** Credit room shown on the direct order desk before choosing Credit. */
   async customerCreditPosition(customerId: string) {
     const id = String(customerId || '').trim();
     if (!id) throw new BadRequestException('Select a customer.');
-    return this.customerCreditPositionTx(this.prisma, id);
-  }
-
-  private async assertCustomerCreditAvailableTx(tx: any, customerId: string, additionalAmount: number) {
-    const position = await this.customerCreditPositionTx(tx, customerId);
-    if (position.creditHold) {
-      throw new BadRequestException(position.holdReason || 'This customer is on credit hold. Release the hold before creating a credit sales order.');
-    }
-    if (position.creditLimit <= 0) return;
-    if (position.exposure + additionalAmount > position.creditLimit + 0.01) {
-      throw new BadRequestException(`Credit limit exceeded. Current committed exposure is ₹${position.exposure.toFixed(2)} against a limit of ₹${position.creditLimit.toFixed(2)}.`);
-    }
+    return customerCreditPositionTx(this.prisma, id);
   }
 
   async createSalesOrderFromQuote(input: CreateSalesOrderInput, actorUserId: string) {
@@ -1300,7 +1252,7 @@ export class QuotesService {
             throw new BadRequestException('Advance amount must be between zero and the selected order total.');
           }
           if (paymentMode === 'credit') {
-            await this.assertCustomerCreditAvailableTx(tx, latestQuote.customerId, totalAmount);
+            await assertCustomerCreditAvailableTx(tx, latestQuote.customerId, totalAmount);
           }
           const paymentStatus = paymentMode === 'credit' ? 'credit' : advanceAmount >= totalAmount ? 'paid' : advanceAmount > 0 ? 'advance' : 'pending_cash';
           const salesOrderId = ulid();
@@ -1497,7 +1449,7 @@ export class QuotesService {
           if (existing) return existing;
           await this.assertOneOffStockTx(tx, lines);
           if (paymentMode === 'credit') {
-            await this.assertCustomerCreditAvailableTx(tx, customerId, commercial.totals.grandTotal);
+            await assertCustomerCreditAvailableTx(tx, customerId, commercial.totals.grandTotal);
           }
           const lead = await tx.lead.create({
             data: {

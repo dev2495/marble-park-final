@@ -4,10 +4,12 @@ import { documentParty } from '@marble-park/pricing-contract/document-party';
 import { PrismaService } from '../prisma/prisma.service';
 import { fillBackordersTx, refreshOrderLineStockTx, sellingText, sellingUnitLabel, type BackorderFill } from '../common/backorder-fill';
 import { applyLotStockPostingTx } from '../common/lot-stock-posting';
-import { reservableLotQuantityTx } from '../common/lot-allocation';
+import { reservableLotQuantityTx, reserveAvailableLotsTx } from '../common/lot-allocation';
+import { assertOneOffOrderStockTx } from '../common/one-off';
+import { assertCustomerCreditAvailableTx } from '../receivables/credit-position';
 import { normalizeJsonLines, quoteLineKey, syncSalesOrderLinesForQuoteTx } from '../common/stock-posting';
 import { stockFactor, toBaseQty, toSellingQtyFloor } from '../common/stock-units';
-import { TERMINAL_DEMAND_STATUSES, activeDemandStatus, demandNotOnPoQuantity, demandOnPurchaseOrder, notOnPoQuantity } from '../common/demand-status';
+import { ACTIVE_DEMAND_STATUSES, TERMINAL_DEMAND_STATUSES, activeDemandStatus, demandNotOnPoQuantity, demandOnPoQuantity, demandOnPurchaseOrder, notOnPoQuantity } from '../common/demand-status';
 import { commercialTotalsFromLines, priceQuoteLines } from '../common/pricing';
 import { withSerializableRetry } from '../common/serializable-retry';
 import { refreshOrderFulfilmentStatusTx } from '../common/order-fulfilment-status';
@@ -18,6 +20,7 @@ import { cashPaymentStatus, loadOrderMoney } from '../receivables/order-money';
 //  - move held stock from one order line to another (the same lots move, the first order is owed),
 //  - release held stock back to the shelf (it goes to other waiting orders by the standard rule),
 //  - reduce or cancel one order line (waiting quantity first, then held stock; money scales),
+//  - increase one order line (free stock first, the rest waits; same rate),
 //  - deliver-complete-only flag, batch-mix warnings, and who holds stock of an item.
 // Every change runs in one Serializable transaction, writes an AuditEvent on each order it
 // touches and tells the order's salesperson and the owner. Stock counts base units
@@ -777,45 +780,7 @@ export class OrderChangesService {
         }
       }
 
-      // Money: the order's JSON lines are what a quote sync rebuilds the order lines from, so they change too.
-      const ratio = newQty / oldQty;
-      const jsonLines = normalizeJsonLines(order.lines);
-      const index = jsonLines.findIndex((row: any, i: number) => String(row.lineKey || quoteLineKey(row, i)) === line.lineKey || (line.quoteLineId && row.quoteLineId === line.quoteLineId));
-      // A quote order rebuilds its lines from this JSON: without the line there, the next sync would undo the change.
-      if (index < 0 && order.quoteId) throw new BadRequestException(`${line.sku} could not be matched on ${order.orderNumber}'s saved lines. Nothing was changed.`);
-      const oldJson = index >= 0 ? jsonLines[index] : null;
-      const scaled = oldJson && newQty > 0 ? this.scaleLine(oldJson, oldQty, newQty) : null;
-      const nextLines = index < 0 ? jsonLines : newQty > 0 ? jsonLines.map((row: any, i: number) => (i === index ? scaled : row)) : jsonLines.filter((_row: any, i: number) => i !== index);
-      const oldLineTotal = n(line.grossLineTotal || line.lineTotal);
-      const lineMoney = scaled
-        ? { taxableValue: n(scaled.taxableValue), taxAmount: n(scaled.taxAmount), grossLineTotal: n(scaled.grossLineTotal ?? scaled.lineTotal), quoteDiscountAllocatedInclusive: n(scaled.quoteDiscountAllocatedInclusive) }
-        : newQty === 0
-          ? { taxableValue: 0, taxAmount: 0, grossLineTotal: 0, quoteDiscountAllocatedInclusive: 0 }
-          : { taxableValue: round2(n(line.taxableValue) * ratio), taxAmount: round2(n(line.taxAmount) * ratio), grossLineTotal: round2(oldLineTotal * ratio), quoteDiscountAllocatedInclusive: round2(n(line.quoteDiscountAllocatedInclusive) * ratio) };
-      const oldOrderTotal = n(order.totalAmount);
-      const totals = index >= 0 ? commercialTotalsFromLines(nextLines) : null;
-      const newOrderTotal = totals ? totals.grandTotal : round2(oldOrderTotal - oldLineTotal + lineMoney.grossLineTotal);
-      const documents = meta(order.documents);
-      await tx.salesOrder.update({
-        where: { id: order.id },
-        data: {
-          lines: nextLines, totalAmount: newOrderTotal,
-          documents: { ...documents, ...(totals ? { pricing: { ...meta(documents.pricing), ...totals, subtotal: totals.specialValueInclusive } } : {}) },
-          updatedAt: new Date(),
-        },
-      });
-      await tx.salesOrderLine.update({
-        where: { id: line.id },
-        data: {
-          orderedQuantity: newQty,
-          taxableValue: lineMoney.taxableValue, taxAmount: lineMoney.taxAmount, grossLineTotal: lineMoney.grossLineTotal, lineTotal: lineMoney.grossLineTotal,
-          taxableValueInclusive: lineMoney.taxableValue, taxAmountInclusive: lineMoney.taxAmount, grossLineTotalInclusive: lineMoney.grossLineTotal,
-          quoteDiscountAllocatedInclusive: lineMoney.quoteDiscountAllocatedInclusive,
-          ...(newQty === 0 ? { status: 'cancelled', reservedQuantity: 0, backorderedQuantity: 0 } : {}),
-          metadata: { ...meta(line.metadata), ...(scaled ? { snapshot: scaled } : {}), reductions: [...(Array.isArray(meta(line.metadata).reductions) ? meta(line.metadata).reductions : []), { from: oldQty, to: newQty, reason, by: actorUserId, at: new Date().toISOString() }] },
-          updatedAt: new Date(),
-        },
-      });
+      const { oldLineTotal, lineMoney, oldOrderTotal, newOrderTotal } = await this.applyLineQuantityTx(tx, { order, line, oldQty, newQty, reason, actorUserId });
 
       // The quote offers the quantity again ("Order remaining").
       if (order.quoteId) await this.returnQuantityToQuoteTx(tx, order.quoteId, line.lineKey, oldQty - newQty);
@@ -868,6 +833,138 @@ export class OrderChangesService {
       ]);
       return result;
     });
+  }
+
+  /**
+   * Orders more of one line, at the rate already on the order, instead of cancelling the order and making
+   * it again. Free stock is held first; the rest waits. What this line's own purchase order already
+   * brings beyond its need covers the waiting part before anything more is asked for.
+   */
+  increaseOrderLine(input: { salesOrderLineId: string; newQuantity: number; reason: string; idempotencyKey?: string }, actorUserId: string) {
+    return this.serializable(async (tx) => {
+      const reason = cleanReason(input.reason, 'Enter why the line is increased. The salesperson sees it.');
+      const idempotencyKey = String(input.idempotencyKey || '').trim();
+      const repeated = await repeatedResultTx(tx, 'order.line_increased', idempotencyKey);
+      if (repeated) return repeated;
+      const { line, order, product } = await loadLineTx(tx, input.salesOrderLineId);
+      if (!isLive(order) || order.status === 'dispatched') {
+        throw new BadRequestException(order.status === 'dispatched' || order.status === 'delivered'
+          ? `Everything on ${order.orderNumber} has already left. Make a new order for the extra quantity.`
+          : `${order.orderNumber} is ${order.status}.`);
+      }
+      const oldQty = n(line.orderedQuantity);
+      if (String(line.status) === 'cancelled' || oldQty <= 0) throw new BadRequestException(`${line.sku} on ${order.orderNumber} is cancelled. Make a new order for it.`);
+      if (!product) throw new BadRequestException(`${line.sku} is a special-order item. Make a new order for the extra quantity.`);
+      const unitWord = sellingUnitLabel(product);
+      const { selling: newQty } = sellingToBase(product, input.newQuantity, line.sku);
+      if (newQty <= oldQty) throw new BadRequestException(`Enter more than the ordered ${oldQty} ${unitWord}. To order less, use Reduce or cancel line.`);
+      // One-off items are never bought again: the extra must be on the shelf.
+      await assertOneOffOrderStockTx(tx, [{ productId: product.id, qty: newQty - oldQty }]);
+
+      const actorName = await actorNameTx(tx, actorUserId);
+      const { oldLineTotal, lineMoney, oldOrderTotal, newOrderTotal } = await this.applyLineQuantityTx(tx, { order, line, oldQty, newQty, reason, actorUserId });
+      // The new total is already saved, so the credit position includes it: ask for no more than that.
+      if (order.paymentMode === 'credit') await assertCustomerCreditAvailableTx(tx, order.customerId, 0);
+
+      const extraBase = toBaseQty(product, newQty) - toBaseQty(product, oldQty);
+      const heldBase = await this.holdFreeStockTx(tx, { order, line, product, base: extraBase, actorUserId });
+      const waitingBase = extraBase - heldBase;
+      const coming = waitingBase > 0 ? await this.addWaitingTx(tx, { order, line, product, base: waitingBase, reason, actorUserId }) : { onPo: 0, toOrder: 0 };
+
+      if (order.quoteId) await this.returnQuantityToQuoteTx(tx, order.quoteId, line.lineKey, oldQty - newQty);
+      await refreshLinesTx(tx, order, [line.id], product);
+      await this.syncPaymentStatusTx(tx, order.id);
+      await refreshOrderFulfilmentStatusTx(tx, order.id);
+
+      const freshOrder = await tx.salesOrder.findUnique({ where: { id: order.id }, select: { paymentStatus: true, status: true } });
+      const fromText = sellingText(product, toBaseQty(product, oldQty));
+      const toText = sellingText(product, toBaseQty(product, newQty));
+      const stockText = [
+        heldBase > 0 ? `${sellingText(product, heldBase)} held from stock` : '',
+        coming.onPo > 0 ? `${sellingText(product, coming.onPo)} covered by goods already on a purchase order` : '',
+        coming.toOrder > 0 ? `${sellingText(product, coming.toOrder)} to order from the supplier` : '',
+      ].filter(Boolean).join('; ');
+      const result = {
+        salesOrderId: order.id, orderNumber: order.orderNumber, salesOrderLineId: line.id, sku: line.sku, unit: unitWord, fromQuantity: oldQty, toQuantity: newQty,
+        heldText: heldBase > 0 ? sellingText(product, heldBase) : '', onPurchaseOrderText: coming.onPo > 0 ? sellingText(product, coming.onPo) : '', toOrderText: coming.toOrder > 0 ? sellingText(product, coming.toOrder) : '',
+        oldLineTotal: round2(oldLineTotal), newLineTotal: lineMoney.grossLineTotal, oldOrderTotal: round2(oldOrderTotal), newOrderTotal,
+        paymentStatus: freshOrder?.paymentStatus || order.paymentStatus, orderStatus: freshOrder?.status || order.status,
+        message: `${line.sku} on ${order.orderNumber} increased from ${fromText} to ${toText}. Order value ${money(round2(oldOrderTotal))} → ${money(newOrderTotal)}. ${stockText}.`,
+      };
+      await tx.auditEvent.create({
+        data: {
+          id: ulid(), actorUserId, action: 'order.line_increased', entityType: 'SalesOrder', entityId: order.id,
+          summary: `${actorName} increased ${line.sku} from ${fromText} to ${toText} on ${order.orderNumber}. Reason: ${reason}. Order value ${money(round2(oldOrderTotal))} → ${money(newOrderTotal)}. ${stockText}.`,
+          metadata: JSON.parse(JSON.stringify({ salesOrderId: order.id, salesOrderLineId: line.id, productId: line.productId, sku: line.sku, quantity: newQty - oldQty, unit: unitWord, fromQuantity: oldQty, toQuantity: newQty, reason, oldOrderTotal, newOrderTotal, idempotencyKey: idempotencyKey || null, result })),
+        },
+      });
+      const message = `${line.sku} on ${order.orderNumber} increased from ${fromText} to ${toText} by ${actorName}. Reason: ${reason}. ${stockText}. Order value is now ${money(newOrderTotal)}.`;
+      const metadata = { salesOrderId: order.id, sku: line.sku, fromQuantity: oldQty, toQuantity: newQty, reason };
+      await notifyTx(tx, [
+        { title: 'Order line increased', message, order, targetUserId: order.ownerId, metadata },
+        { title: 'Order line increased', message, order, targetRole: 'owner', metadata },
+        { title: 'Order line increased', message, order, targetRole: 'dispatch_ops', metadata },
+      ]);
+      return result;
+    });
+  }
+
+  /** Holds free stock for a line, as when an order is made: whole boxes only for a box-only tile. Returns base units held. */
+  private async holdFreeStockTx(tx: any, args: { order: any; line: any; product: any; base: number; actorUserId: string }) {
+    const { order, line, product, base, actorUserId } = args;
+    const factor = stockFactor(product);
+    let quantity = Math.min(base, await reservableLotQuantityTx(tx, product.id));
+    if (quantity < base && factor > 1 && !product.allowLoose) quantity = Math.floor(quantity / factor) * factor;
+    if (quantity <= 0) return 0;
+    const reservation = await tx.reservation.create({ data: {
+      id: ulid(), quoteId: order.quoteId || null, salesOrderId: order.id, salesOrderLineId: line.id, productId: product.id, quantity, status: 'reserved', updatedAt: new Date(),
+    } });
+    const allocations = await reserveAvailableLotsTx(tx, { reservationId: reservation.id, salesOrderLineId: line.id, productId: product.id, quantity, actorUserId, quoteId: order.quoteId || null, orderNumber: order.orderNumber });
+    const locations = Array.from(new Set(allocations.map((row: any) => row.locationId)));
+    await tx.reservation.update({ where: { id: reservation.id }, data: { locationId: locations.length === 1 ? locations[0] : null, updatedAt: new Date() } });
+    return quantity;
+  }
+
+  /**
+   * More of the line waits for stock. It joins the line's own waiting row and purchase demand when there
+   * is one, best the one whose POs bring more than the row waits for (after an earlier reduce, or goods
+   * taken over from a cancelled order), so those goods are not bought twice. Returns, of `base`, what is
+   * already on a PO and what is still to order.
+   */
+  private async addWaitingTx(tx: any, args: { order: any; line: any; product: any; base: number; reason: string; actorUserId: string }) {
+    const { order, line, product, base, reason, actorUserId } = args;
+    const now = new Date();
+    const rows = await tx.reservation.findMany({ where: { salesOrderLineId: line.id, status: { in: ['backordered', 'released'] } }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] }) as any[];
+    const demands = rows.length ? await tx.purchaseDemand.findMany({ where: { sourceReservationId: { in: rows.map((row) => row.id) }, status: { in: ACTIVE_DEMAND_STATUSES } } }) as any[] : [];
+    const options = demands.map((demand) => {
+      const row = rows.find((item) => item.id === demand.sourceReservationId);
+      const waits = row.status === 'backordered' ? n(row.quantity) : 0;
+      // What its POs still bring, in full: more than the demand itself needs when it was reduced or took goods over.
+      const incoming = Math.max(demandOnPoQuantity(demand), n(demand.orderedQuantity) - n(demand.receivedQuantity));
+      return { demand, row, waits, incoming, spare: Math.max(0, incoming - waits) };
+    }).filter((item) => item.waits > 0 || item.spare > 0).sort((a, b) => b.spare - a.spare);
+    const best = options[0];
+    if (!best) {
+      const row = await tx.reservation.create({ data: {
+        id: ulid(), quoteId: order.quoteId || null, salesOrderId: order.id, salesOrderLineId: line.id, productId: product.id, quantity: base, status: 'backordered', owed: false,
+        metadata: { increased: { reason, by: actorUserId, at: now.toISOString() } }, updatedAt: now,
+      } });
+      await createDemandForReservationTx(tx, { reservation: row, order, product, note: `line increased, ${sellingText(product, base)} more needed`, metadata: { increased: true } });
+      return { onPo: 0, toOrder: base };
+    }
+    const waits = best.waits + base;
+    await tx.reservation.update({ where: { id: best.row.id }, data: { quantity: waits, status: 'backordered', updatedAt: now } });
+    const received = n(best.demand.receivedQuantity);
+    // The on-a-PO part is written out in full: a row that read as wholly on its PO now has a part still to order.
+    const next = { ...best.demand, status: 'open', orderedQuantity: received + best.incoming, quantity: received + Math.max(best.incoming, waits) };
+    const demandMeta = meta(best.demand.metadata);
+    await tx.purchaseDemand.update({ where: { id: best.demand.id }, data: {
+      quantity: next.quantity, orderedQuantity: next.orderedQuantity, status: activeDemandStatus(next),
+      metadata: { ...demandMeta, increasedByOrderChange: [...(Array.isArray(demandMeta.increasedByOrderChange) ? demandMeta.increasedByOrderChange : []), { quantity: base, reason, by: actorUserId, at: now.toISOString() }] },
+      updatedAt: now,
+    } });
+    const onPo = Math.min(base, best.spare);
+    return { onPo, toOrder: base - onPo };
   }
 
   /** Deliver complete only: part challans are refused (an owner can override on the challan). */
@@ -1013,6 +1110,55 @@ export class OrderChangesService {
 
   // ---------------------------------------------------------------- helpers
 
+  /**
+   * The line at its new quantity, at the same rates: the order's JSON lines (what a quote sync rebuilds
+   * the order lines from), the order line, and the order total. Reduce and increase both use it.
+   */
+  private async applyLineQuantityTx(tx: any, args: { order: any; line: any; oldQty: number; newQty: number; reason: string; actorUserId: string }) {
+    const { order, line, oldQty, newQty, reason, actorUserId } = args;
+    const ratio = newQty / oldQty;
+    const jsonLines = normalizeJsonLines(order.lines);
+    const index = jsonLines.findIndex((row: any, i: number) => String(row.lineKey || quoteLineKey(row, i)) === line.lineKey || (line.quoteLineId && row.quoteLineId === line.quoteLineId));
+    // A quote order rebuilds its lines from this JSON: without the line there, the next sync would undo the change.
+    if (index < 0 && order.quoteId) throw new BadRequestException(`${line.sku} could not be matched on ${order.orderNumber}'s saved lines. Nothing was changed.`);
+    const oldJson = index >= 0 ? jsonLines[index] : null;
+    const scaled = oldJson && newQty > 0 ? this.scaleLine(oldJson, oldQty, newQty) : null;
+    const nextLines = index < 0 ? jsonLines : newQty > 0 ? jsonLines.map((row: any, i: number) => (i === index ? scaled : row)) : jsonLines.filter((_row: any, i: number) => i !== index);
+    const oldLineTotal = n(line.grossLineTotal || line.lineTotal);
+    const lineMoney = scaled
+      ? { taxableValue: n(scaled.taxableValue), taxAmount: n(scaled.taxAmount), grossLineTotal: n(scaled.grossLineTotal ?? scaled.lineTotal), quoteDiscountAllocatedInclusive: n(scaled.quoteDiscountAllocatedInclusive) }
+      : newQty === 0
+        ? { taxableValue: 0, taxAmount: 0, grossLineTotal: 0, quoteDiscountAllocatedInclusive: 0 }
+        : { taxableValue: round2(n(line.taxableValue) * ratio), taxAmount: round2(n(line.taxAmount) * ratio), grossLineTotal: round2(oldLineTotal * ratio), quoteDiscountAllocatedInclusive: round2(n(line.quoteDiscountAllocatedInclusive) * ratio) };
+    const oldOrderTotal = n(order.totalAmount);
+    const totals = index >= 0 ? commercialTotalsFromLines(nextLines) : null;
+    const newOrderTotal: number = totals ? totals.grandTotal : round2(oldOrderTotal - oldLineTotal + lineMoney.grossLineTotal);
+    const documents = meta(order.documents);
+    await tx.salesOrder.update({
+      where: { id: order.id },
+      data: {
+        lines: nextLines, totalAmount: newOrderTotal,
+        documents: { ...documents, ...(totals ? { pricing: { ...meta(documents.pricing), ...totals, subtotal: totals.specialValueInclusive } } : {}) },
+        updatedAt: new Date(),
+      },
+    });
+    const history = newQty > oldQty ? 'increases' : 'reductions';
+    const lineMeta = meta(line.metadata);
+    await tx.salesOrderLine.update({
+      where: { id: line.id },
+      data: {
+        orderedQuantity: newQty,
+        taxableValue: lineMoney.taxableValue, taxAmount: lineMoney.taxAmount, grossLineTotal: lineMoney.grossLineTotal, lineTotal: lineMoney.grossLineTotal,
+        taxableValueInclusive: lineMoney.taxableValue, taxAmountInclusive: lineMoney.taxAmount, grossLineTotalInclusive: lineMoney.grossLineTotal,
+        quoteDiscountAllocatedInclusive: lineMoney.quoteDiscountAllocatedInclusive,
+        ...(newQty === 0 ? { status: 'cancelled', reservedQuantity: 0, backorderedQuantity: 0 } : {}),
+        metadata: { ...lineMeta, ...(scaled ? { snapshot: scaled } : {}), [history]: [...(Array.isArray(lineMeta[history]) ? lineMeta[history] : []), { from: oldQty, to: newQty, reason, by: actorUserId, at: new Date().toISOString() }] },
+        updatedAt: new Date(),
+      },
+    });
+    return { oldLineTotal, lineMoney, oldOrderTotal, newOrderTotal };
+  }
+
   /** The JSON line at the new quantity, priced the same way an order is priced from a quote. */
   private scaleLine(line: any, oldQty: number, newQty: number) {
     const ratio = newQty / oldQty;
@@ -1034,9 +1180,13 @@ export class OrderChangesService {
     }
   }
 
-  /** The current version of the quote gets the quantity back on the same line, so it can be ordered again. */
+  /**
+   * The current version of the quote gets the quantity back on the same line, so it can be ordered again.
+   * A negative quantity (the line was increased) takes more of it: the ordered count may then pass what
+   * was quoted, so a later reduce gives back only what the quote had.
+   */
   private async returnQuantityToQuoteTx(tx: any, quoteId: string, lineKey: string, quantity: number) {
-    if (quantity <= 0) return;
+    if (quantity === 0) return;
     let headId = quoteId;
     for (let guard = 0; guard < 50; guard += 1) {
       const row = await tx.quote.findUnique({ where: { id: headId }, select: { supersededByQuoteId: true } });
@@ -1052,6 +1202,12 @@ export class OrderChangesService {
       where: { id: quoteLine.id },
       data: { orderedQuantity: ordered, status: ordered >= n(quoteLine.quantity) ? 'fully_ordered' : ordered > 0 ? 'partially_ordered' : 'quoted', updatedAt: new Date() },
     });
+    if (quantity < 0) {
+      if (head.status !== 'partially_ordered') return;
+      const rows = await tx.quoteLine.findMany({ where: { quoteId: head.id }, select: { quantity: true, orderedQuantity: true, closedQuantity: true } }) as any[];
+      if (rows.every((row) => n(row.orderedQuantity) + n(row.closedQuantity) >= n(row.quantity))) await tx.quote.update({ where: { id: head.id }, data: { status: 'confirmed', updatedAt: new Date() } });
+      return;
+    }
     if (head.status === 'confirmed') await tx.quote.update({ where: { id: head.id }, data: { status: 'partially_ordered', updatedAt: new Date() } });
   }
 

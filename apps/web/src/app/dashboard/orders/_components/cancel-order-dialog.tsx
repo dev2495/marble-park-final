@@ -66,6 +66,7 @@ export function CancelOrderDialog({ order, onClose, onDone }: {
       confirmDisabled={!reason.trim() || poLoading || Boolean(poError) || undecided}
       onConfirm={confirm}
     >
+      <p className="mb-3 rounded-lg bg-[var(--bg-soft)] px-3 py-2 text-xs font-semibold text-[var(--ink-3)]">Only the quantity changed? Keep this order. Open it, press Change on the line and choose Increase or Reduce.</p>
       <label className="block text-sm font-semibold text-[var(--ink-2)]" htmlFor="cancel-order-reason">Why is the order cancelled? (required)</label>
       <textarea id="cancel-order-reason" value={reason} onChange={(event) => setReason(event.target.value)} rows={3} placeholder="For example: customer changed their mind, ordered by mistake" className="mt-1.5 w-full rounded-lg border border-[var(--line)] bg-[var(--surface)] px-3 py-2 text-sm" />
       {poLoading ? <p className="mt-3 text-sm text-[var(--ink-4)]">Checking purchase orders…</p> : null}

@@ -253,6 +253,22 @@ describe('order changes: move, release, reduce, deliver complete', () => {
     await expectStockBooksAgree(h, tap.id);
   });
 
+  it('increase on a box-only tile holds whole boxes, waits for the rest, and the piece count stays right', async () => {
+    const w = await h.world(admin, { stock: 0 });
+    const tile = await boxOnlyTile(w);
+    await w.receiveGoods({ qty: 45, productId: tile.id, unitCost: 30 });
+    const so = await order(w, [tileLine(w, tile, 2)]);
+    const line = await lineOf(so.id);
+    const result = (await manager.gql(`mutation($input: IncreaseOrderLineInput!) { increaseOrderLine(input: $input) }`, { input: { salesOrderLineId: line.id, newQuantity: 6, reason: 'Balcony added' } })).increaseOrderLine;
+    expect(result).toMatchObject({ fromQuantity: 2, toQuantity: 6, heldText: '2 Box', toOrderText: '2 Box' });
+    expect(await lineOf(so.id)).toMatchObject({ orderedQuantity: 6, reservedQuantity: 4, backorderedQuantity: 2 });
+    expect(await held(so.id)).toBe(40);
+    expect(await waiting(so.id)).toBe(20);
+    expect((await h.prisma.purchaseDemand.findFirst({ where: { sourceOrderId: so.id } }))!.quantity).toBe(20);
+    expect(await expectStockBooksAgree(h, tile.id)).toMatchObject({ onHand: 45, reserved: 40, available: 5 });
+    await expectHoldsAgree(so.id, tile.id, 10);
+  });
+
   it('reduce on a quote order: a quote sync afterwards does not undo it, and the quote offers the quantity again', async () => {
     const w = await h.world(admin, { stock: 0 });
     const tile = await boxOnlyTile(w);

@@ -9,7 +9,7 @@ import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { useBusyAction } from '@/hooks/use-busy-action';
 import { describeApolloError } from '@/lib/apollo-errors';
-import { DeliverCompleteDialog, MoveStockDialog, ReduceLineDialog, ReleaseStockDialog } from './order-change-dialogs';
+import { DeliverCompleteDialog, IncreaseLineDialog, MoveStockDialog, ReduceLineDialog, ReleaseStockDialog } from './order-change-dialogs';
 
 const SET_BILL_TO = gql`mutation SetSalesOrderBillTo($salesOrderId: ID!, $billTo: String) { setSalesOrderBillTo(salesOrderId: $salesOrderId, billTo: $billTo) }`;
 const BATCH_WARNINGS = gql`query OrderBatchWarnings($salesOrderId: ID!) { orderBatchWarnings(salesOrderId: $salesOrderId) }`;
@@ -22,7 +22,7 @@ const actionButton = 'inline-flex min-h-10 items-center rounded-xl border border
 
 /**
  * Order changes on the order page (workstream F): bill-to and deliver-complete-only in the header;
- * move, release and reduce on each line, and a warning when a line carries two batches.
+ * move, release, increase and reduce on each line, and a warning when a line carries two batches.
  * The order page passes everything an action needs and calls `onChanged` after a change.
  * "Reserve now" sits beside these on the line (the page's own button, workstream A's re-run).
  */
@@ -102,9 +102,9 @@ function BillToDialog({ open, detail, onChanged, notify, onClose }: { open: bool
   );
 }
 
-/** The actions cell of one line in the lines table (move, release, reduce, reserve now). */
+/** The actions cell of one line in the lines table (move, release, increase, reduce, reserve now). */
 export function LineActions({ detail, me, onChanged, notify, line }: OrderActionContext & { line: any }): ReactElement | null {
-  const [dialog, setDialog] = useState<'' | 'move' | 'release' | 'reduce'>('');
+  const [dialog, setDialog] = useState<'' | 'move' | 'release' | 'increase' | 'reduce'>('');
   const order = detail?.order || {};
   const { data, refetch } = useQuery(BATCH_WARNINGS, { variables: { salesOrderId: order.id }, skip: !order.id, errorPolicy: 'ignore', fetchPolicy: 'cache-and-network' });
   // The lots a line holds change with moves, fills and picks: read the warnings again then.
@@ -114,10 +114,12 @@ export function LineActions({ detail, me, onChanged, notify, line }: OrderAction
   const live = !['cancelled', 'closed', 'delivered'].includes(String(order.status || ''));
   const canMove = hasRight(me, 'reservations.move') && live && Boolean(line?.productId) && Number(line?.ready || 0) >= 1;
   const canReduce = hasRight(me, 'orders.amend') && order.status !== 'cancelled' && line?.status !== 'cancelled' && Number(line?.ordered || 0) > Number(line?.sent || 0);
+  // Special-order items (no product record) and an order that has fully left need a new order instead.
+  const canIncrease = hasRight(me, 'orders.amend') && live && order.status !== 'dispatched' && Boolean(line?.productId) && line?.status !== 'cancelled' && Number(line?.ordered || 0) > 0;
   const done = { onChanged, notify, onClose: () => setDialog('') };
   return (
     <>
-      {canMove || canReduce ? (
+      {canMove || canIncrease || canReduce ? (
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <button type="button" className="inline-flex min-h-9 items-center rounded-lg border border-[var(--line)] px-2.5 text-xs font-black uppercase" aria-label={`Change ${line?.sku || 'line'}`}>
@@ -127,6 +129,7 @@ export function LineActions({ detail, me, onChanged, notify, line }: OrderAction
           <DropdownMenuContent align="end">
             {canMove ? <DropdownMenuItem onSelect={() => setDialog('move')}>Move stock to another order</DropdownMenuItem> : null}
             {canMove ? <DropdownMenuItem onSelect={() => setDialog('release')}>Release to free stock</DropdownMenuItem> : null}
+            {canIncrease ? <DropdownMenuItem onSelect={() => setDialog('increase')}>Increase quantity</DropdownMenuItem> : null}
             {canReduce ? <DropdownMenuItem danger onSelect={() => setDialog('reduce')}>Reduce or cancel line</DropdownMenuItem> : null}
           </DropdownMenuContent>
         </DropdownMenu>
@@ -138,6 +141,7 @@ export function LineActions({ detail, me, onChanged, notify, line }: OrderAction
       ) : null}
       {canMove ? <MoveStockDialog open={dialog === 'move'} line={line} order={order} {...done} /> : null}
       {canMove ? <ReleaseStockDialog open={dialog === 'release'} line={line} order={order} {...done} /> : null}
+      {canIncrease ? <IncreaseLineDialog open={dialog === 'increase'} line={line} order={order} {...done} /> : null}
       {canReduce ? <ReduceLineDialog open={dialog === 'reduce'} line={line} order={order} {...done} /> : null}
     </>
   );

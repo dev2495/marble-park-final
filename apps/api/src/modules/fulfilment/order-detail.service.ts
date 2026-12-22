@@ -35,6 +35,7 @@ const AUDIT_TITLES: Record<string, string> = {
   'order.stock_moved_in': 'Stock moved in',
   'order.stock_released': 'Stock released',
   'order.line_reduced': 'Line reduced',
+  'order.line_increased': 'Line increased',
   'order.bill_to_changed': 'Bill-to changed',
   'order.deliver_complete_changed': 'Deliver-complete changed',
   'order.allocation_rerun': 'Stock allocation re-run',

@@ -31,6 +31,14 @@ export class ReduceOrderLineInput {
   @Field({ nullable: true }) idempotencyKey?: string;
 }
 
+@InputType()
+export class IncreaseOrderLineInput {
+  @Field(() => ID) salesOrderLineId!: string;
+  @Field(() => Float, { description: 'The new ordered quantity in the line\'s selling unit, more than now.' }) newQuantity!: number;
+  @Field() reason!: string;
+  @Field({ nullable: true }) idempotencyKey?: string;
+}
+
 /** A salesperson sees only their own orders; everyone else with order access sees all. */
 function seesAllOrders(user: SessionUser) {
   return isPrivileged(user) || user.role === 'office_staff' || user.role === 'dispatch_ops';
@@ -106,6 +114,12 @@ export class OrderChangesResolver {
   async reduceOrderLine(@Args('input') input: ReduceOrderLineInput, @Context() ctx: GraphqlRequestContext) {
     const user = await requirePermission(this.prisma, ctx, 'orders.amend');
     return this.changes.reduceOrderLine(input, user.id);
+  }
+
+  @Mutation(() => GraphQLJSON, { description: 'Order more of one line at the order\'s own rate. Free stock is held first, the rest waits. Refused once everything has left.' })
+  async increaseOrderLine(@Args('input') input: IncreaseOrderLineInput, @Context() ctx: GraphqlRequestContext) {
+    const user = await requirePermission(this.prisma, ctx, 'orders.amend');
+    return this.changes.increaseOrderLine(input, user.id);
   }
 
   @Mutation(() => GraphQLJSON, { description: 'Deliver complete only: part challans are refused unless an owner overrides on the challan.' })
