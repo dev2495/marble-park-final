@@ -27,10 +27,12 @@ function assertRunReady(run) {
   const fourByTwoPortrait = close(width, 50.8) && close(height, 101.6);
   const compactLandscape = close(width, 60) && close(height, 45);
   const compactPortrait = close(width, 45) && close(height, 60);
-  const landscape = fourByTwoLandscape || compactLandscape;
-  const compact = compactLandscape || compactPortrait;
-  if (!fourByTwoLandscape && !fourByTwoPortrait && !compactLandscape && !compactPortrait) {
-    throw blocked('Select an exact 4 x 2 inch, 2 x 4 inch, 60 x 45 mm or 45 x 60 mm single-sticker size.');
+  const mediumLandscape = close(width, 75) && close(height, 50);
+  const mediumPortrait = close(width, 50) && close(height, 75);
+  const landscape = fourByTwoLandscape || mediumLandscape || compactLandscape;
+  const size = compactLandscape || compactPortrait ? 'compact' : mediumLandscape || mediumPortrait ? 'medium' : 'standard';
+  if (!fourByTwoLandscape && !fourByTwoPortrait && !mediumLandscape && !mediumPortrait && !compactLandscape && !compactPortrait) {
+    throw blocked('Select an exact 4 x 2 inch, 2 x 4 inch, 75 x 50 mm, 50 x 75 mm, 60 x 45 mm or 45 x 60 mm single-sticker size.');
   }
   if (Number(template.columns || 1) !== 1 || Number(template.rows || 1) !== 1) {
     throw blocked('The thermal PDF requires one sticker per page. Prepare a new single-sticker run.');
@@ -49,7 +51,7 @@ function assertRunReady(run) {
     }
     if (!clean(label.qrDataUrl)) throw blocked(`${label.labelCode} has no QR image. Retry this run before printing.`);
   }
-  return { width, height, landscape, compact };
+  return { width, height, landscape, size };
 }
 
 async function qrPng(dataUrl) {
@@ -123,7 +125,7 @@ function Field({ caption, value, style, fontSize = 10, compact = false }) {
 
 // Die-cut thermal rolls drift by up to ~1 mm and most heads cannot print the
 // outermost edge, so every printed mark stays inside this quiet margin.
-const SAFE_MARGIN_MM = { standard: 2.6, compact: 1.8 };
+const SAFE_MARGIN_MM = { standard: 2.6, medium: 2.3, compact: 1.8 };
 const MAX_ALIGNMENT_OFFSET_MM = 6;
 
 function alignmentOffset(value) {
@@ -137,39 +139,43 @@ function alignmentOffset(value) {
 const LAYOUT = {
   standardLandscape: { header: 4.2, qrPanel: 37.5, qr: 33.5, brand: 6.8, product: 14.6, productText: 11.8, finish: 6.4, codeFont: 6.2 },
   standardPortrait: { header: 4.2, qrPanel: 43, qr: 39, brand: 7, product: 15.4, productText: 12.4, finish: 6.8, codeFont: 6.2 },
+  mediumLandscape: { header: 4, qrPanel: 33, qr: 30, brand: 6, product: 13.8, productText: 11, finish: 5.8, codeFont: 5.3 },
+  mediumPortrait: { header: 3.8, qrPanel: 30.8, qr: 27.6, brand: 6.2, product: 11.8, productText: 9, finish: 6.2, codeFont: 5.3 },
   compactLandscape: { header: 3.6, qrPanel: 25, qr: 22.6, brand: 5, product: 12, productText: 9.4, finish: 5, codeFont: 4.2 },
   compactPortrait: { header: 3.4, qrPanel: 24.4, qr: 21.4, brand: 4.8, product: 10, productText: 7.6, finish: 4.8, codeFont: 4.1 },
 };
 
 function Sticker({ label, geometry, offset }) {
-  const { width, height, landscape, compact } = geometry;
-  const layout = LAYOUT[`${compact ? 'compact' : 'standard'}${landscape ? 'Landscape' : 'Portrait'}`];
+  const { width, height, landscape, size } = geometry;
+  const compact = size === 'compact';
+  const pick = (standard, medium, small) => ({ standard, medium, compact: small })[size];
+  const layout = LAYOUT[`${size}${landscape ? 'Landscape' : 'Portrait'}`];
   const payload = label.payload;
   const product = clean(payload.compactProductValue || payload.productCode || payload.internalCode || payload.sku).toUpperCase();
   const tileSize = compactTileSize(payload);
   const brand = clean(payload.governedBrandCode || payload.brandCode).toUpperCase() || 'PENDING';
   const finish = clean(payload.finish).toUpperCase() || 'NOT SET';
-  const safe = compact ? SAFE_MARGIN_MM.compact : SAFE_MARGIN_MM.standard;
+  const safe = SAFE_MARGIN_MM[size];
   const innerWidth = width - safe * 2;
   const innerHeight = height - safe * 2;
-  const headerGap = compact ? 0.5 : 0.7;
+  const headerGap = pick(0.7, 0.6, 0.5);
   const bodyHeight = innerHeight - layout.header - headerGap;
-  const detailPad = compact ? 1 : 1.8;
+  const detailPad = pick(1.8, 1.5, 1);
   const detailWidth = mm(landscape ? innerWidth - layout.qrPanel - detailPad : innerWidth);
   const productFont = productFontSize(product, landscape);
-  const productFit = fitText(product, detailWidth, mm(layout.productText), compact ? Math.min(productFont, landscape ? 10 : 9) : Math.min(productFont, 13), 2, compact ? 5 : 7);
+  const productFit = fitText(product, detailWidth, mm(layout.productText), Math.min(productFont, pick(13, 11.5, landscape ? 10 : 9)), 2, pick(7, 6, 5));
   const brandWidth = tileSize ? detailWidth * 0.36 : detailWidth;
-  const brandFit = fitText(brand, brandWidth, mm(compact ? 3.4 : 4.3), brand.length > 20 ? (compact ? 7 : 9) : (compact ? 8 : 11), Number.POSITIVE_INFINITY, compact ? 5 : 7);
-  const sizeFit = tileSize ? fitText(tileSize, detailWidth * 0.64 - mm(1), mm(compact ? 4.2 : 5.6), compact ? 7 : 10, 1, compact ? 5 : 7) : null;
-  const finishFit = fitText(finish, detailWidth, mm(compact ? 3.2 : 4), finish.length > 35 ? (compact ? 7 : 8) : (compact ? 7.5 : 9), Number.POSITIVE_INFINITY, compact ? 5 : 7);
+  const brandFit = fitText(brand, brandWidth, mm(pick(4.3, 3.9, 3.4)), brand.length > 20 ? pick(9, 8, 7) : pick(11, 9.5, 8), Number.POSITIVE_INFINITY, pick(7, 6, 5));
+  const sizeFit = tileSize ? fitText(tileSize, detailWidth * 0.64 - mm(1), mm(pick(5.6, 5, 4.2)), pick(10, 8.5, 7), 1, pick(7, 6, 5)) : null;
+  const finishFit = fitText(finish, detailWidth, mm(pick(4, 3.6, 3.2)), finish.length > 35 ? pick(8, 7.5, 7) : pick(9, 8.5, 7.5), Number.POSITIVE_INFINITY, pick(7, 6, 5));
   const price = `Rs. ${rateText(payload.mrpInclusive)}`;
-  const rateFont = singleLineFont(price, detailWidth - mm(compact ? 6 : 9), compact ? 11.5 : 19, compact ? 6 : 8);
+  const rateFont = singleLineFont(price, detailWidth - mm(pick(9, 7.5, 6)), pick(19, 15, 11.5), pick(8, 7, 6));
   const bodyStyle = landscape
     ? { flexDirection: 'row', height: mm(bodyHeight) }
     : { flexDirection: 'column', height: mm(bodyHeight) };
   const detailsStyle = landscape
     ? { width: mm(innerWidth - layout.qrPanel), height: '100%', paddingLeft: mm(detailPad), borderLeftWidth: 0.65, borderColor: '#111111', justifyContent: 'space-between' }
-    : { width: '100%', height: mm(bodyHeight - layout.qrPanel), paddingTop: mm(compact ? 0.5 : 1.1), borderTopWidth: 0.65, borderColor: '#111111', justifyContent: 'space-between' };
+    : { width: '100%', height: mm(bodyHeight - layout.qrPanel), paddingTop: mm(pick(1.1, 0.8, 0.5)), borderTopWidth: 0.65, borderColor: '#111111', justifyContent: 'space-between' };
   return e(Page, {
     key: `${label.id || label.labelCode}:${label.copyIndex || 0}`,
     size: [mm(width), mm(height)], wrap: false,
@@ -179,12 +185,12 @@ function Sticker({ label, geometry, offset }) {
   // design without changing its size or reflowing any field.
   e(View, { wrap: false, style: { position: 'absolute', left: mm(safe + offset.x), top: mm(safe + offset.y), width: mm(innerWidth), height: mm(innerHeight) } },
     e(View, { style: { height: mm(layout.header), borderBottomWidth: 0.65, borderColor: '#111111', marginBottom: mm(headerGap), flexDirection: 'row', alignItems: 'center' } },
-      e(Text, { style: { fontSize: compact ? 5 : 6.3, fontFamily: 'Helvetica-Bold', letterSpacing: compact ? 0.6 : 1 } }, 'MP  MARBLE PARK'),
+      e(Text, { style: { fontSize: pick(6.3, 5.8, 5), fontFamily: 'Helvetica-Bold', letterSpacing: pick(1, 0.8, 0.6) } }, 'MP  MARBLE PARK'),
     ),
     e(View, { style: bodyStyle },
-      e(View, { style: { width: landscape ? mm(layout.qrPanel) : '100%', height: landscape ? '100%' : mm(layout.qrPanel), alignItems: 'center', justifyContent: 'center', paddingRight: landscape ? mm(compact ? .5 : 1) : 0 } },
+      e(View, { style: { width: landscape ? mm(layout.qrPanel) : '100%', height: landscape ? '100%' : mm(layout.qrPanel), alignItems: 'center', justifyContent: 'center', paddingRight: landscape ? mm(pick(1, 0.8, 0.5)) : 0 } },
         e(Image, { src: { data: label.qrPng, format: 'png' }, style: { width: mm(layout.qr), height: mm(layout.qr) } }),
-        e(Text, { style: { fontFamily: 'Helvetica-Bold', fontSize: layout.codeFont, marginTop: mm(compact ? 0.25 : 0.45), textAlign: 'center' } }, clean(label.labelCode)),
+        e(Text, { style: { fontFamily: 'Helvetica-Bold', fontSize: layout.codeFont, marginTop: mm(pick(0.45, 0.35, 0.25)), textAlign: 'center' } }, clean(label.labelCode)),
       ),
       e(View, { style: detailsStyle },
         e(View, { style: { height: mm(layout.brand), flexDirection: 'row', alignItems: 'center' } },
@@ -193,11 +199,11 @@ function Sticker({ label, geometry, offset }) {
         ),
         e(Field, { caption: 'PRODUCT', value: productFit.text, fontSize: productFit.fontSize, compact, style: { height: mm(layout.product) } }),
         e(Field, { caption: 'FINISH', value: finishFit.text, fontSize: finishFit.fontSize, compact, style: { height: mm(layout.finish) } }),
-        e(View, { style: { borderTopWidth: 0.8, borderColor: '#111111', paddingTop: mm(compact ? 0.5 : 0.8), flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' } },
-          e(Text, { style: { fontSize: compact ? 4.2 : 5.8, fontFamily: 'Helvetica-Bold', letterSpacing: compact ? .35 : 0.7 } }, 'RATE'),
+        e(View, { style: { borderTopWidth: 0.8, borderColor: '#111111', paddingTop: mm(pick(0.8, 0.7, 0.5)), flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' } },
+          e(Text, { style: { fontSize: pick(5.8, 5, 4.2), fontFamily: 'Helvetica-Bold', letterSpacing: pick(0.7, 0.5, 0.35) } }, 'RATE'),
           e(View, { style: { alignItems: 'flex-end' } },
             e(Text, { style: { fontFamily: 'Helvetica-Bold', fontSize: rateFont, lineHeight: 1 } }, price),
-            e(Text, { style: { fontFamily: 'Helvetica-Bold', fontSize: compact ? 4.8 : 6.8, marginTop: mm(compact ? .15 : 0.3) } }, `/${clean(payload.priceUom).toUpperCase()}`),
+            e(Text, { style: { fontFamily: 'Helvetica-Bold', fontSize: pick(6.8, 5.8, 4.8), marginTop: mm(pick(0.3, 0.2, 0.15)) } }, `/${clean(payload.priceUom).toUpperCase()}`),
           ),
         ),
       ),

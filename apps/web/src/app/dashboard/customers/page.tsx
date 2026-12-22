@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { gql, useMutation, useQuery, useLazyQuery } from '@apollo/client';
-import { AlertTriangle, Building2, Mail, MapPin, Phone, Plus } from 'lucide-react';
+import { AlertTriangle, Building2, Mail, MapPin, Pencil, Phone, Plus } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { QueryErrorBanner } from '@/components/query-state';
@@ -12,11 +12,12 @@ import { useUnsavedChanges } from '@/hooks/use-unsaved-changes';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Field } from '@/components/ui/field';
 import { Skeleton } from '@/components/ui/skeleton';
+import { EditCustomer } from '@/components/customers/edit-customer';
 import { BillingNames } from '@/components/bill-to/billing-names';
 
 const GET_CUSTOMERS = gql`
   query Customers($search: String, $skip: Float, $take: Float) {
-    customers(search: $search, skip: $skip, take: $take) { id name email phone mobile city state architect siteAddress }
+    customers(search: $search, skip: $skip, take: $take) { id name email phone mobile city state gstNo architect siteAddress }
   }
 `;
 
@@ -42,6 +43,8 @@ export default function CustomersPage() {
   const [overrideReason, setOverrideReason] = useState('');
   const [role, setRole] = useState<string>('');
   const [page, setPage] = useState(0);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [savedNotice, setSavedNotice] = useState('');
   const [billingFor, setBillingFor] = useState<string | null>(null);
   const pageSize = 24;
   const { data, loading, error, refetch } = useQuery(GET_CUSTOMERS, { variables: { search: search || undefined, skip: page * pageSize, take: pageSize + 1 }, fetchPolicy: 'cache-and-network' });
@@ -110,6 +113,8 @@ export default function CustomersPage() {
     }
   };
 
+  // The same roles the server lets change a customer; dispatch only reads this page.
+  const canEdit = ['admin', 'owner', 'sales_manager', 'sales', 'office_staff'].includes(role);
   const canForceCreate = role === 'admin' || role === 'owner';
   // A half-filled new customer form is not lost to a link, Back or a closed tab without asking.
   useUnsavedChanges(showForm && Object.values(formData).some((value) => value.trim() !== ''), 'The new customer is not saved yet. Leave and lose what you typed?');
@@ -191,6 +196,9 @@ export default function CustomersPage() {
 
       {error ? <QueryErrorBanner error={error} onRetry={() => refetch()} /> : null}
 
+      {/* Above the list: a renamed customer can drop out of the current search. */}
+      {savedNotice ? <p role="status" className="rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-sm font-semibold text-emerald-800">{savedNotice}</p> : null}
+
       <section className="grid grid-cols-1 gap-5 md:grid-cols-2 xl:grid-cols-3">
         {loading && !data ? <div role="status" aria-label="Loading customers" className="col-span-full grid gap-5 md:grid-cols-2 xl:grid-cols-3"><Skeleton className="h-40 w-full" /><Skeleton className="h-40 w-full" /><Skeleton className="h-40 w-full" /></div> : null}
         {!loading && !error && !customers.length ? <EmptyState icon={Building2} className="col-span-full" title={search ? 'No customers match this search' : 'No customers yet'} description={search ? 'Check the spelling, or search by mobile number or city.' : 'Add the first customer with the button above.'} /> : null}
@@ -198,16 +206,17 @@ export default function CustomersPage() {
           <article key={customer.id} className="mp-card rounded-r5 p-5 transition hover:-translate-y-1 hover:shadow-2xl">
             <div className="flex items-start gap-4">
               <div className="grid h-14 w-14 shrink-0 place-items-center rounded-2xl bg-[#18181b] text-lg font-black text-[#ffffff]"><Building2 className="h-6 w-6" /></div>
-              <div className="min-w-0">
+              <div className="min-w-0 flex-1">
                 <h2 className="truncate text-xl font-semibold text-[#18181b]">{customer.name}</h2>
                 <p className="mt-1 truncate text-sm font-bold text-[#52525b]">{customer.architect || 'Retail customer'}</p>
               </div>
+              {canEdit && editingId !== customer.id ? <Button type="button" size="sm" variant="outline" aria-label={`Edit ${customer.name}`} disabled={editingId !== null} onClick={() => { setEditingId(customer.id); setSavedNotice(''); }}><Pencil className="mr-1.5 h-3.5 w-3.5" />Edit</Button> : null}
             </div>
-            <div className="mt-5 space-y-3 text-sm font-semibold text-[#27272a]">
+            {editingId === customer.id ? <EditCustomer customer={customer} onCancel={() => setEditingId(null)} onSaved={async (name) => { setEditingId(null); setSavedNotice(`${name}: details saved.`); await refetch(); }} /> : <div className="mt-5 space-y-3 text-sm font-semibold text-[#27272a]">
               {(customer.phone || customer.mobile) && <p className="flex items-center gap-3"><Phone className="h-4 w-4 text-[#2563eb]" />{customer.phone || customer.mobile}</p>}
               {customer.email && <p className="flex items-center gap-3"><Mail className="h-4 w-4 text-[#2563eb]" />{customer.email}</p>}
               {(customer.city || customer.siteAddress) && <p className="flex items-start gap-3"><MapPin className="mt-0.5 h-4 w-4 text-[#2563eb]" />{[customer.siteAddress, customer.city].filter(Boolean).join(', ')}</p>}
-            </div>
+            </div>}
             <div className="mt-4 border-t border-[var(--line)] pt-3">
               {billingFor === customer.id
                 ? <BillingNames customer={customer} />

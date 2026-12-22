@@ -17,6 +17,13 @@ function labelTilePriceUom(product: any) {
   return unit === 'M2' ? 'SQM' : unit;
 }
 
+/** Physical sticker rolls (landscape mm). Keep in step with the web's lib/label-sizes.ts and render-labels-pdf.cjs. */
+const LABEL_SIZES: Record<string, { width: number; height: number }> = {
+  '4x2_in': { width: 101.6, height: 50.8 },
+  '75x50_mm': { width: 75, height: 50 },
+  '60x45_mm': { width: 60, height: 45 },
+};
+
 @Injectable()
 export class OperationsService {
   constructor(private prisma: PrismaService, private receivables: ReceivablesService) {}
@@ -1745,8 +1752,8 @@ export class OperationsService {
     if (!['portrait', 'landscape'].includes(orientation)) throw new BadRequestException('Choose portrait or landscape');
     const adjustableThermal = template.code === 'thermal_4x2' && template.version >= 4;
     const labelSize = String(input.labelSize || '').trim();
-    if (adjustableThermal && !['4x2_in', '60x45_mm'].includes(labelSize)) {
-      throw new BadRequestException('Choose the physical sticker size: 4 x 2 inch or 60 x 45 mm');
+    if (adjustableThermal && !Object.keys(LABEL_SIZES).includes(labelSize)) {
+      throw new BadRequestException('Choose the physical sticker size: 4 x 2 inch, 75 x 50 mm or 60 x 45 mm');
     }
     if (input.orientation && !adjustableThermal && orientation !== template.definition?.orientation) {
       throw new BadRequestException('This historical template has a fixed orientation; select the current 4 x 2 inch template');
@@ -1818,9 +1825,8 @@ export class OperationsService {
     if (template?.code === 'thermal_4x2' && template.version >= 4) {
       const orientation = run.metadata?.orientation === 'portrait' ? 'portrait' : 'landscape';
       // Runs created before physical-stock selection remain reproducible as 4 x 2 inch.
-      const labelSize = run.metadata?.labelSize === '60x45_mm' ? '60x45_mm' : '4x2_in';
-      const landscapeWidth = labelSize === '60x45_mm' ? 60 : 101.6;
-      const landscapeHeight = labelSize === '60x45_mm' ? 45 : 50.8;
+      const labelSize = Object.keys(LABEL_SIZES).includes(String(run.metadata?.labelSize)) ? String(run.metadata.labelSize) : '4x2_in';
+      const { width: landscapeWidth, height: landscapeHeight } = LABEL_SIZES[labelSize];
       template.widthMm = template.pageWidthMm = orientation === 'portrait' ? landscapeHeight : landscapeWidth;
       template.heightMm = template.pageHeightMm = orientation === 'portrait' ? landscapeWidth : landscapeHeight;
       template.definition = { ...template.definition, orientation, labelSize };

@@ -41,7 +41,7 @@ const results = [];
 // A physical sticker drifts and thermal heads cannot print the outermost edge.
 // Every printed pixel must stay inside the safe area (shifted by any offset).
 async function assertQuietMargin(pngPath, format, offset = { x: 0, y: 0 }) {
-  const safe = Math.min(format.width, format.height) < 50 ? SAFE_MARGIN_MM.compact : SAFE_MARGIN_MM.standard;
+  const safe = SAFE_MARGIN_MM[format.name.startsWith('60x45') ? 'compact' : format.name.startsWith('75x50') ? 'medium' : 'standard'];
   const { data, info } = await sharp(pngPath).greyscale().raw().toBuffer({ resolveWithObject: true });
   const pxPerMm = info.width / format.width;
   const band = (mmValue) => Math.max(0, Math.floor((mmValue - 0.35) * pxPerMm));
@@ -57,6 +57,8 @@ async function assertQuietMargin(pngPath, format, offset = { x: 0, y: 0 }) {
 const formats = [
   { name: '4x2-landscape', width: 101.6, height: 50.8, points: [288, 144] },
   { name: '4x2-portrait', width: 50.8, height: 101.6, points: [144, 288] },
+  { name: '75x50-landscape', width: 75, height: 50, points: [212.598, 141.732] },
+  { name: '75x50-portrait', width: 50, height: 75, points: [141.732, 212.598] },
   { name: '60x45-landscape', width: 60, height: 45, points: [170.079, 127.559] },
   { name: '60x45-portrait', width: 45, height: 60, points: [127.559, 170.079] },
 ];
@@ -70,7 +72,9 @@ for (const format of formats) {
   assert.match(info, /Pages:\s+8\b/);
   const pageSize = new RegExp(`size:\\s+${format.points[0]}(?:0+)? x ${format.points[1]}(?:0+)? pts`, 'g');
   assert.equal([...info.matchAll(pageSize)].length, 8, 'Every sticker must have exact-size PDF media dimensions');
-  const text = execFileSync(process.env.PDFTOTEXT || 'pdftotext', ['-layout', pdfPath, '-'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+  // Newer pdftotext versions read letter-spaced captions as "F I N I S H".
+  const text = execFileSync(process.env.PDFTOTEXT || 'pdftotext', ['-layout', pdfPath, '-'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
+    .replace(/P ?R ?O ?D ?U ?C ?T/g, 'PRODUCT').replace(/F ?I ?N ?I ?S ?H/g, 'FINISH');
   for (const expected of ['ARORA', 'COCO', 'GLOSSY', 'CHROME', 'BRUSH HARD GRAPHITE', '/SQFT', '/SQM', '/PC', '1047', '1065', '2001', '1200 x 600 mm', '1200 x 2400 mm', '600 x 600 mm']) assert.ok(text.includes(expected), `Missing ${expected} on ${format.name}`);
   assert.match(text, /BRONZE\s+MARBLE\s+SQM/, `SQM tile product name missing on ${format.name}`);
   assert.equal((text.match(/LBL\/2026\/00001/g) || []).length, 2, 'Copies should be real duplicate pages');
@@ -130,4 +134,4 @@ await assert.rejects(() => renderLabelsPdf({
   labels: [{ ...labels[0], payload: { ...labels[0].payload, compactProductValue: 'A'.repeat(220) } }],
   template: { version: 4, widthMm: 101.6, heightMm: 50.8 },
 }), /too long to fit legibly within two lines/);
-console.log(JSON.stringify({ ok: true, results, preservedCopies: true, finishPrinted: true, renderedQrDecodeChecks: 16, incidentCheckedInAllFormats: true, oldTemplatesRejected: true, externalImagesRejected: true }, null, 2));
+console.log(JSON.stringify({ ok: true, results, preservedCopies: true, finishPrinted: true, renderedQrDecodeChecks: formats.length * 4, incidentCheckedInAllFormats: true, oldTemplatesRejected: true, externalImagesRejected: true }, null, 2));

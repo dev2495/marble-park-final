@@ -12,6 +12,7 @@ import { NoAccessState, isAccessRefused } from '@/components/no-access-state';
 import { useDebouncedValue } from '@/hooks/use-debounced-value';
 import { PhysicalQrScanner } from '@/components/physical-qr-scanner';
 import { ScanProductSelector } from '@/components/scan-product-selector';
+import { LABEL_SIZES, LABEL_SIZE_CODES, type LabelSizeCode } from '@/lib/label-sizes';
 
 const SOURCES = gql`query LabelSources($search: String) {
   products(search: $search, take: 50) { id sku internalCode name category brand finish dimensions piecesPerPack media }
@@ -29,7 +30,7 @@ const VOID = gql`mutation VoidLabel($id: ID!, $reason: String!) { voidInternalLa
 type DeskTab = 'receipts' | 'subjects' | 'print' | 'scan';
 type SubjectMode = 'product' | 'lot' | 'display';
 type PrintOrientation = 'landscape' | 'portrait';
-type LabelSize = '' | '4x2_in' | '60x45_mm';
+type LabelSize = '' | LabelSizeCode;
 type PrintFilter = 'all' | 'unprinted' | 'printed';
 type TrayLabel = {
   id: string;
@@ -469,7 +470,7 @@ function PrintRegister(props:any) {
             <fieldset className={`rounded-2xl border p-4 ${labelSize ? 'border-[#e2d5cf] bg-white' : 'border-[#cf7669] bg-[#fff3ef] ring-1 ring-[#cf7669]/30'}`}>
               <legend className="px-1 text-xs font-bold">1 · Physical sticker size <span className="text-[#a92f28]">Required every run</span></legend>
               <div className="grid grid-cols-2 gap-2">
-                {([['4x2_in','4 × 2 inch','101.6 × 50.8 mm'],['60x45_mm','Compact','60 × 45 mm']] as const).map(([value,title,dimensions])=><label key={value} className="cursor-pointer">
+                {LABEL_SIZE_CODES.map((value)=>({value,...LABEL_SIZES[value]})).map(({value,title,dimensions})=><label key={value} className="cursor-pointer">
                   <input type="radio" name="label-size" value={value} checked={labelSize===value} data-testid={`label-size-${value}`} onChange={()=>setLabelSize(value)} className="peer sr-only"/>
                   <span className="flex min-h-20 flex-col justify-center rounded-xl border border-[#e2d5cf] bg-white px-3 py-2 transition hover:border-[#b87468] peer-checked:border-[#a92f28] peer-checked:bg-[#fff3ef] peer-checked:ring-1 peer-checked:ring-[#a92f28] peer-focus-visible:outline peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-[#a92f28]">
                     <b className="text-sm">{title}</b><small className="mt-1 text-xs font-semibold text-[var(--ink-4)]">{dimensions}</small>
@@ -485,12 +486,12 @@ function PrintRegister(props:any) {
                 <input type="radio" name="label-orientation" value={value} checked={printOrientation===value} data-testid={`label-orientation-${value}`} onChange={()=>setPrintOrientation(value)} className="peer sr-only"/>
                 <span className="flex min-h-28 flex-col items-center justify-center gap-2 rounded-xl border border-[#e2d5cf] bg-white px-2 py-3 transition hover:border-[#b87468] peer-checked:border-[#a92f28] peer-checked:bg-[#fff3ef] peer-checked:ring-1 peer-checked:ring-[#a92f28] peer-focus-visible:outline peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-[#a92f28]">
                   <span aria-hidden="true" className={`grid place-items-center rounded border-2 border-[#2b201f] bg-[#fffdfb] ${value==='landscape'?'h-7 w-14':'h-12 w-6'}`}><QrCode className="h-4 w-4"/></span>
-                  <span className="text-center text-[11px] font-bold leading-4">{label}<small className="block text-xs font-semibold text-[var(--ink-4)]">{labelSize==='60x45_mm'?(value==='landscape'?'60 × 45 mm':'45 × 60 mm'):(value==='landscape'?'4 × 2 in':'2 × 4 in')}</small></span>
+                  <span className="text-center text-[11px] font-bold leading-4">{label}<small className="block text-xs font-semibold text-[var(--ink-4)]">{LABEL_SIZES[(labelSize||'4x2_in') as LabelSizeCode][value]}</small></span>
                 </span>
               </label>)}
             </div>
             <p className="mt-3 text-[11px] leading-5 text-[var(--ink-3)]">Match the width and height of one sticker on the roll. This changes the actual print page, not just the preview.</p>
-            <p className="mt-2 border-t border-[#eee2dc] pt-2 text-xs leading-4 text-[var(--ink-4)]">Printer: {labelSize==='60x45_mm'?(printOrientation==='landscape'?'60 mm wide × 45 mm high':'45 mm wide × 60 mm high'):(printOrientation==='landscape'?'101.6 mm wide × 50.8 mm high':'50.8 mm wide × 101.6 mm high')} · 100% scale · all pages · 1 printer copy. Set extra copies below.</p>
+            <p className="mt-2 border-t border-[#eee2dc] pt-2 text-xs leading-4 text-[var(--ink-4)]">Printer: {(()=>{const {width,height}=LABEL_SIZES[(labelSize||'4x2_in') as LabelSizeCode];return printOrientation==='landscape'?`${width} mm wide × ${height} mm high`:`${height} mm wide × ${width} mm high`;})()} · 100% scale · all pages · 1 printer copy. Set extra copies below.</p>
           </fieldset></div> : null}
           <label className="block text-xs font-bold text-[var(--ink-3)]">Physical label template
             <select className="mt-1.5 h-11 w-full rounded-xl border border-[#d9cbc5] bg-white px-3 text-sm font-semibold" value={physicalTemplate} onChange={(event)=>setPhysicalTemplate(event.target.value)}>{templates.map((template:any)=><option key={`${template.code}-${template.version}`} value={template.code}>{template.name} · v{template.version}</option>)}</select>

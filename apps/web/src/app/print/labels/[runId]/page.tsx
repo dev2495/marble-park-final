@@ -6,6 +6,7 @@ import { gql, useMutation, useQuery } from '@apollo/client';
 import { ArrowLeft, CheckCircle2, Download, Printer, XCircle } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { QueryErrorBanner } from '@/components/query-state';
+import { LABEL_SIZES, LABEL_SIZE_CODES, labelSizeOfPage } from '@/lib/label-sizes';
 import { compactTileSize } from '@marble-park/pricing-contract/tile-size';
 
 const RUN = gql`query LabelPrintRun($id: ID!) { internalLabelPrintRun(id: $id) }`;
@@ -17,8 +18,6 @@ const PORTRAIT_WIDTH_MM = 50.8;
 const PORTRAIT_HEIGHT_MM = 101.6;
 const LANDSCAPE_WIDTH_MM = 101.6;
 const LANDSCAPE_HEIGHT_MM = 50.8;
-const COMPACT_WIDTH_MM = 60;
-const COMPACT_HEIGHT_MM = 45;
 const MAX_ALIGNMENT_MM = 4;
 
 // Printer alignment belongs to the workstation (its printer, driver and roll),
@@ -136,7 +135,7 @@ function CompactPortraitFourByTwoLabelV3({ label }: { label: any }) {
   </article>;
 }
 
-function FinishFourByTwoLabelV4({ label, portrait, compact }: { label: any; portrait: boolean; compact: boolean }) {
+function FinishFourByTwoLabelV4({ label, portrait, compact, medium }: { label: any; portrait: boolean; compact: boolean; medium: boolean }) {
   const payload = label.payload || {};
   const tileSize = compactTileSize(payload);
   const productValue = String(payload.compactProductValue || payload.productCode || payload.internalCode || payload.sku || 'PENDING').toUpperCase();
@@ -149,7 +148,7 @@ function FinishFourByTwoLabelV4({ label, portrait, compact }: { label: any; port
       : productValue.length > 28 ? '10.5pt'
       : productValue.length > 20 ? '12pt'
       : portrait ? '14pt' : '14.5pt';
-  return <article className={`mp-v4-label-page${portrait ? ' is-portrait' : ''}${compact ? ' is-compact' : ''}`} aria-label={`Physical label ${label.labelCode}`}>
+  return <article className={`mp-v4-label-page${portrait ? ' is-portrait' : ''}${compact ? ' is-compact' : ''}${medium ? ' is-medium' : ''}`} aria-label={`Physical label ${label.labelCode}`}>
     <div className="mp-v4-frame">
       <section className="mp-v4-qr">
         <img src={label.qrDataUrl} alt={`Scan ${label.labelCode}`} />
@@ -208,7 +207,7 @@ function fitStickerText() {
   };
   for (const label of document.querySelectorAll<HTMLElement>('.mp-v4-label-page')) {
     const compact = label.classList.contains('is-compact');
-    const minimum = compact ? 6.7 : 9.34;
+    const minimum = compact ? 6.7 : label.classList.contains('is-medium') ? 8 : 9.34;
     const labelCode = label.querySelector('.mp-v4-qr p')?.textContent?.trim() || 'This label';
     for (const row of label.querySelectorAll<HTMLElement>('.mp-v4-brand, .mp-v4-product, .mp-v4-finish')) {
       const text = row.querySelector<HTMLElement>('strong');
@@ -335,8 +334,10 @@ export default function LabelPrintPage({ params }: { params: Promise<{ runId: st
   const pageHeight = Number(template.pageHeightMm || template.heightMm || (portraitFourByTwo ? PORTRAIT_HEIGHT_MM : LANDSCAPE_HEIGHT_MM));
   const columns = Number(template.columns || 1);
   const portrait = pageHeight > pageWidth;
-  const compactLabel = standardFourByTwo && (template.definition?.labelSize === '60x45_mm' || (Math.abs(Math.max(pageWidth, pageHeight) - COMPACT_WIDTH_MM) < .01 && Math.abs(Math.min(pageWidth, pageHeight) - COMPACT_HEIGHT_MM) < .01));
-  const currentLabelSize = compactLabel ? '60x45_mm' : '4x2_in';
+  const currentLabelSize = standardFourByTwo ? labelSizeOfPage(pageWidth, pageHeight) : '4x2_in';
+  const currentSize = LABEL_SIZES[currentLabelSize];
+  const compactLabel = currentLabelSize === '60x45_mm';
+  const mediumLabel = currentLabelSize === '75x50_mm';
   const runStatus = decision || run?.status;
   const settled = runStatus === 'confirmed' || runStatus === 'cancelled';
   const historical = standardFourByTwo && !finishFourByTwo;
@@ -467,6 +468,24 @@ export default function LabelPrintPage({ params }: { params: Promise<{ runId: st
     .mp-v4-label-page.is-portrait .mp-v4-qr { border-right: 0; border-bottom: .3mm solid #111; }
     .mp-v4-label-page.is-portrait .mp-v4-copy { grid-template-rows: 6mm 7mm minmax(0, 1fr) 8mm 11mm; }
     .mp-v4-label-page.is-portrait .mp-v4-qr img { width: 38mm; height: 38mm; }
+    .mp-v4-label-page.is-medium { padding: 2.3mm; }
+    .mp-v4-label-page.is-medium .mp-v4-frame { grid-template-columns: 33mm minmax(0, 1fr); }
+    .mp-v4-label-page.is-medium .mp-v4-qr img { width: 30.5mm; height: 30.5mm; }
+    .mp-v4-label-page.is-medium .mp-v4-qr p { margin-top: .8mm; font-size: 5.2pt; }
+    .mp-v4-label-page.is-medium .mp-v4-copy { grid-template-rows: 5.4mm 6.4mm minmax(0, 1fr) 6.4mm 9.2mm; }
+    .mp-v4-label-page.is-medium .mp-v4-header { gap: 1mm; padding: .6mm 1.1mm; font-size: 6.2pt; letter-spacing: .4pt; }
+    .mp-v4-label-page.is-medium .mp-v4-brand, .mp-v4-label-page.is-medium .mp-v4-product, .mp-v4-label-page.is-medium .mp-v4-finish { gap: .4mm; padding: .45mm 1.1mm; }
+    .mp-v4-label-page.is-medium .mp-v4-copy span { font-size: 4pt; letter-spacing: .5pt; }
+    .mp-v4-label-page.is-medium .mp-v4-brand strong { font-size: 9pt; }
+    .mp-v4-label-page.is-medium .mp-v4-size { padding: .45mm 1.1mm .45mm 0; }
+    .mp-v4-label-page.is-medium .mp-v4-tile-size { font-size: 8pt; }
+    .mp-v4-label-page.is-medium .mp-v4-finish strong { font-size: 8.5pt; }
+    .mp-v4-label-page.is-medium .mp-v4-rate { gap: .9mm; padding: .8mm 1.1mm; }
+    .mp-v4-label-page.is-medium .mp-v4-rate strong { font-size: 14.5pt; letter-spacing: -.35pt; }
+    .mp-v4-label-page.is-medium .mp-v4-rate b { font-size: 6pt; }
+    .mp-v4-label-page.is-medium.is-portrait .mp-v4-frame { grid-template-columns: 1fr; grid-template-rows: 33.5mm minmax(0, 1fr); }
+    .mp-v4-label-page.is-medium.is-portrait .mp-v4-copy { grid-template-rows: 5mm 6mm minmax(0, 1fr) 6mm 8.8mm; }
+    .mp-v4-label-page.is-medium.is-portrait .mp-v4-qr img { width: 29.5mm; height: 29.5mm; }
     .mp-v4-label-page.is-compact { padding: 1.8mm; }
     .mp-v4-label-page.is-compact .mp-v4-frame { grid-template-columns: 29mm minmax(0, 1fr); }
     .mp-v4-label-page.is-compact .mp-v4-qr img { width: 26.5mm; height: 26.5mm; }
@@ -562,7 +581,7 @@ export default function LabelPrintPage({ params }: { params: Promise<{ runId: st
         <Link href="/dashboard/inventory/labels?tab=print" className="mb-4 inline-flex items-center gap-2 text-sm text-white/80"><ArrowLeft className="h-4 w-4"/>Back to label selection</Link>
         <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
           <div><p className="text-xs font-bold uppercase tracking-[.16em] text-[#e38a7f]">Sticker print - {run?.runNumber}</p>
-            <h1 className="mt-2 text-2xl font-black !text-white">{historical ? 'Historical sticker preview' : `${bulkRun ? 'Bulk ' : ''}${compactLabel ? (portrait ? '45 × 60 mm portrait' : '60 × 45 mm landscape') : (portrait ? '2 × 4 inch portrait' : '4 × 2 inch landscape')} stickers`}</h1>
+            <h1 className="mt-2 text-2xl font-black !text-white">{historical ? 'Historical sticker preview' : `${bulkRun ? 'Bulk ' : ''}${currentLabelSize !== '4x2_in' ? (portrait ? `${currentSize.portrait} portrait` : `${currentSize.landscape} landscape`) : (portrait ? '2 × 4 inch portrait' : '4 × 2 inch landscape')} stickers`}</h1>
             <p className="print-meta mt-1 text-sm">{labels.length} sticker {labels.length === 1 ? 'page' : 'pages'} · {uniqueLabelCount} unique {uniqueLabelCount === 1 ? 'label' : 'labels'} · {sourceJobCount} {sourceJobCount === 1 ? 'job' : 'jobs'} · {run?.copies || 1} {Number(run?.copies || 1) === 1 ? 'copy' : 'copies'} each.</p>
           </div>
           <div className="flex shrink-0 flex-col gap-2">
@@ -571,7 +590,7 @@ export default function LabelPrintPage({ params }: { params: Promise<{ runId: st
           </div>
         </div>
         <div className="print-steps mt-4 grid gap-3 rounded-xl p-4 text-xs sm:grid-cols-4">
-          <p><b>Printer paper size</b><br/>{pageWidth} × {pageHeight} mm<br/>{compactLabel ? 'Compact 60 × 45 mm stock' : (portrait ? '2 in wide × 4 in feed' : '4 in wide × 2 in feed')}</p>
+          <p><b>Printer paper size</b><br/>{pageWidth} × {pageHeight} mm<br/>{currentLabelSize !== '4x2_in' ? `${currentSize.title} ${currentSize.name} stock` : (portrait ? '2 in wide × 4 in feed' : '4 in wide × 2 in feed')}</p>
           <p><b>Orientation</b><br/>{portrait ? 'Portrait' : 'Landscape'}<br/>Change the run setup below, not only the printer dialog.</p>
           <p><b>Scaling</b><br/>100% / Actual size (never Fit)<br/>Margins none; headers off.</p>
           <p><b>All stickers together</b><br/>All pages; one page per sheet.<br/>Printer copies = 1 (copies are already included).</p>
@@ -579,7 +598,7 @@ export default function LabelPrintPage({ params }: { params: Promise<{ runId: st
         <p className="print-meta mt-3 text-xs leading-5">Print opens the browser print window. Choose the label printer and paper size {pageWidth} × {pageHeight} mm there (More settings → Paper size). If a sticker crosses a gap, stop the printer, run the printer&apos;s gap calibration once, and cancel this run.</p>
         {finishFourByTwo && !settled ? <div className="mt-4 rounded-xl border border-white/15 p-4">
           <p className="text-sm font-bold">Printer alignment on this computer</p>
-          <p className="print-meta mt-1 text-xs leading-5">Only needed if this printer cuts an edge. Move the design away from the cut edge: cut at the top → Down +1; cut at the left → Right +1. Print one sticker to check. The preview below moves too. Saved in this browser for the {currentLabelSize === '60x45_mm' ? '60 × 45 mm' : '4 × 2 inch'} {portrait ? 'portrait' : 'landscape'} roll.</p>
+          <p className="print-meta mt-1 text-xs leading-5">Only needed if this printer cuts an edge. Move the design away from the cut edge: cut at the top → Down +1; cut at the left → Right +1. Print one sticker to check. The preview below moves too. Saved in this browser for the {currentSize.name} {portrait ? 'portrait' : 'landscape'} roll.</p>
           <div className="mt-3 grid grid-cols-2 gap-3 text-xs sm:max-w-md">
             <label>Right (+) / left (−), mm<input aria-label="Move sticker right in millimetres" type="number" min={-MAX_ALIGNMENT_MM} max={MAX_ALIGNMENT_MM} step={0.5} value={alignment.dx} onChange={(event) => changeAlignment('dx', event.target.value)} className="mt-1 h-10 w-full rounded-md bg-white px-3 text-sm text-black"/></label>
             <label>Down (+) / up (−), mm<input aria-label="Move sticker down in millimetres" type="number" min={-MAX_ALIGNMENT_MM} max={MAX_ALIGNMENT_MM} step={0.5} value={alignment.dy} onChange={(event) => changeAlignment('dy', event.target.value)} className="mt-1 h-10 w-full rounded-md bg-white px-3 text-sm text-black"/></label>
@@ -592,16 +611,16 @@ export default function LabelPrintPage({ params }: { params: Promise<{ runId: st
         {run ? <details className="mt-4 rounded-lg border border-white/20 p-3" open={historical || settled}>
           <summary className="cursor-pointer text-sm font-bold">Change sticker size, orientation, copies or reprint</summary>
           <div className="mt-3 grid gap-3 text-sm sm:grid-cols-2">
-            <label>Physical sticker size *<select aria-label="New run sticker size" className="mt-1 h-10 w-full rounded-md bg-white px-3 text-black" value={nextLabelSize} onChange={(event) => setNextLabelSize(event.target.value)}><option value="">Choose loaded roll…</option><option value="4x2_in">4 × 2 inch · 101.6 × 50.8 mm</option><option value="60x45_mm">Compact · 60 × 45 mm</option></select></label>
+            <label>Physical sticker size *<select aria-label="New run sticker size" className="mt-1 h-10 w-full rounded-md bg-white px-3 text-black" value={nextLabelSize} onChange={(event) => setNextLabelSize(event.target.value)}><option value="">Choose loaded roll…</option>{LABEL_SIZE_CODES.map((code) => <option key={code} value={code}>{LABEL_SIZES[code].title} · {LABEL_SIZES[code].dimensions}</option>)}</select></label>
             <label>Printer orientation<select aria-label="New run orientation" className="mt-1 h-10 w-full rounded-md bg-white px-3 text-black" value={nextOrientation} onChange={(event) => setNextOrientation(event.target.value)}><option value="landscape">Landscape</option><option value="portrait">Portrait</option></select></label>
             <label>Copies per selected sticker<input aria-label="New run copies" type="number" min={1} max={50} step={1} className="mt-1 h-10 w-full rounded-md bg-white px-3 text-black" value={nextCopies} onChange={(event) => setNextCopies(event.target.value)}/></label>
             <label>Reason for new run<input aria-label="New run reason" className="mt-1 h-10 w-full rounded-md bg-white px-3 text-black" value={nextReason} onChange={(event) => setNextReason(event.target.value)}/></label>
           </div>
-          <p className="print-meta my-3 text-xs">Current run: {currentLabelSize === '60x45_mm' ? '60 × 45 mm' : '4 × 2 inch'}. The new size is deliberately blank so every reprint confirms the roll that is loaded. Selected labels and their data stay unchanged.</p>
+          <p className="print-meta my-3 text-xs">Current run: {currentSize.name}. The new size is deliberately blank so every reprint confirms the roll that is loaded. Selected labels and their data stay unchanged.</p>
           <Button disabled={busy || !nextLabelSize || !nextReason.trim() || !Number.isInteger(Number(nextCopies)) || Number(nextCopies) < 1 || Number(nextCopies) > 50 || uniqueLabelCount * Number(nextCopies) > 1000} onClick={prepareNewRun}>{busy ? 'Preparing…' : !nextLabelSize ? 'Choose sticker size' : 'Create new print run'}</Button>
         </details> : null}
       </div>
     </section>
-    {finishFourByTwo ? <section className="mp-label-pages">{labels.map((label: any, index: number) => <FinishFourByTwoLabelV4 key={`${label.id}-${label.copyIndex}-${index}`} label={label} portrait={portrait} compact={compactLabel}/>)}</section> : compactPortraitFourByTwo ? <section className="mp-label-pages">{labels.map((label: any, index: number) => <CompactPortraitFourByTwoLabelV3 key={`${label.id}-${label.copyIndex}-${index}`} label={label}/>)}</section> : portraitFourByTwo ? <section className="mp-label-pages">{labels.map((label: any, index: number) => <PortraitFourByTwoLabelV2 key={`${label.id}-${label.copyIndex}-${index}`} label={label}/>)}</section> : standardFourByTwo ? <section className="mp-label-pages">{labels.map((label: any, index: number) => <StandardFourByTwoLabel key={`${label.id}-${label.copyIndex}-${index}`} label={label}/>)}</section> : <section className="label-sheet mx-auto grid bg-white shadow-xl" style={{ width: `${pageWidth}mm`, minHeight: `${pageHeight}mm`, gridTemplateColumns: `repeat(${columns}, ${Number(template.widthMm || 70)}mm)`, gridAutoRows: `${Number(template.heightMm || 37)}mm`, columnGap: `${Number(template.gapXMm || 0)}mm`, rowGap: `${Number(template.gapYMm || 0)}mm`, padding: `${Number(template.marginTopMm || 0)}mm ${Number(template.marginRightMm || 0)}mm ${Number(template.marginBottomMm || 0)}mm ${Number(template.marginLeftMm || 0)}mm` }}>{labels.map((label: any, index: number) => <LegacyLabel key={`${label.id}-${label.copyIndex}-${index}`} label={label} template={template}/>)}</section>}
+    {finishFourByTwo ? <section className="mp-label-pages">{labels.map((label: any, index: number) => <FinishFourByTwoLabelV4 key={`${label.id}-${label.copyIndex}-${index}`} label={label} portrait={portrait} compact={compactLabel} medium={mediumLabel}/>)}</section> : compactPortraitFourByTwo ? <section className="mp-label-pages">{labels.map((label: any, index: number) => <CompactPortraitFourByTwoLabelV3 key={`${label.id}-${label.copyIndex}-${index}`} label={label}/>)}</section> : portraitFourByTwo ? <section className="mp-label-pages">{labels.map((label: any, index: number) => <PortraitFourByTwoLabelV2 key={`${label.id}-${label.copyIndex}-${index}`} label={label}/>)}</section> : standardFourByTwo ? <section className="mp-label-pages">{labels.map((label: any, index: number) => <StandardFourByTwoLabel key={`${label.id}-${label.copyIndex}-${index}`} label={label}/>)}</section> : <section className="label-sheet mx-auto grid bg-white shadow-xl" style={{ width: `${pageWidth}mm`, minHeight: `${pageHeight}mm`, gridTemplateColumns: `repeat(${columns}, ${Number(template.widthMm || 70)}mm)`, gridAutoRows: `${Number(template.heightMm || 37)}mm`, columnGap: `${Number(template.gapXMm || 0)}mm`, rowGap: `${Number(template.gapYMm || 0)}mm`, padding: `${Number(template.marginTopMm || 0)}mm ${Number(template.marginRightMm || 0)}mm ${Number(template.marginBottomMm || 0)}mm ${Number(template.marginLeftMm || 0)}mm` }}>{labels.map((label: any, index: number) => <LegacyLabel key={`${label.id}-${label.copyIndex}-${index}`} label={label} template={template}/>)}</section>}
   </main>;
 }

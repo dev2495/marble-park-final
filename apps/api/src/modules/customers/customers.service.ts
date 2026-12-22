@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException, ConflictException } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException, ConflictException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import { customersByMobileKey, maskedMobile, mobileForStorage, mobileKey } from '../common/phone';
@@ -249,7 +249,13 @@ export class CustomersService {
   }
 
   async update(id: string, data: UpdateCustomerInput, actorUserId = 'system'): Promise<any> {
-    await this.findById(id);
+    const before = await this.findById(id);
+    // A customer always keeps a name and a number: a blank would otherwise be ignored and look saved.
+    if (data.name !== undefined) {
+      data = { ...data, name: String(data.name ?? '').replace(/\s+/g, ' ').trim() };
+      if (!data.name) throw new BadRequestException('Enter the customer name.');
+    }
+    if (data.phone !== undefined && !String(data.phone ?? '').trim()) throw new BadRequestException('Enter the mobile number.');
     // On update, also check that the new GST/email/mobile doesn't clash with a
     // *different* existing customer (mostly to catch operator typos).
     const duplicates = await this.findDuplicateCandidates({
@@ -288,7 +294,11 @@ export class CustomersService {
       entityType: 'Customer',
       entityId: id,
       summary: `Customer ${customer.name} updated`,
-      metadata: { changed: Object.keys(data) },
+      metadata: {
+        changed: Object.keys(data),
+        ...(customer.name !== before.name ? { name: { from: before.name, to: customer.name } } : {}),
+        ...(customer.mobile !== before.mobile ? { mobile: { from: before.mobile, to: customer.mobile } } : {}),
+      },
     });
     return this.toApiCustomer(customer);
   }
