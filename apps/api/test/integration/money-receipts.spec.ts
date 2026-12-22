@@ -138,7 +138,7 @@ describe('money: receipts, advances and voids', () => {
   // Scenario 9 / C12: statement over a range adds up, across pages.
   it('statement for a date range: opening + entries = closing, and page 2 carries page 1 forward', async () => {
     const w = await h.world(admin, { stock: 10 });
-    const old = await receiptRaw(w, { amount: 1000, receivedAt: new Date(Date.now() - 10 * 86400000).toISOString() });
+    const old = await receiptRaw(w, { amount: 1000, receivedAt: new Date(Date.now() - 10 * 86400000).toISOString(), backdateReason: 'Entered late' });
     expect(old.errors).toBeUndefined();
     const { order, challan } = await delivered(w, { qty: 2 });
     const inv = await w.invoice(order.id, challan.id);

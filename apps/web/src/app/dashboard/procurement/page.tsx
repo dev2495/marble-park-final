@@ -197,6 +197,21 @@ function demandPartText(row: any): string {
   return toOrder > 0 ? `${onPo} · ${toOrder} still to order` : onPo;
 }
 
+/** Goods for this item already coming that no order is waiting for. A warning before buying more. */
+function spareText(row: any): string {
+  return ((row?.spareIncoming || []) as any[])
+    .map((part) => `${part.quantity} on ${part.poNumber} (${part.kind === "cancelled_order" ? `${[part.customerName, part.orderNumber].filter(Boolean).join(", ")}, cancelled` : "for stock"})`)
+    .join(" · ");
+}
+
+/** Goods this order took over from a cancelled order of the same customer. */
+function takenOverText(row: any): string {
+  if (!["open", "ordered", "partial_received"].includes(row?.status)) return "";
+  return ((row?.metadata?.coveredByIncoming || []) as any[])
+    .map((part) => `${part.quantity} from ${part.poNumber}${part.fromOrder ? ` (cancelled ${part.fromOrder})` : ""}`)
+    .join(" · ");
+}
+
 /** The tab a ?view= asks for. Old links: Receiving now lives in Purchase orders. */
 function tabFromView(view: string | null): Tab {
   if (view === "receiving" || view === "purchase-orders") return "orders";
@@ -791,6 +806,11 @@ function ProcurementSuitePage() {
                         <p className="text-xs text-[var(--ink-4)]">
                           {row.salesOrder?.orderNumber || row.sourceLineKey}
                         </p>
+                        {row.orderCancelled ? (
+                          <p className="text-xs font-semibold text-red-800">
+                            Order cancelled{row.onPurchaseOrder ? "; goods still coming" : ""}
+                          </p>
+                        ) : null}
                       </td>
                       <td className="tabular-nums">
                         {row.quantity} {row.unit}
@@ -805,6 +825,16 @@ function ProcurementSuitePage() {
                         {demandPartText(row) ? (
                           <p className="text-xs font-semibold text-[var(--ink-3)]">
                             {demandPartText(row)}
+                          </p>
+                        ) : null}
+                        {takenOverText(row) ? (
+                          <p className="text-xs font-semibold text-emerald-800">
+                            Using goods already coming: {takenOverText(row)}
+                          </p>
+                        ) : null}
+                        {spareText(row) ? (
+                          <p className="text-xs font-semibold text-amber-800">
+                            Check before buying. Already coming: {spareText(row)}
                           </p>
                         ) : null}
                         {selectedDemand.includes(row.id) ? (

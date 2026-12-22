@@ -24,6 +24,7 @@ class CustomerPaymentInput {
   @Field({ nullable: true }) moneyAccount?: string;
   @MoneyAmount() @Field() amount!: number;
   @Field({ nullable: true }) receivedAt?: string;
+  @TextLimit(300) @Field({ nullable: true, description: 'Required when receivedAt is before today.' }) backdateReason?: string;
   @Field({ nullable: true }) valueDate?: string;
   @TextLimit(120) @Field({ nullable: true }) reference?: string;
   @TextLimit(2000) @Field({ nullable: true }) notes?: string;

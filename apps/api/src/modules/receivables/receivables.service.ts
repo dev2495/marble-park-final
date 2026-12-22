@@ -12,6 +12,7 @@ import { withSerializableRetry } from '../common/serializable-retry';
 import { mobileKey } from '../common/phone';
 import { paymentDays } from './payment-terms';
 import { cashPaymentStatus, loadOrderMoney } from './order-money';
+import { indiaDay, paymentDate } from './payment-date';
 
 type InvoiceInput = {
   salesOrderId: string;
@@ -29,6 +30,8 @@ type PaymentInput = {
   moneyAccount?: string;
   amount: number;
   receivedAt?: string | Date | null;
+  /** Set by the payment date rule (payment-date.ts), never by a caller's own input. */
+  backdated?: { day: string; reason: string } | null;
   valueDate?: string | Date | null;
   reference?: string;
   notes?: string;
@@ -510,7 +513,7 @@ export class ReceivablesService {
         amount, unappliedAmount: amount, status: 'posted', receivedAt, valueDate: asDate(input.valueDate), reference: String(input.reference || '').trim() || null,
         notes: String(input.notes || ''), attachmentUrls: Array.isArray(input.attachmentUrls) ? input.attachmentUrls : [],
         createdBy: actorUserId, postedAt: new Date(), updatedAt: new Date(),
-        metadata: { source: 'customer_accounts' },
+        metadata: { source: 'customer_accounts', ...(input.backdated ? { backdated: input.backdated } : {}) },
       },
     });
     await this.ledgerEntry(tx, {
@@ -536,10 +539,39 @@ export class ReceivablesService {
       : [];
     const touchedOrderIds = [...new Set([salesOrderId, ...touchedInvoices.map((invoice: any) => invoice.salesOrderId)].filter(Boolean))];
     for (const orderId of touchedOrderIds) await this.syncSalesOrderPaymentStatusTx(tx, String(orderId));
+    await this.notifyPaymentTx(tx, payment, customer, actorUserId);
     return tx.customerPayment.findUnique({ where: { id: payment.id } });
   }
 
-  async recordCustomerPayment(input: PaymentInput, actorUserId: string) {
+  /**
+   * Tells the owners and the order's salesperson about money received. Written with the receipt, so
+   * every way of recording one (order, customer account, advance on a new order) is covered once.
+   */
+  private async notifyPaymentTx(tx: any, payment: any, customer: any, actorUserId: string) {
+    const order = payment.salesOrderId ? await tx.salesOrder.findUnique({ where: { id: payment.salesOrderId }, select: { id: true, orderNumber: true, ownerId: true } }) : null;
+    const [actor, sales] = await Promise.all([
+      tx.user.findUnique({ where: { id: actorUserId }, select: { name: true } }),
+      order?.ownerId ? tx.user.findUnique({ where: { id: order.ownerId }, select: { id: true, role: true } }) : null,
+    ]);
+    const backdated = (payment.metadata as any)?.backdated;
+    const amount = `₹${Number(payment.amount).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
+    const data = {
+      title: `Payment received: ${amount}`, type: 'payment_received', entityType: 'CustomerPayment', entityId: payment.id,
+      message: `${amount} from ${customer.name} by ${String(payment.paymentMode).replaceAll('_', ' ').toUpperCase()}${order ? ` for ${order.orderNumber}` : ''}. Receipt ${payment.receiptNumber}${actor?.name ? `, recorded by ${actor.name}` : ''}.${backdated ? ` Backdated to ${backdated.day}: ${backdated.reason}` : ''}`,
+      metadata: { receiptNumber: payment.receiptNumber, salesOrderId: payment.salesOrderId, customerId: payment.customerId, backdated: Boolean(backdated) },
+    };
+    await tx.notification.createMany({ data: [
+      { id: ulid(), ...data, href: order ? `/dashboard/orders/${order.id}` : `/dashboard/payments?customerId=${encodeURIComponent(payment.customerId)}`, targetRole: 'owner' },
+      // An owner who is also the salesperson is told once, with the other owners.
+      ...(sales && sales.role !== 'owner' ? [{ id: ulid(), ...data, href: `/dashboard/orders/${order.id}`, targetUserId: sales.id }] : []),
+    ] });
+  }
+
+  async recordCustomerPayment(raw: PaymentInput & { backdateReason?: string | null }, actorUserId: string) {
+    // A full timestamp is read as its India day; the form sends the day itself.
+    const sent = raw.receivedAt ? String(raw.receivedAt instanceof Date ? raw.receivedAt.toISOString() : raw.receivedAt).trim() : null;
+    const date = paymentDate(sent && sent.length > 10 ? indiaDay(asDate(sent)!) : sent, raw.backdateReason);
+    const input: PaymentInput = { ...raw, receivedAt: date.receivedAt, backdated: date.backdated };
     const payment = await withSerializableRetry(() => this.prisma.$transaction((tx) => this.recordCustomerPaymentTx(tx, input, actorUserId), { isolationLevel: 'Serializable', timeout: 30000 }));
     await this.audit.record({ actorUserId, action: 'payment.post', entityType: 'CustomerPayment', entityId: payment.id, summary: `Posted receipt ${payment.receiptNumber}`, metadata: { customerId: payment.customerId, amount: payment.amount, paymentMode: payment.paymentMode } });
     return this.customerPayment(payment.id);

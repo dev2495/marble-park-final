@@ -1,4 +1,5 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException, Logger } from '@nestjs/common';
+import { coverFromCancelledOrdersTx, hasCoverToMove, spareIncoming } from '../common/incoming-cover';
 import { ulid } from 'ulid';
 import { nextDocumentNumber } from '../common/sequence';
 import { assertInventoryPeriodOpenTx, isTileSelectionLine, normalizeJsonLines, quoteLineKey } from '../common/stock-posting';
@@ -64,10 +65,11 @@ export interface CorrectGoodsReceiptInput {
 
 @Injectable()
 export class ProcurementService {
+  private readonly logger = new Logger(ProcurementService.name);
   constructor(private prisma: PrismaService) {}
 
   async purchaseDemandQueue(args?: { status?: string; take?: number }) {
-    await this.ensureDemandsForOpenOrders();
+    await this.refreshDemands();
     const take = this.limit(args?.take, 250);
     const rows = await (this.prisma as any).purchaseDemand.findMany({
       where: this.demandStatusWhere(args?.status),
@@ -129,7 +131,7 @@ export class ProcurementService {
   }
 
   async purchaseDemandPage(args?: { search?: string; status?: string; sort?: string; skip?: number; take?: number }) {
-    await this.ensureDemandsForOpenOrders();
+    await this.refreshDemands();
     const where: any = this.demandStatusWhere(args?.status);
     const search = String(args?.search || '').trim();
     if (search) {
@@ -536,6 +538,8 @@ export class ProcurementService {
   }
 
   async createPurchaseOrder(input: CreatePurchaseOrderInput, actorUserId: string) {
+    // A list opened before an order was cancelled may still offer goods that are already coming.
+    if (input.demandIds?.length) await this.refreshDemands();
     const demandIds = Array.from(new Set((input.demandIds || []).map((id) => String(id || '').trim()).filter(Boolean)));
     const lineInputs = this.normalizeLines(input.lines);
     const demandCostInputs = lineInputs.filter((line: any) => String(line.purchaseDemandId || '').trim());
@@ -1705,7 +1709,7 @@ export class ProcurementService {
   }
 
   async procurementSummary() {
-    await this.ensureDemandsForOpenOrders();
+    await this.refreshDemands();
     const today = indiaDay(new Date());
     const { from: todayFrom, to: todayTo } = reportRange(today, today);
     const activePoStatus = ['draft', 'ordered', 'sent', 'partial_received', 'partial'];
@@ -1816,6 +1820,21 @@ export class ProcurementService {
       goodsReceiptsTotal,
       expectedReceipts,
     };
+  }
+
+  /**
+   * Before the pending list is read or bought from: raise missing demands, then let goods already
+   * coming for a cancelled order cover the same customer's new order (common/incoming-cover.ts).
+   */
+  private async refreshDemands() {
+    await this.ensureDemandsForOpenOrders();
+    try {
+      if (!(await hasCoverToMove(this.prisma))) return;
+      await withSerializableRetry(() => this.prisma.$transaction((tx: any) => coverFromCancelledOrdersTx(tx, 'system'), { isolationLevel: 'Serializable', timeout: 30000 }));
+    } catch (error) {
+      // The list still opens; the goods show as already coming and the next read tries again.
+      this.logger.error('Could not move goods of cancelled orders to their replacement orders', (error as Error).stack);
+    }
   }
 
   async ensureDemandsForOpenOrders() {
@@ -1995,6 +2014,7 @@ export class ProcurementService {
         unit: String(orderLine.unit || 'PC').toUpperCase(),
       };
     };
+    const spareFor = await spareIncoming(this.prisma as any, rows.filter((row) => ACTIVE_DEMAND_STATUSES.includes(String(row.status)) && demandNotOnPoQuantity(row) > 0));
     return rows.map((row) => ({
       ...row,
       customer: row.customerId ? customerMap.get(row.customerId) || null : null,
@@ -2009,6 +2029,10 @@ export class ProcurementService {
       onPoQuantity: ACTIVE_DEMAND_STATUSES.includes(String(row.status)) ? demandOnPoQuantity(row) : 0,
       toOrderQuantity: ACTIVE_DEMAND_STATUSES.includes(String(row.status)) ? demandNotOnPoQuantity(row) : 0,
       purchaseOrderParts: poPartsByDemand.get(row.id) || [],
+      // The customer order was cancelled but its goods are still on a PO.
+      orderCancelled: (orderMap.get(row.sourceOrderId) as any)?.status === 'cancelled',
+      // Already coming with no order waiting for it. A warning only: it is not taken off "to order".
+      spareIncoming: ACTIVE_DEMAND_STATUSES.includes(String(row.status)) && demandNotOnPoQuantity(row) > 0 ? spareFor(row) : [],
     }));
   }
 

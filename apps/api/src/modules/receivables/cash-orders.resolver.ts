@@ -15,6 +15,7 @@ class OrderPaymentInput {
   @Field() paymentMode!: string;
   @TextLimit(120) @Field({ nullable: true }) reference?: string;
   @Field({ nullable: true }) receivedAt?: string;
+  @TextLimit(300) @Field({ nullable: true, description: 'Required when receivedAt is before today.' }) backdateReason?: string;
   @TextLimit(2000) @Field({ nullable: true }) notes?: string;
   @TextLimit(120) @Field() idempotencyKey!: string;
 }

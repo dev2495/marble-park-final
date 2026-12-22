@@ -403,7 +403,7 @@ export class OrderDetailService {
     const order = state.order;
     const linked = new Set(payments.map((row) => row.legacyReceiptId).filter(Boolean));
     const receipts = [
-      ...payments.map((row) => ({ id: row.id, receiptNumber: row.receiptNumber, source: 'receipt', paymentMode: row.paymentMode, amount: n(row.amount), unapplied: n(row.unappliedAmount), status: row.status, receivedAt: iso(row.receivedAt), reference: row.reference || null })),
+      ...payments.map((row) => ({ id: row.id, receiptNumber: row.receiptNumber, source: 'receipt', backdated: (row.metadata as any)?.backdated ? { ...(row.metadata as any).backdated, enteredAt: iso(row.createdAt) } : null, paymentMode: row.paymentMode, amount: n(row.amount), unapplied: n(row.unappliedAmount), status: row.status, receivedAt: iso(row.receivedAt), reference: row.reference || null })),
       ...legacyReceipts.filter((row) => !linked.has(row.id)).map((row) => ({ id: row.id, receiptNumber: row.receiptNumber, source: 'order_time', paymentMode: row.paymentMode, amount: n(row.amount), unapplied: 0, status: row.status, receivedAt: iso(row.receivedAt), reference: row.reference || null })),
     ].sort((a, b) => String(b.receivedAt).localeCompare(String(a.receivedAt)));
     const live = invoices.filter((row) => row.status !== 'void');

@@ -45,7 +45,7 @@ export function MoneyTab({ detail, onChanged }: { detail: any; onChanged?: () =>
           <Block title="Receipts" hint="Payments received for this order.">
             {m.receipts?.length ? <div className="divide-y divide-[var(--line)] rounded-xl border border-[var(--line)] bg-[var(--surface)]">{m.receipts.map((row: any) => (
               <div key={row.id} className="grid gap-1 px-4 py-3 text-sm sm:grid-cols-[1fr_auto] sm:items-center">
-                <div className="min-w-0"><p className="font-black text-[var(--ink)]">{row.receiptNumber}</p><p className="text-xs font-semibold text-[var(--ink-4)]">{[dateText(row.receivedAt), statusLabel(row.paymentMode), row.reference].filter(Boolean).join(' · ')}</p></div>
+                <div className="min-w-0"><p className="font-black text-[var(--ink)]">{row.receiptNumber}</p><p className="text-xs font-semibold text-[var(--ink-4)]">{[dateText(row.receivedAt), statusLabel(row.paymentMode), row.reference, row.backdated ? `Backdated, entered ${dateText(row.backdated.enteredAt)}: ${row.backdated.reason}` : null].filter(Boolean).join(' · ')}</p></div>
                 <div className="flex items-center gap-2"><Pill status={row.status} /><p className="font-black tabular-nums text-[var(--ink)]">{money(row.amount)}</p></div>
               </div>
             ))}</div> : <Empty>No money has been received for this order.</Empty>}

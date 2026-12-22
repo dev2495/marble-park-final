@@ -9,6 +9,7 @@ import { indianMobile } from '../common/phone';
 import { withSerializableRetry } from '../common/serializable-retry';
 import { ADVANCE_KEY_PREFIX, loadOrderMoney, resyncCashPaymentStatuses, type OrderMoney } from './order-money';
 import { ReceivablesService, assertSamePayment } from './receivables.service';
+import { dayText, indiaDay, paymentDate } from './payment-date';
 
 // Cash orders: the customer pays the shop for the order (advance, then the rest), unlike
 // credit orders that are billed and collected on the customer's account. This service is
@@ -41,34 +42,6 @@ function indiaDayStart(now = new Date()) {
 function indiaMonthStart(now = new Date()) {
   const india = new Date(now.getTime() + 330 * 60000);
   return new Date(Date.UTC(india.getUTCFullYear(), india.getUTCMonth(), 1) - 330 * 60000);
-}
-
-function dayText(value: string) {
-  const text = String(value || '').slice(0, 10);
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(text)) return null;
-  // Round trip: "2026-02-30" would roll over to 2 March, so it is not a real day.
-  const parsed = new Date(`${text}T00:00:00Z`);
-  return Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== text ? null : text;
-}
-
-/** The India-time day of a moment, as yyyy-mm-dd. */
-function indiaDay(value: Date | string) {
-  return new Date(new Date(value).getTime() + 330 * 60000).toISOString().slice(0, 10);
-}
-
-/**
- * The form sends a day ("2026-12-01"). Today means now; an earlier day is taken at noon India
- * time, so the receipt sorts on the right day. A day in the future is refused.
- */
-function receivedAtFor(value: string | null | undefined, orderCreatedAt: Date) {
-  if (!value) return null;
-  const day = dayText(value);
-  if (!day || !/^\d{4}-\d{2}-\d{2}$/.test(String(value).trim())) throw new BadRequestException('Enter the date the money was received.');
-  const now = new Date();
-  const today = indiaDay(now);
-  if (day > today) throw new BadRequestException('The payment date cannot be in the future.');
-  if (day < indiaDay(orderCreatedAt)) throw new BadRequestException(`The payment date cannot be before the order date (${indiaDay(orderCreatedAt)}).`);
-  return day === today ? now.toISOString() : `${day}T12:00:00+05:30`;
 }
 
 @Injectable()
@@ -201,7 +174,7 @@ export class CashOrdersService implements OnApplicationBootstrap {
         continue;
       }
       const counted = paise(payment.amount) - (elsewhereBy.get(payment.id) || 0);
-      rows.push({ id: `pay:${payment.id}`, at: iso(payment.receivedAt)!, kind: isAdvance ? 'advance' : 'payment', title, detail: [payment.receiptNumber, payment.notes && !isAdvance ? payment.notes : null].filter(Boolean).join(' · '), amount: counted / 100, effect: -counted, status: 'posted', ...base });
+      rows.push({ id: `pay:${payment.id}`, at: iso(payment.receivedAt)!, kind: isAdvance ? 'advance' : 'payment', title, detail: [payment.receiptNumber, payment.notes && !isAdvance ? payment.notes : null, meta.backdated ? `Backdated, entered ${indiaDay(payment.createdAt)}: ${meta.backdated.reason}` : null].filter(Boolean).join(' · '), amount: counted / 100, effect: -counted, status: 'posted', ...base });
       if (elsewhereBy.get(payment.id)) rows.push({ id: `moved:${payment.id}`, at: iso(payment.updatedAt)!, kind: 'note', title: 'Part used on another order', detail: `${payment.receiptNumber}: ${(elsewhereBy.get(payment.id)! / 100).toFixed(2)} applied to another order's invoice`, amount: 0, effect: 0, by: null });
       if (meta.advanceRefund?.amount) rows.push({ id: `refund:${payment.id}`, at: meta.advanceRefund.paidAt || iso(payment.updatedAt)!, kind: 'refund', title: 'Advance refunded', detail: `${payment.receiptNumber} · ${String(meta.advanceRefund.paymentMode || 'cash').replaceAll('_', ' ')}`, amount: Number(meta.advanceRefund.amount), effect: paise(meta.advanceRefund.amount), by: nameOf.get(meta.advanceRefund.paidBy) || null });
     }
@@ -355,7 +328,7 @@ export class CashOrdersService implements OnApplicationBootstrap {
    * the balance (read and written in one serializable transaction); a repeated key returns
    * the first receipt.
    */
-  async recordOrderPayment(input: { salesOrderId: string; amount: number; paymentMode: string; reference?: string | null; receivedAt?: string | null; notes?: string | null; idempotencyKey: string }, user: SessionUser) {
+  async recordOrderPayment(input: { salesOrderId: string; amount: number; paymentMode: string; reference?: string | null; receivedAt?: string | null; backdateReason?: string | null; notes?: string | null; idempotencyKey: string }, user: SessionUser) {
     const key = String(input.idempotencyKey || '').trim();
     if (key.length < 8) throw new BadRequestException('Missing payment key. Close the form and try again.');
     const mode = String(input.paymentMode || '').trim().toLowerCase();
@@ -364,6 +337,7 @@ export class CashOrdersService implements OnApplicationBootstrap {
     if (!Number.isFinite(amount) || amount <= 0) throw new BadRequestException('Enter the amount received.');
     const reference = String(input.reference || '').trim().slice(0, 120);
     if (['upi', 'neft', 'rtgs', 'cheque', 'bank_transfer'].includes(mode) && !reference) throw new BadRequestException(mode === 'cheque' ? 'Enter the cheque number.' : 'Enter the payment reference (UPI / UTR number).');
+    const date = paymentDate(input.receivedAt, input.backdateReason);
     let created = false;
     const payment = await withSerializableRetry(() => this.prisma.$transaction(async (tx) => {
       created = false;
@@ -379,7 +353,7 @@ export class CashOrdersService implements OnApplicationBootstrap {
       if (money.balance <= 0) throw new BadRequestException(`${order.orderNumber} is already paid in full.`);
       if (paise(amount) > paise(money.balance)) throw new BadRequestException(`That is more than the balance due (₹${money.balance.toLocaleString('en-IN')}). Record the extra on the customer account instead.`);
       const row = await this.receivables.recordCustomerPaymentTx(tx, {
-        customerId: order.customerId, salesOrderId: order.id, paymentMode: mode, amount, reference, receivedAt: receivedAtFor(input.receivedAt, order.createdAt),
+        customerId: order.customerId, salesOrderId: order.id, paymentMode: mode, amount, reference, receivedAt: date.receivedAt, backdated: date.backdated,
         notes: String(input.notes || '').trim().slice(0, 2000), autoAllocate: true, idempotencyKey: key,
       }, user.id);
       await tx.customerPayment.update({ where: { id: row.id }, data: { metadata: { ...((row.metadata as any) || {}), source: 'order_money' } } });

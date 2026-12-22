@@ -581,9 +581,18 @@ export class QuotesResolver {
     @Args('id', { type: () => ID }) id: string,
     @Args('reason') reason: string,
     @Context() ctx: GraphqlRequestContext,
+    @Args('cancelPurchaseOrderIds', { type: () => [ID], nullable: true, description: 'Open POs to take this order\'s items off. Any other PO stays and its goods go to the customer\'s next order.' }) cancelPurchaseOrderIds?: string[],
   ) {
     const user = await requireRoles(this.prisma, ctx, ['admin', 'owner', 'sales_manager']);
-    return this.quotes.cancelSalesOrder(id, reason, user.id);
+    // Cancelling a purchase order is for owners and admins, here as on the PO page.
+    if (cancelPurchaseOrderIds?.length) await requireRoles(this.prisma, ctx, ['admin', 'owner']);
+    return this.quotes.cancelSalesOrder(id, reason, user.id, { cancelPurchaseOrderIds });
+  }
+
+  @Query(() => GraphQLJSON, { description: 'Open purchase orders bringing goods for one sales order, for the cancel dialog. No costs.' })
+  async salesOrderOpenPurchaseOrders(@Args('id', { type: () => ID }) id: string, @Context() ctx: GraphqlRequestContext) {
+    await requireRoles(this.prisma, ctx, ['admin', 'owner', 'sales_manager']);
+    return this.quotes.salesOrderOpenPurchaseOrders(id);
   }
 
   @Query(() => GraphQLJSON, { description: 'Public: is this share link usable, and may it be downloaded. Does not count as a view.' })

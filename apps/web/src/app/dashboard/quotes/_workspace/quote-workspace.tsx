@@ -19,6 +19,7 @@ import {
   AlertTriangle, ArrowLeft, Camera, Check, ChevronDown, ChevronUp, Copy, Download, FileImage, ImagePlus, Layers3, Bath, Loader2, Plus, Printer, Search, Send, Share2, ShoppingCart, Trash2, Undo2, X,
 } from 'lucide-react';
 import { ProductImageFrame } from '@/components/product-image-frame';
+import { NrpInputs } from '@/components/pricing/nrp-inputs';
 import { QueryErrorBanner } from '@/components/query-state';
 import { PhysicalQrScanner } from '@/components/physical-qr-scanner';
 import { ScanProductSelector } from '@/components/scan-product-selector';
@@ -1014,13 +1015,13 @@ export function QuoteWorkspace({ quoteId }: { quoteId?: string }) {
                 })}
               </div>
             ) : (
-              <table className="w-full min-w-[44rem] table-fixed border-separate border-spacing-0 text-sm">
+              <table className="w-full min-w-[47rem] table-fixed border-separate border-spacing-0 text-sm">
                 <thead className="sticky top-0 z-10 bg-[var(--surface)]">
                   <tr className="text-[10.5px] font-bold uppercase tracking-[0.08em] text-[var(--ink-4)]">
                     <th className="w-[3.25rem] border-b border-[var(--line)] px-3 py-2" />
                     <th className="border-b border-[var(--line)] px-2 py-2 text-left">Item</th>
                     <th className="w-[7.5rem] border-b border-[var(--line)] px-2 py-2 text-right">{quoteType === 'tile' ? 'Area / qty' : 'Qty'}</th>
-                    <th className="w-[8.5rem] border-b border-[var(--line)] px-2 py-2 text-right" title="MRP from Product Master, then NRP as % off MRP or a set rupee price">MRP → NRP</th>
+                    <th className="w-[11.5rem] border-b border-[var(--line)] px-2 py-2 text-right" title="Type the price in rupees, or type a discount in the small % off box">NRP ₹ · % off MRP</th>
                     <th className="w-[6.5rem] border-b border-[var(--line)] px-2 py-2 text-right" title="Rate after special price; % is the saving on MRP after every discount">Rate · off MRP</th>
                     <th className="w-[6.5rem] border-b border-[var(--line)] px-2 py-2 text-right">Amount</th>
                     <th className="w-[4rem] border-b border-[var(--line)] px-2 py-2" />
@@ -1342,13 +1343,8 @@ function LineRow({ line, row, issues, editable, quoteType, change, ordered, bran
           {row?.mrpMissing ? <div className="text-right"><Link href={`/dashboard/master-data/pricing-readiness?tab=missing&search=${encodeURIComponent(line.sku || '')}`} className="inline-block rounded-md bg-[var(--warning-bg)] px-2 py-1 text-xs font-semibold text-[var(--warning)]">Add MRP</Link></div> : (
             <>
               <p className="mb-0.5 text-right text-[11px] tabular-nums text-[var(--ink-4)]">MRP <b className="font-semibold text-[var(--ink-2)]">{money(Number(row?.mrpInclusive || line.mrpInclusive || 0))}</b> / {mrpUnit.toLowerCase()}</p>
-              <div className="flex gap-1">
-                <input aria-label={`NRP for ${line.name}`} type="number" min={0} step="0.01" disabled={!canEdit} value={line.nrpInput === '' || line.nrpInput == null || Number(line.nrpInput) === 0 ? '' : line.nrpInput}
-                  aria-invalid={blockingKeys.has('nrpInput') || undefined} aria-describedby={blockingKeys.has('nrpInput') ? `nrp-reason-${line._k}` : undefined}
-                  placeholder={line.nrpMode === 'FIXED_NRP' ? 'NRP ₹' : '% off'} onChange={(event) => onChange({ nrpInput: event.target.value, pricingVersion: 'unified_retail_v1' })} className={cn(numberCell, (blockingKeys.has('nrp') || blockingKeys.has('nrpInput')) && 'border-[var(--warning)] bg-[var(--warning-bg)]')} />
-                <button type="button" disabled={!canEdit} aria-label={line.nrpMode === 'FIXED_NRP' ? `Switch ${line.name} to % off MRP` : `Switch ${line.name} to NRP in rupees`} title={line.nrpMode === 'FIXED_NRP' ? 'Entering NRP in rupees. Click to enter % off MRP.' : 'Entering % off MRP. Click to enter NRP in rupees.'} onClick={() => onChange({ nrpMode: line.nrpMode === 'FIXED_NRP' ? 'PERCENT_OFF_MRP' : 'FIXED_NRP', nrpInput: '', pricingVersion: 'unified_retail_v1' })}
-                  className="h-8 w-8 shrink-0 rounded-md border border-[var(--line)] text-xs font-bold text-[var(--ink-3)] hover:bg-[var(--bg-soft)] disabled:opacity-50">{line.nrpMode === 'FIXED_NRP' ? '₹' : '%'}</button>
-              </div>
+              <NrpInputs line={line} row={row} disabled={!canEdit} inputClassName={numberCell} invalid={blockingKeys.has('nrp') || blockingKeys.has('nrpInput')} describedBy={blockingKeys.has('nrpInput') ? `nrp-reason-${line._k}` : undefined}
+                onChange={(patch) => onChange({ ...patch, pricingVersion: 'unified_retail_v1' })} />
               {blockingKeys.has('nrpInput') ? <p id={`nrp-reason-${line._k}`} role="alert" className="mt-0.5 text-right text-[11px] font-semibold leading-tight text-[var(--warning)]">{issues.find((issue) => issue.key === 'nrpInput')?.message}</p> : null}
             </>
           )}
@@ -1473,13 +1469,9 @@ function LineCard({ line, row, issues, editable, quoteType, change, ordered, oth
               <Link href={`/dashboard/master-data/pricing-readiness?tab=missing&search=${encodeURIComponent(line.sku || '')}`} className="mt-5 inline-flex h-11 items-center rounded-lg bg-[var(--warning-bg)] px-3 text-sm font-semibold text-[var(--warning)]">Add MRP</Link>
             ) : (
               <>
-                <label htmlFor={`nrp-${k}`} className={cardLabel}>{line.nrpMode === 'FIXED_NRP' ? 'NRP (₹)' : 'NRP (% off MRP)'} <span className="font-normal text-[var(--ink-4)]">· MRP {money(Number(row?.mrpInclusive || line.mrpInclusive || 0))}</span></label>
-                <div className="flex gap-1">
-                  <input id={`nrp-${k}`} type="number" inputMode="decimal" min={0} step="0.01" disabled={!canEdit} value={line.nrpInput === '' || line.nrpInput == null || Number(line.nrpInput) === 0 ? '' : line.nrpInput} aria-invalid={blockingKeys.has('nrpInput') || blockingKeys.has('nrp') || undefined}
-                    aria-describedby={`nrp-reason-${k}`} placeholder={line.nrpMode === 'FIXED_NRP' ? 'NRP ₹' : '% off'} onChange={(event) => onChange({ nrpInput: event.target.value, pricingVersion: 'unified_retail_v1' })} className={cn(cardInput, (blockingKeys.has('nrp') || blockingKeys.has('nrpInput')) && 'border-[var(--warning)] bg-[var(--warning-bg)]')} />
-                  <button type="button" disabled={!canEdit} aria-label={line.nrpMode === 'FIXED_NRP' ? `Switch ${line.name} to % off MRP` : `Switch ${line.name} to NRP in rupees`} onClick={() => onChange({ nrpMode: line.nrpMode === 'FIXED_NRP' ? 'PERCENT_OFF_MRP' : 'FIXED_NRP', nrpInput: '', pricingVersion: 'unified_retail_v1' })}
-                    className="h-11 w-11 shrink-0 rounded-lg border border-[var(--line)] text-sm font-bold text-[var(--ink-3)] hover:bg-[var(--bg-soft)] disabled:opacity-50">{line.nrpMode === 'FIXED_NRP' ? '₹' : '%'}</button>
-                </div>
+                <label htmlFor={`nrp-${k}`} className={cardLabel}>NRP (₹) <span className="font-normal text-[var(--ink-4)]">· MRP {money(Number(row?.mrpInclusive || line.mrpInclusive || 0))}</span></label>
+                <NrpInputs id={`nrp-${k}`} line={line} row={row} disabled={!canEdit} inputClassName={cardInput} percentClassName="w-[4.6rem]" invalid={blockingKeys.has('nrp') || blockingKeys.has('nrpInput')} describedBy={`nrp-reason-${k}`}
+                  onChange={(patch) => onChange({ ...patch, pricingVersion: 'unified_retail_v1' })} />
                 <p id={`nrp-reason-${k}`} role={blockingKeys.has('nrpInput') ? 'alert' : undefined} className="mt-1 text-right text-[11px] font-semibold leading-tight text-[var(--warning)]">{message('nrpInput') || (blockingKeys.has('nrp') ? message('nrp') : '')}</p>
               </>
             )}

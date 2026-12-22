@@ -20,6 +20,7 @@ import { quoteLineKey as sharedQuoteLineKey } from '@marble-park/pricing-contrac
 import { Prisma } from '@prisma/client';
 import { billToName, resolveBillToTx, sameBillTo } from '../billing-parties/bill-to';
 import { assertOneOffOrderStockTx } from '../common/one-off';
+import { cancelOrderItemsOnPoTx, openPurchaseOrdersOfOrder } from '../common/incoming-cover';
 import { ACTIVE_DEMAND_STATUSES, demandNotOnPoQuantity, demandOnPurchaseOrder, settleDemandOfCancelledOrderTx } from '../common/demand-status';
 import { addToUnits, loadWaitingSupply, unitLabel, unitsText, waitingDetail, type UnitQuantity } from '../fulfilment/order-readings';
 import { takeStockForNewOrderTx } from '../fulfilment/order-changes.service';
@@ -636,7 +637,7 @@ export class QuotesService {
         targetRole: 'admin',
         metadata: { quoteNumber: created.quoteNumber, displayMode, incompletePricing, pdfUrl: `/api/pdf/quote/${created.id}` },
       },
-    ]);
+    ].filter((row: any) => row.targetUserId || incompletePricing || created.approvalStatus === 'pending')); // Admins hear only of quotes that need something.
     return created;
   }
 
@@ -830,7 +831,7 @@ export class QuotesService {
         targetRole: 'admin',
         metadata: { pdfUrl: `/api/pdf/quote/${updated.id}` },
       },
-    ]);
+    ].filter((row: any) => row.targetUserId || updated.pricingStatus === 'incomplete' || updated.approvalStatus === 'pending'));
     return updated;
   }
 
@@ -2528,7 +2529,7 @@ export class QuotesService {
     if (!cancellationReason) throw new BadRequestException('Enter a cancellation reason.');
     if (quote.supersededByQuoteId) throw new BadRequestException('A newer version replaced this quote. Cancel the current version instead.');
 
-    return this.withSerializableRetry(() => this.prisma.$transaction(async (tx) => {
+    const cancelled: any = await this.withSerializableRetry(() => this.prisma.$transaction(async (tx) => {
       // Orders made from earlier versions of this quote belong to it too (a revision carries them forward).
       const family = await this.quoteFamilyTx(tx, id);
       // As before: a posted receipt on any order of this quote blocks the cancel. A receipt
@@ -2596,6 +2597,8 @@ export class QuotesService {
       });
       return { ...updated, cancelledOrders: orderResults, advanceHeld };
     }, { isolationLevel: 'Serializable', timeout: 30000 }));
+    for (const order of cancelled.cancelledOrders || []) if (!order.alreadyCancelled) await this.notifyOrderCancelled(order, `quote cancelled, ${cancellationReason}`);
+    return cancelled;
   }
 
   /**
@@ -2606,21 +2609,43 @@ export class QuotesService {
    * and the dispatch job. Receipts are left as they are; the advance is reported
    * so it can be refunded or used on another order.
    */
-  async cancelSalesOrder(id: string, reason: string, actorUserId: string) {
+  async cancelSalesOrder(id: string, reason: string, actorUserId: string, options: { cancelPurchaseOrderIds?: string[] } = {}) {
     const cancellationReason = String(reason || '').replace(/\s+/g, ' ').trim().slice(0, 500);
     if (!cancellationReason) throw new BadRequestException('Enter why the order is cancelled.');
+    const cancelPurchaseOrderIds = Array.from(new Set((options.cancelPurchaseOrderIds || []).filter(Boolean)));
     const result = await this.withSerializableRetry(() => this.prisma.$transaction(
-      (tx) => this.cancelSalesOrderTx(tx, id, cancellationReason, actorUserId, { viaQuoteCancel: false }),
+      (tx) => this.cancelSalesOrderTx(tx, id, cancellationReason, actorUserId, { viaQuoteCancel: false, cancelPurchaseOrderIds }),
       { isolationLevel: 'Serializable', timeout: 30000 },
     ));
-    if (!result.alreadyCancelled) {
-      await this.notifications.createMany([
-        { title: 'Sales order cancelled', message: `${result.orderNumber} was cancelled: ${cancellationReason}.${result.advance.amount > 0 ? ` Advance of ₹${result.advance.amount.toFixed(2)} stays on the customer's account to refund or use on another order.` : ''}`, type: 'sales_order_cancelled', entityType: 'SalesOrder', entityId: result.id, href: `/dashboard/orders?search=${encodeURIComponent(result.orderNumber)}`, targetUserId: result.ownerId, metadata: { reason: cancellationReason, advance: result.advance } },
-        { title: 'Order cancelled: stop picking', message: `${result.orderNumber} was cancelled. Its pick list and pending challans are cancelled and the held stock is free again.`, type: 'sales_order_cancelled', entityType: 'SalesOrder', entityId: result.id, href: '/dashboard/dispatch', targetRole: 'dispatch_ops', metadata: { pickListIds: result.pickListIds, challanIds: result.challanIds } },
-        ...((result as any).specialOrderReleased?.length ? [{ title: 'Special-order goods no longer needed', message: `${result.orderNumber} was cancelled. Special-order goods already received for it are no longer set aside: ${(result as any).specialOrderReleased.map((row: any) => `${row.quantity} of ${row.sku}`).join(', ')}. Sell them on another order or return them to the supplier.`, type: 'sales_order_cancelled', entityType: 'SalesOrder', entityId: result.id, href: '/dashboard/inventory', targetRole: 'inventory_manager', metadata: { specialOrderReleased: (result as any).specialOrderReleased } }] : []),
-      ]).catch(() => null);
-    }
+    if (!result.alreadyCancelled) await this.notifyOrderCancelled(result, cancellationReason);
     return result;
+  }
+
+  /** Open purchase orders bringing goods for an order, asked about when it is cancelled. */
+  async salesOrderOpenPurchaseOrders(id: string) {
+    return openPurchaseOrdersOfOrder(this.prisma, id);
+  }
+
+  /** The salesperson, the owners and dispatch hear of every cancelled order; purchase only when a PO is involved. */
+  private async notifyOrderCancelled(result: any, reason: string) {
+    const base = { type: 'sales_order_cancelled', entityType: 'SalesOrder', entityId: result.id, href: `/dashboard/orders/${result.id}` };
+    const advance = result.advance?.amount > 0 ? ` Advance of ₹${result.advance.amount.toFixed(2)} stays on the customer's account to refund or use on another order.` : '';
+    const told = { ...base, title: 'Sales order cancelled', message: `${result.orderNumber}${result.customerName ? ` (${result.customerName})` : ''} was cancelled${result.cancelledByName ? ` by ${result.cancelledByName}` : ''}: ${reason}.${advance}`, metadata: { reason, advance: result.advance } };
+    const owner = result.ownerId ? await this.prisma.user.findUnique({ where: { id: result.ownerId }, select: { role: true } }) : null;
+    const stillComing = result.purchaseOrdersKept || [];
+    const takenOff = result.purchaseOrdersCancelled || [];
+    const purchaseText = [
+      takenOff.length ? `Tell the supplier it is cancelled: ${takenOff.map((po: any) => `${po.poNumber} (${po.vendorName}${po.wholePo ? '' : ', only this order\'s items'})`).join(', ')}.` : '',
+      stillComing.length ? `Still coming on ${stillComing.map((po: any) => po.poNumber).join(', ')}. A new order for the same customer will use these goods; do not buy them again.` : '',
+    ].filter(Boolean).join(' ');
+    await this.notifications.createMany([
+      // An owner who is also the salesperson is told once, with the other owners.
+      ...(result.ownerId && owner?.role !== 'owner' ? [{ ...told, targetUserId: result.ownerId }] : []),
+      { ...told, targetRole: 'owner' },
+      { ...base, title: 'Order cancelled: stop picking', message: `${result.orderNumber} was cancelled. Its pick list and pending challans are cancelled and the held stock is free again.`, href: '/dashboard/dispatch', targetRole: 'dispatch_ops', metadata: { pickListIds: result.pickListIds, challanIds: result.challanIds } },
+      ...(purchaseText ? ['inventory_manager', 'office_staff'].map((targetRole) => ({ ...base, type: 'order_cancelled_purchase', title: 'Order cancelled: check its purchase order', message: `${result.orderNumber} was cancelled. ${purchaseText}`.slice(0, 1000), href: '/dashboard/procurement?view=orders', targetRole, metadata: { stillComing, takenOff } })) : []),
+      ...(result.specialOrderReleased?.length ? [{ ...base, title: 'Special-order goods no longer needed', message: `${result.orderNumber} was cancelled. Special-order goods already received for it are no longer set aside: ${result.specialOrderReleased.map((row: any) => `${row.quantity} of ${row.sku}`).join(', ')}. Sell them on another order or return them to the supplier.`, href: '/dashboard/inventory', targetRole: 'inventory_manager', metadata: { specialOrderReleased: result.specialOrderReleased } }] : []),
+    ]).catch(() => null);
   }
 
   private async withSerializableRetry<T>(run: () => Promise<T>): Promise<T> {
@@ -2706,7 +2731,7 @@ export class QuotesService {
     await tx.reservation.update({ where: { id: reservation.id }, data: { status: 'released', updatedAt: new Date() } });
   }
 
-  private async cancelSalesOrderTx(tx: any, orderId: string, reason: string, actorUserId: string, options: { viaQuoteCancel: boolean }) {
+  private async cancelSalesOrderTx(tx: any, orderId: string, reason: string, actorUserId: string, options: { viaQuoteCancel: boolean; cancelPurchaseOrderIds?: string[] }) {
     const order = await tx.salesOrder.findUnique({ where: { id: orderId } });
     if (!order) throw new NotFoundException('Sales order not found');
     const emptyAdvance = { amount: 0, receipts: [] as any[] };
@@ -2761,6 +2786,10 @@ export class QuotesService {
 
     // Purchase shortfall: not yet on a purchase order is cancelled; already ordered from a supplier is left
     // on that purchase order (the goods arrive as free stock) and marked so the buyer can see why.
+    const purchaseOrdersCancelled: any[] = [];
+    for (const purchaseOrderId of options.cancelPurchaseOrderIds || []) {
+      purchaseOrdersCancelled.push(await cancelOrderItemsOnPoTx(tx, { purchaseOrderId, salesOrderId: orderId, orderNumber: order.orderNumber, reason, actorUserId }));
+    }
     const demands = await tx.purchaseDemand.findMany({ where: { sourceOrderId: orderId, status: { in: ['open', 'ordered', 'partial_received'] } } });
     let demandsCancelled = 0;
     const demandsOnPurchaseOrder: any[] = [];
@@ -2842,7 +2871,12 @@ export class QuotesService {
     await tx.activity.create({
       data: { id: ulid(), leadId: order.leadId, quoteId: order.quoteId || null, userId: actorUserId, type: 'sales_order_cancelled', message: `${order.orderNumber} cancelled: ${reason}` },
     });
-    const summary = { releasedReserved, closedBackordered, demandsCancelled, demandsOnPurchaseOrder, pickListIds, challanIds, advance, quoteStatus, specialOrderReleased, customerId: order.customerId };
+    const purchaseOrdersKept = (await openPurchaseOrdersOfOrder(tx, orderId)).map((po) => ({ id: po.id, poNumber: po.poNumber, vendorName: po.vendorName }));
+    const [customerRow, actorRow] = await Promise.all([
+      tx.customer.findUnique({ where: { id: order.customerId }, select: { name: true } }),
+      tx.user.findUnique({ where: { id: actorUserId }, select: { name: true } }),
+    ]);
+    const summary = { purchaseOrdersCancelled, purchaseOrdersKept, customerName: customerRow?.name || null, cancelledByName: actorRow?.name || null, releasedReserved, closedBackordered, demandsCancelled, demandsOnPurchaseOrder, pickListIds, challanIds, advance, quoteStatus, specialOrderReleased, customerId: order.customerId };
     await tx.auditEvent.create({
       data: { id: ulid(), actorUserId, action: 'sales_order.cancel', entityType: 'SalesOrder', entityId: orderId, summary: `Cancelled ${order.orderNumber}`, metadata: JSON.parse(JSON.stringify({ reason, quoteId: order.quoteId || null, viaQuoteCancel: options.viaQuoteCancel, ...summary })) },
     });

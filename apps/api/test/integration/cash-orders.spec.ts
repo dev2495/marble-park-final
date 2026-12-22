@@ -248,16 +248,20 @@ describe('cash order money', () => {
     expect(ledgerSum(m)).toBeCloseTo(0, 2);
   });
 
-  it('a payment date must be a day, not in the future', async () => {
+  it('a payment date must be a day, not in the future; an earlier day needs a reason and is marked backdated', async () => {
     const w = await h.world(admin, { stock: 5 });
     const order = await w.directOrder({ qty: 1 });
     expect((await pay(admin, order.id, 10, { receivedAt: '2099-01-01T00:00:00.000Z' })).errors?.[0]?.message).toMatch(/date the money was received/);
     expect((await pay(admin, order.id, 10, { receivedAt: '2099-01-01' })).errors?.[0]?.message).toMatch(/future/);
     expect((await pay(admin, order.id, 10, { receivedAt: '2026-02-30' })).errors?.[0]?.message).toMatch(/date the money was received/);
-    // Not before the order was made.
+    // Before today, even before the order: allowed with a reason (22 Dec 2026).
     await h.prisma.salesOrder.update({ where: { id: order.id }, data: { createdAt: new Date('2026-11-10T10:00:00+05:30') } });
-    expect((await pay(admin, order.id, 10, { receivedAt: '2026-11-09' })).errors?.[0]?.message).toMatch(/before the order date \(2026-11-10\)/);
-    const ok = await pay(admin, order.id, 10, { receivedAt: '2026-11-20' });
+    expect((await pay(admin, order.id, 10, { receivedAt: '2026-11-09' })).errors?.[0]?.message).toMatch(/why it is being entered late/);
+    const early = await pay(admin, order.id, 10, { receivedAt: '2026-11-09', backdateReason: 'Paid by UPI before the order' });
+    expect(early.errors).toBeUndefined();
+    const stored = await h.prisma.customerPayment.findUniqueOrThrow({ where: { id: early.data.recordOrderPayment.payment.id } });
+    expect(stored.metadata).toMatchObject({ source: 'order_money', backdated: { day: '2026-11-09', reason: 'Paid by UPI before the order' } });
+    const ok = await pay(admin, order.id, 10, { receivedAt: '2026-11-20', backdateReason: 'Entered late' });
     expect(ok.errors).toBeUndefined();
     expect(ok.data.recordOrderPayment.payment.receivedAt).toBe(new Date('2026-11-20T12:00:00+05:30').toISOString());
   });

@@ -3,6 +3,7 @@
 // Direct sales order: an order without a quote. Lines are priced exactly like
 // a quote (Product Master MRP and unit, NRP, optional special, GST on top or a
 // bill without GST), so what is shown here is what the server saves.
+import { NrpInputs } from '@/components/pricing/nrp-inputs';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { gql, useLazyQuery, useMutation, useQuery } from '@apollo/client';
@@ -341,13 +342,11 @@ function OrderLine({ line, row, issues, canPassFloor, withGst, onChange, onRemov
         <p className="mt-1.5 flex h-10 items-center rounded-lg bg-[var(--surface-2)] px-3 text-sm font-semibold normal-case tracking-normal text-[var(--ink)]">{mrp > 0 ? money(mrp) : <span className="text-[var(--warning)]">Missing</span>}</p>
         <span className="mt-1 block normal-case tracking-normal text-[var(--ink-4)]">{mrp > 0 ? `Product Master · ${basis === 'AREA' ? 'per area' : basis === 'PIECE' ? 'per piece' : 'per box'}` : <Link href="/dashboard/master-data/pricing-readiness?tab=missing" className="text-[var(--brand-700)] underline">Add in MRP Control Desk</Link>}</span>
       </div>
-      <label className={label}>NRP
-        <div className="mt-1.5 grid grid-cols-[minmax(0,1fr)_7.5rem] gap-1">
-          <Input aria-label={`NRP for ${line.name}`} aria-invalid={reason('nrpInput') ? true : undefined} aria-describedby={reason('nrpInput') ? `nrp-reason-${line._k}` : undefined} type="number" min={0} value={line.nrpInput === 0 || line.nrpInput == null ? '' : line.nrpInput} onChange={(e) => onChange({ nrpInput: e.target.value })} placeholder={line.nrpMode === 'FIXED_NRP' ? 'NRP ₹' : '% off'}/>
-          <select aria-label={`NRP type for ${line.name}`} className="h-10 rounded-lg border border-[var(--line)] bg-[var(--surface)] px-2 text-xs font-semibold normal-case tracking-normal" value={line.nrpMode} onChange={(e) => onChange({ nrpMode: e.target.value, nrpInput: '' })}><option value="PERCENT_OFF_MRP">% off MRP</option><option value="FIXED_NRP">Set NRP ₹</option></select>
-        </div>
+      <div className={label}>NRP (₹) · % off MRP
+        <div className="mt-1.5"><NrpInputs line={line} row={row} invalid={Boolean(reason('nrpInput'))} describedBy={reason('nrpInput') ? `nrp-reason-${line._k}` : undefined} percentClassName="w-[4.4rem]" onChange={onChange}
+          inputClassName="h-10 w-full rounded-lg border border-[var(--line)] bg-[var(--surface)] px-2 text-right text-sm font-semibold normal-case tracking-normal tabular-nums text-[var(--ink)] outline-none focus:border-[var(--brand-500)] focus:ring-2 focus:ring-[var(--ring)]" /></div>
         {reason('nrpInput') ? <span id={`nrp-reason-${line._k}`} role="alert" className="mt-1 block normal-case tracking-normal font-semibold text-[var(--danger,#b91c1c)]">{reason('nrpInput')}</span> : <span className="mt-1 block normal-case tracking-normal text-[var(--brand-700)]">{row?.inputRejection ? 'NRP not priced yet' : `NRP ${money(row?.nrpInclusive || 0)}`}</span>}
-      </label>
+      </div>
       <label className={label}>Special (optional)
         <div className="mt-1.5 grid grid-cols-[minmax(0,1fr)_7.5rem] gap-1">
           <Input aria-label={`Special rate or percent for ${line.name}`} aria-invalid={reason('special') ? true : undefined} aria-describedby={reason('special') ? `special-reason-${line._k}` : undefined} disabled={line.specialMode === 'NONE'} type="number" min={0} value={line.specialInput === 0 || line.specialInput == null ? '' : line.specialInput} onChange={(e) => onChange({ specialInput: e.target.value })} placeholder={line.specialMode === 'FIXED_SPECIAL_RATE' ? 'Rate ₹' : line.specialMode === 'PERCENT_OFF_NRP' ? '% off' : '—'}/>

@@ -53,6 +53,7 @@ export function RecordPaymentDialog({ target, onClose, onDone }: { target: CashT
   const [mode, setMode] = useState('cash');
   const [reference, setReference] = useState('');
   const [receivedAt, setReceivedAt] = useState(indiaToday());
+  const [backdateReason, setBackdateReason] = useState('');
   const [notes, setNotes] = useState('');
   const [error, setError] = useState('');
   const [key, setKey] = useState('');
@@ -62,13 +63,14 @@ export function RecordPaymentDialog({ target, onClose, onDone }: { target: CashT
   useEffect(() => {
     if (!target) return;
     setAmount(String(Math.round(Number(target.balance || 0) * 100) / 100));
-    setMode('cash'); setReference(''); setReceivedAt(indiaToday()); setNotes(''); setError(''); setDone(null);
+    setMode('cash'); setReference(''); setReceivedAt(indiaToday()); setBackdateReason(''); setNotes(''); setError(''); setDone(null);
     setKey(requestKey(`order-pay:${target.salesOrderId}`));
   }, [target]);
 
   const modeInfo = PAYMENT_MODES.find((row) => row.value === mode);
   const value = Number(amount || 0);
   const tooMuch = target ? value > Number(target.balance) + 0.001 : false;
+  const backdated = Boolean(receivedAt) && receivedAt < indiaToday();
   const left = target ? Math.max(0, Math.round((Number(target.balance) - value) * 100) / 100) : 0;
 
   async function submit(event: React.FormEvent) {
@@ -78,8 +80,9 @@ export function RecordPaymentDialog({ target, onClose, onDone }: { target: CashT
     if (!(value > 0)) { setError('Enter the amount received.'); return; }
     if (tooMuch) { setError(`That is more than the balance due (${rupees(target.balance)}).`); return; }
     if (modeInfo?.needsReference && !reference.trim()) { setError(`Enter the ${modeInfo.referenceLabel?.toLowerCase() || 'reference'}.`); return; }
+    if (backdated && backdateReason.trim().length < 3) { setError('Write why this payment is being entered late.'); return; }
     try {
-      const result = (await record({ variables: { input: { salesOrderId: target.salesOrderId, amount: value, paymentMode: mode, reference: reference.trim() || null, receivedAt, notes: notes.trim() || null, idempotencyKey: key } } })).data?.recordOrderPayment;
+      const result = (await record({ variables: { input: { salesOrderId: target.salesOrderId, amount: value, paymentMode: mode, reference: reference.trim() || null, receivedAt, backdateReason: backdated ? backdateReason.trim() : null, notes: notes.trim() || null, idempotencyKey: key } } })).data?.recordOrderPayment;
       setDone(result);
       await onDone(result);
     } catch (failure) {
@@ -138,6 +141,9 @@ export function RecordPaymentDialog({ target, onClose, onDone }: { target: CashT
                 <Input type="date" value={receivedAt} max={indiaToday()} onChange={(event) => setReceivedAt(event.target.value)} />
               </Field>
             </div>
+            {backdated ? <Field label="Why is it entered late?" required hint="The payment is marked backdated, with today as the day it was entered.">
+              <Input value={backdateReason} onChange={(event) => setBackdateReason(event.target.value)} maxLength={300} placeholder="For example: advance paid by UPI before the order was made" />
+            </Field> : null}
             <Field label="Note" hint="Optional">
               <Textarea rows={2} value={notes} onChange={(event) => setNotes(event.target.value)} maxLength={500} />
             </Field>
