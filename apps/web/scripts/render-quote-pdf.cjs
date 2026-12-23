@@ -28,6 +28,8 @@ const { formatBoxQuantity, isAreaStock, areaText } = require('@marble-park/prici
 // Tiles, chemicals and stone go together on a tile quote. A stone line carries its own base unit.
 const inTileFamily = (line) => isAreaStock(line) || ['tiles', 'chemicals'].includes(String(line.category || '').trim().toLowerCase());
 const { documentParty } = require('@marble-park/pricing-contract/document-party');
+const { cutLines } = require('@marble-park/pricing-contract/stone-cuts');
+const { termsInForce } = require('@marble-park/pricing-contract/quote-terms');
 
 // A tile quote line counts boxes; for a boxed tile (N pieces a box) it reads
 // "38 BOX" with "380 pc" beneath. Priced quantity and rate are untouched.
@@ -644,7 +646,7 @@ function quoteOwnText(value) {
 }
 // Terms and bank details: what was typed on this quote, else Settings, else a plain fallback.
 function quoteTerms(quoteMeta, settings, fallback) {
-  return quoteOwnText(quoteMeta.terms) || String(settings?.defaultTerms || '').trim() || fallback;
+  return termsInForce(quoteOwnText(quoteMeta.terms), quoteMeta.confirmedTerms, settings?.defaultTerms) || fallback;
 }
 function quoteBank(quoteMeta, settings) {
   return quoteOwnText(quoteMeta.bankDetails) || String(settings?.bankDetails || '').trim() || 'Bank details will be shared by our accounts team at order confirmation.';
@@ -768,6 +770,7 @@ function SelectionCard({ row, requestUrl, brands, compact = false, tight = false
       e(Text, { style: styles.cardLabelKey }, 'Design Name '), ':- ',
       e(Text, { style: styles.cardLabelValueBlack, hyphenationCallback: codeBreaks }, breakable(designName)),
     ),
+    ...cutLines(row.cuts).map((text) => e(Text, { key: text, style: styles.cardLabelRow }, text)),
     finishFor(row) ? e(Text, { style: styles.cardLabelRow },
       e(Text, { style: styles.cardLabelKey }, 'Finish '), ':- ',
       e(Text, { style: styles.cardLabelValueBlack }, finishFor(row)),
@@ -894,6 +897,7 @@ function PricedAreaTable({ group, showPrices, requestUrl, taxMode, brands, compa
         e(View, { style: styles.descCol },
           e(Text, { style: styles.td }, line.name || line.description || line.sku || line.tileCode || 'Selection item'),
           finishFor(line) ? e(Text, { style: styles.meta }, `Finish: ${finishFor(line)}`) : null,
+          ...cutLines(line.cuts).map((text) => e(Text, { key: text, style: styles.meta }, text)),
           identityCodes ? e(Text, { style: styles.meta, hyphenationCallback: codeBreaks }, identityCodes) : null,
         ),
         e(Text, { style: [styles.td, styles.qtyCol] }, boxedLineQty(line)
@@ -950,6 +954,7 @@ function TileAreaTable({ group, requestUrl, brands, compact = false }) {
           e(Text, { style: styles.td }, line.name || line.description || line.sku || line.tileCode || 'Selection item'),
           size && !String(line.name || '').includes(size) ? e(Text, { style: styles.meta }, size) : null,
           finishFor(line) ? e(Text, { style: styles.meta }, `Finish: ${finishFor(line)}`) : null,
+          ...cutLines(line.cuts).map((text) => e(Text, { key: text, style: styles.meta }, text)),
           requestedQuantityLabel(line) ? e(Text, { style: styles.meta }, requestedQuantityLabel(line)) : null,
           identityCodes ? e(Text, { style: styles.meta, hyphenationCallback: codeBreaks }, identityCodes) : null,
         ),
@@ -1044,8 +1049,8 @@ function PricedDocumentBody(payload, requestUrl) {
   const DEFAULT_TERMS = 'Prices are valid until the quote validity date. Installation, unloading, plumbing and civil work are excluded unless mentioned.';
   const rawTermsSource = quoteTerms(quoteMeta, settings, DEFAULT_TERMS);
   const rawTerms = String(rawTermsSource)
-    .replace(/\s*Delivery depends on stock availability\.\s*/gi, ' ')
-    .replace(/\s{2,}/g, ' ')
+    .replace(/[^\S\n]{2,}/g, ' ')
+    .replace(/\n{3,}/g, '\n\n')
     .trim() || DEFAULT_TERMS;
   const terms = taxMode === 'non_gst' ? String(rawTerms).split('\n').filter((line) => !/\bGST\b/i.test(line)).join('\n') : rawTerms;
   const bank = quoteBank(quoteMeta, settings);
@@ -1191,6 +1196,7 @@ function ArchitectBundleDocument({ payload, requestUrl }) {
                 e(Text, { style: bundleStyles.name }, line.name || line.sku || 'Selected item'),
                 e(Text, { style: bundleStyles.line, hyphenationCallback: codeBreaks }, identityCodesFor(line, payload.brands) || breakable(line.sku)),
                 e(Text, { style: bundleStyles.line }, [line.brand, line.finish, size && !String(line.name || '').includes(size) ? size : '', quantity(line)].filter(Boolean).join(' · ')),
+                ...cutLines(line.cuts).map((text) => e(Text, { key: text, style: bundleStyles.line }, text)),
               ),
             );
           }),

@@ -26,6 +26,7 @@ import { ChargesEditor, readChargeRows, type ChargeRow } from '@/components/cash
 import { TakeFromStock, takeFromInput, type TakeFromRow } from '../_components/take-from-stock';
 import { isStone } from '@/lib/stone';
 import { formatSellingQuantity } from '@marble-park/pricing-contract/box-quantity';
+import { CutSizes, cutTexts } from '@/components/inventory/cut-sizes';
 import {
   DEFAULT_AREA, isTileLine, lineFromProduct, lineIssues, money, mrpUom, patchLine, priceLines, pricingBasis,
   quoteTypeForProduct, serializeLines, tilePriceUom, type Line,
@@ -371,6 +372,12 @@ function OrderLine({ line, row, issues, canPassFloor, withGst, onChange, onRemov
         <p className="mt-1 text-base font-black tabular-nums text-[var(--ink)]">{money(row?.total || 0)}</p>
       </div>
     </div>
+    {isStone(line) ? (
+      <details className="mt-3 border-t border-[var(--line)] pt-1" open={Boolean(line.cuts?.length) || undefined}>
+        <summary className="flex min-h-11 cursor-pointer items-center text-sm font-semibold text-[var(--brand-700)]">{cutTexts(line.cuts).length ? `Sizes: ${cutTexts(line.cuts).join('; ')}` : 'Enter sizes to cut'}</summary>
+        <CutSizes cuts={line.cuts} sqft={Number(line.qty || 0)} name={line.name} onChange={onChange} />
+      </details>
+    ) : null}
     <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
       {available != null ? <span className={short ? 'font-semibold text-[var(--warning)]' : 'text-[var(--ink-4)]'}>{available} {stockUnit.toLowerCase()} in stock{short ? ` · ${short} to order from supplier` : ''}</span> : stock.loading ? <span className="text-[var(--ink-4)]">Checking stock…</span> : stock.error ? <span className="font-semibold text-[var(--warning)]">Could not check stock. <button type="button" onClick={() => void stock.refetch()} className="underline">Try again</button></span> : <span className="text-[var(--ink-4)]">No stock record · all {qty} to order</span>}
       {shown.map((issue) => <span key={issue.key} className={issue.blocking ? 'font-semibold text-[var(--danger,#b91c1c)]' : 'font-semibold text-[var(--warning)]'}>{issue.key === 'floor' && !canPassFloor ? `${issue.message.replace(' · owner approval', '')} · make a quote for owner approval` : issue.message}</span>)}

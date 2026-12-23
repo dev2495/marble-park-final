@@ -1,3 +1,4 @@
+import { readQty, readUnit } from '../common/stone-view';
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { NotificationsService } from '../notifications/notifications.service';
@@ -23,6 +24,7 @@ import { loadOrderMoney } from '../receivables/order-money';
 import { readReason, saveReasonUse, type Reason } from '../reasons/reasons';
 import { PaymentRequestsService, type DoorMoney } from '../receivables/payment-requests.service';
 import { cancelSlipsTx } from './cancel-slips';
+import { cutLines } from '@marble-park/pricing-contract/stone-cuts';
 
 export interface CreateDispatchJobInput {
   quoteId?: string;
@@ -1462,6 +1464,7 @@ export class DispatchService {
       const waiting: string[] = [];
       const summary: string[] = [];
       const units = new Set<string>();
+      const noted: any[] = [];
       let total = 0;
       for (const line of lines) {
         const row = back.get(line.id);
@@ -1472,6 +1475,7 @@ export class DispatchService {
         const words = (quantity: number) => (product ? sellingText(product, quantity) : `${quantity}`);
         summary.push(`${line.name}: ${[row.good ? `${words(row.good)} back in stock` : '', row.damaged ? `${words(row.damaged)} broken` : ''].filter(Boolean).join(', ')}`);
         units.add(product ? String(product.baseUom || 'PC').toUpperCase() : 'special');
+        noted.push({ dispatchLineId: line.id, sku: line.sku, good: readQty(product, row.good), damaged: readQty(product, row.damaged), ...(product ? { unit: readUnit(product) } : {}) });
         total += count;
         let metadata = line.metadata && typeof line.metadata === 'object' ? { ...(line.metadata as any) } : {};
         let cameBackMetadata: any = { ...metadata, splitFrom: line.id };
@@ -1522,7 +1526,7 @@ export class DispatchService {
       const text = `${challan.challanNumber} was not all delivered. ${summary.join('; ')}. Reason: ${picked.text}.`;
       await tx.auditEvent.create({ data: {
         id: ulid(), actorUserId, action: 'dispatch_challan.part_delivered', entityType: 'DispatchChallan', entityId: id, summary: text.slice(0, 1000),
-        metadata: { reason: picked.text, salesOrderId: challan.salesOrderId, lines: Array.from(back, ([dispatchLineId, row]) => ({ dispatchLineId, ...row })) },
+        metadata: { reason: picked.text, salesOrderId: challan.salesOrderId, lines: noted },
       } });
       await saveReasonUse(tx, picked, { entityType: 'DispatchChallan', entityId: id, actorUserId, ...(units.size === 1 && !units.has('special') ? { quantity: total, unit: Array.from(units)[0] } : {}) });
       const about = { title: 'Not all delivered', message: `${text} The rest is still owed on ${order?.orderNumber || 'the order'}.`.slice(0, 1000), type: 'dispatch_part_delivered', entityType: 'DispatchChallan', entityId: id, href: challan.salesOrderId ? `/dashboard/orders/${challan.salesOrderId}` : '/dashboard/dispatch', metadata: { salesOrderId: challan.salesOrderId } };
@@ -1845,8 +1849,11 @@ export class DispatchService {
     const lines = Array.isArray(rawLines) ? rawLines : [];
     const lotIds = Array.from(new Set(lines.map((line: any) => line?.lotId).filter(Boolean))) as string[];
     if (!lotIds.length) return rawLines;
+    const stoneLineIds = Array.from(new Set(lines.filter((line: any) => isAreaStock({ baseUom: line?.unit })).map((line: any) => line.salesOrderLineId).filter(Boolean))) as string[];
+    const cuts = new Map((stoneLineIds.length ? await this.prisma.salesOrderLine.findMany({ where: { id: { in: stoneLineIds } }, select: { id: true, metadata: true } }) : []).map((row) => [row.id, cutLines((row.metadata as any)?.snapshot?.cuts)]));
     const lots = new Map((await this.prisma.inventoryLot.findMany({ where: { id: { in: lotIds } }, select: { id: true, shade: true, shadeNotMarked: true } })).map((lot) => [lot.id, lot]));
-    return lines.map((line: any) => {
+    return lines.map((given: any) => {
+      const line = cuts.get(given?.salesOrderLineId)?.length ? { ...given, cutLines: cuts.get(given.salesOrderLineId) } : given;
       const lot = lots.get(line?.lotId);
       const tile = String(line?.category || '').trim().toLowerCase() === 'tiles';
       return lot && (tile || lot.shade) ? { ...line, shade: cleanShade(lot.shade), shadeText: shadeText(lot) } : line;

@@ -1,3 +1,4 @@
+import { readQty } from '../common/stone-view';
 import { chemicalUnit } from '../common/chemical-unit';
 import { Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
@@ -36,6 +37,7 @@ import { addMoney, parseCharges } from '../common/charges';
 import { assertCustomerCreditAvailableTx, customerCreditPositionTx } from '../receivables/credit-position';
 import { indiaDateWhere } from '../common/india-time';
 import { CUSTOMER_MOBILE_KEY_SQL, mobileKey } from '../common/phone';
+import { readCuts } from '@marble-park/pricing-contract/stone-cuts';
 
 export interface CreateQuoteInput {
   quoteType?: string;
@@ -171,10 +173,10 @@ export function revisionLetter(versionNumber: number) {
   return letters;
 }
 // Values the server owns inside quoteMeta. Client saves never overwrite them.
-const SERVER_META_KEYS = ['preparedById', 'preparedByName', 'preparedAt', 'confirmedById', 'confirmedByName', 'confirmedAt', 'baseQuoteNumber', 'revisedById', 'revisedByName', 'revisedAt', 'ownerHistory'];
+const SERVER_META_KEYS = ['preparedById', 'preparedByName', 'preparedAt', 'confirmedById', 'confirmedByName', 'confirmedAt', 'confirmedTerms', 'baseQuoteNumber', 'revisedById', 'revisedByName', 'revisedAt', 'ownerHistory'];
 // Fields that decide price or quantity. A change to any of them on a confirmed
 // quote is a new revision; presentation edits (images, room labels) are not.
-const COMMERCIAL_LINE_KEYS = ['productId', 'area', 'qty', 'quantity', 'requestedArea', 'requestedPieces', 'nrpMode', 'nrpInput', 'specialMode', 'specialInput', 'taxRate'];
+const COMMERCIAL_LINE_KEYS = ['productId', 'area', 'qty', 'quantity', 'requestedArea', 'requestedPieces', 'nrpMode', 'nrpInput', 'specialMode', 'specialInput', 'taxRate', 'cuts'];
 
 const QUOTE_STATUSES = ['incomplete_pricing', 'draft', 'pending_approval', 'approved', 'sent', 'customer_followup', 'partially_ordered', 'confirmed', 'won', 'closed', 'lost', 'expired', 'superseded', 'cancelled'];
 /** GST % of a line. An empty box means the standard 18%, never 0%; a typed 0 stays 0. */
@@ -507,6 +509,8 @@ export class QuotesService {
         preparedByName,
         preparedBy: preparedByName || rawQuoteMeta.preparedBy || '',
         preparedAt: nowIso,
+        // The terms the customer agreed to stay on this quote, and on its revisions, when Settings change later.
+        confirmedTerms: this.parseQuoteMeta(parentRow?.quoteMeta).confirmedTerms || (confirmedNow ? await this.shopTerms() : undefined),
         ...(confirmedNow ? { confirmedById: preparedById, confirmedByName: preparedByName, confirmedAt: nowIso } : {}),
         pricingVersion: rawQuoteMeta.pricingVersion || RETAIL_LADDER_VERSION,
         taxTreatment: 'EXCLUSIVE',
@@ -768,6 +772,7 @@ export class QuotesService {
         currentServerMeta.confirmedById = actorId;
         currentServerMeta.confirmedByName = actorName;
         currentServerMeta.confirmedAt = nowIso;
+        currentServerMeta.confirmedTerms = currentServerMeta.confirmedTerms || await this.shopTerms();
       }
       updateData.discountPercent = pricing.quoteDiscountPercent;
       updateData.charges = nextCharges.charges;
@@ -3056,6 +3061,10 @@ export class QuotesService {
     return String(user?.name || '');
   }
 
+  private async shopTerms(): Promise<string> {
+    return String((await this.prisma.appSetting.findFirst({ orderBy: { updatedAt: 'desc' }, select: { defaultTerms: true } }))?.defaultTerms || '').trim();
+  }
+
   private serverMeta(meta: any) {
     const parsed = this.parseQuoteMeta(meta);
     return Object.fromEntries(SERVER_META_KEYS.filter((key) => parsed[key] !== undefined).map((key) => [key, parsed[key]]));
@@ -3067,6 +3076,7 @@ export class QuotesService {
       discount: { mode: discount.mode, value: Number(discount.value || 0) },
       lines: this.normalizeLines(lines).map((line: any) => COMMERCIAL_LINE_KEYS.map((key) => {
         const value = line?.[key];
+        if (key === 'cuts') return Array.isArray(value) && value.length ? JSON.stringify(value.map((cut: any) => [Number(cut?.length), Number(cut?.width), cut?.unit, Number(cut?.pieces), cut?.note || ''])) : null;
         return value === undefined || value === null || value === '' ? null : typeof value === 'number' || /^-?\d+(\.\d+)?$/.test(String(value)) ? Number(value) : String(value).trim();
       })),
     });
@@ -3218,6 +3228,12 @@ export class QuotesService {
     };
   }
 
+  /** The sizes to cut of a stone line, checked. Other goods have none. */
+  private lineCuts(line: any, product: any) {
+    if (!isAreaStock(product)) return undefined;
+    try { return readCuts(line.cuts); } catch (error) { throw new BadRequestException(`${line.name || product.name}: ${(error as Error).message}`); }
+  }
+
   private async assertQuoteLines(linesInput: any, action: string, useProductPricing = false, allowMissingMrp = false) {
     const lines = this.normalizeLines(linesInput);
     if (!lines.length) {
@@ -3236,12 +3252,14 @@ export class QuotesService {
       : [];
     const productMap = new Map(products.map((product) => [product.id, product]));
 
-    return lines.map((line: any, index: number) => {
+    return lines.map((typed: any, index: number) => {
+      let line = typed;
       const productId = String(line.productId || '').trim();
       const product = productMap.get(productId) as any;
       if (!product || product.status !== 'active') {
         throw new BadRequestException(`${line.name || line.sku || `Line ${index + 1}`} is not an active Product Master SKU`);
       }
+      if (line.cuts !== undefined) line = { ...line, cuts: this.lineCuts(line, product) };
       if (this.isTileLine(line) || String(product.category || '').toLowerCase() === 'tiles') {
         const inventoryUom = String((useProductPricing ? null : line.inventoryUom || line.unit) || product.purchaseUom || product.unit || 'BOX').trim().toUpperCase();
         const productSalesUom = String(product.salesUom || product.unit || inventoryUom).trim().toUpperCase();
@@ -3683,7 +3701,7 @@ export class QuotesService {
               summary: `${reservedSelling} ${unit} of ${sku} reserved for ${salesOrder.orderNumber} from stock${backorderedSelling > 0 ? `; ${backorderedSelling} ${unit} waiting for stock` : ''}.`,
               metadata: {
                 salesOrderId: salesOrder.id, salesOrderLineId: salesOrderLine.id, productId, sku, quantity: reservedSelling, unit,
-                baseQuantity: reserveQty, waitingQuantity: backorderedSelling, waitingBaseQuantity: backorderQty,
+                baseQuantity: readQty(product, reserveQty), waitingQuantity: backorderedSelling, waitingBaseQuantity: readQty(product, backorderQty),
               },
             },
           });

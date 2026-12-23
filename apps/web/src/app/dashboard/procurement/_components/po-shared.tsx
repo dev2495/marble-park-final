@@ -118,5 +118,7 @@ export function inwardDateIso(value: string) {
 }
 
 export function lineRatePending(line: any) {
-  return !["complete", "captured"].includes(String(line?.costStatus || "")) || Number(line?.unitCost || 0) <= 0;
+  if (!["complete", "captured"].includes(String(line?.costStatus || ""))) return true;
+  // People who may not see buying cost get no amount at all: the rate is there, only hidden.
+  return line?.unitCost !== undefined && line?.unitCost !== null && Number(line.unitCost) <= 0;
 }

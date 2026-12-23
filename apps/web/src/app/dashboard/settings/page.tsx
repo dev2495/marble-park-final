@@ -13,6 +13,7 @@ import { Input } from '@/components/ui/input';
 import { QueryErrorBanner } from '@/components/query-state';
 import { ThemeToggle } from '@/components/theme-toggle';
 import { cn } from '@/lib/utils';
+import { TermSets } from './term-sets';
 
 const DATA = gql`
   query SettingsPageData {
@@ -240,6 +241,7 @@ export default function SettingsPage() {
           documentTagline: form.documentTagline || '',
           selectionCoverImage: form.selectionCoverImage || SHOWROOM_PHOTO,
           defaultTerms: form.defaultTerms || '',
+          quoteTermSets: Array.isArray(form.quoteTermSets) ? form.quoteTermSets : [],
           bankDetails: form.bankDetails || '',
           documentFooter: form.documentFooter || '',
           canonicalAppUrl: form.canonicalAppUrl || browserOrigin,
@@ -471,8 +473,9 @@ export default function SettingsPage() {
           <div className="mt-5 grid gap-4 lg:grid-cols-2">
             <Field label="Document title"><Input value={form.quotationTitle || ''} onChange={(e) => setForm({ ...form, quotationTitle: e.target.value })} /></Field>
             <Field label="Document tagline"><Input value={form.documentTagline || ''} onChange={(e) => setForm({ ...form, documentTagline: e.target.value })} /></Field>
-            <Field label="Default terms"><textarea value={form.defaultTerms || ''} onChange={(e) => setForm({ ...form, defaultTerms: e.target.value })} className="min-h-32 w-full rounded-md border border-[var(--line)] bg-[var(--surface)] px-3 py-2 text-sm leading-6 text-[var(--ink)] outline-none focus:border-[var(--brand-400)]" placeholder="Freight, payment, return, cancellation and image-reference terms" /></Field>
+            <Field label="Shop terms" helper="Printed on every quote unless it has terms of its own."><textarea value={form.defaultTerms || ''} onChange={(e) => setForm({ ...form, defaultTerms: e.target.value })} className="min-h-32 w-full rounded-md border border-[var(--line)] bg-[var(--surface)] px-3 py-2 text-sm leading-6 text-[var(--ink)] outline-none focus:border-[var(--brand-400)]" placeholder="Freight, payment, return, cancellation and image-reference terms" /></Field>
             <Field label="Bank details"><textarea value={form.bankDetails || ''} onChange={(e) => setForm({ ...form, bankDetails: e.target.value })} className="min-h-32 w-full rounded-md border border-[var(--line)] bg-[var(--surface)] px-3 py-2 text-sm leading-6 text-[var(--ink)] outline-none focus:border-[var(--brand-400)]" placeholder="Bank, account number, IFSC and branch" /></Field>
+            <TermSets value={Array.isArray(form.quoteTermSets) ? form.quoteTermSets : []} onChange={(quoteTermSets) => setForm((current: any) => ({ ...current, quoteTermSets }))} shopTerms={form.defaultTerms || ''} />
             <Field label="Selection quote cover photo" helper="Shown on page 1 of selection quotes (no prices) that have no photo of their own. A photo uploaded on one quote wins over this one." className="lg:col-span-2">
               <div className="grid gap-3 sm:grid-cols-[14rem_minmax(0,1fr)]">
                 <div className="grid h-36 place-items-center overflow-hidden rounded-md border border-[var(--line)] bg-[var(--surface-2,var(--surface))]">

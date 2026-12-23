@@ -13,6 +13,7 @@ import { weightText } from '@marble-park/pricing-contract/item-weight';
 import { ewayLimitPaise, ewayReading } from '../transport/eway';
 import { loadMasters } from '../transport/transport-links';
 import { goodsPaise } from '../transport/trip-costs';
+import { cutLines } from '@marble-park/pricing-contract/stone-cuts';
 
 /**
  * The dispatch desk: one page, five stages from left to right. Everything still to send is read once
@@ -63,7 +64,7 @@ const has = (search: string) => ({ contains: search, mode: 'insensitive' as cons
 type OpenLine = {
   id: string; salesOrderId: string; lineNo: number; lineKey: string; productId: string | null; name: string; sku: string; finish: string | null; brand: string | null; category: string; room: string | null;
   product: any; unit: string; ordered: number; sent: number; onSlips: number; ready: number; toCome: number; arrivedAt: number;
-  batches: any[]; sentShades: string[]; matches: boolean;
+  batches: any[]; sentShades: string[]; matches: boolean; cuts: string[];
 };
 type OpenOrder = { order: any; lines: OpenLine[]; all: OpenLine[]; arrivedAt: number; placedAt: number };
 
@@ -228,6 +229,8 @@ export class DispatchDeskService {
     ]);
     const orderById = new Map(orders.map((row) => [row.id, row]));
     const productById = new Map(products.map((row) => [row.id, row]));
+    const stoneLineIds = lines.filter((line) => line.productId && isAreaStock(productById.get(line.productId))).map((line) => line.id);
+    const cutsByLine = new Map((stoneLineIds.length ? await this.prisma.salesOrderLine.findMany({ where: { id: { in: stoneLineIds } }, select: { id: true, metadata: true } }) : []).map((row) => [row.id, cutLines((row.metadata as any)?.snapshot?.cuts)]));
     const holdsByLine = by(holds, (row) => row.salesOrderLineId);
     const slipsByLine = by(slipLines, (row) => String(row.salesOrderLineId));
     // Shades already on this order's slips for an item, whichever room's line it went on.
@@ -260,6 +263,7 @@ export class DispatchDeskService {
       const left = Math.max(0, ordered - sent - onSlips);
       const ready = Math.max(0, Math.min(inGodown, left));
       return {
+        cuts: cutsByLine.get(line.id) || [],
         id: line.id, salesOrderId: line.salesOrderId, lineNo: line.lineNo, lineKey: line.lineKey, productId: line.productId, name: line.name, sku: line.sku, finish: line.finish || null, brand: line.brand || null,
         category: clean(line.category) || 'Other', room: line.area || null, product, unit: product ? sellingText(product, 0).replace(/^[0.]+ /, '') : unitLabel(line.unit),
         ordered, sent, onSlips, ready, toCome: left - ready, arrivedAt,
@@ -318,7 +322,7 @@ export class DispatchDeskService {
     const boxes = tileBoxReading(line.product);
     return {
       id: line.id, name: line.name, sku: line.sku, finish: line.finish, brand: line.brand, category: line.category, room: line.room, specialOrder: !line.productId, productId: line.productId,
-      unit: line.unit, step: factor, piecesPerBox: boxes.piecesPerBox, soldBy: boxes.soldBy, isTile: line.category.toLowerCase() === 'tiles', isStone: isAreaStock(line.product),
+      unit: line.unit, step: factor, piecesPerBox: boxes.piecesPerBox, soldBy: boxes.soldBy, isTile: line.category.toLowerCase() === 'tiles', isStone: isAreaStock(line.product), cuts: line.cuts,
       ordered: { quantity: line.ordered, text: text(line.ordered) }, sent: { quantity: line.sent, text: text(line.sent) }, onSlips: { quantity: line.onSlips, text: text(line.onSlips) },
       ready: { quantity: line.ready, text: text(line.ready) }, toCome: { quantity: line.toCome, text: text(line.toCome) },
       batches: line.batches.map((batch) => ({ ...batch, text: text(batch.quantity) })), sentShades: line.sentShades,

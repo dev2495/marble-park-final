@@ -1,3 +1,4 @@
+import { readQty, readUnit } from '../common/stone-view';
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { ulid } from 'ulid';
 import { refusesPartBox } from '@marble-park/pricing-contract/box-quantity';
@@ -501,7 +502,7 @@ export class DispatchLoadService {
       const text = `${this.words(product, line.unit, quantity)} of ${line.name} on ${order.orderNumber}: batch ${from.lotNumber} (${shadeText(from)}) changed to ${toBalance.lot.lotNumber} (${shadeText(toBalance.lot)}).`;
       await tx.auditEvent.create({ data: {
         id: ulid(), actorUserId: actor.id, action: 'order.batch_swapped', entityType: 'SalesOrder', entityId: order.id, summary: text,
-        metadata: { salesOrderId: order.id, salesOrderLineId: line.id, fromLotId: input.fromLotId, toLotId: input.toLotId, locationId: input.locationId, toLocationId, quantity },
+        metadata: { salesOrderId: order.id, salesOrderLineId: line.id, fromLotId: input.fromLotId, toLotId: input.toLotId, locationId: input.locationId, toLocationId, quantity: readQty(product, quantity), unit: readUnit(product) },
       } });
       return { message: text };
     });

@@ -157,6 +157,19 @@ describe('every screen reads sq ft', () => {
     expect(count.lines[0]).toMatchObject({ expectedQuantity: 278.66, countedQuantity: 270.53, variance: -8.13, unitCost: 85.5 });
     await admin.gql(`mutation($id: ID!) { approveStockCountSession(id: $id) }`, { id: count.id });
     await admin.gql(`mutation($input: InternalLabelJobInput!) { createInternalLabelJob(input: $input) }`, { input: { lotId: spareLot.lotId, quantity: 2, template: 'stock_pack' } });
+    // What is done to an order later: moved, released, made smaller, part sent back. Each leaves its own entry in the audit log.
+    const first = await w.directOrder({ lines: [line(spare, 61.27)] as any }); const second = await w.directOrder({ lines: [line(spare, 463.91)] as any });
+    const lineOf = async (id: string) => h.prisma.salesOrderLine.findFirstOrThrow({ where: { salesOrderId: id } });
+    const [firstLine, secondLine] = [await lineOf(first.id), await lineOf(second.id)];
+    await admin.gql(`mutation($input: MoveOrderStockInput!) { moveOrderStock(input: $input) }`, { input: { fromSalesOrderLineId: firstLine.id, toSalesOrderLineId: secondLine.id, quantity: 21.33, reason: 'Urgent site' } });
+    await admin.gql(`mutation($input: ReleaseOrderStockInput!) { releaseOrderStock(input: $input) }`, { input: { salesOrderLineId: firstLine.id, quantity: 12.16, reason: 'Customer asked to wait' } });
+    await admin.gql(`mutation($input: ReduceOrderLineInput!) { reduceOrderLine(input: $input) }`, { input: { salesOrderLineId: firstLine.id, newQuantity: 50.11, reason: 'Kitchen became smaller' } });
+    const held = Math.floor(Number((await lineOf(second.id)).reservedQuantity) * 100) - 1007;
+    const partSlip = (await admin.gql(`mutation($input: MakeDispatchLoadInput!) { makeDispatchLoad(input: $input) }`, { input: { idempotencyKey: stamp(), transportMode: 'own_vehicle', vehicleNumber: 'GJ 05 XX 0101', orders: [{ salesOrderId: second.id, lines: [{ salesOrderLineId: secondLine.id, quantity: held }] }] } })).makeDispatchLoad.slips[0].id;
+    const sentLine = await h.prisma.dispatchLine.findFirstOrThrow({ where: { challanId: partSlip } });
+    await admin.gql(`mutation($id: ID!, $lines: [PartDeliveryLineInput!]!, $proof: ConfirmDeliveryInput!) { confirmPartDelivery(id: $id, lines: $lines, reason: "Broken on the way", proof: $proof) }`, { id: partSlip, lines: [{ dispatchLineId: sentLine.id, cameBackGood: 1031, cameBackDamaged: 1127 }], proof: { proofType: 'signed_challan', partyChallanSigned: true, driverChallanSigned: true } });
+    const noted: any = (await h.prisma.auditEvent.findFirstOrThrow({ where: { entityId: partSlip, action: 'dispatch_challan.part_delivered' } })).metadata;
+    expect(noted.lines).toEqual([expect.objectContaining({ good: 10.31, damaged: 11.27, unit: 'SQFT' })]);
     await expectStockBooksAgree(h, p.id); await expectStockBooksAgree(h, spare.id);
 
     const raw = Array.from(new Set([...await hundredths(p.id), ...await hundredths(spare.id)]));
@@ -180,8 +193,8 @@ describe('every screen reads sq ft', () => {
       ['returnOrders', '{ returnOrders(take: 50) }'], ['returnableDispatchLines', '{ returnableDispatchLines(take: 50) }'], ['invoiceableOrders', '{ invoiceableOrders }'],
       ['managementReport', '{ managementReport }'], ['inventoryDashboard', '{ inventoryDashboard { stats summary } }'], ['ownerCommandCenter', '{ ownerCommandCenter }'],
       ['productPricingReadinessPage', `{ productPricingReadinessPage(search: "${spare.sku}") }`], ['stoneItems', '{ stoneItems(take: 100) }'], ['internalLabelJobs', '{ internalLabelJobs(take: 20) }'], ['internalLabelPrintData', `{ internalLabelPrintData(id: "${label.id}") }`],
-      ['searchEverything', `{ searchEverything(query: "${spare.sku}") }`], // The audit log keeps its stored details untouched; what people read there is the summary.
-      ['auditEvents', '{ auditEvents(take: 100) { events { summary } } }'], ['notifications', '{ notifications }'],
+      ['searchEverything', `{ searchEverything(query: "${spare.sku}") }`],
+      ['auditEvents', '{ auditEvents(take: 200) { events { action summary metadata } } }'], ['notifications', '{ notifications }'],
       ['salesOrderDetail', `{ salesOrderDetail(id: "${order.id}") }`], ['waiting order', `{ salesOrderDetail(id: "${waiting.id}") }`], ['orderMoney', `{ orderMoney(salesOrderId: "${order.id}") }`],
       ...['stock-value', 'dead-stock', 'not-asked', 'demand-gap', 'movers', 'open-orders', 'data-health', 'reasons', 'orders-invoices', 'credit-orders'].map((kind) => [`report ${kind}`, `{ ownerReport(kind: "${kind}") }`] as [string, string]),
       ...['brand', 'matrix', 'age', 'top', 'hold', 'source', 'location'].map((tab) => [`stock value ${tab}`, `{ ownerReport(kind: "stock-value", filters: { tab: "${tab}" }) }`] as [string, string]),
@@ -206,7 +219,7 @@ describe('every screen reads sq ft', () => {
     ];
     for (const [name, file] of files) expect([name, leaks(await sheetText(file), raw)]).toEqual([name, []]);
     const counted = await sheetText(files[0][1]);
-    expect(counted).toContain('Sq ft'); expect(counted).toContain(270.53);
+    expect(counted).toContain('Sq ft'); expect(counted).toContain(Number((await h.prisma.inventoryLotBalance.findFirstOrThrow({ where: { lotId: spareLot.lotId, locationId: w.location.id } })).onHand) / 100);
   }, 240000);
 
   it('stone is never added to pieces: totals show sq ft on their own', async () => {

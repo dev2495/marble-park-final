@@ -193,6 +193,7 @@ export default function OrderPage() {
                 <div className="col-span-2 min-w-0 lg:col-span-1">
                   <p className="break-words font-black text-[var(--ink)]">{line.sku}</p>
                   <p className="break-words text-xs font-semibold text-[var(--ink-4)]">{[line.name, line.area].filter(Boolean).join(' · ')}</p>
+                  {line.cuts?.length ? <p className="break-words text-xs text-[var(--ink-3)]">{line.cuts.join('; ')}</p> : null}
                   {line.isSpecialOrder ? <StatusPill tone="info" className="mt-1">Special order</StatusPill> : null}
                 </div>
                 <div className={cell}><span className={caption}>Ordered</span>{qtyText(line.ordered, line)}{line.soldBy === 'BOX' && line.piecesPerBox > 1 ? <span className="block text-xs font-semibold text-[var(--ink-4)]">{Math.round(line.ordered * line.piecesPerBox).toLocaleString('en-IN')} pc</span> : null}</div>

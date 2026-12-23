@@ -33,7 +33,8 @@
         "Tiles need a shade when they are received, or “No shade on the box”. An order is held from one shade when one shade is enough. See “Tile shades”.",
         "Where you used to type a reason, you now pick one. “Other” still lets you write. The lists are under Master Data, Reasons. See “Reasons”.",
         "Transport is new: vehicles, transporters, usual freight, trip sheets, and what is still to pay for freight. See “Transport: trips, freight and vehicles”.",
-        "Granite and stone are bought, stocked and sold in sq ft, and cutting wastage is recorded at stock count. See “Granite, marble and other stone”.",
+        "Granite and stone are bought, stocked and sold in sq ft. Enter the sizes to cut and the sq ft is worked out. Cutting wastage is recorded at stock count. See “Granite, marble and other stone”.",
+        "Quote terms are easy to see and change, with saved terms for different work. See “Terms on a quote: choose, change and keep”.",
         "Counter sale is new: one screen for a customer who pays and takes the goods now.",
         "Each customer has one page with money, orders, quotes, returns and history.",
         "Goods sent back to a supplier are followed until new goods or money come. See “Send goods back to a supplier”."
@@ -134,6 +135,43 @@
       ]
     },
     {
+      "id": "quote-terms",
+      "title": "Terms on a quote: choose, change and keep",
+      "duration": "3 min",
+      "href": "/dashboard/settings",
+      "roles": [
+        "Owner",
+        "Sales",
+        "Sales Manager",
+        "Office"
+      ],
+      "summary": "The quote shows the terms exactly as they will print. Use the shop’s terms, choose saved ones, or change them for one quote.",
+      "image": "/help/images/quote-terms.jpg",
+      "flow": [
+        "Settings: shop terms",
+        "Saved terms",
+        "Choose on the quote",
+        "Change if needed"
+      ],
+      "steps": [
+        "Owner: open Settings, Quotation defaults. Shop terms print on every quote.",
+        "Press Add saved terms for other kinds of work, for example Granite and stone, or Freight included. Give a name, write the terms, and press Save settings.",
+        "On a quote, look at Terms on the PDF under Quote settings. Choose Shop terms or one of the saved terms.",
+        "To change them for this quote only, press Change, edit the text and press Done. Use the shop terms again puts them back.",
+        "If you charge freight or loading and the terms say it is extra, a yellow note tells you. Press Say it is included to correct that line. If you take the charge off again, the note offers to put it back."
+      ],
+      "checks": [
+        "A confirmed quote keeps the terms the customer agreed to, even when the shop terms change later.",
+        "On a quote without GST, lines that mention GST are left off the PDF.",
+        "Only people who may change Settings can edit the shop terms and saved terms."
+      ],
+      "related": [
+        "tile-pricing",
+        "order-charges",
+        "users-settings"
+      ]
+    },
+    {
       "id": "order-charges",
       "title": "Charge freight, loading and unloading",
       "duration": "3 min",
@@ -160,7 +198,8 @@
       "checks": [
         "Sales figures by item, brand and category do not include these charges.",
         "Selection quotes without prices do not show them.",
-        "What we pay the transporter is entered on the load, on the Dispatch page. It is not charged to the customer."
+        "What we pay the transporter is entered on the load, on the Dispatch page. It is not charged to the customer.",
+        "If the quote terms say freight is extra, press Say it is included. See “Terms on a quote: choose, change and keep”."
       ],
       "related": [
         "dispatch-return",
@@ -330,23 +369,30 @@
         "Owner"
       ],
       "summary": "Stone is bought, stocked and sold in sq ft with two decimals. Receive it slab by slab or as one total.",
-      "image": "/help/images/stone-slabs.jpg",
+      "image": "/help/images/stone-sizes.jpg",
       "flow": [
         "Add the stone",
-        "Receive slabs",
-        "Quote in sq ft",
+        "Buy and receive slabs",
+        "Quote by sizes",
         "Send",
         "Count"
       ],
       "steps": [
         "Add each stone once under Master Data, Stone: name, kind, colour, finish, thickness, photo and rates per sq ft.",
-        "When it arrives, type the length and width of each slab. The sq ft and the total are worked out for you. You can paste the sizes from Excel, or type one total.",
+        "To buy it, make a purchase order in total sq ft and add the supplier’s rate.",
+        "When it arrives, open the purchase order and press Receive. Type the length and width of each slab. The sq ft and the total are worked out for you. You can paste the sizes from Excel, or type one total.",
+        "Slabs never measure exactly what was ordered. Tick “This is all of it, as measured” to close the purchase order at the real sq ft, more or less. Leave it empty if the rest is still to come.",
         "Each receipt is its own batch and is available to sell at once.",
-        "On a quote or an order, type the sq ft, for example 37.35. It is never rounded up. Stock goes down by exactly what is sent.",
+        "On a quote or an order, press Enter sizes and type each piece to cut, for example 10'6\" by 2'1\", 1 piece, Platform. The sq ft is worked out. You can also type the sq ft yourself, for example 37.35. It is never rounded up.",
+        "The sizes print on the quote and the order. Dispatch sees them on the page and on the slip.",
+        "Cut came out bigger or smaller? The owner or a sales manager opens the order, opens the menu at the end of the item’s row, and chooses Increase quantity or Reduce or cancel line, before the slip is made. The bill follows.",
+        "Stock goes down by exactly what is sent.",
         "Print one sticker for each slab from the receipt.",
         "Cutting leaves waste. Record it when you count the stock. See “Count stock”."
       ],
       "checks": [
+        "Stone and tiles go on one Tile & Chemical quote. Sinks and taps need a CP & Sanitary quote. A direct order or a counter sale can have both.",
+        "What a customer’s order still misses after a short delivery goes back to the To order list.",
         "The unit of a stone item cannot be changed later.",
         "Reports show sq ft apart from pieces and boxes.",
         "Tiles stay in Tile Master and are sold by the box or piece as before."

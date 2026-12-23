@@ -69,4 +69,16 @@ describe('stock: in-transit and excluded locations', () => {
     await update(false);
     expect(await expectStockBooksAgree(h, w.product.id)).toMatchObject({ onHand: 8, hold: 0, available: 8 });
   });
+
+  it('one batch in two godowns: an order is held where there is enough, not split over both', async () => {
+    const w = await h.world(admin, { stock: 0 }); await w.receiveGoods({ qty: 100 });
+    for (const [name, qty] of [['Small', 30], ['Smaller', 10]] as const) {
+      const place = await w.createLocation(`${name} ${stamp()}`); const [lot] = await lotsAt(h, w.product.id, w.location.id);
+      const moved = await transfer(admin, { from: w.location.id, to: place.id, lotId: lot.lotId, productId: w.product.id, qty }); await transitionTransfer(admin, moved.id, 'receive');
+    }
+    const order = await w.directOrder({ qty: 55 }); const line = (await orderLines(h, order.id))[0];
+    const held = await h.prisma.lotReservation.findMany({ where: { salesOrderLineId: line.id, status: 'reserved' } });
+    expect(held.map((row) => [row.locationId, row.quantity])).toEqual([[w.location.id, 55]]);
+    await expectStockBooksAgree(h, w.product.id);
+  });
 });

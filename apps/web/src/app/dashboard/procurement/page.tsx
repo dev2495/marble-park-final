@@ -414,7 +414,7 @@ function ProcurementSuitePage() {
     }, 80);
   }
   function addProduct(product: any) {
-    const base = productLine(product);
+    const base = productLine(product, 'total');
     setDirectLines((rows) =>
       rows.some((x) => x.productId === product.id) ? rows : [...rows, base],
     );

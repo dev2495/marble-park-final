@@ -1,3 +1,4 @@
+import { readTermSets } from '@marble-park/pricing-contract/quote-terms';
 import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { ulid } from 'ulid';
@@ -58,6 +59,7 @@ export class SystemService {
       documentTagline: settings.documentTagline,
       selectionCoverImage: (settings as any).selectionCoverImage || '/brand/showroom-front.jpg',
       defaultTerms: settings.defaultTerms,
+      quoteTermSets: Array.isArray((settings as any).quoteTermSets) ? (settings as any).quoteTermSets : [],
       bankDetails: settings.bankDetails,
       documentFooter: settings.documentFooter,
       quoteBrandSelectionMode: settings.quoteBrandSelectionMode || 'all',
@@ -70,6 +72,10 @@ export class SystemService {
       supportEmail: settings.supportEmail,
       invoiceGstSplitEnabled: Boolean((settings as any).invoiceGstSplitEnabled),
     };
+  }
+
+  private termSets(input: unknown) {
+    try { return readTermSets(input); } catch (error) { throw new BadRequestException((error as Error).message); }
   }
 
   async updateSettings(input: any, actorUserId: string) {
@@ -113,6 +119,7 @@ export class SystemService {
           ? (current as any).selectionCoverImage || '/brand/showroom-front.jpg'
           : String(input.selectionCoverImage).trim() || '/brand/showroom-front.jpg',
         defaultTerms: input.defaultTerms ?? current.defaultTerms,
+        ...(input.quoteTermSets === undefined || input.quoteTermSets === null ? {} : { quoteTermSets: this.termSets(input.quoteTermSets) as any }),
         bankDetails: input.bankDetails ?? current.bankDetails,
         documentFooter: input.documentFooter ?? current.documentFooter,
         quoteBrandSelectionMode: legacyPolicy.mode,

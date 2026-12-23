@@ -33,6 +33,11 @@ export function productImage(media: any) {
   return media.thumbnailUrl || media.primaryUrl || media.primary || media.primaryImage || (typeof gallery[0] === 'string' ? gallery[0] : gallery[0]?.url) || '';
 }
 
+/** Shown when an item has no photo of its own. */
+export function noPhotoArt(item: any) {
+  return isStone(item) || isTileLine(item) ? '/catalogue-art/tile.svg' : '/catalogue-art/faucet.svg';
+}
+
 export function quoteTypeForProduct(product: any): QuoteType {
   // Tiles, chemicals and stone go together on a tile quote.
   return isStone(product) || ['tiles', 'chemicals'].includes(String(product?.category || '').trim().toLowerCase()) ? 'tile' : 'cp_sanitary';
@@ -314,7 +319,7 @@ export function commercialFingerprint(lines: Line[], taxMode: TaxMode, discountT
     discount: [discountType, draftNumber(discountValue)],
     lines: lines.filter((line) => !line._removed).map((line) => [
       line.productId, String(line.area || DEFAULT_AREA).trim(), draftNumber(line.qty ?? line.quantity), draftNumber(line.requestedArea), draftNumber(line.requestedPieces),
-      line.nrpMode || 'PERCENT_OFF_MRP', draftNumber(line.nrpInput), line.specialMode || 'NONE', draftNumber(line.specialInput), taxMode === 'non_gst' ? 0 : gstRateOf(line),
+      line.nrpMode || 'PERCENT_OFF_MRP', draftNumber(line.nrpInput), line.specialMode || 'NONE', draftNumber(line.specialInput), taxMode === 'non_gst' ? 0 : gstRateOf(line), ...(Array.isArray(line.cuts) && line.cuts.length ? [JSON.stringify(line.cuts)] : []),
     ]),
   });
 }

@@ -316,7 +316,8 @@ export function Field({ label, children }: any) {
 }
 
 /** A new editable line for a product picked from search. */
-export function productLine(product: any) {
+/** `total`: a purchase order is written in total sq ft; slab sizes are known when the stone arrives. */
+export function productLine(product: any, entry: 'slabs' | 'total' = 'slabs') {
   return {
     productId: product.id,
     sku: product.sku,
@@ -330,7 +331,7 @@ export function productLine(product: any) {
     boxes: "",
     loosePieces: "",
     quantity: "1",
-    ...(isStone(product) ? { stone: newStoneEntry() } : {}),
+    ...(isStone(product) ? { stone: { ...newStoneEntry(), mode: entry } } : {}),
     enteredUnitCost: "",
     rateUom: product.purchaseUom || product.unit || "PC",
     damagedQuantity: "",

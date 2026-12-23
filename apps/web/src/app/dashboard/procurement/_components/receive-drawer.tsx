@@ -13,7 +13,7 @@ import { gqlErrorMessage } from "./gql-error";
 import { Field } from "./grn-lines";
 import { FreightFields, NO_FREIGHT, freightInput, freightIssue, type FreightDraft } from "./receipt-freight";
 import { StoneEntryField } from "@/components/inventory/stone-entry";
-import { entryPayload, entryProblem, entrySqft, isStone, newStoneEntry, type StoneEntry } from "@/lib/stone";
+import { entryPayload, entryProblem, entrySqft, isStone, newStoneEntry, sqftText, type StoneEntry } from "@/lib/stone";
 import { DamageReason, ShadeField, shadeAnswered, shadePayload } from "@/components/inventory/shade-field";
 import { PO_DETAIL, RECEIVE_PO, RECEIVE_REFS, indiaDate, inwardDateIso, isTile, lineRatePending, qtyText, uuid } from "./po-shared";
 
@@ -38,6 +38,8 @@ export function ReceiveDrawer({ poId, open, onClose, onPosted }: { poId: string 
   const { run, isBusy } = useBusyAction();
   const [rows, setRows] = useState<Record<string, Row[]>>({});
   const [rates, setRates] = useState<Record<string, string>>({});
+  /** Stone lines where nothing more will come: true = this is all of it, as measured. */
+  const [measured, setMeasured] = useState<Record<string, boolean>>({});
   const [asked, setAsked] = useState(false);
   const [challan, setChallan] = useState("");
   const [bill, setBill] = useState("");
@@ -49,7 +51,7 @@ export function ReceiveDrawer({ poId, open, onClose, onPosted }: { poId: string 
 
   useEffect(() => {
     if (!open) return;
-    setRows({}); setRates({}); setAsked(false); setChallan(""); setBill(""); setDate(indiaDate()); setFreight(NO_FREIGHT); setError(""); setKey(uuid());
+    setRows({}); setRates({}); setMeasured({}); setAsked(false); setChallan(""); setBill(""); setDate(indiaDate()); setFreight(NO_FREIGHT); setError(""); setKey(uuid());
   }, [open, poId]);
 
   const po = data?.purchaseOrderDetail;
@@ -62,7 +64,8 @@ export function ReceiveDrawer({ poId, open, onClose, onPosted }: { poId: string 
     ? Number(row.boxes || 0) * Math.max(1, Number(line.product?.piecesPerPack || 1)) + Number(row.loose || 0)
     : Number(row.qty || 0);
   const rowsOf = (lineId: string): Row[] => rows[lineId] || [{ id: lineId }];
-  const change = (lineId: string, next: Row[]) => { setRows((all) => ({ ...all, [lineId]: next })); setError(""); };
+  // The tick "this is all of it" was given for the sizes on the screen then: new sizes ask again.
+  const change = (lineId: string, next: Row[]) => { setRows((all) => ({ ...all, [lineId]: next })); setMeasured((all) => ({ ...all, [lineId]: false })); setError(""); };
   const patchRow = (lineId: string, rowId: string, patch: Partial<Row>) => change(lineId, rowsOf(lineId).map((row) => (row.id === rowId ? { ...row, ...patch } : row)));
 
   function fillAll() {
@@ -74,6 +77,7 @@ export function ReceiveDrawer({ poId, open, onClose, onPosted }: { poId: string 
       next[line.id] = [{ ...first, ...(stoneLine(line) ? { stone: newStoneEntry(Math.round(left * 100) / 100) } : isTile(line) ? { boxes: String(Math.floor(left / per)), loose: String(left % per || "") } : { qty: String(left) }) }, ...others];
     }
     setRows(next);
+    setMeasured({});
     setError("");
   }
 
@@ -82,11 +86,15 @@ export function ReceiveDrawer({ poId, open, onClose, onPosted }: { poId: string 
     return { line, filled, total: Math.round(filled.reduce((sum, item) => sum + item.base, 0) * 100) / 100 };
   }).filter((item: any) => item.total > 0);
 
+  /** Sq ft entered above (+) or below (-) what is still to come. 0 when nothing is entered. */
+  const difference = (line: any) => { const row = entered.find((item: any) => item.line.id === line.id); return row ? Math.round((row.total - Number(line.stillToCome || 0)) * 100) / 100 : 0; };
+
   /** The first thing still wrong, in words, or nothing. */
   function problem(): string {
     if (!entered.length) return "Enter what arrived on at least one item, or press Fill all remaining.";
     for (const { line, filled, total } of entered) {
-      if (total > Number(line.stillToCome || 0)) return `${line.name}: only ${qtyText(line.stillToCome, line)} is still to come on this PO.`;
+      if (stoneLine(line) && total > Number(line.stillToCome || 0) && !measured[line.id]) return `${line.name}: ${sqftText(total)} is ${sqftText(total - Number(line.stillToCome || 0))} more than ordered. Check the sizes, then tick that the slabs measure this.`;
+      if (!stoneLine(line) && total > Number(line.stillToCome || 0)) return `${line.name}: only ${qtyText(line.stillToCome, line)} is still to come on this PO.`;
       for (const { row, base } of filled) {
         if (stoneLine(line) && entryProblem(row.stone)) return `${line.name}: ${entryProblem(row.stone)}`;
         if (asksShade(line) && !shadeAnswered(row)) return `${line.name}: write the shade from the box, or tick "No shade on the box".`;
@@ -111,6 +119,7 @@ export function ReceiveDrawer({ poId, open, onClose, onPosted }: { poId: string 
           damagedQuantity: Number(row.damaged || 0),
           damageReason: Number(row.damaged || 0) > 0 ? row.damageReason : undefined,
           supplierBatch: row.batch?.trim() || undefined,
+          ...(stoneLine(line) && measured[line.id] && difference(line) !== 0 ? { measured: true } : {}),
           ...(index === 0 && canEnterRate && lineRatePending(line) && Number(rates[line.id] || 0) > 0
             ? { enteredUnitCost: Number(rates[line.id]), rateUom: stoneLine(line) ? "SQFT" : line.product?.purchaseUom || line.unit || "PC" }
             : {}),
@@ -196,6 +205,14 @@ export function ReceiveDrawer({ poId, open, onClose, onPosted }: { poId: string 
                         <DamageReason damaged={row.damaged} onChange={(damageReason) => patchRow(line.id, row.id, { damageReason })} />
                       </div>
                     ))}
+                    {stone && difference(line) !== 0 ? (
+                      <label className="mt-3 flex min-h-11 cursor-pointer items-start gap-3 rounded-lg border border-[var(--warning)] bg-[var(--warning-bg)] p-3 text-sm text-[var(--ink-2)]">
+                        <input type="checkbox" className="mt-0.5 h-5 w-5 shrink-0" checked={Boolean(measured[line.id])} onChange={(event) => { setMeasured((all) => ({ ...all, [line.id]: event.target.checked })); setError(""); }} />
+                        <span><b className="font-semibold text-[var(--ink)]">This is all of it, as measured.</b> {difference(line) > 0
+                          ? `${sqftText(difference(line))} more than ordered. All of it goes into stock.`
+                          : `${sqftText(-difference(line))} less than ordered. Leave this empty if the rest is still to come.`}</span>
+                      </label>
+                    ) : null}
                     {asksShade(line) || stone ? (
                       <Button type="button" variant="ghost" size="sm" className="mt-2 min-h-11" onClick={() => change(line.id, [...lineRows, newRow()])}><Plus className="mr-1.5 h-4 w-4" aria-hidden="true" />{stone ? "Another block or lot came" : "Came in another shade"}</Button>
                     ) : null}

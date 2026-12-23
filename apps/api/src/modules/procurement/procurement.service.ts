@@ -14,7 +14,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { indiaDay, reportRange } from '../reporting/reporting-time';
 import { baseUnit, isAreaStock, sameUnitTotal, stockFactor } from '../common/stock-units';
 import { stoneArea } from '../common/stone';
-import { readQty, stockText, stoneView, typedStock } from '../common/stone-view';
+import { readCost, readQty, readUnit, stockText, stoneView, typedStock } from '../common/stone-view';
 import { createOneOffProductTx, normalizeOneOffInput, type OneOffInput, type OneOffSpec } from '../common/one-off';
 import { cleanShade } from '../common/shade';
 import { readOptionalReason, readReason, saveReasonUse, type Reason } from '../reasons/reasons';
@@ -511,13 +511,13 @@ export class ProcurementService {
           // after values in the audited commercial event instead of inventing a
           // zero-quantity ledger row (the stock ledger intentionally requires a
           // positive movement quantity).
-          lotCostChanges.push({ lotId: lot.id, previousUnitCost: Number(lot.unitCost || 0), newUnitCost: netUnitCost });
+          lotCostChanges.push({ lotId: lot.id, previousUnitCost: readCost(productMap.get(item.row.productId), lot.unitCost), newUnitCost: readCost(productMap.get(item.row.productId), netUnitCost) });
         }
 
         // Goods a supplier sent in place of these, while their cost was not known yet.
         const replacements = await costReplacementsTx(tx, lots.map((lot: any) => lot.id), netUnitCost);
         finalizedLotIds.push(...replacements);
-        for (const lotId of replacements) lotCostChanges.push({ lotId, previousUnitCost: 0, newUnitCost: netUnitCost });
+        for (const lotId of replacements) lotCostChanges.push({ lotId, previousUnitCost: 0, newUnitCost: readCost(productMap.get(item.row.productId), netUnitCost) });
 
         if (lots.length) {
           const dispatchLines = await tx.dispatchLine.findMany({ where: { lotId: { in: [...lots.map((lot: any) => lot.id), ...replacements] } }, select: { id: true } });
@@ -1194,7 +1194,17 @@ export class ProcurementService {
     return this.purchaseOrder(id);
   }
 
+  /** The same receipt sent twice at one moment (a double tap): the second is answered with the receipt the first one made. */
   async receivePurchaseOrder(input: ReceivePurchaseOrderInput, actorUserId: string) {
+    try { return await this.postPurchaseReceipt(input, actorUserId); } catch (error) {
+      const key = String((input as any).idempotencyKey || '').trim();
+      const made = key ? await (this.prisma as any).goodsReceiptNote.findUnique({ where: { idempotencyKey: key } }) : null;
+      if (!made) throw error;
+      return (await this.decorateGrns([made]))[0];
+    }
+  }
+
+  private async postPurchaseReceipt(input: ReceivePurchaseOrderInput, actorUserId: string) {
     const idempotencyKey = String((input as any).idempotencyKey || '').trim() || null;
     if (idempotencyKey) {
       const existing = await (this.prisma as any).goodsReceiptNote.findUnique({ where: { idempotencyKey } });
@@ -1231,12 +1241,18 @@ export class ProcurementService {
       const receivedByLine = new Map<string, number>();
       // One purchase line has one rate, typed on any of its rows.
       const rateRowByLine = new Map<string, any>();
+      // Stone never measures exactly what was ordered. The receiver says "this is all of it, as measured".
+      const measuredLines = new Set<string>();
       for (const row of selected) {
         const line = lineMap.get(String(row.purchaseOrderLineId || '')) as any;
         if (!line) throw new BadRequestException('One GRN line does not belong to this purchase order');
         const product = line.productId ? productMap.get(line.productId) as any : null;
         const received = this.baseQuantity(row, product || this.specialOrderUnitProduct(line), `${line.sku} received quantity`);
         receivedByLine.set(line.id, (receivedByLine.get(line.id) || 0) + received);
+        if (row.measured === true) {
+          if (!isAreaStock(product)) throw new BadRequestException(`${line.sku} is counted in pieces or boxes. Only granite and other stone can be closed as measured.`);
+          measuredLines.add(line.id);
+        }
         const rate = row.enteredUnitCost ?? row.unitCost;
         if (rate === undefined || rate === null || String(rate).trim() === '') continue;
         const other = rateRowByLine.get(line.id);
@@ -1248,8 +1264,15 @@ export class ProcurementService {
       for (const [lineId, total] of receivedByLine.entries()) {
         const line = lineMap.get(lineId) as any;
         const remaining = Math.max(0, Number(line.orderedQuantity || 0) - Number(line.receivedQuantity || 0) - Number(line.cancelledQuantity || 0));
+        const item = line.productId ? productMap.get(line.productId) : null;
+        if (measuredLines.has(lineId) && remaining > 0) {
+          if (total !== remaining) lineMap.set(lineId, await this.closeAsMeasuredTx(tx, { po, line, product: item, difference: total - remaining, grnNumber, actorUserId }));
+          continue;
+        }
         if (total > remaining) {
-          const item = line.productId ? productMap.get(line.productId) : null;
+          if (isAreaStock(item) && remaining > 0) {
+            throw new BadRequestException(`${line.sku}: ${say(item, total)} entered, ${say(item, total - remaining)} more than the ${say(item, remaining)} still to come on ${po.poNumber}. If the slabs really measure this, choose "This is all of it, as measured".`);
+          }
           const amount = (quantity: number) => (isAreaStock(item) ? say(item, quantity) : String(quantity));
           throw new BadRequestException(`${line.sku}: ${amount(total)} entered on this receipt, but only ${amount(remaining)} is still to come on ${po.poNumber}`);
         }
@@ -1510,7 +1533,7 @@ export class ProcurementService {
         }
       }
 
-      if (capturedRateLineIds.length) await this.refreshPurchaseOrderCommercialTotalsTx(tx, po);
+      if (capturedRateLineIds.length || measuredLines.size) await this.refreshPurchaseOrderCommercialTotalsTx(tx, po);
       await this.refreshPurchaseOrderStatusTx(tx, po.id);
       await spreadReceiptFreightTx(tx, note.id);
       await tx.auditEvent.create({
@@ -2425,6 +2448,44 @@ export class ProcurementService {
     const partial = lines.some((line: any) => Number(line.receivedQuantity || 0) > 0);
     const status = received === lines.length ? 'received' : partial ? 'partial_received' : 'ordered';
     await tx.purchaseOrder.update({ where: { id: purchaseOrderId }, data: { status, updatedAt: new Date(), closedAt: status === 'received' ? new Date() : undefined } });
+  }
+
+  /**
+   * Slabs came and measure more or less than was ordered, and nothing else will come: the purchase line now
+   * says what was measured, with its value. What an order still misses goes back to the list to buy.
+   */
+  private async closeAsMeasuredTx(tx: any, args: { po: any; line: any; product: any; difference: number; grnNumber: string; actorUserId: string }): Promise<any> {
+    const { po, line, product, difference } = args;
+    const orderedQuantity = Number(line.orderedQuantity || 0) + difference;
+    const priced = pricePoLines([{ orderedQuantity, unitCost: Number(line.unitCost || 0) }], { discountPercent: po.discountPercent, taxRate: po.taxRate }).lines[0];
+    const metadata = line.metadata && typeof line.metadata === 'object' ? line.metadata : {};
+    const updated = await tx.purchaseOrderLine.update({
+      where: { id: line.id },
+      data: {
+        orderedQuantity, taxableValue: priced.taxableValue, taxAmount: priced.taxAmount, lineTotal: priced.lineTotal,
+        metadata: { ...metadata, lineGross: priced.lineGross, lineDiscount: priced.lineDiscount, measured: { orderedFirst: metadata.measured?.orderedFirst ?? readQty(product, line.orderedQuantity), now: readQty(product, orderedQuantity), grnNumber: args.grnNumber, at: new Date().toISOString(), by: args.actorUserId } },
+        updatedAt: new Date(),
+      },
+    });
+    // What the demand has on purchase orders follows this line, more or less, so what other POs still bring stays right.
+    const demand = line.purchaseDemandId ? await tx.purchaseDemand.findUnique({ where: { id: line.purchaseDemandId } }) : null;
+    if (demand && !TERMINAL_DEMAND_STATUSES.includes(String(demand.status || '')) && demandStillToCome(demand) > 0) {
+      const received = Number(demand.receivedQuantity || 0);
+      const ordered = Number(demand.orderedQuantity || 0);
+      // A demand marked ordered before its orderedQuantity was kept reads as wholly on its PO.
+      const before = String(demand.status || '') === 'ordered' && ordered <= received ? Number(demand.quantity || 0) : ordered;
+      const orderedNow = Math.max(received, before + difference);
+      const after = { ...demand, status: 'open', orderedQuantity: orderedNow };
+      const row = demand.sourceReservationId ? await tx.reservation.findUnique({ where: { id: demand.sourceReservationId } }) : null;
+      const quantity = row ? notOnPoQuantity(after, row.status === 'backordered' ? Number(row.quantity || 0) : 0) : Number(demand.quantity || 0);
+      await tx.purchaseDemand.update({ where: { id: demand.id }, data: { orderedQuantity: orderedNow, quantity, status: activeDemandStatus({ ...after, quantity }), updatedAt: new Date() } });
+    }
+    await tx.auditEvent.create({ data: {
+      id: ulid(), actorUserId: args.actorUserId, action: 'purchase_order.measured', entityType: 'PurchaseOrder', entityId: po.id,
+      summary: `${po.poNumber}: ${line.name} measured ${stockText(product, Math.abs(difference))} ${difference > 0 ? 'more' : 'less'} than ordered on ${args.grnNumber}`,
+      metadata: { purchaseOrderLineId: line.id, sku: line.sku, before: { ordered: readQty(product, line.orderedQuantity) }, after: { ordered: readQty(product, orderedQuantity) }, unit: readUnit(product), grnNumber: args.grnNumber },
+    } });
+    return updated;
   }
 
   private async refreshPurchaseOrderCommercialTotalsTx(tx: any, order: any) {

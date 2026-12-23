@@ -11,7 +11,7 @@ export type Batch = {
 };
 export type DeskLine = {
   id: string; name: string; sku: string; finish: string | null; brand: string | null; category: string; room: string | null; specialOrder: boolean; productId: string | null;
-  unit: string; step: number; piecesPerBox: number; soldBy: "BOX" | "PIECE" | null; isTile: boolean; isStone: boolean;
+  unit: string; step: number; piecesPerBox: number; soldBy: "BOX" | "PIECE" | null; isTile: boolean; isStone: boolean; cuts?: string[];
   ordered: Amount; sent: Amount; onSlips: Amount; ready: Amount; toCome: Amount; batches: Batch[]; sentShades: string[];
 };
 export type DeskOrder = {

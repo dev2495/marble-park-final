@@ -88,7 +88,9 @@ export async function reserveAvailableLotsTx(tx: any, args: {
   const balances = allBalances.filter((row: any) => isReservableLocation(row.location));
   balances.sort((left: any, right: any) => {
     const received = new Date(left.lot.receivedAt).getTime() - new Date(right.lot.receivedAt).getTime();
-    return received || String(left.lot.lotNumber).localeCompare(String(right.lot.lotNumber));
+    // One batch in two godowns: the place with more of it first, so an order is not split between them without need.
+    return received || String(left.lot.lotNumber).localeCompare(String(right.lot.lotNumber))
+      || Number(right.available || 0) - Number(left.available || 0) || String(left.locationId).localeCompare(String(right.locationId));
   });
   const available = balances.reduce((sum: number, row: any) => sum + Number(row.available || 0), 0);
   if (available < quantity) throw new BadRequestException(`Only ${available} units remain available for lot allocation`);

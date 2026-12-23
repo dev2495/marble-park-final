@@ -1,3 +1,4 @@
+import { readQty } from './stone-view';
 import { ulid } from 'ulid';
 import { reservableLotQuantityTx, reserveAvailableLotsTx } from './lot-allocation';
 import { syncSalesOrderLinesForQuoteTx } from './stock-posting';
@@ -379,7 +380,7 @@ export async function fillBackordersTx(tx: any, productId: string, options: Fill
           : `${text} of ${sku} reserved for ${orderNumber} from ${sourceText}${preferred ? ' (bought for this order)' : ''}; ${remainingText} still waiting.`,
         metadata: {
           salesOrderId: salesOrder?.id || null, salesOrderLineId: reservation.salesOrderLineId, quoteId: quote?.id || null,
-          productId, sku, quantity: fill.sellingQuantity, unit, baseQuantity: quantity, remainingBaseQuantity: remaining,
+          productId, sku, quantity: fill.sellingQuantity, unit, baseQuantity: readQty(product, quantity), remainingBaseQuantity: readQty(product, remaining),
           remainingQuantity: toSellingQtyCeil(product, remaining), completed, preferred,
           source: options.source, ...(options.source === 'goods_receipt' && options.sourceDocumentNo ? { grnNumber: options.sourceDocumentNo } : {}),
           sourceDocumentNo: options.sourceDocumentNo || null, reservationId: reservation.id, heldReservationId,

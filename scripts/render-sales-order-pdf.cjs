@@ -3,6 +3,7 @@ const React = require('react');
 const { Document, Page, Text, View, StyleSheet, Image, renderToBuffer } = require('@react-pdf/renderer');
 const { formatSellingQuantity, isAreaStock, areaText } = require('../packages/pricing-contract/box-quantity');
 const { documentParty } = require('../packages/pricing-contract/document-party');
+const { cutLines } = require('../packages/pricing-contract/stone-cuts');
 
 // Long codes have no spaces; a hair-space break point after each separator
 // (and inside very long runs) lets them wrap inside their column.
@@ -410,6 +411,7 @@ function buildDocument(payload, requestUrl) {
         e(Text, { style: { ...styles.td, fontWeight: 900 } }, line.name || product?.name || 'Item'),
         e(Text, { style: styles.sku, hyphenationCallback: codeBreaks }, breakable(line.sku || product?.sku || '')),
         e(Text, { style: styles.meta }, [line.finish || product?.finish, line.dimensions || product?.dimensions, boxInfo.isBoxed ? `${boxInfo.unitLabel} (${boxInfo.piecesPerBox} pc/box, ${boxInfo.piecesLabel})` : line.unit || product?.unit].filter(Boolean).join(' | ')),
+        ...cutLines(line.cuts || line.metadata?.snapshot?.cuts).map((text) => e(Text, { key: text, style: styles.meta }, text)),
         pricing.modern && pricing.unit !== String(line.unit || '').toUpperCase() ? e(Text, { style: styles.meta }, `Billed: ${quantityText(pricing.billed)} ${pricing.unit}`) : null,
       ),
       e(Text, { style: [styles.td, styles.qtyCol] }, boxInfo.isBoxed || boxInfo.isArea ? boxedQty(qty) : String(qty)),

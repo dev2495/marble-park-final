@@ -40,6 +40,8 @@ model AppSetting {
   quotationTitle                    String   @default("PROFORMA / QUOTATION")
   documentTagline                   String   @default("Premium bath, tile and surface selections for considered spaces.")
   defaultTerms                      String   @default("")
+  /// Named terms to choose on a quote: [{ id, name, text }]
+  quoteTermSets                     Json     @default("[]")
   bankDetails                       String   @default("")
   documentFooter                    String   @default("")
   quoteBrandSelectionMode           String   @default("all")

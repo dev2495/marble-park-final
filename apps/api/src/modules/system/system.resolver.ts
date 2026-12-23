@@ -25,6 +25,7 @@ class UpdateSettingsInput {
   @Field({ nullable: true }) documentTagline?: string;
   @Field({ nullable: true }) selectionCoverImage?: string;
   @Field({ nullable: true }) defaultTerms?: string;
+  @Field(() => GraphQLJSON, { nullable: true, description: 'Named terms to choose on a quote: [{ id, name, text }].' }) quoteTermSets?: Array<{ id?: string; name: string; text: string }>;
   @Field({ nullable: true }) bankDetails?: string;
   @Field({ nullable: true }) documentFooter?: string;
   @Field({ nullable: true }) quoteBrandSelectionMode?: string;

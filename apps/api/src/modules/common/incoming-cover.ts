@@ -1,6 +1,6 @@
 import { BadRequestException } from '@nestjs/common';
 import { ulid } from 'ulid';
-import { stockText } from './stone-view';
+import { readQty, readUnit, stockText } from './stone-view';
 import { ACTIVE_DEMAND_STATUSES, activeDemandStatus, demandNotOnPoQuantity, demandStillToCome } from './demand-status';
 
 // Goods still coming on purchase orders whose customer order was cancelled (22 Dec 2026).
@@ -115,7 +115,7 @@ export async function coverFromCancelledOrdersTx(tx: any, actorUserId: string) {
       await tx.auditEvent.create({ data: {
         id: ulid(), actorUserId, action: 'purchase_order.goods_moved', entityType: 'PurchaseOrder', entityId: line.purchaseOrder.id,
         summary: `${line.purchaseOrder.poNumber}: ${stockText(line, left)} of ${line.sku} now for ${to || 'another order'} (${from || 'first order'} was cancelled)`,
-        metadata: { purchaseOrderLineId: line.id, fromDemandId: orphan.id, toDemandId: target.id, quantity: left, fromOrder: from, toOrder: to },
+        metadata: { purchaseOrderLineId: line.id, fromDemandId: orphan.id, toDemandId: target.id, quantity: readQty(line, left), unit: readUnit(line), fromOrder: from, toOrder: to },
       } });
       moved.push({ poNumber: line.purchaseOrder.poNumber, sku: line.sku, quantity: left, fromOrder: from, toOrder: to });
       if (finished) break;

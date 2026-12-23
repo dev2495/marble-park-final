@@ -17,7 +17,7 @@ export const REASON_USES: ReasonUseInfo[] = [
   { key: 'price_approved', group: 'Quotes and orders', label: 'Low price approved', prefix: 'PA', start: ['Repeat customer', 'Large order', 'Matching another shop', 'Clearing old stock'] },
   { key: 'request_cancel', group: 'Quotes and orders', label: 'Quote request cancelled', prefix: 'RC', start: ['Customer not interested', 'Entered twice', 'Entered by mistake'] },
   { key: 'salesperson_change', group: 'Quotes and orders', label: 'Salesperson changed', prefix: 'SP', start: ['Salesperson on leave', 'Customer asked for this person', 'Wrong person was chosen', 'Salesperson has left'] },
-  { key: 'line_reduce', group: 'Quotes and orders', label: 'Order quantity reduced', prefix: 'LR', start: ['Customer needs less', 'Item not available', 'Entered by mistake'] },
+  { key: 'line_reduce', group: 'Quotes and orders', label: 'Order quantity reduced', prefix: 'LR', start: ['Customer needs less', 'Item not available', 'Entered by mistake', 'Measured less after cutting'] },
   { key: 'line_increase', group: 'Quotes and orders', label: 'Order quantity increased', prefix: 'LI', start: ['Customer needs more', 'Extra for cutting', 'Entered too little'] },
   { key: 'stock_move', group: 'Quotes and orders', label: 'Held stock moved or released', prefix: 'SM', start: ['Other order is urgent', 'Customer is not ready to take it', 'Customer has not paid', 'Held on the wrong order'] },
   { key: 'complete_only', group: 'Quotes and orders', label: 'Complete delivery turned on or off', prefix: 'CO', start: ['Customer wants everything together', 'Site can take only one delivery', 'Customer agreed to part delivery', 'Some items are needed first'] },

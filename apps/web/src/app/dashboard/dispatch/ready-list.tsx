@@ -114,6 +114,7 @@ function ReadyItem({ order, line, entry, rules, onChange, onSwap }: {
       <div className="min-w-0">
         <h3 className="text-sm font-semibold leading-5 text-[var(--ink)] [overflow-wrap:anywhere]">{line.name}</h3>
         <p className="text-[13px] leading-5 text-[var(--ink-3)] [overflow-wrap:anywhere]">{[about, places.join(", ")].filter(Boolean).join(". ")}</p>
+        {line.cuts?.length ? <p className="text-[13px] font-medium leading-5 text-[var(--ink-2)] [overflow-wrap:anywhere]">Cut {line.cuts.join("; ")}</p> : null}
         {shades.length ? <p className="mt-1 flex flex-wrap gap-1.5">{shades.map((shade) => <Tag key={shade.text}>{shade.text}{shades.length > 1 ? `: ${quantityText(line, shade.quantity)}` : ""}</Tag>)}</p> : null}
       </div>
       <div className={cn("min-w-0", rules.canAct && "col-start-2 md:col-start-auto")}>

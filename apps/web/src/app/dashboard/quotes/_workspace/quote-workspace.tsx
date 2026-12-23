@@ -37,11 +37,12 @@ import { CustomerLink } from '@/components/customers/customer-link';
 import { cn, statusLabel } from '@/lib/utils';
 import { ReasonPicker } from '@/components/reasons/reason-picker';
 import { isStone, sqftText, tooPrecise } from '@/lib/stone';
+import { QuoteTerms } from './quote-terms';
+import { CutSizes, cutTexts } from '@/components/inventory/cut-sizes';
 import {
   AREA_SUGGESTIONS, DEFAULT_AREA, baseQuoteNumber, commercialFingerprint, draftNumber, isTileLine, lineChanges, lineFromProduct, lineIssues, lineKey, money, patchLine,
   prepareLegacyLine, priceLines, pricingBasis, restoreGstRates, productImage, quoteFamilyBrandIds, quoteTypeForProduct, revisionLetter, serializeLines, tilePriceUom, tilePricingCoverage, wholeUnitWord,
-  type DiscountMode, type Line, type QuoteType, type TaxMode,
-} from './model';
+  type DiscountMode, type Line, type QuoteType, type TaxMode, noPhotoArt } from './model';
 
 // A tile quote line counts boxes. For a boxed tile (N pieces a box) it reads
 // "38 Box" with the pieces beside it; priced quantity and rate stay as they are.
@@ -984,7 +985,7 @@ export function QuoteWorkspace({ quoteId }: { quoteId?: string }) {
                     return (
                       <button key={product.id} type="button" role="option" aria-selected={index === searchIndex} onMouseDown={(event) => event.preventDefault()} onMouseEnter={() => setSearchIndex(index)} onClick={() => { if (addProduct(product)) { setSearch(''); setResultsOpen(false); } }}
                         className={cn('grid w-full grid-cols-[2.75rem_1fr_auto] items-center gap-3 border-b border-[var(--line)] px-3 py-2 text-left', index === searchIndex ? 'bg-[var(--bg-soft)]' : '')}>
-                        <ProductImageFrame src={productImage(product.media) || '/catalogue-art/faucet.svg'} alt="" className="h-11 w-11 rounded-md" imageClassName="p-1" />
+                        <ProductImageFrame src={productImage(product.media) || noPhotoArt(product)} alt="" className="h-11 w-11 rounded-md" imageClassName="p-1" />
                         <span className="min-w-0"><b className="block truncate text-sm text-[var(--ink)]">{product.name}</b><span className="block truncate text-xs text-[var(--ink-4)]"><span className="font-mono">{product.internalCode || product.sku}</span> · {product.brand || product.category}{onQuote.length ? ` · already in ${onQuote.join(', ')}` : ''}</span>{product.oneOff ? <OneOffBadge reading={product.oneOff} className="mt-0.5" /> : null}</span>
                         <span className="text-right text-xs">{Number(product.defaultMrpInclusive || 0) > 0 ? <><b className="block text-[var(--ink)]">{money(product.defaultMrpInclusive)}</b><span className="text-[var(--ink-4)]">MRP / {String(product.priceUom || product.salesUom || product.unit || 'pc').toLowerCase()}</span></> : <span className="font-semibold text-[var(--warning)]">MRP missing</span>}</span>
                       </button>
@@ -1200,12 +1201,12 @@ export function QuoteWorkspace({ quoteId }: { quoteId?: string }) {
               <label className="col-span-2 flex flex-col gap-1 text-[var(--ink-4)]">Project / site<input disabled={mode === 'closed'} value={projectName} onChange={(event) => setProjectName(event.target.value)} placeholder="e.g. Patel Residence" className="h-8 rounded-md border border-[var(--line)] bg-[var(--surface)] px-2 text-xs" /></label>
               <label className="col-span-2 flex flex-col gap-1 text-[var(--ink-4)]">Remarks on PDF<input disabled={mode === 'closed'} value={remarks} onChange={(event) => setRemarks(event.target.value)} className="h-8 rounded-md border border-[var(--line)] bg-[var(--surface)] px-2 text-xs" /></label>
             </div>
+            <QuoteTerms own={terms} onChange={setTerms} shopTerms={settings.defaultTerms || ''} confirmedTerms={isNew ? '' : meta.confirmedTerms} sets={Array.isArray(settings.quoteTermSets) ? settings.quoteTermSets : []} charges={charges.charges} withoutGst={taxMode === 'non_gst'} disabled={mode === 'closed'} />
             <details className="mt-2 text-xs">
-              <summary className="cursor-pointer font-semibold text-[var(--ink-3)]">Terms, bank details and cover</summary>
+              <summary className="cursor-pointer font-semibold text-[var(--ink-3)]">Bank details and cover</summary>
               <div className="mt-2 space-y-2">
-                <label className="flex flex-col gap-1 text-[var(--ink-4)]">Terms<textarea disabled={mode === 'closed'} value={terms} onChange={(event) => setTerms(event.target.value)} placeholder={settings.defaultTerms || 'Default terms from Settings'} className="min-h-20 rounded-md border border-[var(--line)] bg-[var(--surface)] p-2 text-xs" /></label>
                 <label className="flex flex-col gap-1 text-[var(--ink-4)]">Bank details<textarea disabled={mode === 'closed'} value={bankDetails} onChange={(event) => setBankDetails(event.target.value)} placeholder={settings.bankDetails || 'Default bank details from Settings'} className="min-h-16 rounded-md border border-[var(--line)] bg-[var(--surface)] p-2 text-xs" /></label>
-                <p className="text-[11px] text-[var(--ink-4)]">Leave terms and bank details empty to use the ones in Settings. Changes in Settings then show on this quote's PDF.</p>
+                <p className="text-[11px] text-[var(--ink-4)]">Leave bank details empty to use the ones in Settings. Changes in Settings then show on this quote's PDF.</p>
                 {displayMode === 'selection' ? (
                   <>
                     <label className="flex flex-col gap-1 text-[var(--ink-4)]">Cover tagline<input value={tagline} onChange={(event) => setTagline(event.target.value)} placeholder={settings.documentTagline || ''} className="h-8 rounded-md border border-[var(--line)] bg-[var(--surface)] px-2 text-xs" /></label>
@@ -1335,7 +1336,7 @@ function LineRow({ line, row, issues, editable, quoteType, change, ordered, bran
     <>
       <tr id={`line-${line._k}`} onFocusCapture={onFocusRoom} className={cn('group bg-[var(--surface)] hover:bg-[var(--surface-2)]', line._removed && 'opacity-60')}>
         <td className={cn('border-b border-[var(--line)] px-3 py-1.5 align-middle', stripe)}>
-          <ProductImageFrame src={productImage(line.media) || line.quoteImage || '/catalogue-art/faucet.svg'} alt="" className="h-10 w-10 rounded-md" imageClassName="p-0.5" />
+          <ProductImageFrame src={productImage(line.media) || line.quoteImage || noPhotoArt(line)} alt="" className="h-10 w-10 rounded-md" imageClassName="p-0.5" />
         </td>
         <td className="max-w-0 border-b border-[var(--line)] px-2 py-1.5 align-middle">
           <p className={cn('truncate font-semibold text-[var(--ink)]', line._removed && 'line-through')} title={line.name}>{line.name}</p>
@@ -1343,6 +1344,7 @@ function LineRow({ line, row, issues, editable, quoteType, change, ordered, bran
             <span className="font-mono">{line.internalCode || line.sku}</span>
             {brandCode || line.brand ? <span>{brandCode || line.brand}</span> : null}
             {tile && Number(line.coveragePerPack || 0) > 0 ? <span className="rounded bg-[var(--bg-soft)] px-1.5 text-[10.5px] font-semibold text-[var(--ink-3)]">1 {String(line.inventoryUom || 'box').toLowerCase()} = {Number(line.coveragePerPack).toFixed(2)} sqft</span> : null}
+            {cutTexts(line.cuts).length ? <span className="basis-full whitespace-normal text-[var(--ink-3)]">{cutTexts(line.cuts).join('; ')}</span> : null}
             {alsoIn.length && total ? <span className="rounded bg-[var(--info-bg)] px-1.5 text-[10.5px] font-semibold text-[var(--info)]" title={total.rooms.map((room) => `${room.area}: ${room.qty} ${total.unit}`).join('\n')}>also in {Array.from(new Set(alsoIn)).join(', ')} · {Number(total.qty.toFixed(2))} {total.unit} in total</span> : null}
             {lockedByOrder ? <span className="rounded bg-violet-100 px-1.5 text-[10.5px] font-semibold text-violet-800 dark:bg-violet-500/15 dark:text-violet-300">{isBoxedLine(line) ? boxQtyLabel(ordered, line) : ordered} ordered</span> : null}
             {line._removed ? <span className="rounded bg-[var(--danger-bg)] px-1.5 text-[10.5px] font-semibold text-[var(--danger)]">removed in this revision</span>
@@ -1362,7 +1364,8 @@ function LineRow({ line, row, issues, editable, quoteType, change, ordered, bran
             ) : <p className="text-right text-[11px] font-semibold text-[var(--warning)]">Add box coverage in Tile Master</p>
           ) : (
             <div><input data-primary aria-label={`${isStone(line) ? 'Sq ft' : 'Quantity'} for ${line.name}`} type="number" min={isStone(line) ? Math.max(0.01, ordered) : Math.max(1, ordered)} step={isStone(line) ? 0.01 : 1} disabled={!canEdit} value={qty || ''} placeholder={isStone(line) ? 'sq ft' : 'qty'} onChange={(event) => onChange({ qty: event.target.value === '' ? '' : Number(event.target.value) })} className={cn(numberCell, blockingKeys.has('qty') && 'border-[var(--warning)] bg-[var(--warning-bg)]')} />
-              <p className="mt-0.5 text-right text-[11px] text-[var(--ink-4)]">{isStone(line) ? 'sq ft' : String(line.inventoryUom || line.unit || 'pc').toLowerCase()}</p></div>
+              <p className="mt-0.5 text-right text-[11px] text-[var(--ink-4)]">{isStone(line) ? 'sq ft' : String(line.inventoryUom || line.unit || 'pc').toLowerCase()}</p>
+              {isStone(line) && !line._removed ? <button type="button" onClick={onToggle} aria-expanded={expanded} className="block w-full text-right text-[11px] font-semibold text-[var(--brand-700)] hover:underline">{cutTexts(line.cuts).length ? 'Change sizes' : canEdit ? 'Enter sizes' : ''}</button> : null}</div>
           )}
         </td>
         <td className="border-b border-[var(--line)] px-2 py-1.5 align-middle">
@@ -1392,6 +1395,7 @@ function LineRow({ line, row, issues, editable, quoteType, change, ordered, bran
         <tr className="bg-[var(--surface-2)]">
           <td className="border-b border-[var(--line)]" />
           <td colSpan={6} className="border-b border-[var(--line)] px-2 py-2.5">
+            {isStone(line) ? <div className="mb-3 border-b border-[var(--line)] pb-3"><CutSizes cuts={line.cuts} sqft={qty} name={line.name} disabled={!canEdit} onChange={onChange} /></div> : null}
             <div className="flex flex-wrap items-end gap-4 text-xs text-[var(--ink-3)]">
               <div className="flex flex-col gap-1">Special pricing
                 <div className="flex gap-1">
@@ -1457,7 +1461,7 @@ function LineCard({ line, row, issues, editable, quoteType, change, ordered, oth
   return (
     <article id={`line-${k}`} onFocusCapture={onFocusRoom} className={cn('rounded-xl border border-l-4 border-[var(--line)] bg-[var(--surface)] p-3', stripe, line._removed && 'opacity-60')}>
       <div className="flex items-start gap-3">
-        <ProductImageFrame src={productImage(line.media) || line.quoteImage || '/catalogue-art/faucet.svg'} alt="" className="h-12 w-12 shrink-0 rounded-md" imageClassName="p-0.5" />
+        <ProductImageFrame src={productImage(line.media) || line.quoteImage || noPhotoArt(line)} alt="" className="h-12 w-12 shrink-0 rounded-md" imageClassName="p-0.5" />
         <div className="min-w-0 flex-1">
           <p className={cn('break-words text-sm font-semibold text-[var(--ink)]', line._removed && 'line-through')}>{line.name}</p>
           <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11.5px] text-[var(--ink-4)]">
@@ -1517,10 +1521,12 @@ function LineCard({ line, row, issues, editable, quoteType, change, ordered, oth
         </div>
       ) : null}
       {issues.filter((issue) => !['qty', 'nrpInput', 'nrp', 'special'].includes(issue.key)).map((issue) => <p key={issue.key} className={cn('mt-1 rounded px-2 py-1 text-[11.5px] font-semibold', issue.blocking ? 'bg-[var(--warning-bg)] text-[var(--warning)]' : 'bg-[var(--bg-soft)] text-[var(--ink-3)]')}>{issue.message}</p>)}
+      {isStone(line) && !line._removed && !expanded && (canEdit || cutTexts(line.cuts).length) ? <button type="button" onClick={onToggle} className="mt-1 min-h-11 text-left text-[13px] font-semibold text-[var(--brand-700)]">{cutTexts(line.cuts).length ? `Sizes: ${cutTexts(line.cuts).join('; ')}` : 'Enter sizes to cut'}</button> : null}
       {blockingKeys.has('special') && !expanded ? <p role="alert" className="mt-1 rounded bg-[var(--warning-bg)] px-2 py-1 text-[11.5px] font-semibold text-[var(--warning)]">{message('special')}</p> : null}
 
       {expanded && !line._removed ? (
         <div className="mt-3 grid gap-3 border-t border-[var(--line)] pt-3 text-xs text-[var(--ink-3)]">
+          {isStone(line) ? <CutSizes cuts={line.cuts} sqft={qty} name={line.name} disabled={!canEdit} onChange={onChange} /> : null}
           <div>
             <label htmlFor={`special-mode-${k}`} className={cardLabel}>Special pricing</label>
             <div className="grid grid-cols-[1fr_6.5rem] gap-2">

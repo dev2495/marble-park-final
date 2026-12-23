@@ -1,3 +1,4 @@
+import { readQty } from '../common/stone-view';
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { ulid } from 'ulid';
 import { documentParty } from '@marble-park/pricing-contract/document-party';
@@ -252,7 +253,7 @@ function lotsText(product: any, chunks: Chunk[]) {
     entry.quantity += quantity;
     byLot.set(key, entry);
   }
-  return Array.from(byLot.values()).map((row) => ({ ...row, text: sellingText(product, row.quantity) }));
+  return Array.from(byLot.values()).map((row) => ({ ...row, quantity: readQty(product, row.quantity), text: sellingText(product, row.quantity) }));
 }
 
 // ---------------------------------------------------------------- waiting and purchase demand
@@ -525,7 +526,7 @@ export async function moveOrderStockTx(tx: any, args: MoveOrderStockArgs) {
     onPurchaseOrder: waiting.onPurchaseOrder, demandsCancelled: waiting.demandsCancelled,
     message: `${text} of ${sku} moved from ${from.order.orderNumber} to ${to.order.orderNumber}. ${from.order.orderNumber} now waits for it and gets the next stock first.${onPoText}`,
   };
-  const common = { productId: product.id, sku, quantity: selling, unit, baseQuantity: base, reason, moveId: opId, lots };
+  const common = { productId: product.id, sku, quantity: selling, unit, baseQuantity: readQty(product, base), reason, moveId: opId, lots };
   await tx.auditEvent.create({
     data: {
       id: ulid(), actorUserId: args.actorUserId, action: 'order.stock_moved_out', entityType: 'SalesOrder', entityId: from.order.id,
@@ -716,7 +717,7 @@ export class OrderChangesService {
         data: {
           id: ulid(), actorUserId, action: 'order.stock_released', entityType: 'SalesOrder', entityId: order.id,
           summary: `${actorName} released ${text} of ${product.sku} from ${order.orderNumber} to free stock. Reason: ${reason}.${goneText ? ` It went to ${goneText}.` : ''}`,
-          metadata: JSON.parse(JSON.stringify({ salesOrderId: order.id, salesOrderLineId: line.id, productId: product.id, sku: product.sku, quantity: result.quantity, unit: result.unit, baseQuantity: base, reason, lots, filled, idempotencyKey: idempotencyKey || null, result })),
+          metadata: JSON.parse(JSON.stringify({ salesOrderId: order.id, salesOrderLineId: line.id, productId: product.id, sku: product.sku, quantity: result.quantity, unit: result.unit, baseQuantity: readQty(product, base), reason, lots, filled, idempotencyKey: idempotencyKey || null, result })),
         },
       });
       await saveReasonUse(tx, why, { entityType: 'SalesOrder', entityId: order.id, actorUserId, quantity: result.quantity, unit: result.unit.toUpperCase() });
