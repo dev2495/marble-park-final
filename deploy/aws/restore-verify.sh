@@ -33,5 +33,7 @@ table_count="$(docker compose --env-file .env exec -T postgres \
 
 docker compose --env-file .env exec -T postgres \
   dropdb --username "$POSTGRES_USER" "$verify_name"
+[[ "$table_count" -gt 0 ]] || { echo "The backup loaded but holds no tables." >&2; exit 1; }
+tar -tzf "${backup_dir}/assets.tar.gz" > /dev/null
 
-echo "Restore verification passed with ${table_count} public tables."
+echo "Restore verification passed with ${table_count} public tables, and the files archive opens."

@@ -108,10 +108,10 @@ export default function SalesDeskPage() {
                       <article key={lead.id} className="rounded-2xl bg-white p-3 shadow-sm">
                         <p className="line-clamp-2 text-sm font-semibold text-[#18181b]">{lead.title}</p>
                         <p className="mt-1 truncate text-xs font-bold text-[#52525b]">{lead.customer?.name || lead.source}</p>
-                        <p className="mt-2 text-sm font-black text-[#059669]">{money(lead.expectedValue)}</p>
+                        <p className="mt-2 text-sm font-black text-[#047857]">{money(lead.expectedValue)}</p>
                         <div className="mt-3 flex flex-wrap gap-1">
                           {stage !== 'contacted' && <button type="button" disabled={busyAction.isBusy()} aria-label={`Mark ${lead.title} as contacted`} onClick={() => moveLead(lead, 'contacted')} className="min-h-11 rounded-xl bg-[#eff6ff] px-3 py-1 text-xs font-black text-[#1d4ed8] disabled:opacity-50 xl:min-h-0 xl:px-2">Contacted</button>}
-                          {stage !== 'proposal' && <button type="button" disabled={busyAction.isBusy()} aria-label={`Move ${lead.title} to proposal`} onClick={() => moveLead(lead, 'proposal')} className="min-h-11 rounded-xl bg-[#ecfdf5] px-3 py-1 text-xs font-black text-[#059669] disabled:opacity-50 xl:min-h-0 xl:px-2">Proposal</button>}
+                          {stage !== 'proposal' && <button type="button" disabled={busyAction.isBusy()} aria-label={`Move ${lead.title} to proposal`} onClick={() => moveLead(lead, 'proposal')} className="min-h-11 rounded-xl bg-[#ecfdf5] px-3 py-1 text-xs font-black text-[#047857] disabled:opacity-50 xl:min-h-0 xl:px-2">Proposal</button>}
                           {stage !== 'won' && <button type="button" disabled={busyAction.isBusy()} aria-label={`Mark ${lead.title} as won`} onClick={() => moveLead(lead, 'won')} className="min-h-11 rounded-xl bg-[#18181b] px-3 py-1 text-xs font-black text-white disabled:opacity-50 xl:min-h-0 xl:px-2">{busyAction.isBusy(`stage-${lead.id}`) ? 'Saving…' : 'Won'}</button>}
                         </div>
                       </article>

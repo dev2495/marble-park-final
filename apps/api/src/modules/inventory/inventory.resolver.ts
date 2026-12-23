@@ -166,7 +166,7 @@ export class InventoryResolver {
     @Args('cursor', { nullable: true }) cursor?: string,
     @Args('take', { type: () => Int, nullable: true }) take?: number,
   ) {
-    await requireRoles(this.prisma, ctx, ['admin', 'owner']);
+    await requireRoles(this.prisma, ctx, ['admin', 'owner'], 'inventory.manage');
     return this.inventory.stockAlertPolicies({ search, category, brand, alertState, cursor, take });
   }
 
@@ -199,7 +199,7 @@ export class InventoryResolver {
   ) {
     const thresholdTouched = input.lowStockThreshold !== undefined || input.criticalStockThreshold !== undefined;
     const user = thresholdTouched
-      ? await requireRoles(this.prisma, ctx, ['admin', 'owner'])
+      ? await requireRoles(this.prisma, ctx, ['admin', 'owner'], 'inventory.manage')
       : await requirePermission(this.prisma, ctx, 'inventory.manage');
     return this.inventory.update(id, input as any, user.id);
   }
@@ -209,7 +209,7 @@ export class InventoryResolver {
     @Args('input', { type: () => [StockAlertPolicyRowInput] }) input: StockAlertPolicyRowInput[],
     @Context() ctx: GraphqlRequestContext,
   ) {
-    const user = await requireRoles(this.prisma, ctx, ['admin', 'owner']);
+    const user = await requireRoles(this.prisma, ctx, ['admin', 'owner'], 'inventory.manage');
     return this.inventory.bulkUpdateStockAlertPolicies(input as any, user.id);
   }
 

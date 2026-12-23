@@ -118,19 +118,20 @@ export function InventoryManagerDashboard({ effectiveRole, user }: { effectiveRo
 
         <Panel title="Top brands by available quantity" subtitle="Quantity composition; lot-cost value is in Reports" tone="violet">
           <div className="h-72 w-full">
-            <ResponsiveContainer width="100%" height="100%">
-              <PieChart>
-                <Pie data={byBrand} dataKey="value" nameKey="name" innerRadius={50} outerRadius={92} paddingAngle={2} stroke="white" strokeWidth={2} animationDuration={900}>
+            {/* The list below gives the same figures as text. */}
+            <div aria-hidden="true" className="h-full w-full"><ResponsiveContainer width="100%" height="100%">
+              <PieChart accessibilityLayer={false}>
+                <Pie rootTabIndex={-1} data={byBrand} dataKey="value" nameKey="name" innerRadius={50} outerRadius={92} paddingAngle={2} stroke="white" strokeWidth={2} animationDuration={900}>
                   {byBrand.map((_, i) => <Cell key={i} fill={COLORS[i % COLORS.length]} />)}
                 </Pie>
                 <Tooltip formatter={(v: any) => Number(v).toLocaleString('en-IN')} />
               </PieChart>
-            </ResponsiveContainer>
+            </ResponsiveContainer></div>
             <div className="-mt-4 grid grid-cols-2 gap-x-3 gap-y-1 text-[11px]">
               {byBrand.map((b, i) => (
                 <div key={b.name} className="flex items-center gap-1.5 truncate">
                   <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: COLORS[i % COLORS.length] }} />
-                  <span className="truncate text-[#52525b]">{b.name}</span>
+                  <span className="truncate text-[#52525b]">{b.name} · {Number(b.value || 0).toLocaleString('en-IN')}</span>
                 </div>
               ))}
             </div>
@@ -138,11 +139,11 @@ export function InventoryManagerDashboard({ effectiveRole, user }: { effectiveRo
         </Panel>
       </section>
 
-      <Panel title="Re-order list" subtitle={`${lowStock.length} SKU${lowStock.length === 1 ? '' : 's'} below threshold`} tone="danger" rightAction={<Link href="/dashboard/inventory" className="text-xs font-medium text-[#1d4ed8] hover:underline">Inventory tower</Link>}>
+      <Panel title="Re-order list" subtitle={`${lowStock.length} SKU${lowStock.length === 1 ? '' : 's'} below threshold`} tone="danger" rightAction={<Link href="/dashboard/inventory" className="text-xs font-medium text-[#1d4ed8] hover:underline">Inventory</Link>}>
         {lowStock.length ? (
           <div className="overflow-hidden rounded-r3 border border-[#f4f4f5]">
             <table className="mp-table-skin w-full text-sm">
-              <thead className="bg-[#fafafa] text-left text-[11px] font-semibold uppercase tracking-wider text-[#71717a]">
+              <thead className="bg-[#fafafa] text-left text-[11px] font-semibold uppercase tracking-wider text-[var(--ink-4)]">
                 <tr>
                   <th className="px-3 py-2.5">Product</th>
                   <th className="px-3 py-2.5">SKU</th>
@@ -158,15 +159,15 @@ export function InventoryManagerDashboard({ effectiveRole, user }: { effectiveRo
                   <tr key={row.id} className="text-[#27272a]">
                     <td className="px-3 py-2.5">
                       <p className="text-sm font-medium text-[#18181b]">{row.product?.name}</p>
-                      <p className="text-[11px] text-[#71717a]">{row.product?.category} · {row.product?.brand}</p>
+                      <p className="text-[11px] text-[var(--ink-4)]">{row.product?.category} · {row.product?.brand}</p>
                     </td>
                     <td className="px-3 py-2.5 mp-mono text-[12px] text-[#52525b]">{row.product?.sku}</td>
                     <td className="px-3 py-2.5 text-right tabular-nums">{row.onHand}</td>
                     <td className="px-3 py-2.5 text-right tabular-nums">
-                      <span className="rounded-full bg-[#fecaca] px-2 py-0.5 text-[11px] font-semibold text-[#b91c1c]">{row.available}</span>
+                      <span className="rounded-full bg-[#fecaca] px-2 py-0.5 text-[11px] font-semibold text-[#991b1b]">{row.available}</span>
                     </td>
                     <td className="px-3 py-2.5 text-right tabular-nums text-[#52525b]">{row.reserved}</td>
-                    <td className="px-3 py-2.5 text-right tabular-nums text-[#71717a]">≤ {row.reorderPoint ?? row.lowStockThreshold}</td>
+                    <td className="px-3 py-2.5 text-right tabular-nums text-[var(--ink-4)]">≤ {row.reorderPoint ?? row.lowStockThreshold}</td>
                     <td className="px-3 py-2.5 text-right font-semibold tabular-nums">{row.product?.defaultNrpInclusive == null ? 'Not set' : moneyShort(row.product.defaultNrpInclusive)}</td>
                   </tr>
                 ))}

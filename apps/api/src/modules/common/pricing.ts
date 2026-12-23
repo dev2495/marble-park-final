@@ -52,7 +52,7 @@ function commercialQuantity(line: any) {
   const piecesPerPack = Math.max(1, Math.trunc(Number(line?.piecesPerPack || line?.pcsPerBox || 1)));
   const coveragePerPack = Number(line?.coveragePerPack || 0);
   if (basis === 'AREA' && (!Number.isFinite(coveragePerPack) || coveragePerPack <= 0)) {
-    throw new BadRequestException(`${line?.sku || line?.name || 'Area-priced item'} needs positive governed coverage per box`);
+    throw new BadRequestException(`${line?.sku || line?.name || 'Area-priced item'} needs positive coverage per box`);
   }
   const tile = String(line?.category || '').trim().toLowerCase() === 'tiles';
   const pricedCoverage = basis === 'AREA' && tile

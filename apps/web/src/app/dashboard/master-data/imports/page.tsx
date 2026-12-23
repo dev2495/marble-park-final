@@ -543,7 +543,7 @@ export default function ImportCenterPage() {
         <div className="contents">
           <div className="min-w-0">
             <p className="mp-eyebrow">
-              Governed Product Master import
+              Product Master import
             </p>
             <h1 className="mp-page-title">
               Bulk-create saleable SKUs, review every value first.

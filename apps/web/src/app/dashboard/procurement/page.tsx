@@ -670,7 +670,7 @@ function ProcurementSuitePage() {
               </label>
               <span className="text-xs font-semibold text-[var(--ink-4)] lg:ml-auto">
                 {selectedDemand.length
-                  ? `${selectedDemand.length} selected for one governed PO`
+                  ? `${selectedDemand.length} selected for one PO`
                   : "Select one or many demand lines"}
               </span>
             </div>
@@ -1100,7 +1100,7 @@ function ProcurementSuitePage() {
                   </div>
                   <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
                     {!grn.purchaseOrderId ? (
-                      <Field label="Governed supplier (optional)">
+                      <Field label="Supplier from the list (optional)">
                         <SearchableSelect
                           value={grnCorrection.vendorId}
                           onValueChange={(value) => {
@@ -1551,13 +1551,13 @@ function ProcurementOverview({ summary, loading, onTab }: any) {
       </div>
       <div className="grid gap-3 rounded-2xl border border-rose-100 bg-[linear-gradient(100deg,#fff8f5,#fffdf8)] p-4 text-xs text-[var(--ink-3)] sm:grid-cols-3">
         <p>
-          <b className="text-[var(--ink)]">Quantity truth</b>
+          <b className="text-[var(--ink)]">Quantities</b>
           <br />
           PO and GRN quantities are stored in base pieces; tile box conversions
           are snapshotted.
         </p>
         <p>
-          <b className="text-[var(--ink)]">Inventory truth</b>
+          <b className="text-[var(--ink)]">Stock</b>
           <br />
           Posting a GRN creates the exact lot and one reconciled stock-ledger
           movement.

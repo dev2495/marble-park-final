@@ -1,7 +1,7 @@
 import { BadRequestException } from '@nestjs/common';
 import { Args, Context, Field, ID, InputType, Int, Mutation, Query, Resolver } from '@nestjs/graphql';
 import { GraphQLJSON } from 'graphql-scalars';
-import { GraphqlRequestContext, requirePermission, requireRoles, requireSession } from '../auth/session-context';
+import { GraphqlRequestContext, ownOrdersOnly, requirePermission, requireRoles, requireSession } from '../auth/session-context';
 import { PrismaService } from '../prisma/prisma.service';
 import { assertNoCostInput, inventoryCostView } from '../common/cost-visibility';
 import { OperationsService } from './operations.service';
@@ -155,7 +155,7 @@ export class OperationsResolver {
     @Args('take', { type: () => Int, nullable: true }) take?: number,
     @Args('skip', { type: () => Int, nullable: true }) skip?: number,
   ) {
-    await requireSession(this.prisma, ctx);
+    await requirePermission(this.prisma, ctx, 'reports.view');
     return this.operations.documentJobs({ entityType, entityId, status, take, skip });
   }
 
@@ -167,8 +167,8 @@ export class OperationsResolver {
     @Args('status', { nullable: true }) status?: string,
     @Args('take', { type: () => Int, nullable: true }) take?: number,
   ) {
-    await requireSession(this.prisma, ctx);
-    return this.operations.paymentReceipts({ salesOrderId, customerId, status, take });
+    const user = await requireSession(this.prisma, ctx);
+    return this.operations.paymentReceipts({ salesOrderId, customerId, status, take, ownerId: ownOrdersOnly(user, 'payments.manage') });
   }
 
   @Query(() => [GraphQLJSON])
@@ -268,7 +268,7 @@ export class OperationsResolver {
     @Args('reason') reason: string,
     @Context() ctx: GraphqlRequestContext,
   ) {
-    const user = await requireRoles(this.prisma, ctx, ['admin', 'owner']);
+    const user = await requireRoles(this.prisma, ctx, ['admin', 'owner'], 'inventory.manage');
     return this.operations.correctMissingInventoryLotCost(id, unitCost, reason, user.id);
   }
 
@@ -337,7 +337,7 @@ export class OperationsResolver {
     @Context() ctx: GraphqlRequestContext,
     @Args('ownerOverrideReason', { nullable: true }) ownerOverrideReason?: string,
   ) {
-    const user = await requireRoles(this.prisma, ctx, ['admin', 'owner']);
+    const user = await requireRoles(this.prisma, ctx, ['admin', 'owner'], 'inventory.manage');
     return this.operations.approveOpeningStockSession(id, user.id, ownerOverrideReason);
   }
 
@@ -420,7 +420,7 @@ export class OperationsResolver {
     @Context() ctx: GraphqlRequestContext,
   ) {
     // Reopening books is an owner decision: owner and admin only, always audited.
-    const user = await requireRoles(this.prisma, ctx, ['admin', 'owner']);
+    const user = await requireRoles(this.prisma, ctx, ['admin', 'owner'], 'stock_counts.manage');
     return this.operations.reopenInventoryPeriod(id, reason, user.id);
   }
 
@@ -432,7 +432,7 @@ export class OperationsResolver {
     @Args('search', { nullable: true }) search?: string,
   ) {
     const user = await requireSession(this.prisma, ctx);
-    return inventoryCostView(await this.operations.returnOrders({ status, take, search }), user);
+    return inventoryCostView(await this.operations.returnOrders({ status, take, search, ownerId: ownOrdersOnly(user, 'returns.manage') }), user);
   }
 
   @Query(() => [GraphQLJSON])

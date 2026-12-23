@@ -118,7 +118,7 @@ export default function IntentDeskPage() {
       <section className="mp-page-header">
         <div className="contents">
           <div className="min-w-0">
-            <p className="mp-eyebrow">Office intent desk</p>
+            <p className="mp-eyebrow">Office · quote requests from sales</p>
             <h1 className="mp-page-title">Intents → quotes</h1>
             <p className="mp-page-sub">
               Pick a pending intent, build the quote with prices, hand it back to sales. Lock auto-releases after 30 min of inactivity so the queue never gets stuck.

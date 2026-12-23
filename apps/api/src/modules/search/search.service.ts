@@ -25,8 +25,12 @@ const join = (...parts: unknown[]) => parts.map((part) => String(part ?? '').tri
  * page, or the page's permission), so search never shows what a page would not.
  */
 function can(user: SessionUser, roles: string[], permissions: string[] = []) {
-  return roles.includes(user.role) || permissions.some((key) => (user.effectivePermissions as string[]).includes(key));
+  // A right switched off for this person closes the group even when their role is listed.
+  const off = permissions.length > 0 && permissions.every((key) => user.permissionOverrides?.[key] === false);
+  return (roles.includes(user.role) && !off) || permissions.some((key) => (user.effectivePermissions as string[]).includes(key));
 }
+/** Pages anyone in these roles may read; the right only covers editing, so switching it off does not hide them. */
+const canRead = (user: SessionUser, roles: string[], permissions: string[]) => roles.includes(user.role) || can(user, [], permissions);
 const privileged = (user: SessionUser) => ['admin', 'owner', 'sales_manager'].includes(user.role);
 
 @Injectable()
@@ -76,11 +80,11 @@ export class SearchService {
       [can(user, ['admin', 'owner', 'sales_manager', 'sales', 'office_staff'], ['quotes.manage']), () => this.quotes(ctx)],
       [can(user, ['admin', 'owner', 'sales_manager', 'sales', 'office_staff', 'dispatch_ops']), () => this.orders(ctx)],
       [can(user, ['admin', 'owner', 'sales_manager', 'sales', 'office_staff']), () => this.leads(ctx)],
-      [can(user, ['admin', 'owner', 'sales_manager', 'sales', 'inventory_manager', 'office_staff'], ['products.manage']), () => this.catalogue(ctx)],
+      [canRead(user, ['admin', 'owner', 'sales_manager', 'sales', 'inventory_manager', 'office_staff'], ['products.manage']), () => this.catalogue(ctx)],
       [can(user, ['admin', 'owner', 'dispatch_ops', 'sales_manager', 'office_staff'], ['dispatch.manage']), () => this.dispatch(ctx)],
       [can(user, ['admin', 'owner'], ['payments.manage']), () => this.money(ctx)],
       [can(user, ['admin', 'owner', 'inventory_manager', 'office_staff'], ['procurement.manage']), () => this.purchasing(ctx)],
-      [can(user, ['admin', 'owner', 'sales_manager', 'sales', 'inventory_manager', 'office_staff'], ['master_data.manage', 'quotes.manage']), () => this.architects(ctx)],
+      [canRead(user, ['admin', 'owner', 'sales_manager', 'sales', 'inventory_manager', 'office_staff'], ['master_data.manage', 'quotes.manage']), () => this.architects(ctx)],
       [can(user, ['admin', 'owner', 'inventory_manager', 'sales_manager', 'office_staff'], ['inventory.manage', 'returns.manage']), () => this.stock(ctx)],
       [can(user, [], ['documents.view']), () => this.documents(ctx)],
       [can(user, ['admin', 'owner', 'sales_manager', 'sales', 'office_staff']), () => this.walkIns(ctx)],

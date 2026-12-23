@@ -913,7 +913,7 @@ export default function DisplayAssetsPage() {
             />
             <Guide
               icon={Barcode}
-              title="Physical identity"
+              title="Label and code"
               text="A QR label job is created for every new display."
             />
           </div>

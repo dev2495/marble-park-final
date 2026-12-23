@@ -74,7 +74,9 @@ export function SalesManagerDashboard({ effectiveRole, user }: { effectiveRole: 
     return [...team]
       .filter((u) => ['sales', 'sales_manager', 'owner', 'office_staff'].includes(u.role))
       .sort((a, b) => Number(b.pipelineValue || 0) - Number(a.pipelineValue || 0))
-      .slice(0, 6);
+      .slice(0, 6)
+      // Only what the chart draws: a `role` in the row ends up as the bar's accessibility role.
+      .map((u) => ({ name: u.name, pipelineValue: Number(u.pipelineValue || 0) }));
   }, [team]);
 
   const tiles: Array<{ label: string; value: any; caption: string; icon: any; tone: Tone; href: string; numeric?: boolean; format?: (v: number) => string }> = [
@@ -148,7 +150,7 @@ export function SalesManagerDashboard({ effectiveRole, user }: { effectiveRole: 
         <Panel title="Team leaderboard" subtitle="Confirmed quote value" tone="success" rightAction={<Link href="/dashboard/users" className="text-xs font-medium text-[#1d4ed8] hover:underline">View team</Link>}>
           <div className="overflow-hidden rounded-r3 border border-[#f4f4f5]">
             <table className="mp-table-skin w-full text-sm">
-              <thead className="bg-[#fafafa] text-left text-[11px] font-semibold uppercase tracking-wider text-[#71717a]">
+              <thead className="bg-[#fafafa] text-left text-[11px] font-semibold uppercase tracking-wider text-[var(--ink-4)]">
                 <tr>
                   <th className="px-3 py-2.5">Rep</th>
                   <th className="px-3 py-2.5 text-right">Leads</th>
@@ -171,7 +173,7 @@ export function SalesManagerDashboard({ effectiveRole, user }: { effectiveRole: 
                         </span>
                         <div className="min-w-0">
                           <p className="truncate text-sm font-medium text-[#18181b]">{u.name}</p>
-                          <p className="text-[11px] capitalize text-[#71717a]">{String(u.role).replace('_', ' ')}</p>
+                          <p className="text-[11px] capitalize text-[var(--ink-4)]">{String(u.role).replace('_', ' ')}</p>
                         </div>
                       </div>
                     </td>
@@ -182,7 +184,7 @@ export function SalesManagerDashboard({ effectiveRole, user }: { effectiveRole: 
                     <td className="px-3 py-2.5 text-right font-semibold tabular-nums text-[#18181b]">{moneyShort(u.quoteValue)}</td>
                   </tr>
                 ))}
-                {!loading && !teamLeaderboard.length ? <tr><td colSpan={6} className="px-3 py-6 text-center text-sm text-[#71717a]">No team activity yet.</td></tr> : null}
+                {!loading && !teamLeaderboard.length ? <tr><td colSpan={6} className="px-3 py-6 text-center text-sm text-[var(--ink-4)]">No team activity yet.</td></tr> : null}
               </tbody>
             </table>
           </div>
@@ -197,10 +199,10 @@ export function SalesManagerDashboard({ effectiveRole, user }: { effectiveRole: 
                     <UserAvatar user={l.owner} size="xs" />
                     <div className="min-w-0">
                       <Link href={`/dashboard/leads/${l.id}`} className="block truncate text-sm font-semibold text-[#18181b] hover:underline">{l.title}</Link>
-                      <p className="truncate text-[11px] text-[#71717a]">{l.customer?.name || 'Customer'} · {l.owner?.name || 'Unassigned'}</p>
+                      <p className="truncate text-[11px] text-[var(--ink-4)]">{l.customer?.name || 'Customer'} · {l.owner?.name || 'Unassigned'}</p>
                     </div>
                   </div>
-                  <span className="ml-2 inline-flex shrink-0 items-center gap-1 rounded-full bg-[#fde68a] px-2 py-0.5 text-xs font-semibold uppercase text-[#b45309]">
+                  <span className="ml-2 inline-flex shrink-0 items-center gap-1 rounded-full bg-[#fde68a] px-2 py-0.5 text-xs font-semibold uppercase text-[#92400e]">
                     <Hourglass className="h-2.5 w-2.5" /> stale
                   </span>
                 </li>

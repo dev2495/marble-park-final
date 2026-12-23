@@ -116,8 +116,8 @@ export default function LoginPage() {
 
           <div className="relative z-10 grid grid-cols-3 gap-3">
             {[
-              [BarChart3, 'Owner cockpit', 'Bookings, pipeline, stock health and fulfilment actions'],
-              [Boxes, 'Stock control', 'Count, reconcile, trace and close from one governed flow'],
+              [BarChart3, 'Owner dashboard', 'Bookings, pipeline, stock health and fulfilment actions'],
+              [Boxes, 'Stock control', 'Count, reconcile, trace and close in one place'],
               [Users, 'Sales workspace', 'Lead to quote, order and customer follow-up in one flow'],
             ].map(([Icon, title, label]: any) => (
               <div key={title} className="rounded-xl border border-white/10 bg-white/[0.045] p-5 shadow-[inset_0_1px_0_rgba(255,255,255,0.05)]">

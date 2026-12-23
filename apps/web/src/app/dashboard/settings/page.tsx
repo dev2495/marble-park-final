@@ -457,7 +457,7 @@ export default function SettingsPage() {
         </div>
 
         <div className="mp-panel p-5 lg:p-6 xl:col-span-2">
-          <div className="flex items-center gap-3"><div className="grid h-11 w-11 place-items-center rounded-r3 bg-[var(--brand-50)] text-[var(--brand-700)]"><Landmark className="h-5 w-5" /></div><div><h2 className="text-2xl font-semibold tracking-tight text-[var(--ink)]">Quotation defaults</h2><p className="text-sm text-[var(--ink-4)]">Terms and presentation copy prefill new quotations. Served-brand policies are governed separately below.</p></div></div>
+          <div className="flex items-center gap-3"><div className="grid h-11 w-11 place-items-center rounded-r3 bg-[var(--brand-50)] text-[var(--brand-700)]"><Landmark className="h-5 w-5" /></div><div><h2 className="text-2xl font-semibold tracking-tight text-[var(--ink)]">Quotation defaults</h2><p className="text-sm text-[var(--ink-4)]">Terms and presentation copy prefill new quotations. Served-brand policies are set separately below.</p></div></div>
           <div className="mt-5 grid gap-4 lg:grid-cols-2">
             <Field label="Document title"><Input value={form.quotationTitle || ''} onChange={(e) => setForm({ ...form, quotationTitle: e.target.value })} /></Field>
             <Field label="Document tagline"><Input value={form.documentTagline || ''} onChange={(e) => setForm({ ...form, documentTagline: e.target.value })} /></Field>

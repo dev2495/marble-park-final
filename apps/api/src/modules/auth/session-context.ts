@@ -74,14 +74,21 @@ export async function getSessionUser(prisma: PrismaService, ctx: GraphqlRequestC
   };
 }
 
+/** The owner switched this right off for this one person. It then counts above their role. */
+export function rightIsOff(user: { permissionOverrides?: Record<string, boolean> | null }, permission: PermissionKey): boolean {
+  return user.permissionOverrides?.[permission] === false;
+}
+
+/** `right`: the right on the Users screen that covers this action. Switched off for a person, the role no longer opens it. */
 export async function requireRoles(
   prisma: PrismaService,
   ctx: GraphqlRequestContext,
   roles: string[],
+  right?: PermissionKey,
 ): Promise<SessionUser> {
   const user = await getSessionUser(prisma, ctx);
   if (!user) throw new UnauthorizedException('Login required');
-  if (!roles.includes(user.role)) {
+  if (!roles.includes(user.role) || (right && rightIsOff(user, right))) {
     throw new ForbiddenException('This action is restricted');
   }
   return user;
@@ -95,7 +102,7 @@ export async function requirePermission(
 ): Promise<SessionUser> {
   const user = await getSessionUser(prisma, ctx);
   if (!user) throw new UnauthorizedException('Login required');
-  if (fallbackRoles.includes(user.role) || hasPermission(user, permission)) return user;
+  if ((fallbackRoles.includes(user.role) && !rightIsOff(user, permission)) || hasPermission(user, permission)) return user;
   throw new ForbiddenException('This action is restricted');
 }
 
@@ -125,7 +132,25 @@ export async function requireAnyPermission(
 ): Promise<SessionUser> {
   const user = await getSessionUser(prisma, ctx);
   if (!user) throw new UnauthorizedException('Login required');
-  if (fallbackRoles.includes(user.role) || permissions.some((permission) => hasPermission(user, permission))) return user;
+  const allOff = permissions.every((permission) => rightIsOff(user, permission));
+  if ((fallbackRoles.includes(user.role) && !allOff) || permissions.some((permission) => hasPermission(user, permission))) return user;
+  throw new ForbiddenException('This action is restricted');
+}
+
+/**
+ * A look-up that several screens share (sales people, vendors, architects, cash still due): these roles may
+ * always read it, and any of the rights opens it to others. Switching a right off does not close it, so the
+ * person's remaining screens keep working.
+ */
+export async function requireRolesOrPermission(
+  prisma: PrismaService,
+  ctx: GraphqlRequestContext,
+  roles: string[],
+  permissions: PermissionKey[],
+): Promise<SessionUser> {
+  const user = await getSessionUser(prisma, ctx);
+  if (!user) throw new UnauthorizedException('Login required');
+  if (roles.includes(user.role) || permissions.some((permission) => hasPermission(user, permission))) return user;
   throw new ForbiddenException('This action is restricted');
 }
 
@@ -136,6 +161,15 @@ export async function requireSession(
   const user = await getSessionUser(prisma, ctx);
   if (!user) throw new UnauthorizedException('Login required');
   return user;
+}
+
+const FULFILMENT_ROLES = ['admin', 'owner', 'sales_manager', 'dispatch_ops', 'inventory_manager', 'office_staff'];
+/**
+ * Dispatch jobs and returns: the team that handles goods sees every order; anyone else (sales) sees
+ * the orders they are the salesperson on, the same rule as the orders list. Returns that person's id, or undefined for all.
+ */
+export function ownOrdersOnly(user: SessionUser, right: PermissionKey): string | undefined {
+  return (FULFILMENT_ROLES.includes(user.role) && !rightIsOff(user, right)) || hasPermission(user, right) ? undefined : user.id;
 }
 
 export function isPrivileged(user: SessionUser): boolean {

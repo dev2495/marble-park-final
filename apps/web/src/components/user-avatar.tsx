@@ -28,10 +28,10 @@ interface UserAvatarProps {
 const PALETTE: Array<{ bg: string; fg: string }> = [
   { bg: '#dbeafe', fg: '#1d4ed8' }, // brand-100 / 700
   { bg: '#d1fae5', fg: '#047857' }, // emerald-100 / 700
-  { bg: '#fde68a', fg: '#b45309' }, // amber-100 / 700
-  { bg: '#fecaca', fg: '#b91c1c' }, // rose-100 / 700
+  { bg: '#fde68a', fg: '#92400e' }, // amber-100 / 700
+  { bg: '#fecaca', fg: '#991b1b' }, // rose-100 / 700
   { bg: '#e9d5ff', fg: '#6d28d9' }, // violet-200 / 700
-  { bg: '#bae6fd', fg: '#0369a1' }, // sky-200 / 700
+  { bg: '#bae6fd', fg: '#075985' }, // sky-200 / 700
   { bg: '#fbcfe8', fg: '#a21caf' }, // pink-200 / 700
   { bg: '#c7d2fe', fg: '#4338ca' }, // indigo-200 / 700
 ];

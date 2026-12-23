@@ -35,6 +35,8 @@ const FREE_STOCK = gql`query OrderBookFreeStock($salesOrderIds: [ID!], $take: In
 const RERUN = gql`mutation OrderBookRerun($salesOrderId: ID) { rerunStockAllocation(salesOrderId: $salesOrderId) }`;
 // Re-running the allocation for every item: owner and admin only (the API checks the right too).
 const RERUN_ROLES = ['admin', 'owner'];
+// The same roles the server lets create an order.
+const CREATE_ROLES = ['admin', 'owner', 'sales_manager', 'office_staff'];
 
 function qty(value: number) {
   return Math.round(Number(value || 0)).toLocaleString('en-IN');
@@ -315,12 +317,12 @@ export default function OrdersPage() {
       <section className="mp-page-header">
         <div className="contents">
           <div className="min-w-0">
-            <p className="mp-eyebrow">Operations control tower</p>
-            <h1 className="mp-page-title">Order book, stock readiness and dispatch balance.</h1>
-            <p className="mp-page-sub">Every quantity below is read from SalesOrderLine, reservations and dispatch records. A pending inward line stays visible until receiving creates available stock.</p>
+            <p className="mp-eyebrow">Orders</p>
+            <h1 className="mp-page-title">Orders, stock and what is left to send</h1>
+            <p className="mp-page-sub">See what is ready, what has been sent and what is still waiting for stock.</p>
           </div>
           <div className="mp-page-actions text-xs font-semibold text-[var(--ink-4)]">
-            <Button asChild><Link href="/dashboard/orders/new"><Plus className="mr-2 h-4 w-4"/>Direct order</Link></Button>
+            {CREATE_ROLES.includes(role) ? <Button asChild><Link href="/dashboard/orders/new"><Plus className="mr-2 h-4 w-4"/>Direct order</Link></Button> : null}
             {canRerun ? <Button type="button" variant="outline" disabled={busy.isBusy()} loading={reserving === '*'} onClick={() => setConfirmingRerun(true)}><RefreshCw className="mr-2 h-4 w-4" />Re-run stock allocation</Button> : null}
             {view === 'book' ? <span className="rounded-full bg-[var(--brand-50)] px-3 py-2">{Number(tower.total || 0).toLocaleString('en-IN')} matching orders</span> : null}
             <span className="rounded-full bg-emerald-50 px-3 py-2 text-emerald-800">Live stock lifecycle</span>
@@ -401,7 +403,7 @@ export default function OrdersPage() {
             const placed = placedAge(order.createdAt);
             return <article key={order.id} className="p-5 [content-visibility:auto] [contain-intrinsic-size:auto_220px]">
               <div className="grid gap-5 lg:grid-cols-[1.1fr_0.55fr_1fr_1fr_0.8fr_1fr] lg:items-center">
-              <div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><Link href={`/dashboard/orders/${order.id}`} className="text-lg font-black text-[var(--ink)] hover:underline">{order.orderNumber}</Link><StatusPill tone={statusTone(order.fulfillmentStatus)} className="capitalize">{statusLabel(order.fulfillmentStatus)}</StatusPill></div>{order.quoteId ? <Link href={`/dashboard/quotes/${order.quoteId}`} className="mt-1 block truncate text-xs font-bold text-[var(--brand-700)] hover:underline">Quote {order.quoteNumber || order.quoteId}</Link> : <p className="mt-1 text-xs font-bold text-[var(--brand-700)]">Direct sales order</p>}<p className="mt-2 truncate text-sm font-black text-[var(--ink)]">{documentParty(order, order.customer).label || 'Customer'}</p><p className="text-xs font-semibold text-[var(--ink-4)]">{order.owner?.name || 'Sales user'} · {order.lines?.length || 0} line(s)</p></div>
+              <div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><Link href={`/dashboard/orders/${order.id}`} className="text-lg font-black text-[var(--ink)] hover:underline">{order.orderNumber}</Link><StatusPill tone={statusTone(order.fulfillmentStatus)} className="capitalize">{statusLabel(order.fulfillmentStatus)}</StatusPill></div>{order.quoteId ? <Link href={`/dashboard/quotes/${order.quoteId}`} className="block truncate py-1 text-xs font-bold text-[var(--brand-700)] hover:underline">Quote {order.quoteNumber || order.quoteId}</Link> : <p className="mt-1 text-xs font-bold text-[var(--brand-700)]">Direct sales order</p>}<p className="mt-2 truncate text-sm font-black text-[var(--ink)]">{documentParty(order, order.customer).label || 'Customer'}</p><p className="text-xs font-semibold text-[var(--ink-4)]">{order.owner?.name || 'Sales user'} · {order.lines?.length || 0} line(s)</p></div>
               <div className="text-xs font-bold text-[var(--ink-4)]"><p className="text-xs font-black uppercase tracking-wider text-[var(--ink-5)] lg:hidden">Placed on</p><p className="text-sm font-black text-[var(--ink)]"><time dateTime={order.createdAt ? new Date(order.createdAt).toISOString() : undefined}>{dateText(order.createdAt) || 'Not recorded'}</time></p>{placed.time ? <p className="mt-0.5">{placed.time} · {placed.age}</p> : null}</div>
               <div className="space-y-2 text-xs font-bold text-[var(--ink-3)]"><div className="flex justify-between gap-3"><span>Ready</span><span className="text-right text-emerald-700">{texts.ready || '0'}</span></div><div className="flex justify-between gap-3"><span>Waiting</span><span className="text-right text-amber-800">{texts.waiting || '0'}</span></div><div className="flex justify-between gap-3"><span>Left to dispatch</span><span className="text-right text-[var(--brand-700)]">{texts.leftToDispatch || '0'}</span></div><div className="h-1.5 overflow-hidden rounded-full bg-[var(--muted)]"><div className="h-full rounded-full bg-emerald-500" style={{ width: `${orderLines.length ? Math.min(100, (linesDone / orderLines.length) * 100) : 0}%` }} /></div><p className="text-xs uppercase tracking-wider text-[var(--ink-5)]">{texts.dispatched || '0'} of {texts.ordered || '0'} sent · {linesReady} of {orderLines.length} line{orderLines.length === 1 ? '' : 's'} ready</p></div>
               <div><span className={`inline-flex rounded-full px-3 py-1.5 text-xs font-black uppercase tracking-wider ${order.paymentMode === 'cash' ? 'bg-emerald-50 text-emerald-800' : 'bg-blue-50 text-blue-800'}`}>{order.paymentMode} · {order.paymentStatus}</span><p className="mt-2 text-xs font-bold text-[var(--ink-4)]">Received {money(order.receivedAmount ?? order.advanceAmount)}</p><p className="mt-1 text-xs font-bold text-[var(--ink-4)]">{order.paymentTerms || 'Terms not recorded'}</p></div>

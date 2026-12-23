@@ -50,7 +50,7 @@ const MARK_NOTIFICATION_READ = gql`
 
 const LOGOUT_MUTATION = gql`mutation Logout { logout }`;
 
-const navSections: Array<{ title: string; items: Array<{ name: string; href: string; icon: any; roles: string[]; permission?: string; permissions?: string[] }> }> = [
+const navSections: Array<{ title: string; items: Array<{ name: string; href: string; icon: any; roles: string[]; permission?: string; permissions?: string[]; readable?: boolean; hideWithout?: string }> }> = [
   {
     title: 'Operate',
     items: [
@@ -69,17 +69,17 @@ const navSections: Array<{ title: string; items: Array<{ name: string; href: str
       { name: 'Intents', href: '/dashboard/intents', icon: ListChecks, roles: ['admin', 'owner', 'sales_manager', 'office_staff'], permission: 'quotes.manage' },
       { name: 'Quotes', href: '/dashboard/quotes', icon: FileSpreadsheet, roles: ['admin', 'owner', 'sales_manager', 'sales', 'office_staff'], permission: 'quotes.manage' },
       { name: 'Orders', href: '/dashboard/orders', icon: Receipt, roles: ['admin', 'owner', 'sales_manager', 'sales', 'office_staff', 'dispatch_ops'] },
-      { name: 'Customer Accounts', href: '/dashboard/payments', icon: CreditCard, roles: ['admin', 'owner', 'sales_manager', 'sales', 'office_staff'], permission: 'payments.manage' },
+      { name: 'Customer Accounts', href: '/dashboard/payments', icon: CreditCard, roles: ['admin', 'owner', 'sales_manager'], permission: 'payments.manage' },
       { name: 'Documents', href: '/dashboard/documents', icon: FileText, roles: ['admin', 'owner', 'sales_manager', 'sales', 'inventory_manager', 'dispatch_ops', 'office_staff'], permission: 'documents.view' },
     ],
   },
   {
     title: 'Stock',
     items: [
-      { name: 'Catalogue', href: '/dashboard/products', icon: Bath, roles: ['admin', 'owner', 'sales_manager', 'sales', 'inventory_manager', 'office_staff'], permission: 'products.manage' },
+      { name: 'Catalogue', href: '/dashboard/products', icon: Bath, roles: ['admin', 'owner', 'sales_manager', 'sales', 'inventory_manager', 'office_staff'], permission: 'products.manage', readable: true },
       { name: 'Inventory', href: '/dashboard/inventory', icon: Boxes, roles: ['admin', 'owner', 'inventory_manager', 'sales_manager', 'office_staff'], permission: 'inventory.manage' },
-      { name: 'Stock Alert Policy', href: '/dashboard/inventory/stock-alerts', icon: BellRing, roles: ['admin', 'owner'] },
-      { name: 'Pending Inward', href: '/dashboard/pending-inward', icon: PackageSearch, roles: ['admin', 'owner', 'dispatch_ops', 'inventory_manager', 'sales_manager', 'sales', 'office_staff'], permission: 'goods_receipts.manage' },
+      { name: 'Stock Alert Policy', href: '/dashboard/inventory/stock-alerts', icon: BellRing, roles: ['admin', 'owner'], hideWithout: 'inventory.manage' },
+      { name: 'Pending Inward', href: '/dashboard/pending-inward', icon: PackageSearch, roles: ['admin', 'owner', 'dispatch_ops', 'inventory_manager', 'sales_manager', 'sales', 'office_staff'], permission: 'goods_receipts.manage', readable: true },
       // Procurement (5 Dec 2026): the PO register (with each PO's page) and every goods receipt.
       { name: 'Purchase orders', href: '/dashboard/procurement?view=orders', icon: ClipboardList, roles: ['admin', 'owner', 'inventory_manager', 'office_staff'], permission: 'procurement.manage' },
       { name: 'Goods received', href: '/dashboard/procurement?view=history', icon: PackageCheck, roles: ['admin', 'owner', 'inventory_manager', 'office_staff'], permissions: ['procurement.manage', 'goods_receipts.manage'] },
@@ -139,7 +139,7 @@ const pageTitles: Record<string, string> = {
   '/dashboard/procurement': 'Procurement',
   '/dashboard/sales': 'Sales Desk',
   '/dashboard/approvals': 'Approval Desk',
-  '/dashboard/intents': 'Intent Desk',
+  '/dashboard/intents': 'Intents',
   '/dashboard/orders': 'Sales Orders',
   '/dashboard/orders/new': 'Direct Order',
   '/dashboard/procurement/cost-readiness': 'Cost Readiness',
@@ -244,8 +244,14 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   const effectiveRole = previewingRole ? roleOverride : me?.role || user?.role || 'owner';
   const effectivePermissions = previewingRole ? [] : (me?.effectivePermissions || user?.effectivePermissions || []);
   const can = (permission: string) => effectivePermissions.includes(permission);
+  // A right the owner switched off for this person hides its page even when their role normally shows it.
+  // `readable` pages stay: anyone in the role may read them, the right only covers changes.
+  const switchedOff = (item: { permission?: string; permissions?: string[]; readable?: boolean; hideWithout?: string }) => {
+    const rights = [item.hideWithout, item.permission, ...(item.permissions || [])].filter(Boolean) as string[];
+    return !previewingRole && !item.readable && rights.length > 0 && rights.every((right) => me?.permissionOverrides?.[right] === false);
+  };
   const visibleSections = navSections
-    .map((section) => ({ ...section, items: section.items.filter((item) => item.roles.includes(effectiveRole) || (item.permission && can(item.permission)) || item.permissions?.some(can)) }))
+    .map((section) => ({ ...section, items: section.items.filter((item) => (item.roles.includes(effectiveRole) && !switchedOff(item)) || (item.permission && can(item.permission)) || item.permissions?.some(can)) }))
     .filter((section) => section.items.length > 0);
   // The query string matters for entries that open one tab of a page (Purchase orders / Goods received).
   const [navSearch, setNavSearch] = useState('');

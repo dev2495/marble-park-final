@@ -169,7 +169,7 @@ export class ProductsService {
       .map((value) => String(value).trim().toUpperCase());
     const coveragePerPack = this.numberAtLeastZero(data.coveragePerPack || 0, 'Coverage per pack');
     if (tilePricing?.priceRateBasis === 'AREA' && coveragePerPack <= 0) {
-      throw new BadRequestException('Area-priced tile needs positive governed SQFT coverage per pack');
+      throw new BadRequestException('Area-priced tile needs positive SQFT coverage per pack');
     }
     const validUoms = await this.prisma.unitOfMeasure.count({ where: { code: { in: Array.from(new Set(uoms)) }, status: 'active' } });
     if (validUoms !== new Set(uoms).size) throw new BadRequestException('Base, purchase and sales UOM must use active UOM masters');
@@ -374,7 +374,7 @@ export class ProductsService {
     if (isTile && (pricingTouched || data.coveragePerPack !== undefined)
       && (tilePricing?.priceRateBasis || current.priceRateBasis) === 'AREA'
       && Number(update.coveragePerPack === undefined ? current.coveragePerPack : update.coveragePerPack) <= 0) {
-      throw new BadRequestException('Area-priced tile needs positive governed SQFT coverage per pack');
+      throw new BadRequestException('Area-priced tile needs positive SQFT coverage per pack');
     }
     if (data.hsnCode !== undefined) update.hsnCode = String(data.hsnCode || '').trim() || null;
     if (data.allowLoose !== undefined) update.allowLoose = Boolean(data.allowLoose);
@@ -1119,7 +1119,7 @@ export class ProductsService {
     const displayPosition = String(input.displayPosition || '').trim() || null;
     if (!locationId || !displayZone) throw new BadRequestException('Display location and zone are required so the physical asset can be found');
     const location = await this.prisma.stockLocation.findFirst({ where: { id: locationId, status: 'active' }, select: { id: true } });
-    if (!location) throw new BadRequestException('Choose an active governed stock/showroom location');
+    if (!location) throw new BadRequestException('Choose an active stock/showroom location');
     if (await this.prisma.displaySample.findUnique({ where: { internalCode } })) throw new BadRequestException('This display code is already registered');
     await this.assertCodeAvailable(internalCode, product.id);
     const issuedQuantity = Math.max(0, Math.trunc(Number(input.issuedQuantity || 0)));

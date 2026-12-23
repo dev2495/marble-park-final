@@ -29,24 +29,9 @@ const DASHBOARD_BY_ROLE: Record<string, string> = {
  * The test fails on any NEW mismatch, and also when one listed here disappears (then delete its line).
  */
 const KNOWN_MISMATCHES_WAITING_FOR_OWNER = [
-  // Documents: the page's one query also asks for productionReadinessSummary (needs reports.view).
-  'Documents | sales | DocumentVault',
-  'Documents | dispatch_ops | DocumentVault',
-  'Documents | office_staff | DocumentVault',
-  // Dispatch: the page query asks for pickLists, which needs dispatch.manage (these roles lack it by default).
+  // Dispatch: the register's query asks for pickLists, which needs dispatch.manage (these roles lack it by default).
   'Dispatch | sales_manager | DispatchWorkbench',
   'Dispatch | office_staff | DispatchWorkbench',
-  // Returns: the page query asks for returnableDispatchLines, which needs returns.manage.
-  'Returns | sales_manager | ReturnsPage',
-  'Returns | inventory_manager | ReturnsPage',
-  // Labels & Scan: the page query asks for inventoryLots, which needs inventory.manage.
-  'Labels & Scan | dispatch_ops | LabelSources',
-  // Customer Accounts: the menu lists sales and office staff by role (as at bcca90c), but the account and
-  // statement queries need payments.manage, which they do not have by default.
-  'Customer Accounts | sales | CustomerAccountDesk',
-  'Customer Accounts | sales | CustomerStatementDesk',
-  'Customer Accounts | office_staff | CustomerAccountDesk',
-  'Customer Accounts | office_staff | CustomerStatementDesk',
   // customerDuplicateCandidates is a side check (lazy, its error is ignored, no banner): on Customers it
   // only powers the "possible duplicate" hint in the add form; on Follow-ups it sits in the customer
   // picker of quick-add, which that page does not even show. The screens work without it.

@@ -183,7 +183,7 @@ export default function ProfilePage() {
           <div className="flex flex-col items-center text-center">
             <UserAvatar user={{ id: me?.id, name: profile.name || me?.name, email: me?.email, avatarUrl: profile.avatarUrl || me?.avatarUrl }} size="xl" ringed />
             <h2 className="mt-4 font-display text-xl font-bold text-[#18181b]">{profile.name || me?.name || 'Your profile'}</h2>
-            <p className="mt-1 text-xs text-[#71717a] capitalize">{(me?.role || '').replace('_', ' ')}</p>
+            <p className="mt-1 text-xs text-[var(--ink-4)] capitalize">{(me?.role || '').replace('_', ' ')}</p>
             <p className="mt-3 text-[11px] text-[#52525b]"><span className="font-semibold text-[#18181b]">Member since</span> · {me?.createdAt ? new Date(me.createdAt).toLocaleDateString('en-IN', { month: 'long', year: 'numeric' }) : '—'}</p>
             <p className="text-[11px] text-[#52525b]"><span className="font-semibold text-[#18181b]">Password</span> · {daysAgo(me?.passwordChangedAt)}</p>
 
@@ -237,9 +237,9 @@ export default function ProfilePage() {
                 rows={3}
                 maxLength={280}
                 placeholder="One sentence about you (≤ 280 chars). Shown on the team page."
-                className="min-h-[5rem] w-full rounded-md border border-[#e4e4e7] bg-white px-3 py-2 text-sm text-[#18181b] placeholder:text-[#a1a1aa] focus:border-[#60a5fa] focus:outline-none focus:ring-2 focus:ring-[rgba(37,99,235,0.35)]"
+                className="min-h-[5rem] w-full rounded-md border border-[#e4e4e7] bg-white px-3 py-2 text-sm text-[#18181b] placeholder:text-[var(--ink-4)] focus:border-[#60a5fa] focus:outline-none focus:ring-2 focus:ring-[rgba(37,99,235,0.35)]"
               />
-              <p className="text-xs text-[#a1a1aa]">{profile.bio.length}/280</p>
+              <p className="text-xs text-[var(--ink-4)]">{profile.bio.length}/280</p>
             </label>
             <div className="md:col-span-2 flex items-center justify-between gap-3">
               {saveError ? <QueryErrorBanner error={saveError} /> : null}
@@ -260,7 +260,7 @@ export default function ProfilePage() {
             <label className="block space-y-1.5">
               <span className="text-xs font-medium text-[#52525b]">New password</span>
               <Input value={pwd.newPassword} onChange={(e) => setPwd({ ...pwd, newPassword: e.target.value })} type="password" required minLength={12} />
-              <p className="text-xs text-[#a1a1aa]">At least 12 characters. Use a long, unique phrase with numbers and a symbol.</p>
+              <p className="text-xs text-[var(--ink-4)]">At least 12 characters. Use a long, unique phrase with numbers and a symbol.</p>
             </label>
             <label className="block space-y-1.5">
               <span className="text-xs font-medium text-[#52525b]">Confirm new password</span>
@@ -283,7 +283,7 @@ export default function ProfilePage() {
               </span>
               <div className="min-w-0">
                 <p className="text-sm font-semibold text-[#18181b]">Password is set</p>
-                <p className="text-xs text-[#71717a]">Last changed {daysAgo(me?.passwordChangedAt)}. We recommend rotating every 90 days.</p>
+                <p className="text-xs text-[var(--ink-4)]">Last changed {daysAgo(me?.passwordChangedAt)}. We recommend rotating every 90 days.</p>
               </div>
             </li>
             <li className="flex items-start gap-3 rounded-r3 border border-[#f4f4f5] bg-white p-3">
@@ -292,7 +292,7 @@ export default function ProfilePage() {
               </span>
               <div className="min-w-0">
                 <p className="text-sm font-semibold text-[#18181b]">Account active</p>
-                <p className="text-xs text-[#71717a]">{me?.active ? 'Your account is enabled.' : 'Your account is disabled.'} Created {me?.createdAt ? new Date(me.createdAt).toLocaleDateString('en-IN') : '—'}.</p>
+                <p className="text-xs text-[var(--ink-4)]">{me?.active ? 'Your account is enabled.' : 'Your account is disabled.'} Created {me?.createdAt ? new Date(me.createdAt).toLocaleDateString('en-IN') : '—'}.</p>
               </div>
             </li>
           </ul>

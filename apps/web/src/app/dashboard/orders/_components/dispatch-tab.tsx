@@ -47,7 +47,7 @@ export function DispatchTab({ detail }: { detail: any }) {
               </div>
               <div className="flex flex-wrap gap-2 text-xs font-black uppercase tracking-wider">
                 <a href={challan.pdfUrl} target="_blank" rel="noreferrer" className="inline-flex min-h-9 items-center gap-1 rounded-lg border border-[var(--line)] px-2.5"><ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />Slip</a>
-                <Link href={`/dashboard/dispatch?order=${encodeURIComponent(orderId)}`} className="inline-flex min-h-9 items-center rounded-lg border border-[var(--line)] px-2.5">Dispatch screen</Link>
+                {detail.canDispatch ? <Link href={`/dashboard/dispatch?order=${encodeURIComponent(orderId)}`} className="inline-flex min-h-9 items-center rounded-lg border border-[var(--line)] px-2.5">Dispatch screen</Link> : null}
               </div>
             </div>
             <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">

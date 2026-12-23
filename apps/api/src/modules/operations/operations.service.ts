@@ -41,8 +41,9 @@ export class OperationsService {
     });
   }
 
-  async paymentReceipts(args?: { salesOrderId?: string; customerId?: string; status?: string; take?: number }) {
+  async paymentReceipts(args?: { salesOrderId?: string; customerId?: string; status?: string; take?: number; ownerId?: string }) {
     const where: any = {};
+    if (args?.ownerId) where.AND = [{ salesOrderId: await this.ownOrderIds(args.ownerId) }];
     if (args?.salesOrderId) where.salesOrderId = args.salesOrderId;
     if (args?.customerId) where.customerId = args.customerId;
     if (args?.status && args.status !== 'all') where.status = args.status;
@@ -561,7 +562,7 @@ export class OperationsService {
     return this.prisma.$transaction(async (tx: any) => {
       const lot = await tx.inventoryLot.findUnique({ where: { id }, include: { product: true } });
       if (!lot) throw new NotFoundException('Inventory lot not found');
-      if (Number(lot.unitCost || 0) > 0) throw new BadRequestException('This lot already has a governed cost. Use a reviewed accounting correction instead of overwriting it here.');
+      if (Number(lot.unitCost || 0) > 0) throw new BadRequestException('This lot already has a cost. Use a reviewed accounting correction instead of overwriting it here.');
       const correctedAt = new Date();
       const updated = await tx.inventoryLot.update({
         where: { id },
@@ -1046,8 +1047,14 @@ export class OperationsService {
     return { periodKey: `${start}-${endShort}`, periodEnd: monthEnd(start + 1, 3) };
   }
 
-  async returnOrders(args?: { status?: string; take?: number; search?: string }) {
+  /** `ownerId`: only the orders this person is the salesperson on. */
+  private async ownOrderIds(ownerId: string) {
+    return { in: (await this.prisma.salesOrder.findMany({ where: { ownerId }, select: { id: true } })).map((row) => row.id) };
+  }
+
+  async returnOrders(args?: { status?: string; take?: number; search?: string; ownerId?: string }) {
     const where: any = {};
+    if (args?.ownerId) where.salesOrderId = await this.ownOrderIds(args.ownerId);
     if (args?.status && args.status !== 'all') where.status = args.status;
     // A return number, order number, challan number or customer (name or mobile): the header search
     // links here with ?search=RTN…, which used to match nothing in this list.
@@ -1981,7 +1988,7 @@ export class OperationsService {
         message: result === 'success'
           ? `Matched active production label ${normalizedCode}`
           : result === 'inactive'
-            ? `Label ${normalizedCode} exists but is inactive or its governed product, lot, or display record is inactive. Do not use it until the source record is corrected.`
+            ? `Label ${normalizedCode} exists but is inactive or its product, lot, or display record is inactive. Do not use it until the source record is corrected.`
             : `Label ${normalizedCode} is not registered in production. It may be a sample or test print. Print a fresh label from Labels & Scan before using it.`,
         event,
         label: instance || null,

@@ -230,7 +230,7 @@ export default function CustomersPage() {
       </section>
       <div className="flex items-center justify-between">
         <Button type="button" variant="outline" disabled={page === 0 || loading} onClick={() => setPage((value) => Math.max(0, value - 1))}>Previous</Button>
-        <span className="text-xs font-bold uppercase tracking-wider text-[#71717a]">Customer page {page + 1}</span>
+        <span className="text-xs font-bold uppercase tracking-wider text-[var(--ink-4)]">Customer page {page + 1}</span>
         <Button type="button" variant="outline" disabled={!hasNext || loading} onClick={() => setPage((value) => value + 1)}>Next</Button>
       </div>
     </div>

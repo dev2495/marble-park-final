@@ -1,13 +1,20 @@
+import { ForbiddenException } from '@nestjs/common';
 import { Resolver, Query, Mutation, Args, ID, InputType, Field, ObjectType, Context, ResolveField, Parent } from '@nestjs/graphql';
 import { QuotesService } from './quotes.service';
 import { PrismaService } from '../prisma/prisma.service';
-import { GraphqlRequestContext, isPrivileged, requirePermission, requireRoles, requireRolesOrExplicitPermission, requireSession, type SessionUser } from '../auth/session-context';
+import { GraphqlRequestContext, isPrivileged, requirePermission, requireRoles, requireRolesOrExplicitPermission, requireRolesOrPermission, requireSession, rightIsOff, type SessionUser } from '../auth/session-context';
 import { GraphQLJSON } from 'graphql-scalars';
 import { loadOrNull } from '../common/dataloaders';
 
 const QUOTE_ROLES = ['admin', 'owner', 'sales_manager', 'sales', 'office_staff'];
+/** Same rule as approveQuote: owner and admin decide, or someone given "Price approvals" by hand. */
+function mayApprove(user: SessionUser) {
+  const choice = user.permissionOverrides?.['approvals.manage'];
+  return choice === true || (choice !== false && ['admin', 'owner'].includes(user.role));
+}
+
 function canManageQuotes(user: SessionUser) {
-  return isPrivileged(user) || user.role === 'office_staff' || user.effectivePermissions.includes('quotes.manage');
+  return ((isPrivileged(user) || user.role === 'office_staff') && !rightIsOff(user, 'quotes.manage')) || user.effectivePermissions.includes('quotes.manage');
 }
 
 @ObjectType()
@@ -315,7 +322,7 @@ export class QuotesResolver {
 
   @Query(() => [GraphQLJSON])
   async salesAssignees(@Context() ctx: GraphqlRequestContext) {
-    await requirePermission(this.prisma, ctx, 'quotes.manage', QUOTE_ROLES);
+    await requireRolesOrPermission(this.prisma, ctx, QUOTE_ROLES, ['quotes.manage']);
     return this.prisma.user.findMany({
       where: { active: true, role: { in: ['sales', 'sales_manager', 'owner', 'admin'] } as any },
       orderBy: { name: 'asc' },
@@ -391,10 +398,13 @@ export class QuotesResolver {
     @Args('skip', { type: () => Number, nullable: true }) skip?: number,
     @Args('take', { type: () => Number, nullable: true }) take?: number,
   ) {
+    // The quote register: closed when the right was switched off for this person.
     const user = await requireSession(this.prisma, ctx);
+    const deciding = status === 'pending_approval' && mayApprove(user); // the Approvals page reads this list too
+    if (rightIsOff(user, 'quotes.manage') && !deciding) throw new ForbiddenException('This action is restricted');
     return this.quotes.quotePage({
       search, customerSearch, ownerSearch, architectId, status, quoteType, dateFrom, dateTo, sort, skip, take,
-      ownerId: canManageQuotes(user) ? ownerId : user.id,
+      ownerId: canManageQuotes(user) || deciding ? ownerId : user.id,
     });
   }
 
@@ -405,14 +415,14 @@ export class QuotesResolver {
     @Context() ctx: GraphqlRequestContext,
     @Args('reason', { nullable: true }) reason?: string,
   ) {
-    const user = await requireRoles(this.prisma, ctx, QUOTE_ROLES);
+    const user = await requireRoles(this.prisma, ctx, QUOTE_ROLES, 'quotes.manage');
     if (!canManageQuotes(user)) throw new Error('Only office staff, sales managers, owners and admins can change the sales person.');
     return this.quotes.reassignOwner(quoteId, ownerId, reason || '', { id: user.id, name: (user as any).name });
   }
 
   @Query(() => [GraphQLJSON], { description: 'Open quotes for a customer, for the heads-up when starting a new one.' })
   async customerOpenQuotes(@Args('customerId', { type: () => ID }) customerId: string, @Context() ctx: GraphqlRequestContext) {
-    const user = await requireRoles(this.prisma, ctx, QUOTE_ROLES);
+    const user = await requireRoles(this.prisma, ctx, QUOTE_ROLES, 'quotes.manage');
     return this.quotes.customerOpenQuotes(customerId, { id: user.id, canSeeAll: canManageQuotes(user) });
   }
 
@@ -420,7 +430,7 @@ export class QuotesResolver {
   async quote(@Args('id', { type: () => ID }) id: string, @Context() ctx: GraphqlRequestContext) {
     const user = await requireSession(this.prisma, ctx);
     const quote = await this.quotes.findById(id);
-    if (!canManageQuotes(user) && quote.ownerId !== user.id) throw new Error('This quote is restricted');
+    if (!canManageQuotes(user) && quote.ownerId !== user.id && !(quote.approvalStatus === 'pending' && mayApprove(user))) throw new Error('This quote is restricted');
     // An open offer past its valid-until date shows as expired, so it is not sent or ordered by mistake.
     return this.quotes.expireIfPastValidity(quote);
   }
@@ -583,9 +593,9 @@ export class QuotesResolver {
     @Context() ctx: GraphqlRequestContext,
     @Args('cancelPurchaseOrderIds', { type: () => [ID], nullable: true, description: 'Open POs to take this order\'s items off. Any other PO stays and its goods go to the customer\'s next order.' }) cancelPurchaseOrderIds?: string[],
   ) {
-    const user = await requireRoles(this.prisma, ctx, ['admin', 'owner', 'sales_manager']);
+    const user = await requireRoles(this.prisma, ctx, ['admin', 'owner', 'sales_manager'], 'orders.amend');
     // Cancelling a purchase order is for owners and admins, here as on the PO page.
-    if (cancelPurchaseOrderIds?.length) await requireRoles(this.prisma, ctx, ['admin', 'owner']);
+    if (cancelPurchaseOrderIds?.length) await requireRoles(this.prisma, ctx, ['admin', 'owner'], 'procurement.manage');
     return this.quotes.cancelSalesOrder(id, reason, user.id, { cancelPurchaseOrderIds });
   }
 
@@ -602,7 +612,7 @@ export class QuotesResolver {
 
   @Mutation(() => GraphQLJSON)
   async createSalesOrderFromQuote(@Args('input') input: CreateSalesOrderInput, @Context() ctx: GraphqlRequestContext) {
-    const user = await requireRoles(this.prisma, ctx, ['admin', 'owner', 'sales_manager', 'office_staff']);
+    const user = await requireRoles(this.prisma, ctx, ['admin', 'owner', 'sales_manager', 'office_staff'], 'quotes.manage');
     if (hasTakeFrom(input.takeFrom)) await requirePermission(this.prisma, ctx, 'reservations.move');
     return this.quotes.createSalesOrderFromQuote(input as any, user.id);
   }
@@ -634,7 +644,7 @@ export class QuotesResolver {
     @Args('reason') reason: string,
     @Context() ctx: GraphqlRequestContext,
   ) {
-    const user = await requireRoles(this.prisma, ctx, ['admin', 'owner', 'sales_manager', 'office_staff']);
+    const user = await requireRoles(this.prisma, ctx, ['admin', 'owner', 'sales_manager', 'office_staff'], 'quotes.manage');
     const quote = await this.quotes.findById(quoteId);
     if (!isPrivileged(user) && user.role !== 'office_staff' && quote.ownerId !== user.id) throw new Error('This quote is restricted');
     return this.quotes.closeQuoteRemainder(quoteId, user.id, reason);
@@ -731,7 +741,7 @@ export class QuotesResolver {
     @Args('reason') reason: string,
     @Context() ctx: GraphqlRequestContext,
   ) {
-    const user = await requireRoles(this.prisma, ctx, ['admin', 'owner', 'sales_manager']);
+    const user = await requireRoles(this.prisma, ctx, ['admin', 'owner', 'sales_manager'], 'quotes.manage');
     return this.quotes.cancelQuote(id, reason, user.id);
   }
 }

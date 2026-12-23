@@ -535,7 +535,7 @@ function TimelineCard(props: {
 
 function BasicCard({ at, title, body, link, muted }: { at: string; title: string; body?: string; link?: string; muted?: boolean }) {
   const inner = (
-    <div className={`rounded-r4 border border-[var(--line)] bg-[var(--bg-soft)]/40 p-3 ${muted ? 'opacity-90' : ''}`}>
+    <div className={`rounded-r4 border border-[var(--line)] bg-[var(--bg-soft)]/40 p-3`}>
       <div className="flex items-center justify-between gap-2">
         <p className="text-sm font-bold text-[var(--ink)] capitalize">{title.replace(/[_.]/g, ' ')}</p>
         <p className="text-xs font-semibold uppercase tracking-widest text-[var(--ink-5)]">{at}</p>

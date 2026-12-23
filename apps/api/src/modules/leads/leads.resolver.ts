@@ -204,7 +204,7 @@ export class LeadsResolver {
     if (!isPrivileged(user) && user.role !== 'office_staff' && lead.ownerId !== user.id) {
       throw new Error('This lead is restricted');
     }
-    return this.leads.timeline(id);
+    return this.leads.timeline(id, isPrivileged(user) || user.role === 'office_staff' ? undefined : user.id);
   }
 
   @Mutation(() => LeadOutput)

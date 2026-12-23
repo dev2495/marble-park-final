@@ -202,11 +202,14 @@ export function QuoteWorkspace({ quoteId }: { quoteId?: string }) {
   const [dialog, setDialog] = useState<'' | 'customer' | 'architect' | 'sku' | 'order' | 'cancel' | 'lost' | 'documents' | 'owner'>('');
   // Office staff, sales managers, owners and admins may hand a quote to another sales person.
   const [canReassign, setCanReassign] = useState(false);
+  // Sales build the quote; the office, a sales manager, owner or admin places the order. The same roles the server accepts.
+  const [canOrder, setCanOrder] = useState<boolean | null>(null); // null until known, so nothing flashes
   useEffect(() => {
     try {
       const me = JSON.parse(localStorage.getItem('user') || 'null');
+      setCanOrder(['admin', 'owner', 'sales_manager', 'office_staff'].includes(me?.role) && me?.permissionOverrides?.['quotes.manage'] !== false);
       setCanReassign(['admin', 'owner', 'sales_manager', 'office_staff'].includes(me?.role) || (me?.effectivePermissions || []).includes('quotes.manage'));
-    } catch { setCanReassign(false); }
+    } catch { setCanReassign(false); setCanOrder(false); }
   }, []);
   const [reassignOwner] = useMutation(REASSIGN_OWNER);
   const [scanOpen, setScanOpen] = useState(false);
@@ -828,7 +831,7 @@ export function QuoteWorkspace({ quoteId }: { quoteId?: string }) {
       buttons.push(<button key="docs" type="button" onClick={() => setDialog('documents')} className={secondaryButton}><Download className="h-4 w-4" /><span className="mp-bar-label">PDF</span></button>);
       buttons.push(<button key="share" type="button" disabled={busy || approvalPending} onClick={share} className={secondaryButton}><Share2 className="h-4 w-4" /><span className="mp-bar-label">Share</span></button>);
       if (mode === 'locked') buttons.push(<button key="rev" type="button" onClick={() => setReviseOrdered(true)} className={secondaryButton}>Revise</button>);
-      buttons.push(<button key="order" type="button" disabled={approvalPending || busy} onClick={() => setDialog('order')} className={primaryButton}><ShoppingCart className="h-4 w-4" />{mode === 'locked' ? 'Order remaining' : 'Convert to order'}</button>);
+      if (canOrder) buttons.push(<button key="order" type="button" disabled={approvalPending || busy} onClick={() => setDialog('order')} className={primaryButton}><ShoppingCart className="h-4 w-4" />{mode === 'locked' ? 'Order remaining' : 'Convert to order'}</button>);
     }
     if (mode === 'revising') {
       buttons.push(<button key="discard" type="button" disabled={busy} onClick={() => setConfirmDiscard(true)} className={secondaryButton}><Undo2 className="h-4 w-4" />Discard</button>);
@@ -904,6 +907,7 @@ export function QuoteWorkspace({ quoteId }: { quoteId?: string }) {
       {searchParams.get('pdfError') === 'commercial-pricing' && !persistedConfirmed ? <Banner tone="warning" title="The PDF needs a confirmed quote.">Fix the items listed on the right, then press Confirm quote.</Banner> : null}
       {mode === 'revising' ? <Banner tone="info" title={`You are editing ${nextRevisionName}.`}>{quote.quoteNumber} ({money(Number(quote.commercialTotal || 0))}) stays as it is until you save. Saving updates this same quote, its PDF, share link and architect bundle. No extra quote or file is made.</Banner> : null}
       {mode === 'locked' ? <Banner tone="violet" title="This quote has a sales order.">Prices and quantities are locked. Press Revise to prepare {nextRevisionName}; the ordered quote keeps its order history.</Banner> : null}
+      {canOrder === false && quote?.id && mode === 'confirmed' && !quote?.supersededByQuoteId ? <Banner tone="info" title="Ready to order.">When the customer agrees, ask the office or your sales manager to place the order from this quote.</Banner> : null}
       {mode === 'reviseOrdered' ? <Banner tone="info" title={`Preparing ${nextRevisionName}.`}>Saving creates {nextRevisionName} with these items and marks {quote.quoteNumber} as replaced. Its sales orders stay unchanged.</Banner> : null}
       {mode === 'draft' && activeLines.some((line) => String(line.pricingVersion) === 'legacy_unverified') ? <Banner tone="info" title="Older quote loaded with current Product Master MRP.">The customer rate is kept as a fixed NRP. Check each line, then press Confirm quote.</Banner> : null}
       {quote?.supersededByQuoteId ? <Banner tone="warning" title="A newer version replaced this quote."><Link className="font-semibold underline" href={`/dashboard/quotes/${quote.supersededByQuoteId}`}>Open the current version</Link></Banner> : null}

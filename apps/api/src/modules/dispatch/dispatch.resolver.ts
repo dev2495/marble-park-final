@@ -2,7 +2,7 @@ import { Resolver, Query, Mutation, Args, ID, InputType, Field, ObjectType, Cont
 import { DispatchService } from './dispatch.service';
 import { DispatchBoardService } from './dispatch-board.service';
 import { GraphQLJSON } from 'graphql-scalars';
-import { GraphqlRequestContext, requirePermission, requireSession } from '../auth/session-context';
+import { GraphqlRequestContext, ownOrdersOnly, requirePermission, requireSession } from '../auth/session-context';
 import { PrismaService } from '../prisma/prisma.service';
 import { inventoryCostView } from '../common/cost-visibility';
 import { OptionalPhone, Quantity, TextLimit } from '../common/input-rules';
@@ -207,7 +207,7 @@ export class DispatchResolver {
   @Query(() => [DispatchOutput])
   async dispatchJobs(@Args('status', { type: () => String, nullable: true }) status: string | undefined, @Context() ctx: GraphqlRequestContext) {
     const user = await requireSession(this.prisma, ctx);
-    return inventoryCostView(await this.dispatch.findAllJobs({ status }), user);
+    return inventoryCostView(await this.dispatch.findAllJobs({ status, ownerId: ownOrdersOnly(user, 'dispatch.manage') }), user);
   }
 
   @Query(() => [GraphQLJSON])
@@ -217,7 +217,7 @@ export class DispatchResolver {
     @Context() ctx: GraphqlRequestContext,
   ) {
     const user = await requireSession(this.prisma, ctx);
-    return inventoryCostView(await this.dispatch.dispatchQueue({ status, salesOrderId: salesOrderId || undefined }), user);
+    return inventoryCostView(await this.dispatch.dispatchQueue({ status, salesOrderId: salesOrderId || undefined, ownerId: ownOrdersOnly(user, 'dispatch.manage') }), user);
   }
 
   @Query(() => GraphQLJSON)
@@ -239,7 +239,7 @@ export class DispatchResolver {
   @Query(() => DispatchOutput)
   async dispatchJob(@Args('id', { type: () => ID }) id: string, @Context() ctx: GraphqlRequestContext) {
     const user = await requireSession(this.prisma, ctx);
-    return inventoryCostView(await this.dispatch.findJobById(id), user);
+    return inventoryCostView(await this.dispatch.findJobById(id, ownOrdersOnly(user, 'dispatch.manage')), user);
   }
 
   @Query(() => [DispatchOutput])

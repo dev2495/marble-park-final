@@ -3444,7 +3444,7 @@ export class QuotesService {
         message: `Cannot ${action}: this quote has legacy or incomplete pricing.`,
         code: 'QUOTE_PRICING_MIGRATION_REQUIRED',
         field: 'pricingVersion',
-        remediation: 'Open the quote, verify MRP, NRP, basis and any special discount for every line, then save the governed pricing snapshot.',
+        remediation: 'Open the quote, verify MRP, NRP, basis and any special discount for every line, then save the pricing snapshot.',
       });
     }
     const pricing = priceQuoteLines(lines, this.quoteDiscountForQuote(quote), { requireMrp: true });

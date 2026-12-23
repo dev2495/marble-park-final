@@ -1,7 +1,7 @@
 import { BadRequestException } from '@nestjs/common';
 import { Args, Context, Field, ID, InputType, Int, Mutation, Query, Resolver } from '@nestjs/graphql';
 import { GraphQLJSON } from 'graphql-scalars';
-import { GraphqlRequestContext, requireAnyPermission, requirePermission, requireRoles, requireSession } from '../auth/session-context';
+import { GraphqlRequestContext, requireAnyPermission, requirePermission, requireRoles, requireSession, requireRolesOrPermission } from '../auth/session-context';
 import { PrismaService } from '../prisma/prisma.service';
 import { ProcurementService } from './procurement.service';
 import { assertNoCostInput, inventoryCostView, procurementCostView } from '../common/cost-visibility';
@@ -200,7 +200,7 @@ export class ProcurementResolver {
     @Args('skip', { type: () => Int, nullable: true }) skip?: number,
     @Args('take', { type: () => Int, nullable: true }) take?: number,
   ) {
-    const user = await requirePermission(this.prisma, ctx, 'procurement.manage', ['admin', 'owner', 'inventory_manager', 'sales_manager', 'sales', 'office_staff', 'dispatch_ops']);
+    const user = await requireRolesOrPermission(this.prisma, ctx, ['admin', 'owner', 'inventory_manager', 'sales_manager', 'sales', 'office_staff', 'dispatch_ops'], ['procurement.manage']);
     return procurementCostView(await this.procurement.purchaseDemandPage({ search, status, sort, skip, take }), user);
   }
 
@@ -242,7 +242,7 @@ export class ProcurementResolver {
     @Args('skip', { type: () => Int, nullable: true }) skip?: number,
     @Args('take', { type: () => Int, nullable: true }) take?: number,
   ) {
-    const user = await requireRoles(this.prisma, ctx, ['admin', 'owner']);
+    const user = await requireRoles(this.prisma, ctx, ['admin', 'owner'], 'procurement.manage');
     return procurementCostView(await this.procurement.purchaseOrderCostReadinessPage({ search, skip, take }), user);
   }
 
@@ -255,7 +255,7 @@ export class ProcurementResolver {
 
   @Mutation(() => GraphQLJSON)
   async completePurchaseOrderCosts(@Args('input') input: CompletePurchaseOrderCostsInput, @Context() ctx: GraphqlRequestContext) {
-    const user = await requireRoles(this.prisma, ctx, ['admin', 'owner']);
+    const user = await requireRoles(this.prisma, ctx, ['admin', 'owner'], 'procurement.manage');
     return this.procurement.completePurchaseOrderCosts(input as any, user.id);
   }
 
@@ -275,7 +275,7 @@ export class ProcurementResolver {
     @Args('reason') reason: string,
     @Context() ctx: GraphqlRequestContext,
   ) {
-    const user = await requireRoles(this.prisma, ctx, ['admin', 'owner']);
+    const user = await requireRoles(this.prisma, ctx, ['admin', 'owner'], 'procurement.manage');
     return this.procurement.cancelPurchaseOrder(id, reason, user.id);
   }
 
@@ -295,7 +295,7 @@ export class ProcurementResolver {
 
   @Mutation(() => GraphQLJSON)
   async correctGoodsReceipt(@Args('input') input: CorrectGoodsReceiptInput, @Context() ctx: GraphqlRequestContext) {
-    const user = await requireRoles(this.prisma, ctx, ['admin', 'owner']);
+    const user = await requireRoles(this.prisma, ctx, ['admin', 'owner'], 'goods_receipts.manage');
     return inventoryCostView(procurementCostView(await this.procurement.correctGoodsReceipt(input as any, user.id), user), user);
   }
 }

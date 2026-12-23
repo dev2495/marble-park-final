@@ -92,7 +92,7 @@ export function PoRegister({ initialSearch = "", refreshKey = 0, onReceive }: { 
       </div>
 
       <div className="mp-panel overflow-hidden">
-        <div className="overflow-x-auto">
+        <div className="overflow-x-auto" tabIndex={0} role="region" aria-label="Purchase orders">
           <table className="w-full min-w-[960px] text-left text-sm">
             <thead className="bg-[var(--bg-soft)] text-xs uppercase tracking-wider text-[var(--ink-4)]">
               <tr>

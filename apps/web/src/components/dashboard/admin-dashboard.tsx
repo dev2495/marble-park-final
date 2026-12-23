@@ -170,7 +170,7 @@ export function AdminDashboard({ effectiveRole, user }: { effectiveRole: string;
                     </span>
                     <span className="text-sm font-medium text-[#27272a]">{b.label}</span>
                   </div>
-                  <span className="rounded-full bg-[#fde68a] px-2 py-0.5 text-[11px] font-semibold text-[#b45309]">{b.count}</span>
+                  <span className="rounded-full bg-[#fde68a] px-2 py-0.5 text-[11px] font-semibold text-[#92400e]">{b.count}</span>
                 </Link>
               </li>
             ))}
@@ -186,7 +186,7 @@ export function AdminDashboard({ effectiveRole, user }: { effectiveRole: string;
         <Panel title="Team directory" subtitle={`${activeUsers.length} active member${activeUsers.length === 1 ? '' : 's'}`} tone="success" rightAction={<Link href="/dashboard/users" className="text-xs font-medium text-[#1d4ed8] hover:underline">Manage</Link>}>
           <div className="overflow-hidden rounded-r3 border border-[#f4f4f5]">
             <table className="mp-table-skin w-full text-sm">
-              <thead className="bg-[#fafafa] text-left text-[11px] font-semibold uppercase tracking-wider text-[#71717a]">
+              <thead className="bg-[#fafafa] text-left text-[11px] font-semibold uppercase tracking-wider text-[var(--ink-4)]">
                 <tr>
                   <th className="px-3 py-2.5">Person</th>
                   <th className="px-3 py-2.5">Role</th>
@@ -202,7 +202,7 @@ export function AdminDashboard({ effectiveRole, user }: { effectiveRole: string;
                         <UserAvatar user={u} size="sm" />
                         <div className="min-w-0">
                           <p className="truncate text-sm font-medium text-[#18181b]">{u.name}</p>
-                          <p className="truncate text-[11px] text-[#71717a]">{u.email}</p>
+                          <p className="truncate text-[11px] text-[var(--ink-4)]">{u.email}</p>
                         </div>
                       </div>
                     </td>
@@ -220,7 +220,7 @@ export function AdminDashboard({ effectiveRole, user }: { effectiveRole: string;
                     <td className="px-3 py-2.5 text-[11px] text-[#52525b]">{u.createdAt ? new Date(u.createdAt).toLocaleDateString('en-IN') : '—'}</td>
                   </tr>
                 ))}
-                {!loading && !activeUsers.length ? <tr><td colSpan={4} className="px-3 py-6 text-center text-sm text-[#71717a]">No active users.</td></tr> : null}
+                {!loading && !activeUsers.length ? <tr><td colSpan={4} className="px-3 py-6 text-center text-sm text-[var(--ink-4)]">No active users.</td></tr> : null}
               </tbody>
             </table>
           </div>
@@ -235,7 +235,7 @@ export function AdminDashboard({ effectiveRole, user }: { effectiveRole: string;
                     <UserAvatar user={u} size="sm" />
                     <div className="min-w-0">
                       <p className="truncate text-sm font-semibold text-[#18181b]">{u.name}</p>
-                      <p className="truncate text-[11px] capitalize text-[#71717a]">{(u.role || '').replace('_', ' ')}</p>
+                      <p className="truncate text-[11px] capitalize text-[var(--ink-4)]">{(u.role || '').replace('_', ' ')}</p>
                     </div>
                   </div>
                   <p className="shrink-0 text-[11px] text-[#52525b]">{new Date(u.createdAt).toLocaleDateString('en-IN', { month: 'short', day: 'numeric' })}</p>
@@ -290,21 +290,21 @@ export function AdminDashboard({ effectiveRole, user }: { effectiveRole: string;
               <span className="mp-kpi-icon-success grid h-8 w-8 place-items-center rounded-md"><ShieldCheck className="h-4 w-4" /></span>
               <div className="min-w-0">
                 <p className="text-sm font-semibold text-[#18181b]">Session-based auth</p>
-                <p className="text-xs text-[#71717a]">JWT bearer with server-side session table. Expired sessions auto-cleared.</p>
+                <p className="text-xs text-[var(--ink-4)]">JWT bearer with server-side session table. Expired sessions auto-cleared.</p>
               </div>
             </li>
             <li className="flex items-start gap-3 rounded-r3 border border-[#f4f4f5] bg-white p-3">
               <span className="mp-kpi-icon-brand grid h-8 w-8 place-items-center rounded-md"><BadgeCheck className="h-4 w-4" /></span>
               <div className="min-w-0">
                 <p className="text-sm font-semibold text-[#18181b]">Role-aware GraphQL</p>
-                <p className="text-xs text-[#71717a]">Every resolver enforces role through requireRoles/requireSession.</p>
+                <p className="text-xs text-[var(--ink-4)]">Every resolver enforces role through requireRoles/requireSession.</p>
               </div>
             </li>
             <li className="flex items-start gap-3 rounded-r3 border border-[#f4f4f5] bg-white p-3">
               <span className="mp-kpi-icon-violet grid h-8 w-8 place-items-center rounded-md"><History className="h-4 w-4" /></span>
               <div className="min-w-0">
                 <p className="text-sm font-semibold text-[#18181b]">Audit trail captured</p>
-                <p className="text-xs text-[#71717a]">Quote creates / approvals / status changes recorded in AuditEvent.</p>
+                <p className="text-xs text-[var(--ink-4)]">Quote creates / approvals / status changes recorded in AuditEvent.</p>
               </div>
             </li>
           </ul>
@@ -323,7 +323,7 @@ export function AdminDashboard({ effectiveRole, user }: { effectiveRole: string;
                   <span className={`h-2 w-2 rounded-full ${s.tone === 'success' ? 'bg-[#059669]' : 'bg-[#a1a1aa]'}`} />
                   <span className="text-sm font-medium text-[#27272a]">{s.label}</span>
                 </div>
-                <span className={`text-[11px] font-semibold ${s.tone === 'success' ? 'text-[#047857]' : 'text-[#71717a]'}`}>{s.state}</span>
+                <span className={`text-[11px] font-semibold ${s.tone === 'success' ? 'text-[#047857]' : 'text-[var(--ink-4)]'}`}>{s.state}</span>
               </li>
             ))}
           </ul>

@@ -220,17 +220,24 @@ export class LeadsService {
     return removed;
   }
 
-  async timeline(leadId: string) {
+  /** `orderOwnerId`: a salesperson sees the orders they are on, and what was sent, paid and returned on those (a lead may have been someone else's before). */
+  async timeline(leadId: string, orderOwnerId?: string) {
     const lead = await this.findById(leadId);
     const quoteList: any[] = Array.isArray(lead.quotes) ? lead.quotes : [];
     const quoteIds = quoteList.map((quote: any) => quote.id).filter(Boolean);
 
-    const [intents, dispatchJobs, challans, salesOrders] = await Promise.all([
+    const [intents, allJobs, allChallans, allOrders] = await Promise.all([
       this.prisma.leadIntent.findMany({ where: { leadId }, orderBy: { createdAt: 'desc' } }),
       quoteIds.length ? this.prisma.dispatchJob.findMany({ where: { quoteId: { in: quoteIds } } }).catch(() => []) : [],
       quoteIds.length ? this.prisma.dispatchChallan.findMany({ where: { quoteId: { in: quoteIds } } }).catch(() => []) : [],
       quoteIds.length ? this.prisma.salesOrder.findMany({ where: { quoteId: { in: quoteIds } } }).catch(() => []) : [],
     ]);
+    const salesOrders = (allOrders as any[]).filter((order) => !orderOwnerId || order.ownerId === orderOwnerId);
+    const hidden = new Set((allOrders as any[]).filter((order) => !salesOrders.includes(order)).map((order) => order.id));
+    // An old job or challan without an order number belongs to the quote, and shows only when none of its orders are hidden.
+    const visible = (row: any) => (row.salesOrderId ? !hidden.has(row.salesOrderId) : !hidden.size);
+    const dispatchJobs = (allJobs as any[]).filter(visible);
+    const challans = (allChallans as any[]).filter(visible);
     const orderIds = (salesOrders as any[]).map((order) => order.id).filter(Boolean);
     const challanIds = (challans as any[]).map((challan) => challan.id).filter(Boolean);
     const [paymentReceipts, returnOrders] = await Promise.all([

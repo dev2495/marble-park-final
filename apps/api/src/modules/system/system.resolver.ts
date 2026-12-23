@@ -1,6 +1,6 @@
 import { Args, Context, Field, InputType, Mutation, ObjectType, Query, Resolver } from '@nestjs/graphql';
 import { GraphQLJSON } from 'graphql-scalars';
-import { GraphqlRequestContext, requireAnyPermission, requirePermission, requireRoles, requireSession } from '../auth/session-context';
+import { GraphqlRequestContext, requireRolesOrPermission, requirePermission, requireRoles, requireSession } from '../auth/session-context';
 import { PrismaService } from '../prisma/prisma.service';
 import { SystemService } from './system.service';
 
@@ -153,7 +153,7 @@ export class SystemResolver {
 
   @Mutation(() => SystemJsonOutput)
   async resetClientWorkspace(@Args('confirm') confirm: string, @Context() ctx: GraphqlRequestContext) {
-    const user = await requireRoles(this.prisma, ctx, ['admin']);
+    const user = await requireRoles(this.prisma, ctx, ['admin'], 'settings.manage');
     return { data: await this.system.resetClientWorkspace(confirm, user.id) };
   }
 
@@ -235,19 +235,19 @@ export class SystemResolver {
     @Args('status', { nullable: true }) status?: string,
     @Args('take', { nullable: true }) take?: number,
   ) {
-    await requireAnyPermission(this.prisma, ctx, ['procurement.manage', 'quotes.manage'], ['admin', 'owner', 'inventory_manager', 'sales_manager', 'sales', 'dispatch_ops', 'office_staff']);
+    await requireRolesOrPermission(this.prisma, ctx, ['admin', 'owner', 'inventory_manager', 'sales_manager', 'sales', 'dispatch_ops', 'office_staff'], ['procurement.manage', 'quotes.manage']);
     return this.system.vendors({ search, status, take });
   }
 
   @Query(() => GraphQLJSON)
   async vendorCounts(@Context() ctx: GraphqlRequestContext) {
-    await requireAnyPermission(this.prisma, ctx, ['procurement.manage', 'quotes.manage'], ['admin', 'owner', 'inventory_manager', 'sales_manager', 'sales', 'dispatch_ops', 'office_staff']);
+    await requireRolesOrPermission(this.prisma, ctx, ['admin', 'owner', 'inventory_manager', 'sales_manager', 'sales', 'dispatch_ops', 'office_staff'], ['procurement.manage', 'quotes.manage']);
     return this.system.masterCounts('vendor');
   }
 
   @Query(() => GraphQLJSON)
   async architectCounts(@Context() ctx: GraphqlRequestContext) {
-    await requirePermission(this.prisma, ctx, 'quotes.manage', ['admin', 'owner', 'inventory_manager', 'sales_manager', 'sales', 'office_staff']);
+    await requireRolesOrPermission(this.prisma, ctx, ['admin', 'owner', 'inventory_manager', 'sales_manager', 'sales', 'office_staff'], ['quotes.manage']);
     return this.system.masterCounts('architect');
   }
 
@@ -264,7 +264,7 @@ export class SystemResolver {
     @Args('status', { nullable: true }) status?: string,
     @Args('take', { nullable: true }) take?: number,
   ) {
-    await requirePermission(this.prisma, ctx, 'quotes.manage', ['admin', 'owner', 'inventory_manager', 'sales_manager', 'sales', 'office_staff']);
+    await requireRolesOrPermission(this.prisma, ctx, ['admin', 'owner', 'inventory_manager', 'sales_manager', 'sales', 'office_staff'], ['quotes.manage']);
     return this.system.architects({ search, status, take });
   }
 

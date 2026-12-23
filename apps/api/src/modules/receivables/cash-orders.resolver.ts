@@ -1,6 +1,6 @@
 import { Args, Context, Field, ID, InputType, Int, Mutation, Query, Resolver } from '@nestjs/graphql';
 import { GraphQLJSON } from 'graphql-scalars';
-import { GraphqlRequestContext, requireAnyPermission, requirePermission, requireRoles } from '../auth/session-context';
+import { GraphqlRequestContext, requireRolesOrPermission, requirePermission, requireRoles } from '../auth/session-context';
 import { PrismaService } from '../prisma/prisma.service';
 import { MoneyAmount, TextLimit } from '../common/input-rules';
 import { CashOrdersService, REMINDER_ROLES } from './cash-orders.service';
@@ -50,7 +50,7 @@ export class CashOrdersResolver {
   /** [{ salesOrderId, balance }] for the cash orders among these that still owe money. One query for a whole screen. */
   @Query(() => [GraphQLJSON])
   async cashOrderBalances(@Args('salesOrderIds', { type: () => [ID] }) salesOrderIds: string[], @Context() ctx: GraphqlRequestContext) {
-    const user = await requireAnyPermission(this.prisma, ctx, ['dispatch.manage'], ORDER_VIEW_ROLES);
+    const user = await requireRolesOrPermission(this.prisma, ctx, ORDER_VIEW_ROLES, ['dispatch.manage']);
     return this.cash.cashOrderBalances(salesOrderIds, user);
   }
 

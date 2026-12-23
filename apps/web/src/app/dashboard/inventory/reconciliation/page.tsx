@@ -4,6 +4,7 @@ import { Fragment, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { gql, useQuery } from '@apollo/client';
 import { AlertTriangle, ArrowRight, CheckCircle2, ChevronDown, RefreshCw, Search } from 'lucide-react';
+import { Pager } from '@/components/ui/pager';
 import { Button } from '@/components/ui/button';
 import { QueryErrorBanner, QueryLoading } from '@/components/query-state';
 import { StockControlWorkspace } from '@/components/inventory/stock-control-workspace';
@@ -25,10 +26,14 @@ function statusTone(status: string) {
   return 'border-emerald-200 bg-emerald-50 text-emerald-800';
 }
 
+const PAGE_SIZE = 25;
+
 export default function StockReconciliationPage() {
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState('all');
   const [expandedId, setExpandedId] = useState('');
+  const [page, setPage] = useState(1);
+  const [linkedId, setLinkedId] = useState('');
   const { data, loading, error, refetch } = useQuery(RECONCILIATION, { variables: { take: 5000 }, fetchPolicy: 'cache-and-network' });
   const report = data?.stockReconciliation || {};
   const summary = report.summary || {};
@@ -50,13 +55,22 @@ export default function StockReconciliationPage() {
 
   useEffect(() => {
     const productId = new URLSearchParams(window.location.search).get('productId');
-    if (productId) setExpandedId(productId);
+    if (productId) { setExpandedId(productId); setLinkedId(productId); }
   }, []);
+  // 25 rows at a time; a link to one product opens the page that product is on.
+  useEffect(() => { setPage(1); }, [search, status]);
+  useEffect(() => {
+    const index = linkedId ? rows.findIndex((row) => row.productId === linkedId) : -1;
+    if (index >= 0) { setPage(Math.floor(index / PAGE_SIZE) + 1); setLinkedId(''); }
+  }, [linkedId, rows]);
+  const lastPage = Math.max(1, Math.ceil(filteredRows.length / PAGE_SIZE));
+  const shownPage = Math.min(page, lastPage);
+  const pageRows = filteredRows.slice((shownPage - 1) * PAGE_SIZE, shownPage * PAGE_SIZE);
 
   return (
     <StockControlWorkspace
       title="Stock reconciliation"
-      description="An exception-first proof desk that compares aggregate, location, lot, reservation, order and ledger truth, then gives the operator a direct investigation trail for every mismatch."
+      description="Checks that stock totals, locations, lots, reservations, orders and the stock ledger agree, and shows where to look when they do not."
       action={<Button onClick={() => refetch()} variant="outline"><RefreshCw className="mr-2 h-4 w-4"/>Refresh check</Button>}
       metrics={[
         { label: 'Checked', value: number(summary.productsChecked), note: report.generatedAt ? new Date(report.generatedAt).toLocaleString('en-IN') : 'Checking now' },
@@ -72,14 +86,14 @@ export default function StockReconciliationPage() {
 
       <section className="grid gap-3 sm:grid-cols-3 xl:grid-cols-6">
         {issueGroups.map((issue) => <button key={issue.code} type="button" onClick={() => { setSearch(issue.code); setStatus(issue.severity); }} className="rounded-r4 border border-[var(--line)] bg-[var(--surface)] p-4 text-left shadow-sm-soft transition-all hover:-translate-y-0.5 hover:border-[var(--brand-200)]"><div className="flex items-center justify-between"><span className={issue.severity === 'critical' ? 'text-red-700' : 'text-amber-700'}>{issue.severity === 'critical' ? <AlertTriangle className="h-4 w-4"/> : <Search className="h-4 w-4"/>}</span><span className="text-xl font-black tabular-nums text-[var(--ink)]">{issue.count}</span></div><p className="mt-3 break-words text-xs font-black uppercase leading-4 tracking-wider text-[var(--ink-4)]">{issue.code.replaceAll('_', ' ')}</p></button>)}
-        {!issueGroups.length ? <div className="col-span-full flex items-center gap-3 rounded-r4 border border-emerald-200 bg-emerald-50 p-4 text-emerald-900"><CheckCircle2 className="h-5 w-5"/><div><p className="font-black">All governed stock sources align</p><p className="text-xs">No mismatch family is present in this reconciliation run.</p></div></div> : null}
+        {!issueGroups.length ? <div className="col-span-full flex items-center gap-3 rounded-r4 border border-emerald-200 bg-emerald-50 p-4 text-emerald-900"><CheckCircle2 className="h-5 w-5"/><div><p className="font-black">All stock records agree</p><p className="text-xs">No mismatch family is present in this reconciliation run.</p></div></div> : null}
       </section>
 
       <section className="mp-card overflow-hidden rounded-r5 border border-[var(--line)]">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--line)] p-5">
           <div>
-            <h2 className="text-2xl font-black text-[var(--ink-1)]">{summary.mismatched ? 'Exception investigation register' : 'Verified stock sample'}</h2>
-            <p className="mt-1 text-sm font-bold text-[var(--ink-4)]">Checked {number(summary.productsChecked)} products · showing {number(summary.returnedRows)} · generated {report.generatedAt ? new Date(report.generatedAt).toLocaleString() : 'now'} · click any row to inspect source math</p>
+            <h2 className="text-2xl font-black text-[var(--ink-1)]">{summary.mismatched ? 'Items to check' : 'Checked stock'}</h2>
+            <p className="mt-1 text-sm font-bold text-[var(--ink-4)]">Checked {number(summary.productsChecked)} products · generated {report.generatedAt ? new Date(report.generatedAt).toLocaleString() : 'now'} · open a row to see the figures behind it</p>
           </div>
           <span className={`rounded-full border px-3 py-1 text-xs font-black uppercase tracking-widest ${summary.critical ? 'border-red-200 bg-red-50 text-red-800' : 'border-emerald-200 bg-emerald-50 text-emerald-800'}`}>
             {summary.critical ? 'Action needed' : 'Stock clean'}
@@ -87,7 +101,7 @@ export default function StockReconciliationPage() {
         </div>
         <div className="grid gap-2 border-b border-[var(--line)] bg-[var(--bg-soft)] p-3 sm:grid-cols-[minmax(16rem,1fr)_11rem_auto]">
           <label className="flex h-10 items-center rounded-md border border-[var(--line)] bg-[var(--surface)] px-3"><Search className="mr-2 h-4 w-4 text-[var(--ink-4)]"/><input aria-label="Search SKU, product or issue" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search SKU, product or issue" className="w-full bg-transparent text-sm outline-none"/></label>
-          <select value={status} onChange={(event) => setStatus(event.target.value)} className="h-10 rounded-md border border-[var(--line)] bg-[var(--surface)] px-3 text-sm font-semibold"><option value="all">All statuses</option><option value="critical">Critical</option><option value="warning">Warning</option><option value="ok">OK</option></select>
+          <select aria-label="Show matched or mismatched items" value={status} onChange={(event) => setStatus(event.target.value)} className="h-10 rounded-md border border-[var(--line)] bg-[var(--surface)] px-3 text-sm font-semibold"><option value="all">All statuses</option><option value="critical">Critical</option><option value="warning">Warning</option><option value="ok">OK</option></select>
           {(search || status !== 'all') ? <Button type="button" variant="outline" onClick={() => { setSearch(''); setStatus('all'); }}>Clear filters</Button> : <span className="hidden sm:block"/>}
         </div>
         <p className="px-4 pt-2 text-xs font-semibold text-[var(--ink-4)] lg:hidden">Swipe sideways to see every column</p><div className="overflow-x-auto custom-scrollbar" role="region" aria-label="Scrollable table" tabIndex={0}>
@@ -103,7 +117,7 @@ export default function StockReconciliationPage() {
               </tr>
             </thead>
             <tbody className="divide-y divide-[var(--line)]">
-              {filteredRows.map((row) => (
+              {pageRows.map((row) => (
                 <Fragment key={row.productId}><tr className={cn('align-top hover:bg-[var(--bg-soft)]/70', expandedId === row.productId && 'bg-[var(--brand-50)]')}>
                   <td className="px-5 py-4">
                     <button type="button" aria-expanded={expandedId === row.productId} onClick={() => setExpandedId(expandedId === row.productId ? '' : row.productId)} className="rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-500)] focus-visible:ring-offset-2">
@@ -143,7 +157,7 @@ export default function StockReconciliationPage() {
                       </div>
                     ) : null}
                   </td>
-                </tr>{expandedId === row.productId ? <tr className="bg-[var(--bg-soft)]/80"><td colSpan={6} className="p-5"><div className="grid gap-3 lg:grid-cols-4"><div className="rounded-r3 border border-[var(--line)] bg-[var(--surface)] p-4"><p className="text-xs font-black uppercase tracking-wider text-[var(--ink-4)]">Aggregate product</p><p className="mt-2 text-2xl font-black text-[var(--ink)]">{number(row.aggregate?.onHand)}</p><p className="text-xs text-[var(--ink-4)]">available {number(row.aggregate?.available)} · reserved {number(row.aggregate?.reserved)}</p></div><div className="rounded-r3 border border-[var(--line)] bg-[var(--surface)] p-4"><p className="text-xs font-black uppercase tracking-wider text-[var(--ink-4)]">Location total</p><p className="mt-2 text-2xl font-black text-[var(--ink)]">{number(row.location?.onHand)}</p><p className="text-xs text-[var(--ink-4)]">{number(row.location?.rowCount)} location row(s)</p></div><div className="rounded-r3 border border-[var(--line)] bg-[var(--surface)] p-4"><p className="text-xs font-black uppercase tracking-wider text-[var(--ink-4)]">Lot total</p><p className="mt-2 text-2xl font-black text-[var(--ink)]">{number(row.lots?.onHand)}</p><p className="text-xs text-[var(--ink-4)]">{number(row.lots?.rowCount)} physical lot balance(s)</p></div><div className="rounded-r3 border border-[var(--line)] bg-[var(--surface)] p-4"><p className="text-xs font-black uppercase tracking-wider text-[var(--ink-4)]">Reservation truth</p><p className="mt-2 text-2xl font-black text-[var(--ink)]">{number(row.reservations?.reserved)}</p><p className="text-xs text-[var(--ink-4)]">SO rows {number(row.salesOrderLines?.reserved)} reserved</p></div></div><div className="mt-4 flex flex-col justify-between gap-3 rounded-r3 border border-[var(--line)] bg-[var(--surface)] p-4 sm:flex-row sm:items-center"><div><p className="font-black text-[var(--ink)]">Recommended investigation</p><p className="mt-1 text-sm text-[var(--ink-4)]">Trace source documents for this product, verify the exact lot/location, then use a governed adjustment only when physical evidence confirms the correction.</p></div><Button asChild size="sm"><Link href={`/dashboard/inventory/ledger?productId=${row.productId}`}>Open product ledger<ArrowRight className="ml-2 h-4 w-4"/></Link></Button></div></td></tr> : null}</Fragment>
+                </tr>{expandedId === row.productId ? <tr className="bg-[var(--bg-soft)]/80"><td colSpan={6} className="p-5"><div className="grid gap-3 lg:grid-cols-4"><div className="rounded-r3 border border-[var(--line)] bg-[var(--surface)] p-4"><p className="text-xs font-black uppercase tracking-wider text-[var(--ink-4)]">Aggregate product</p><p className="mt-2 text-2xl font-black text-[var(--ink)]">{number(row.aggregate?.onHand)}</p><p className="text-xs text-[var(--ink-4)]">available {number(row.aggregate?.available)} · reserved {number(row.aggregate?.reserved)}</p></div><div className="rounded-r3 border border-[var(--line)] bg-[var(--surface)] p-4"><p className="text-xs font-black uppercase tracking-wider text-[var(--ink-4)]">Location total</p><p className="mt-2 text-2xl font-black text-[var(--ink)]">{number(row.location?.onHand)}</p><p className="text-xs text-[var(--ink-4)]">{number(row.location?.rowCount)} location row(s)</p></div><div className="rounded-r3 border border-[var(--line)] bg-[var(--surface)] p-4"><p className="text-xs font-black uppercase tracking-wider text-[var(--ink-4)]">Lot total</p><p className="mt-2 text-2xl font-black text-[var(--ink)]">{number(row.lots?.onHand)}</p><p className="text-xs text-[var(--ink-4)]">{number(row.lots?.rowCount)} physical lot balance(s)</p></div><div className="rounded-r3 border border-[var(--line)] bg-[var(--surface)] p-4"><p className="text-xs font-black uppercase tracking-wider text-[var(--ink-4)]">Reservations</p><p className="mt-2 text-2xl font-black text-[var(--ink)]">{number(row.reservations?.reserved)}</p><p className="text-xs text-[var(--ink-4)]">SO rows {number(row.salesOrderLines?.reserved)} reserved</p></div></div><div className="mt-4 flex flex-col justify-between gap-3 rounded-r3 border border-[var(--line)] bg-[var(--surface)] p-4 sm:flex-row sm:items-center"><div><p className="font-black text-[var(--ink)]">Recommended investigation</p><p className="mt-1 text-sm text-[var(--ink-4)]">Trace source documents for this product, verify the exact lot/location, then correct the stock only after counting the goods.</p></div><Button asChild size="sm"><Link href={`/dashboard/inventory/ledger?productId=${row.productId}`}>Open product ledger<ArrowRight className="ml-2 h-4 w-4"/></Link></Button></div></td></tr> : null}</Fragment>
               ))}
               {!loading && filteredRows.length === 0 ? (
                 <tr>
@@ -155,6 +169,7 @@ export default function StockReconciliationPage() {
             </tbody>
           </table>
         </div>
+        <div className="border-t border-[var(--line)] px-5"><Pager page={shownPage} pageSize={PAGE_SIZE} total={filteredRows.length} onPageChange={setPage} itemLabel="products" /></div>
       </section>
     </StockControlWorkspace>
   );

@@ -212,7 +212,7 @@ export default function OrderPage() {
                   {line.waitingText ? <span className="block text-xs font-semibold text-[var(--ink-4)]">({line.waitingText})</span> : null}
                 </div>
                 <div className="col-span-2 flex flex-wrap items-center gap-2 lg:col-span-1">
-                  {line.toPick > 0 ? <Link href={`/dashboard/dispatch?order=${encodeURIComponent(order.id)}&action=pick`} className="inline-flex min-h-9 items-center rounded-lg border border-[var(--line)] px-2.5 text-xs font-black uppercase">Pick</Link> : null}
+                  {line.toPick > 0 && detail.canDispatch ? <Link href={`/dashboard/dispatch?order=${encodeURIComponent(order.id)}&action=pick`} className="inline-flex min-h-9 items-center rounded-lg border border-[var(--line)] px-2.5 text-xs font-black uppercase">Pick</Link> : null}
                   {freeForLine.length ? <button type="button" onClick={() => reserveNow()} disabled={busy.isBusy()} className="inline-flex min-h-9 items-center rounded-lg border border-[var(--warning-border)] bg-[var(--warning-bg)] px-2.5 text-xs font-black uppercase text-[var(--warning-fg)] disabled:opacity-60">Reserve now</button> : null}
                   <LineActions {...ctx} line={line} />
                 </div>

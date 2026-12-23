@@ -169,7 +169,8 @@ export class OrderDetailService {
       supply,
       money: moneyTab,
       timeline: history.entries,
-      nextStep: this.nextStepFor(state, { canBuy: user.effectivePermissions.includes('procurement.manage') }),
+      nextStep: this.nextStepForUser(state, user),
+      canDispatch: this.canDispatch(user), canOpenAccounts: user.effectivePermissions.includes('payments.manage'),
     };
   }
 
@@ -177,13 +178,12 @@ export class OrderDetailService {
   async orderNextSteps(orderIds: string[], user: SessionUser): Promise<NextStep[]> {
     const ids = Array.from(new Set((orderIds || []).map((id) => String(id || '').trim()).filter(Boolean))).slice(0, 100);
     const states = await loadOrderStates(this.db, ids);
-    const canBuy = user.effectivePermissions.includes('procurement.manage');
     const result: NextStep[] = [];
     for (const id of ids) {
       const state = states.get(id);
       if (!state) continue;
       if (!this.canSeeAll(user) && state.order.ownerId !== user.id) continue;
-      result.push(this.nextStepFor(state, { canBuy }));
+      result.push(this.nextStepForUser(state, user));
     }
     return result;
   }
@@ -196,6 +196,17 @@ export class OrderDetailService {
     const detail = waitingDetail(slices);
     if (!detail) return 'Waiting: no purchase order yet';
     return `Waiting: ${detail}${unmatched && !detail.includes('no purchase order') ? ' · some not on a PO yet' : ''}`;
+  }
+
+  /** Picking, challans and delivery need the Dispatch right; reading the board does not make someone able to act. */
+  private canDispatch(user: SessionUser) { return user.effectivePermissions.includes('dispatch.manage'); }
+
+  /** The step as this person can act on it: work that belongs to a page they cannot open is named, not linked. */
+  private nextStepForUser(state: OrderState, user: SessionUser): NextStep {
+    const step = this.nextStepFor(state, { canBuy: user.effectivePermissions.includes('procurement.manage') });
+    if (step.href?.startsWith('/dashboard/dispatch') && !this.canDispatch(user)) return { ...step, label: step.action === 'deliver' ? 'Out for delivery' : 'With the dispatch team', href: null, tone: 'neutral' };
+    if (step.href?.startsWith('/dashboard/payments') && !user.effectivePermissions.includes('payments.manage')) return { ...step, label: `Payment due ${money(state.due)}`, href: `/dashboard/orders/${encodeURIComponent(state.order.id)}?tab=money` };
+    return step;
   }
 
   private nextStepFor(state: OrderState, ctx: { canBuy: boolean }): NextStep {

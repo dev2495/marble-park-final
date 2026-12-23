@@ -212,7 +212,7 @@ export default function PaymentsPage() {
   return <div className="space-y-5 pb-10">
     <header className="border-b border-[var(--line)] pb-5">
       <div className="flex flex-col gap-4 xl:flex-row xl:items-end xl:justify-between">
-        <div><p className="mp-eyebrow">Collections desk</p><h1 className="mp-page-title">Customer accounts, not just receipts.</h1><p className="mp-page-sub">Invoice dispatched value, record verified collections, allocate advances, and follow every outstanding balance through one account trail.</p></div>
+        <div><p className="mp-eyebrow">Customer accounts</p><h1 className="mp-page-title">What each customer owes and has paid</h1><p className="mp-page-sub">Record payments, use advances and follow up on money still due.</p></div>
         <div className="flex flex-wrap items-center gap-2"><Button variant="outline" onClick={() => refetch()}><RefreshCw className="mr-2 h-4 w-4" />Refresh</Button><Button onClick={() => setPickingCustomer(true)}><Plus className="mr-2 h-4 w-4" />Record payment</Button></div>
       </div>
     </header>

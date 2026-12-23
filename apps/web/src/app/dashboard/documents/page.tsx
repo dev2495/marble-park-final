@@ -18,12 +18,12 @@ import { useFocusTrap } from '@/hooks/use-focus-trap';
 import { useMediaQuery } from '@/hooks/use-media-query';
 
 const DATA = gql`
-  query DocumentVault($search: String, $category: String, $mediaKind: String, $status: String, $take: Float, $skip: Float, $jobTake: Int, $jobSkip: Int) {
+  query DocumentVault($search: String, $category: String, $mediaKind: String, $status: String, $take: Float, $skip: Float, $records: Boolean!, $jobTake: Int, $jobSkip: Int) {
     me { id role effectivePermissions }
     vaultAssets(search: $search, category: $category, mediaKind: $mediaKind, status: $status, take: $take, skip: $skip)
     vaultSummary
-    documentJobs(take: $jobTake, skip: $jobSkip)
-    productionReadinessSummary
+    documentJobs(take: $jobTake, skip: $jobSkip) @include(if: $records)
+    productionReadinessSummary @include(if: $records)
   }
 `;
 const UPDATE = gql`mutation UpdateVaultAsset($assetId: ID!, $input: JSON!) { updateVaultAsset(assetId: $assetId, input: $input) }`;
@@ -99,7 +99,9 @@ export default function DocumentCenterPage() {
   const [allowDownload, setAllowDownload] = useState(true);
   const fileInput = useRef<HTMLInputElement>(null);
 
+  // Generated records are a manager's report. Asking for them only when that tab is open keeps the files open to everyone else.
   const variables = {
+    records: tab === 'generated',
     search: deferredSearch || undefined,
     category,
     mediaKind: kind,
@@ -125,6 +127,7 @@ export default function DocumentCenterPage() {
   const readiness: any = data?.productionReadinessSummary || {};
   const permissions: string[] = data?.me?.effectivePermissions || [];
   const canManage = permissions.includes('documents.manage');
+  const canSeeRecords = permissions.includes('reports.view');
   const canPurge = permissions.includes('documents.delete');
   const selected = assets.find((asset) => asset.id === selectedId) || null;
   // Details sheet: a full-screen popup below the lg breakpoint (keeps focus,
@@ -274,7 +277,7 @@ export default function DocumentCenterPage() {
         </div>
         <div className="mt-5 flex gap-5 overflow-x-auto text-sm font-semibold">
           <button onClick={() => setTab('vault')} className={cn('border-b-2 pb-2', tab === 'vault' ? 'border-[var(--brand-600)] text-[var(--ink)]' : 'border-transparent text-[var(--ink-4)]')}>Vault library</button>
-          <button onClick={() => setTab('generated')} className={cn('border-b-2 pb-2', tab === 'generated' ? 'border-[var(--brand-600)] text-[var(--ink)]' : 'border-transparent text-[var(--ink-4)]')}>Generated records</button>
+          {canSeeRecords ? <button onClick={() => setTab('generated')} className={cn('border-b-2 pb-2', tab === 'generated' ? 'border-[var(--brand-600)] text-[var(--ink)]' : 'border-transparent text-[var(--ink-4)]')}>Generated records</button> : null}
         </div>
       </header>
 
@@ -360,7 +363,7 @@ export default function DocumentCenterPage() {
 
             {canManage ? <>
               <div className="mt-6 border-t border-[var(--line)] pt-5"><div className="flex items-center gap-2"><Pencil className="h-4 w-4 text-[var(--brand-700)]" /><h3 className="text-sm font-bold text-[var(--ink)]">File details</h3></div><div className="mt-3 space-y-3"><label className="block text-xs font-semibold text-[var(--ink-4)]">Title<Input className="mt-1" value={edit.title} onChange={(event) => setEdit({ ...edit, title: event.target.value })} /></label><label className="block text-xs font-semibold text-[var(--ink-4)]">Category<Input className="mt-1" list="edit-vault-categories" value={edit.category} onChange={(event) => setEdit({ ...edit, category: event.target.value })} /><datalist id="edit-vault-categories">{categories.map((item) => <option value={item} key={item} />)}</datalist></label><label className="block text-xs font-semibold text-[var(--ink-4)]">Description<Textarea className="mt-1 min-h-20" value={edit.description} onChange={(event) => setEdit({ ...edit, description: event.target.value })} /></label><Button className="w-full" onClick={saveMetadata} disabled={!edit.title.trim() || updateState.loading}><Check className="mr-2 h-4 w-4" /> Save details</Button></div></div>
-              {selected.status === 'active' ? <div className="mt-6 border-t border-[var(--line)] pt-5"><div className="flex items-center gap-2"><Link2 className="h-4 w-4 text-[var(--brand-700)]" /><h3 className="text-sm font-bold text-[var(--ink)]">Public presentation link</h3></div><p className="mt-1 text-xs leading-5 text-[var(--ink-4)]">Anyone with an active link can view this file without signing in. Every new link must expire.</p><div className="mt-3 grid grid-cols-2 gap-2"><select value={expiry} onChange={(event) => setExpiry(event.target.value)} className="h-9 rounded-md border border-[var(--line)] bg-[var(--surface)] px-2 text-xs font-semibold"><option value="1">Expires in 1 day</option><option value="7">Expires in 7 days</option><option value="30">Expires in 30 days</option><option value="90">Expires in 90 days</option></select><label className="flex h-9 items-center gap-2 rounded-md border border-[var(--line)] px-3 text-xs font-semibold"><input type="checkbox" checked={allowDownload} onChange={(event) => setAllowDownload(event.target.checked)} /> Show download button</label></div><p className="mt-2 text-[11px] leading-4 text-[var(--ink-5)]">Hiding the button discourages casual downloading, but any media visible in a browser can still be saved.</p><Button className="mt-2 w-full" onClick={makeShare} disabled={shareState.loading}><Link2 className="mr-2 h-4 w-4" /> Create and copy link</Button><div className="mt-3 space-y-2">{(selected.shares || []).filter(activeShare).map((share: any) => <div key={share.id} className="grid grid-cols-[1fr_auto_auto] items-center gap-2 rounded-md bg-[var(--bg-soft)] p-2 text-xs"><span className="min-w-0 truncate text-[var(--ink-3)]">{share.expiresAt ? `Expires ${formatDate(share.expiresAt)}` : 'Legacy link · no expiry'} · {share.viewCount} views</span><button onClick={() => copyShare(share.token)} title="Copy link"><Copy className="h-4 w-4" /></button><button onClick={() => revoke(share.id)} disabled={revokeState.loading} title="Revoke link"><X className="h-4 w-4 text-red-600" /></button></div>)}</div></div> : null}
+              {selected.status === 'active' ? <div className="mt-6 border-t border-[var(--line)] pt-5"><div className="flex items-center gap-2"><Link2 className="h-4 w-4 text-[var(--brand-700)]" /><h3 className="text-sm font-bold text-[var(--ink)]">Public presentation link</h3></div><p className="mt-1 text-xs leading-5 text-[var(--ink-4)]">Anyone with an active link can view this file without signing in. Every new link must expire.</p><div className="mt-3 grid grid-cols-2 gap-2"><select aria-label="Expiry" value={expiry} onChange={(event) => setExpiry(event.target.value)} className="h-9 rounded-md border border-[var(--line)] bg-[var(--surface)] px-2 text-xs font-semibold"><option value="1">Expires in 1 day</option><option value="7">Expires in 7 days</option><option value="30">Expires in 30 days</option><option value="90">Expires in 90 days</option></select><label className="flex h-9 items-center gap-2 rounded-md border border-[var(--line)] px-3 text-xs font-semibold"><input type="checkbox" checked={allowDownload} onChange={(event) => setAllowDownload(event.target.checked)} /> Show download button</label></div><p className="mt-2 text-[11px] leading-4 text-[var(--ink-5)]">Hiding the button discourages casual downloading, but any media visible in a browser can still be saved.</p><Button className="mt-2 w-full" onClick={makeShare} disabled={shareState.loading}><Link2 className="mr-2 h-4 w-4" /> Create and copy link</Button><div className="mt-3 space-y-2">{(selected.shares || []).filter(activeShare).map((share: any) => <div key={share.id} className="grid grid-cols-[1fr_auto_auto] items-center gap-2 rounded-md bg-[var(--bg-soft)] p-2 text-xs"><span className="min-w-0 truncate text-[var(--ink-3)]">{share.expiresAt ? `Expires ${formatDate(share.expiresAt)}` : 'Legacy link · no expiry'} · {share.viewCount} views</span><button onClick={() => copyShare(share.token)} title="Copy link"><Copy className="h-4 w-4" /></button><button onClick={() => revoke(share.id)} disabled={revokeState.loading} title="Revoke link"><X className="h-4 w-4 text-red-600" /></button></div>)}</div></div> : null}
               <div className="mt-6 space-y-2 border-t border-[var(--line)] pt-5">{selected.status === 'active' ? <Button variant="outline" className="w-full text-red-700" onClick={() => setArchived(true)} disabled={archiveState.loading}><Archive className="mr-2 h-4 w-4" /> Archive file</Button> : <><Button variant="outline" className="w-full" onClick={() => setArchived(false)} disabled={archiveState.loading}><ArchiveRestore className="mr-2 h-4 w-4" /> Restore file</Button>{canPurge ? <Button variant="destructive" className="w-full" onClick={purge} disabled={purgeState.loading}><X className="mr-2 h-4 w-4" /> Delete permanently</Button> : null}</>}</div>
             </> : <div className="mt-5 flex items-start gap-2 rounded-lg bg-[var(--bg-soft)] p-3 text-xs leading-5 text-[var(--ink-4)]"><ShieldCheck className="mt-0.5 h-4 w-4 shrink-0" /> You cannot edit or share files. Ask a document manager to archive a file before permanent deletion.</div>}
             {!canManage && canPurge && selected.status === 'archived' ? <Button variant="destructive" className="mt-5 w-full" onClick={purge} disabled={purgeState.loading}><X className="mr-2 h-4 w-4" /> Delete permanently</Button> : null}

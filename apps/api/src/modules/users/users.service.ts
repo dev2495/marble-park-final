@@ -1,9 +1,9 @@
-import { BadRequestException, Injectable, Logger, NotFoundException, UnauthorizedException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException, UnauthorizedException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import * as bcrypt from 'bcrypt';
 import { ulid } from 'ulid';
-import { sanitizePermissionOverrides } from '../auth/rbac';
+import { PERMISSION_CATALOG, PERMISSION_KEYS, effectivePermissionsForUser, sanitizePermissionOverrides } from '../auth/rbac';
 
 export interface CreateUserInput {
   name: string;
@@ -42,6 +42,8 @@ export interface ChangeMyPasswordInput {
   newPassword: string;
 }
 
+const isBoss = (role?: string | null) => role === 'owner' || role === 'admin';
+
 @Injectable()
 export class UsersService {
   private readonly logger = new Logger(UsersService.name);
@@ -60,18 +62,61 @@ export class UsersService {
   }
 
   /**
-   * The system must always keep one active owner or admin, otherwise nobody
-   * can manage users or settings. Refuses to disable, remove or demote the last one.
+   * The system must always keep one active owner or admin who holds every right. Nobody can hand out a
+   * right they do not hold, so a right the last of them gives up could never be switched on again.
    */
-  private async assertNotLastPrivileged(target: { id: string; role: string; active: boolean }, change: { active?: boolean; role?: string }) {
-    const privileged = new Set(['admin', 'owner']);
-    if (!target.active || !privileged.has(target.role)) return;
-    const losesAccess = change.active === false || (change.role !== undefined && !privileged.has(change.role));
-    if (!losesAccess) return;
-    const others = await this.prisma.user.count({
+  private async assertNotLastPrivileged(target: any, change: { active?: boolean; role?: string; permissionOverrides?: any }) {
+    const holdsAll = (row: any) => isBoss(row.role) && effectivePermissionsForUser(row).length === PERMISSION_KEYS.length;
+    if (!target.active || !holdsAll(target)) return;
+    const after = { role: change.role ?? target.role, permissionOverrides: change.permissionOverrides ?? target.permissionOverrides };
+    if (change.active !== false && holdsAll(after)) return;
+    const others = await this.prisma.user.findMany({
       where: { id: { not: target.id }, active: true, role: { in: ['admin', 'owner'] }, email: { not: { contains: '.deleted' } } },
     });
-    if (others < 1) throw new BadRequestException('This is the last active owner or admin. Make someone else an owner or admin first.');
+    if (!others.some(holdsAll)) throw new BadRequestException('This is the last active owner or admin with every right. Make someone else an owner or admin first.');
+  }
+
+  /**
+   * "Manage users" lets a trusted person look after the staff list. It is not a way up:
+   *  - only an owner or admin may add, change or remove an owner or admin, or hand out "Manage users";
+   *  - nobody but an owner or admin changes their own role or rights;
+   *  - nobody hands out a right they do not hold themselves, so a right taken from an admin cannot be taken back alone;
+   *  - nobody creates, re-roles, disables, removes or resets the sign-in of someone holding a high-risk right they lack,
+   *    since they could then sign in as that person. Correcting a name or phone number is fine.
+   * Saving the form with these fields unchanged is not a change.
+   */
+  private async assertMayChange(actorUserId: string, before: any | null, after: { role: string; permissionOverrides: Record<string, boolean> }, signIn = false) {
+    if (actorUserId === 'system') return;
+    const actor: any = await this.prisma.user.findUnique({ where: { id: actorUserId } });
+    if (!actor) throw new ForbiddenException('This action is restricted');
+    const boss = isBoss(actor.role);
+    const held = new Set<string>(effectivePermissionsForUser(actor));
+    const had = sanitizePermissionOverrides(before?.permissionOverrides);
+    const rightsChanged = [...new Set([...Object.keys(had), ...Object.keys(after.permissionOverrides)])].some((key) => had[key] !== after.permissionOverrides[key]);
+    if (isBoss(before?.role) || isBoss(after.role)) {
+      if (!boss) throw new ForbiddenException('Only an owner or admin can add, change or remove an owner or admin.');
+      const target = [...(isBoss(before?.role) ? effectivePermissionsForUser(before) : []), ...(isBoss(after.role) ? effectivePermissionsForUser(after) : [])];
+      this.assertHolds(held, target);
+    }
+    if (!boss && before?.id === actor.id && (after.role !== before.role || rightsChanged)) {
+      throw new ForbiddenException('You cannot change your own role or rights. Ask an owner or admin.');
+    }
+    if (before?.id !== actor.id && (!before || signIn || rightsChanged || after.role !== before.role)) {
+      const risky = PERMISSION_CATALOG.filter((row) => row.risk === 'high').map((row) => row.key as string);
+      const target = [...(before ? effectivePermissionsForUser(before) : []), ...effectivePermissionsForUser(after)];
+      this.assertHolds(held, target.filter((key) => risky.includes(key)));
+    }
+    if (!rightsChanged) return;
+    // What the personal choices add, compared with the old choices on the same role.
+    const already = new Set<string>(effectivePermissionsForUser({ role: after.role, permissionOverrides: had }));
+    const gained = effectivePermissionsForUser(after).filter((key) => !already.has(key));
+    if (!boss && gained.includes('users.manage')) throw new ForbiddenException('Only an owner or admin can give the right to manage users.');
+    this.assertHolds(held, gained);
+  }
+
+  private assertHolds(held: Set<string>, needed: string[]) {
+    const missing = needed.find((key) => !held.has(key));
+    if (missing) throw new ForbiddenException(`You do not have the right "${PERMISSION_CATALOG.find((row) => row.key === missing)?.label || missing}" yourself, so you cannot give it to anyone or change someone who has it.`);
   }
 
   async findById(id: string) {
@@ -92,6 +137,8 @@ export class UsersService {
     const email = data.email.trim().toLowerCase();
     const existing = await this.prisma.user.findUnique({ where: { email } });
     if (existing) throw new BadRequestException('Another user already uses that email');
+    const permissionOverrides = sanitizePermissionOverrides(data.permissionOverrides);
+    await this.assertMayChange(actorUserId, null, { role: data.role, permissionOverrides });
     const passwordHash = await bcrypt.hash(data.password, 12);
     const created = await this.prisma.user.create({
       data: {
@@ -103,7 +150,7 @@ export class UsersService {
         phone: data.phone?.trim() || '',
         avatarUrl: data.avatarUrl || null,
         bio: typeof data.bio === 'string' ? data.bio.slice(0, 280) : null,
-        permissionOverrides: sanitizePermissionOverrides(data.permissionOverrides) as any,
+        permissionOverrides: permissionOverrides as any,
         passwordChangedAt: new Date(),
       },
     } as any) as any;
@@ -128,10 +175,12 @@ export class UsersService {
       patch.role = data.role.trim();
     }
     if (typeof data.active === 'boolean') patch.active = data.active;
-    await this.assertNotLastPrivileged(before, { active: patch.active, role: patch.role });
+    if (data.permissionOverrides !== undefined) patch.permissionOverrides = sanitizePermissionOverrides(data.permissionOverrides) as any;
+    await this.assertMayChange(actorUserId, before, { role: patch.role ?? before.role, permissionOverrides: patch.permissionOverrides ?? sanitizePermissionOverrides((before as any).permissionOverrides) },
+      Boolean(data.password) || (typeof data.active === 'boolean' && data.active !== before.active) || (Boolean(data.email?.trim()) && data.email!.trim().toLowerCase() !== before.email));
+    await this.assertNotLastPrivileged(before, { active: patch.active, role: patch.role, permissionOverrides: patch.permissionOverrides });
     if (typeof data.bio === 'string') patch.bio = data.bio.slice(0, 280);
     if (data.avatarUrl !== undefined) patch.avatarUrl = data.avatarUrl || null;
-    if (data.permissionOverrides !== undefined) patch.permissionOverrides = sanitizePermissionOverrides(data.permissionOverrides) as any;
     if (typeof data.email === 'string' && data.email.trim() && data.email.trim().toLowerCase() !== before.email) {
       const email = data.email.trim().toLowerCase();
       const existing = await this.prisma.user.findUnique({ where: { email } });
@@ -196,6 +245,7 @@ export class UsersService {
 
   async delete(id: string, actorUserId = 'system') {
     const user = await this.findById(id);
+    await this.assertMayChange(actorUserId, user, { role: user.role, permissionOverrides: sanitizePermissionOverrides((user as any).permissionOverrides) }, true);
     await this.assertNotLastPrivileged(user, { active: false });
     const result = await this.prisma.user.update({
       where: { id },

@@ -44,7 +44,7 @@ const BOARD = gql`
     dispatchBoard(tab: $tab, search: $search, ownerId: $ownerId, page: $page, pageSize: $pageSize)
   }
 `;
-const ME = gql`query DispatchBoardMe { me { id role } }`;
+const ME = gql`query DispatchBoardMe { me { id role effectivePermissions } }`;
 const MAKE_SLIP = gql`mutation MakeDispatchSlip($input: MakeDispatchSlipInput!) { makeDispatchSlip(input: $input) }`;
 const SET_STATUS = gql`mutation DispatchBoardStatus($id: ID!, $status: String!) { updateChallanStatus(id: $id, status: $status) { id status } }`;
 const CONFIRM_DELIVERY = gql`mutation DispatchBoardDeliver($id: ID!, $input: ConfirmDeliveryInput!) { confirmDelivery(id: $id, input: $input) }`;
@@ -132,7 +132,10 @@ export default function DispatchBoard({ initialSearch = "" }: { initialSearch?: 
   // The role is known only in the browser: show the register link after mount so server and client HTML match.
   const [mounted, setMounted] = useState(false);
   useEffect(() => { setMounted(true); }, []);
-  const canSeeRegister = mounted && REGISTER_ROLES.includes(String(meData?.me?.role || ""));
+  // Making slips and marking deliveries needs the Dispatch right. Others read the board and print slips.
+  const canAct = (meData?.me?.effectivePermissions || []).includes("dispatch.manage");
+  // The register works with pick lists, so it also needs the Dispatch right.
+  const canSeeRegister = mounted && REGISTER_ROLES.includes(String(meData?.me?.role || "")) && canAct;
   const { data, previousData, error, loading, refetch } = useQuery(BOARD, {
     variables: { tab, search: debouncedSearch || undefined, ownerId: ownerId || undefined, page: pages[tab], pageSize: PAGE_SIZE[tab] },
     fetchPolicy: "cache-and-network",
@@ -281,12 +284,13 @@ export default function DispatchBoard({ initialSearch = "" }: { initialSearch?: 
             description={debouncedSearch || ownerId ? "Try another salesperson or clear the search." : tab === "ready" ? "Orders show here as soon as their goods arrive in the godown." : undefined}
           />
         ) : tab === "ready" ? (
-          rows.map((order) => <ReadyCard key={order.salesOrderId} order={order} onMakeSlip={() => { setActionError(""); setSlipFor(order); }} />)
+          rows.map((order) => <ReadyCard key={order.salesOrderId} order={order} canAct={canAct} onMakeSlip={() => { setActionError(""); setSlipFor(order); }} />)
         ) : tab === "out" ? (
           rows.map((slip) => (
             <OutCard
               key={slip.id}
               slip={slip}
+              canAct={canAct}
               busyKey={busy.busyKey}
               onLeft={() => act(`left-${slip.id}`, async () => { await setStatus({ variables: { id: slip.id, status: "dispatched" } }); await done(`${slip.challanNumber} is on the road.`); })}
               onEditTransport={() => setTransportFor(slip)}
@@ -346,7 +350,7 @@ export default function DispatchBoard({ initialSearch = "" }: { initialSearch?: 
   );
 }
 
-function ReadyCard({ order, onMakeSlip }: { order: any; onMakeSlip: () => void }) {
+function ReadyCard({ order, canAct, onMakeSlip }: { order: any; canAct: boolean; onMakeSlip: () => void }) {
   const place = [order.customer?.city, order.customer?.siteAddress].filter(Boolean)[0];
   return (
     <article className="mp-panel flex flex-col gap-4 rounded-2xl p-4 sm:p-5">
@@ -362,10 +366,10 @@ function ReadyCard({ order, onMakeSlip }: { order: any; onMakeSlip: () => void }
             <Link href={`/dashboard/orders/${order.salesOrderId}`} className="font-medium text-[var(--brand-700)] hover:underline">{order.orderNumber}</Link>
           </p>
         </div>
-        <Button onClick={onMakeSlip} className="h-11 px-5">
+        {canAct ? <Button onClick={onMakeSlip} className="h-11 px-5">
           <FileText className="mr-2 h-4 w-4" aria-hidden="true" />
           Make dispatch slip
-        </Button>
+        </Button> : null}
       </div>
       <ul className="overflow-hidden rounded-xl border border-[var(--line)]">
         {order.lines.map((line: any) => (
@@ -391,9 +395,10 @@ function ReadyCard({ order, onMakeSlip }: { order: any; onMakeSlip: () => void }
 }
 
 function OutCard({
-  slip, busyKey, onLeft, onEditTransport, onCancel, onFailed, onDeliver,
+  slip, canAct, busyKey, onLeft, onEditTransport, onCancel, onFailed, onDeliver,
 }: {
   slip: any;
+  canAct: boolean;
   busyKey: string | null;
   onLeft: () => void;
   onEditTransport: () => void;
@@ -452,7 +457,7 @@ function OutCard({
           <Button asChild variant="outline" className="h-11">
             <a href={`/api/pdf/dispatch/${slip.id}`} target="_blank" rel="noreferrer"><Printer className="mr-2 h-4 w-4" aria-hidden="true" />Print slip</a>
           </Button>
-          {slip.status === "pending" ? (
+          {canAct && slip.status === "pending" ? (
             <>
               <Button variant="ghost" className="h-11" onClick={onEditTransport}><Pencil className="mr-2 h-4 w-4" aria-hidden="true" />Transport</Button>
               <Button variant="ghost" className="h-11" onClick={onCancel}>Cancel slip</Button>
@@ -461,7 +466,7 @@ function OutCard({
               </Button>
             </>
           ) : null}
-          {slip.status === "failed_delivery" ? (
+          {canAct && slip.status === "failed_delivery" ? (
             <>
               <Button variant="ghost" className="h-11" onClick={onCancel}>Goods back, cancel</Button>
               <Button variant="dark" className="h-11" loading={busyKey === `left-${slip.id}`} disabled={Boolean(busyKey)} onClick={onLeft}>
@@ -469,10 +474,10 @@ function OutCard({
               </Button>
             </>
           ) : null}
-          {slip.status === "dispatched" ? <Button variant="ghost" className="h-11" onClick={onFailed}>Delivery failed</Button> : null}
+          {canAct && slip.status === "dispatched" ? <Button variant="ghost" className="h-11" onClick={onFailed}>Delivery failed</Button> : null}
         </div>
       </div>
-      {slip.status === "dispatched" ? (
+      {canAct && slip.status === "dispatched" ? (
         <fieldset className="flex flex-wrap items-center gap-2 border-t border-dashed border-[var(--line)] pt-4">
           <legend className="sr-only">Signed challan collected back</legend>
           <span className="mr-1 text-[13px] font-semibold text-[var(--ink-2)]">Signed challan back from:</span>

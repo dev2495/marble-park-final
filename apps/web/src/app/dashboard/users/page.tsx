@@ -14,6 +14,7 @@ import { cn } from '@/lib/utils';
 
 const USERS = gql`
   query UsersAdmin {
+    me { id role }
     users { id name email role phone active avatarUrl bio permissionOverrides effectivePermissions passwordChangedAt createdAt }
     ownerDashboard { userPerformance stats }
     permissionCatalog
@@ -38,6 +39,7 @@ type Overrides = Record<string, boolean>;
 const emptyCreate = { name: '', email: '', phone: '', role: 'sales', password: '', avatarUrl: '', bio: '', permissionOverrides: {} as Overrides };
 const emptyEdit = { name: '', email: '', phone: '', role: 'sales', active: true, avatarUrl: '', bio: '', permissionOverrides: {} as Overrides };
 
+const isBoss = (role?: string) => role === 'owner' || role === 'admin';
 function roleLabel(role?: string) { return ROLES.find(([value]) => value === role)?.[1] || (role || 'User').replace(/_/g, ' '); }
 function generatePassword() {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%';
@@ -206,9 +208,15 @@ export default function UsersPage() {
   const [roleFilter, setRoleFilter] = useState('all');
   const [confirmRemove, setConfirmRemove] = useState(false);
 
+  // The server's rules, shown before they are hit: someone given only "Manage users" looks after staff,
+  // never an owner or admin, and not their own role or rights.
+  const boss = isBoss(data?.me?.role);
+  const rolesFor = (current?: string) => ROLES.filter(([value]) => boss || !isBoss(value) || value === current);
   const catalog: Catalog | undefined = data?.permissionCatalog || undefined;
   const users = useMemo<any[]>(() => data?.users || [], [data?.users]);
   const selected = useMemo(() => users.find((user: any) => user.id === selectedId) || users[0], [users, selectedId]);
+  const locked = Boolean(selected && data?.me && !boss && isBoss(selected.role));
+  const ownRights = Boolean(selected && data?.me && !boss && selected.id === data.me.id);
   const performanceByUser = useMemo(() => new Map((data?.ownerDashboard?.userPerformance || []).map((row: any) => [row.id, row])), [data?.ownerDashboard?.userPerformance]);
   const visibleUsers = users.filter((user) => (roleFilter === 'all' || user.role === roleFilter) && (!userSearch.trim() || `${user.name} ${user.email} ${user.phone || ''}`.toLowerCase().includes(userSearch.trim().toLowerCase())));
 
@@ -270,7 +278,7 @@ export default function UsersPage() {
     <div className="space-y-4 pb-10">
       <header className="mp-page-header">
         <div className="min-w-0 flex-1">
-          <p className="mp-eyebrow">Admin and owner only</p>
+          <p className="mp-eyebrow">Staff accounts</p>
           <h1 className="mp-page-title">Users and rights</h1>
           <p className="mp-page-sub">{activeCount} active · {users.length - activeCount} disabled · {overrideUsers} with personal overrides</p>
         </div>
@@ -295,7 +303,7 @@ export default function UsersPage() {
             <Field label="Full name"><Input required value={createForm.name} onChange={(event) => setCreateForm({ ...createForm, name: event.target.value })} /></Field>
             <Field label="Email"><Input required type="email" value={createForm.email} onChange={(event) => setCreateForm({ ...createForm, email: event.target.value })} /></Field>
             <Field label="Phone"><Input value={createForm.phone} onChange={(event) => setCreateForm({ ...createForm, phone: event.target.value })} /></Field>
-            <Field label="Role"><select value={createForm.role} onChange={(event) => setCreateForm({ ...createForm, role: event.target.value })} className={selectClass}>{ROLES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></Field>
+            <Field label="Role"><select value={createForm.role} onChange={(event) => setCreateForm({ ...createForm, role: event.target.value })} className={selectClass}>{rolesFor().map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></Field>
             <Field label="Temporary password" className="md:col-span-2">
               <div className="flex gap-2"><Input required minLength={12} value={createForm.password} onChange={(event) => setCreateForm({ ...createForm, password: event.target.value })} placeholder="12 characters or more" /><Button type="button" variant="outline" onClick={() => setCreateForm({ ...createForm, password: generatePassword() })}>Generate</Button></div>
             </Field>
@@ -349,8 +357,8 @@ export default function UsersPage() {
                   </div>
                 </div>
                 <div className="flex gap-2">
-                  <Button type="button" variant={selected.active ? 'outline' : 'success'} disabled={updating} onClick={toggleAccess}>{selected.active ? 'Disable sign-in' : 'Enable sign-in'}</Button>
-                  <Button type="submit" disabled={updating || !editDirty}><UserCheck className="mr-2 h-4 w-4" />{updating ? 'Saving…' : 'Save'}</Button>
+                  <Button type="button" variant={selected.active ? 'outline' : 'success'} disabled={updating || locked} onClick={toggleAccess}>{selected.active ? 'Disable sign-in' : 'Enable sign-in'}</Button>
+                  <Button type="submit" disabled={updating || !editDirty || locked}><UserCheck className="mr-2 h-4 w-4" />{updating ? 'Saving…' : 'Save'}</Button>
                 </div>
               </div>
 
@@ -358,11 +366,13 @@ export default function UsersPage() {
                 <Field label="Full name"><Input required value={editForm.name} onChange={(event) => setEditForm({ ...editForm, name: event.target.value })} /></Field>
                 <Field label="Email"><Input required type="email" value={editForm.email} onChange={(event) => setEditForm({ ...editForm, email: event.target.value })} /></Field>
                 <Field label="Phone"><Input value={editForm.phone} onChange={(event) => setEditForm({ ...editForm, phone: event.target.value })} /></Field>
-                <Field label="Role"><select value={editForm.role} onChange={(event) => setEditForm({ ...editForm, role: event.target.value })} className={selectClass}>{ROLES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></Field>
+                <Field label="Role"><select value={editForm.role} disabled={locked || ownRights} onChange={(event) => setEditForm({ ...editForm, role: event.target.value })} className={selectClass}>{rolesFor(selected.role).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></Field>
               </div>
               {editForm.role !== selected.role ? <p className="flex items-center gap-2 rounded-md bg-[var(--warning-bg)] px-3 py-2 text-xs font-semibold text-[var(--warning)]"><AlertTriangle className="h-4 w-4" />Changing the role changes the defaults below. Personal Allow and Deny choices are kept.</p> : null}
 
-              <RightsEditor catalog={catalog} role={editForm.role} value={editForm.permissionOverrides || {}} onChange={(permissionOverrides) => setEditForm({ ...editForm, permissionOverrides })} />
+              {locked ? <p role="status" className="rounded-md bg-[var(--warning-bg)] px-3 py-2 text-sm font-semibold text-[var(--warning)]">Only an owner or admin can change {selected.name}.</p> : null}
+              {ownRights ? <p role="status" className="rounded-md bg-[var(--bg-soft)] px-3 py-2 text-sm text-[var(--ink-3)]">Your own role and rights are set by an owner or admin.</p> : null}
+              {locked || ownRights ? null : <RightsEditor catalog={catalog} role={editForm.role} value={editForm.permissionOverrides || {}} onChange={(permissionOverrides) => setEditForm({ ...editForm, permissionOverrides })} />}
 
               <details className="rounded-r4 border border-[var(--line)]">
                 <summary className="cursor-pointer px-3 py-2.5 text-sm font-semibold text-[var(--ink)]">Profile photo and note</summary>
@@ -379,7 +389,7 @@ export default function UsersPage() {
                     <Input value={resetPassword} onChange={(event) => setResetPassword(event.target.value)} placeholder="New password, 12+ characters" />
                     <Button type="button" variant="outline" onClick={() => setResetPassword(generatePassword())}>Generate</Button>
                     {resetPassword ? <Button type="button" variant="ghost" title="Copy password" onClick={() => navigator.clipboard?.writeText(resetPassword)}><Copy className="h-4 w-4" /></Button> : null}
-                    <Button type="button" disabled={resetPassword.length < 12 || updating} onClick={submitResetPassword}>Apply</Button>
+                    <Button type="button" disabled={resetPassword.length < 12 || updating || locked} onClick={submitResetPassword}>Apply</Button>
                   </div>
                 </div>
                 <div className="rounded-r4 border border-[var(--danger)]/25 p-3">
@@ -387,7 +397,7 @@ export default function UsersPage() {
                   <p className="mt-1 text-xs text-[var(--ink-4)]">Their past quotes and orders stay in history.</p>
                   {confirmRemove ? (
                     <div className="mt-2 flex gap-2"><Button type="button" variant="destructive" disabled={deleting} onClick={removeUser}><Trash2 className="mr-2 h-4 w-4" />Yes, remove {selected.name}</Button><Button type="button" variant="outline" onClick={() => setConfirmRemove(false)}>Keep</Button></div>
-                  ) : <Button type="button" variant="outline" className="mt-2 border-red-200 text-red-700" onClick={() => setConfirmRemove(true)}>Remove…</Button>}
+                  ) : <Button type="button" variant="outline" className="mt-2 border-red-200 text-red-700" disabled={locked} onClick={() => setConfirmRemove(true)}>Remove…</Button>}
                 </div>
               </div>
             </form>

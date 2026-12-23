@@ -6,6 +6,7 @@ import { isQuoteConfirmed, isQuoteDraft, isQuoteSent, quoteValue } from './quote
 import { receivablePosition } from '../receivables/receivable-position';
 import { loadSentDue } from '../receivables/sent-due';
 import { documentParty } from '@marble-park/pricing-contract/document-party';
+import { BACK_FROM_CUSTOMER, SENT_TO_CUSTOMER } from '../common/stock-movement';
 
 export type ReportFilters = { preset?: string; from?: string; to?: string; brand?: string; category?: string; ownerId?: string; locationId?: string; tab?: string; days?: string; search?: string; status?: string; due?: string };
 type Viewer = { id: string; role: string; canCost: boolean };
@@ -144,11 +145,16 @@ export class OwnerReportsService {
 
   // ---- Stock ----
   private async loadStock(filters: ReportFilters, viewer: Viewer) {
-    const [products, balances, lotRows, ledger, policies, samples]: any[] = await Promise.all([
+    const since30 = new Date(Date.now() - 30 * DAY);
+    const godown = filters.locationId ? { locationId: filters.locationId } : {}; // units out follow the chosen godown, like its stock; "last went out" is for the item anywhere, so a store that feeds the showroom is not called dead
+    const failed: any[] = await (this.prisma as any).inventoryLotLedgerEntry.findMany({ where: { type: 'failed_delivery_return' }, select: { referenceId: true }, distinct: ['referenceId'] });
+    const [products, balances, lotRows, sold30, lastSent, policies, samples]: any[] = await Promise.all([
       this.prisma.product.findMany({ where: { status: 'active' }, select: { id: true, sku: true, internalCode: true, name: true, brand: true, category: true, finish: true, dimensions: true, defaultMrpInclusive: true, media: true, tileDesignMaster: { select: { name: true } }, baseUom: true, unit: true, salesUom: true, priceUom: true, piecesPerPack: true, coveragePerPack: true, lifecycle: true } }),
       this.prisma.inventoryBalance.findMany({ select: { productId: true, lowStockThreshold: true, reorderPoint: true } }),
       (this.prisma as any).inventoryLotBalance.findMany({ where: { lot: { status: 'active' }, ...(filters.locationId ? { locationId: filters.locationId } : {}) }, include: { lot: { select: { id: true, productId: true, lotNumber: true, unitCost: true, receivedAt: true, sourceType: true } }, location: { select: { id: true, name: true, code: true } } } }),
-      (this.prisma as any).inventoryLotLedgerEntry.findMany({ where: { direction: 'out', createdAt: { gte: new Date(Date.now() - 400 * DAY) } }, select: { productId: true, quantity: true, createdAt: true, type: true }, take: 50000 }),
+      // Goods that went to customers, less what came back. Godown transfers, count corrections and display pieces are not sales.
+      (this.prisma as any).inventoryLotLedgerEntry.groupBy({ by: ['productId', 'type'], where: { type: { in: [SENT_TO_CUSTOMER, ...BACK_FROM_CUSTOMER] }, createdAt: { gte: since30 }, ...godown }, _sum: { quantity: true } }),
+      (this.prisma as any).inventoryLotLedgerEntry.groupBy({ by: ['productId'], where: { type: SENT_TO_CUSTOMER, referenceId: { notIn: failed.map((row) => row.referenceId) } }, _max: { createdAt: true } }),
       (this.prisma as any).reorderPolicy.findMany({ where: { status: 'active' }, select: { productId: true, reorderPoint: true } }),
       this.prisma.displaySample.findMany({ where: { status: 'active' }, select: { productId: true } }),
     ]);
@@ -169,12 +175,9 @@ export class OwnerReportsService {
       if (qty > 0 && (!item.lastReceived || received > item.lastReceived)) item.lastReceived = received;
       item.lots.push({ ...row.lot, qty, location: row.location?.name || '', cost });
     });
-    const cutoff = Date.now() - 30 * DAY;
-    ledger.forEach((row: any) => {
-      const item = stock.get(row.productId); if (!item) return;
-      const when = new Date(row.createdAt); if (when.getTime() >= cutoff) item.out30 += Math.abs(n(row.quantity));
-      if (!item.lastOut || when > item.lastOut) item.lastOut = when;
-    });
+    sold30.forEach((row: any) => { const item = stock.get(row.productId); if (item) item.out30 += (row.type === SENT_TO_CUSTOMER ? 1 : -1) * Math.abs(n(row._sum.quantity)); });
+    stock.forEach((item) => { item.out30 = Math.max(0, item.out30); }); // goods sent earlier and returned this month
+    lastSent.forEach((row: any) => { const item = stock.get(row.productId); if (item && row._max.createdAt) item.lastOut = new Date(row._max.createdAt); });
     const brand = String(filters.brand || ''); const category = String(filters.category || '');
     const items = Array.from(stock.values()).filter((item) => (!brand || item.brand === brand) && (!category || item.category === category)).map((item) => {
       const balance = balanceBy.get(item.id);
@@ -406,15 +409,15 @@ export class OwnerReportsService {
     const inB = (b: any, value: any) => new Date(value).getTime() >= b.from && new Date(value).getTime() < b.to;
     const rows = orders.map((order: any) => ({ id: order.id, number: order.orderNumber, date: dateLabel(order.createdAt), customer: order.customer?.name || '', owner: order.owner?.name || '', status: order.status, payment: order.paymentStatus, total: round(n(order.totalAmount)), advance: round(n(order.advanceAmount)), href: `/dashboard/orders?search=${encodeURIComponent(order.orderNumber)}` }));
     return {
-      notices: !orders.length && !invoices.length ? [{ level: 'info', text: 'No orders or invoices are recorded in the system yet, so confirmed quotes are the best view of sales for now. These figures fill in as soon as orders and invoices are created here.' }] : [],
+      notices: orders.length >= 3000 || invoices.length >= 3000 ? [{ level: 'partial', text: 'More than 3,000 orders or invoices fall in this period. Only the newest 3,000 are counted here. Choose a shorter period.' }] : !orders.length && !invoices.length ? [{ level: 'info', text: 'No orders or invoices are recorded in the system yet, so confirmed quotes are the best view of sales for now. These figures fill in as soon as orders and invoices are created here.' }] : [],
       kpis: [
-        { key: 'conf', label: 'Confirmed quotes', value: a.conf, format: 'inr', sub: `${a.confN} quotes`, href: '/dashboard/reports/sales-quotes' }, { key: 'orders', label: 'Orders booked', value: sum(orders, 'totalAmount'), format: 'inr', sub: `${orders.length} orders` },
+        { key: 'conf', label: 'Confirmed quotes', value: a.conf, format: 'inr', sub: `${a.confN} quotes, before GST`, href: '/dashboard/reports/sales-quotes' }, { key: 'orders', label: 'Orders booked', value: sum(orders, 'totalAmount'), format: 'inr', sub: `${orders.length} orders` },
         { key: 'inv', label: 'Invoiced', value: sum(invoices, 'totalAmount'), format: 'inr', sub: `${invoices.length} invoices` }, { key: 'paid', label: 'Payments received', value: round(sum(payments, 'amount') - refunded), format: 'inr', sub: refunded > 0 ? `${payments.length} receipts, less ${inr(refunded)} refunded in cash` : `${payments.length} receipts` },
         { key: 'due', label: 'Still to collect', value: sentDue.total, format: 'inr', sub: `goods sent and not paid for, billed or not${openInvoices.receivable > 0 ? ` · ${inr(openInvoices.receivable)} of it on invoices` : ''}` }, ...(received == null ? [] : [{ key: 'grn', label: 'Purchases received', value: received, format: 'inr', sub: `${grns.length} GRNs at cost` }]),
       ],
       charts: [
-        { key: 'flow', type: 'bars', span: 2, title: 'Sales flow, by day', sub: 'Confirmed quotes, orders and invoices', kind: 'inr', cats: buckets.map((b) => b.label), series: [{ name: 'Confirmed quotes', color: 'c4', data: buckets.map((b) => round(confirmed.filter((q: any) => this.isConfirmed(q) && inB(b, q.when)).reduce((t: number, q: any) => t + q.taxable, 0))) }, { name: 'Orders', color: 'c1', data: buckets.map((b) => round(orders.filter((o: any) => inB(b, o.createdAt)).reduce((t: number, o: any) => t + n(o.totalAmount), 0))) }, { name: 'Invoiced', color: 'c2', data: buckets.map((b) => round(invoices.filter((i: any) => inB(b, i.issueDate)).reduce((t: number, i: any) => t + n(i.totalAmount), 0))) }] },
-        { key: 'split', type: 'donut', title: 'Where the value stands', slices: [{ label: 'Confirmed quotes', v: a.conf }, { label: 'Orders', v: sum(orders, 'totalAmount') }, { label: 'Invoiced', v: sum(invoices, 'totalAmount') }], center: [inr(a.conf + sum(orders, 'totalAmount') + sum(invoices, 'totalAmount')), 'total'] },
+        { key: 'flow', type: 'bars', span: 2, title: 'Sales flow, by day', sub: 'Confirmed quotes, orders and invoices, with GST', kind: 'inr', cats: buckets.map((b) => b.label), series: [{ name: 'Confirmed quotes', color: 'c4', data: buckets.map((b) => round(confirmed.filter((q: any) => this.isConfirmed(q) && inB(b, q.when)).reduce((t: number, q: any) => t + q.total, 0))) }, { name: 'Orders', color: 'c1', data: buckets.map((b) => round(orders.filter((o: any) => inB(b, o.createdAt)).reduce((t: number, o: any) => t + n(o.totalAmount), 0))) }, { name: 'Invoiced', color: 'c2', data: buckets.map((b) => round(invoices.filter((i: any) => inB(b, i.issueDate)).reduce((t: number, i: any) => t + n(i.totalAmount), 0))) }] },
+        { key: 'split', type: 'hbar', title: 'Where the value stands', sub: 'Confirmed quotes, orders and invoices, with GST. One sale moves from one to the next, so these are not added up.', kind: 'inr', rows: [{ label: 'Quotes', v: round(sum(confirmed.filter((q: any) => this.isSent(q) && this.isConfirmed(q)), 'total')) }, { label: 'Orders', v: round(sum(orders, 'totalAmount')) }, { label: 'Invoiced', v: round(sum(invoices, 'totalAmount')) }] },
       ],
       table: { title: 'Orders in this period', exportName: 'orders', columns: [{ key: 'number', label: 'Order', mono: true, sub: 'date' }, { key: 'customer', label: 'Customer' }, { key: 'owner', label: 'Salesperson' }, { key: 'status', label: 'Status', kind: 'chip' }, { key: 'payment', label: 'Payment' }, { key: 'advance', label: 'Advance ₹', kind: 'inr' }, { key: 'total', label: 'Total ₹', kind: 'inr' }], rows },
     };
@@ -624,9 +627,9 @@ export class OwnerReportsService {
     const catalogue = items.filter((item: any) => item.status === 'Catalogue only').length;
     return {
       tabs: [{ id: 'low', label: `Running low`, count: low.length }, { id: 'out', label: 'Ran out', count: out.length }, { id: 'fast', label: 'Fast movers', count: fast.length }, { id: 'reorder', label: 'Reorder suggestions', count: sets.reorder.length }], tab,
-      notices: fast.length ? [] : [{ level: 'info', text: 'No stock has gone out yet, so speed and days of stock left are not available. Running low uses each item’s own threshold or its category default.' }],
+      notices: fast.length ? [] : [{ level: 'info', text: 'No stock has gone to a customer in 30 days, so speed and days of stock left are not available. Running low uses each item’s own threshold or its category default.' }],
       kpis: [
-        { key: 'out', label: 'Units out (30 days)', value: shaped.reduce((s: number, r: any) => s + r.out30, 0), format: 'num', sub: 'issues and dispatches' }, { key: 'low', label: 'Running low', value: low.length, format: 'num', sub: 'below own threshold', warn: low.length > 0 }, { key: 'out2', label: 'Ran out', value: out.length, format: 'num', sub: 'had stock, now 0', warn: out.length > 0 },
+        { key: 'out', label: 'Units out (30 days)', value: shaped.reduce((s: number, r: any) => s + r.out30, 0), format: 'num', sub: 'sent to customers, less returns' }, { key: 'low', label: 'Running low', value: low.length, format: 'num', sub: 'below own threshold', warn: low.length > 0 }, { key: 'out2', label: 'Ran out', value: out.length, format: 'num', sub: 'had stock, now 0', warn: out.length > 0 },
         { key: 'cover', label: 'Days of stock left', value: moving.length ? Math.round(moving.reduce((s: number, r: any) => s + r.cover, 0) / moving.length) : null, format: 'num', sub: 'average, moving items' }, { key: 'cat', label: 'Catalogue only', value: catalogue, format: 'num', sub: 'never stocked · no alerts' },
       ],
       charts: [

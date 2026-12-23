@@ -138,7 +138,7 @@ try {
   assert.equal(realisedMarginReport.meta.coverageLabel, 'Invoice lines with captured cost provenance');
   const masterReadinessDefinition = ownerCatalog.find((row) => row.title === 'Master-data readiness');
   const masterReadinessReport = await service.report(owner, { reportId: masterReadinessDefinition.id, from, to, pageSize: 10 });
-  assert.equal(masterReadinessReport.meta.coverageLabel, 'Active products meeting current governed requirements');
+  assert.equal(masterReadinessReport.meta.coverageLabel, 'Active products meeting current requirements');
   assert(masterReadinessReport.rows.columns.some((column) => column.key === 'missing'));
 
   const preset = await service.savePreset(owner, { reportId: salesDefinition.id, name: `Reporting smoke ${Date.now()}`, config: { datePreset: 'last_30_days', columns: ['sku', 'netValue'], metrics: ['net_sales'], filters: { ownerId: owner.id }, pageSize: 25 } });

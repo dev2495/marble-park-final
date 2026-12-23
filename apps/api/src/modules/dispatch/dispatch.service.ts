@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { nextDocumentNumber } from '../common/sequence';
@@ -129,8 +129,14 @@ export function registerLineStatus(line: any, order?: any): string {
 export class DispatchService {
   constructor(private prisma: PrismaService, private notifications: NotificationsService) {}
 
-  async findAllJobs(args?: { status?: string; customerId?: string }): Promise<any[]> {
+  /** Jobs of the orders this person is the salesperson on (an old job without an order follows its quote). */
+  private ownJobs(ownerId: string) {
+    return { OR: [{ salesOrder: { ownerId } }, { salesOrderId: null, quote: { ownerId } }] };
+  }
+
+  async findAllJobs(args?: { status?: string; customerId?: string; ownerId?: string }): Promise<any[]> {
     const where: any = {};
+    if (args?.ownerId) Object.assign(where, this.ownJobs(args.ownerId));
     if (args?.status) where.status = args.status;
     if (args?.customerId) where.customerId = args.customerId;
     
@@ -142,8 +148,9 @@ export class DispatchService {
     } as any) as any;
   }
 
-  async dispatchQueue(args?: { status?: string; customerId?: string; salesOrderId?: string }): Promise<any[]> {
+  async dispatchQueue(args?: { status?: string; customerId?: string; salesOrderId?: string; ownerId?: string }): Promise<any[]> {
     const where: any = {};
+    if (args?.ownerId) Object.assign(where, this.ownJobs(args.ownerId));
     if (args?.status) where.status = args.status;
     // The work queue: delivered and cancelled jobs are finished (ask for status 'delivered' to see them).
     else where.status = { in: ['pending', 'packed', 'dispatched'] };
@@ -616,12 +623,13 @@ export class DispatchService {
     };
   }
 
-  async findJobById(id: string): Promise<any> {
+  async findJobById(id: string, ownerId?: string): Promise<any> {
     const job = await this.prisma.dispatchJob.findUnique({
       where: { id },
       include: { customer: true, dispatchChallans: true },
     } as any) as any;
     if (!job) throw new NotFoundException('Dispatch job not found');
+    if (ownerId && !(await this.prisma.dispatchJob.count({ where: { id, ...this.ownJobs(ownerId) } as any }))) throw new ForbiddenException('This dispatch job is restricted');
     return job;
   }
 

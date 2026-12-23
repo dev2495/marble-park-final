@@ -209,7 +209,7 @@ function ProductMrpControlPage(){
     try{
       const response=await getWorkbook({variables:{search:debounced||undefined,mrpStatus,brand:brand||undefined,category:category||undefined,selectedIds:Array.from(selected),excludedIds:Array.from(excluded),selectAllMatching}});
       downloadWorkbook(response.data.productMrpBulkWorkbook);
-      setNotice(`Downloaded a governed workbook for ${response.data.productMrpBulkWorkbook.selectedCount.toLocaleString('en-IN')} SKU(s).`);
+      setNotice(`Downloaded a workbook for ${response.data.productMrpBulkWorkbook.selectedCount.toLocaleString('en-IN')} SKU(s).`);
     }catch(error:any){setNotice(error?.message||'The workbook could not be downloaded.')}
   }
   async function chooseFile(chosen:File|null){
@@ -260,7 +260,7 @@ function ProductMrpControlPage(){
     }catch(error:any){setNotice(error?.message||'No MRP values were updated.')}
   }
 
-  if(bootLoading&&!boot?.me)return <LoadingBlock label="Opening the governed MRP desk…"/>;
+  if(bootLoading&&!boot?.me)return <LoadingBlock label="Opening the MRP desk…"/>;
   if(bootError&&!boot?.me)return <ErrorBlock message={bootError.message}/>;
   if(boot?.me&&!privileged)return <AccessState/>;
 
@@ -270,10 +270,10 @@ function ProductMrpControlPage(){
         <div className="mp-page-actions grid grid-cols-3 gap-2"><Metric value={result.totalMissing??'—'} label="MRP missing"/><Metric value={`${progress}%`} label="Ready"/><Metric value={result.totalActive??'—'} label="Active SKUs"/></div>
     </header>
 
-    <nav aria-label="MRP control sections" className="mp-panel grid grid-cols-2 gap-2 p-2 sm:w-fit">
+    <div role="tablist" aria-label="MRP control sections" className="mp-panel grid grid-cols-2 gap-2 p-2 sm:w-fit">
       <TabButton active={tab==='bulk'} onClick={()=>setTab('bulk')} icon={<FileSpreadsheet className="h-4 w-4"/>}>Bulk MRP updates</TabButton>
       <TabButton active={tab==='missing'} onClick={()=>setTab('missing')} icon={<AlertTriangle className="h-4 w-4"/>}>Missing MRP <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs text-amber-900">{result.totalMissing??'—'}</span></TabButton>
-    </nav>
+    </div>
 
     {tab==='bulk'?<>
       <section className="grid gap-2 md:grid-cols-4">
@@ -324,7 +324,7 @@ function ProductMrpControlPage(){
 }
 
 export default function PricingReadinessPage(){
-  return <Suspense fallback={<LoadingBlock label="Opening the governed MRP desk…"/>}><ProductMrpControlPage/></Suspense>;
+  return <Suspense fallback={<LoadingBlock label="Opening the MRP desk…"/>}><ProductMrpControlPage/></Suspense>;
 }
 
 function PreviewPanel({preview,reason,setReason,effectiveFrom,setEffectiveFrom,confirmed,setConfirmed,applying,onApply}:{preview:any;reason:string;setReason:(v:string)=>void;effectiveFrom:string;setEffectiveFrom:(v:string)=>void;confirmed:boolean;setConfirmed:(v:boolean)=>void;applying:boolean;onApply:()=>void}){

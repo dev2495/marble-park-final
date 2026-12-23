@@ -80,7 +80,7 @@ export function OfficeStaffDashboard({ effectiveRole, user }: { effectiveRole: s
         subtitle="Intents to convert, quotes to push through, orders to confirm."
         actions={
           <>
-            <Button asChild size="sm"><Link href="/dashboard/intents"><ListChecks className="mr-1.5 h-4 w-4" /> Intent desk</Link></Button>
+            <Button asChild size="sm"><Link href="/dashboard/intents"><ListChecks className="mr-1.5 h-4 w-4" /> Intents</Link></Button>
             <Button asChild variant="outline" size="sm"><Link href="/dashboard/quotes/new"><Plus className="mr-1.5 h-4 w-4" /> New quote</Link></Button>
             <Button asChild variant="outline" size="sm"><Link href="/dashboard/orders">Sales orders</Link></Button>
           </>
@@ -121,7 +121,7 @@ export function OfficeStaffDashboard({ effectiveRole, user }: { effectiveRole: s
                     <UserAvatar user={q.owner} size="sm" />
                     <div className="min-w-0">
                       <Link href={`/dashboard/quotes/${q.id}`} className="block truncate text-sm font-semibold text-[#18181b] hover:underline">{q.quoteNumber}</Link>
-                      <p className="truncate text-[11px] text-[#71717a]">{q.customer?.name || 'Customer'} · {q.owner?.name || 'Sales'}</p>
+                      <p className="truncate text-[11px] text-[var(--ink-4)]">{q.customer?.name || 'Customer'} · {q.owner?.name || 'Sales'}</p>
                     </div>
                   </div>
                   <div className="ml-2 flex shrink-0 items-center gap-2">
@@ -144,7 +144,7 @@ export function OfficeStaffDashboard({ effectiveRole, user }: { effectiveRole: s
                   <Link href={`/dashboard/quotes/${q.id}`} className="flex min-w-0 items-center gap-2">
                     <FileSpreadsheet className="h-3.5 w-3.5 shrink-0 text-[#2563eb]" />
                     <span className="truncate text-sm font-medium text-[#18181b]">{q.quoteNumber}</span>
-                    <span className="truncate text-[11px] text-[#71717a]">· {q.customer?.name || '—'}</span>
+                    <span className="truncate text-[11px] text-[var(--ink-4)]">· {q.customer?.name || '—'}</span>
                   </Link>
                   <span className="shrink-0 text-xs tabular-nums text-[#52525b]">{moneyShort(quoteTotal(q.lines))}</span>
                 </li>

@@ -259,7 +259,7 @@ export class ProductMrpBulkService {
     try { await workbook.xlsx.load(content); } catch { throw new BadRequestException('The MRP workbook could not be read. Download a fresh copy and retry.'); }
     const metadata = workbook.getWorksheet('_Marble Park');
     if (this.text(metadata?.getCell('B1'), 'Workbook type') !== 'MARBLE_PARK_MRP_UPDATE_V1') {
-      throw new BadRequestException('This is not a governed MRP update workbook. Download it from MRP Readiness.');
+      throw new BadRequestException('This is not an MRP update workbook. Download it from MRP Readiness.');
     }
     const sheet = workbook.getWorksheet(SHEET_NAME);
     if (!sheet) throw new BadRequestException(`The ${SHEET_NAME} sheet is missing`);
@@ -274,7 +274,7 @@ export class ProductMrpBulkService {
       const excelRow = sheet.getRow(rowNumber);
       const id = this.text(excelRow.getCell(1), `Row ${rowNumber} Product ID`);
       if (!id && !excelRow.hasValues) continue;
-      if (!id) throw new BadRequestException(`Row ${rowNumber} is not a governed Product Master row`);
+      if (!id) throw new BadRequestException(`Row ${rowNumber} is not a Product Master row`);
       if (seen.has(id)) throw new BadRequestException(`Row ${rowNumber} duplicates a Product Master SKU`);
       seen.add(id);
       const parsed: ParsedRow = {
@@ -398,7 +398,7 @@ export class ProductMrpBulkService {
       }) });
       await tx.auditEvent.createMany({ data: [
         ...updates.map((row) => ({ id: ulid(), actorUserId: actor.id, action: 'product.mrp.bulk_update', entityType: 'Product', entityId: row.id, summary: `Bulk MRP update ${row.internalCode || row.sku}: ${row.currentMrp == null ? 'missing' : `₹${row.currentMrp}`} → ₹${row.newMrp}`, metadata: { batchId, sku: row.sku, previousMrpInclusive: row.currentMrp, newMrpInclusive: row.newMrp, reason: cleanReason, effectiveFrom: effectiveDate.toISOString(), source: 'BULK_EXCEL' }, createdAt: changedAt })),
-        { id: ulid(), actorUserId: actor.id, action: 'product.mrp.bulk_apply', entityType: 'ProductMrpBulkUpdate', entityId: batchId, summary: `Applied ${updates.length} Product Master MRP changes from governed Excel`, metadata: { batchId, changed: updates.length, reason: cleanReason, effectiveFrom: effectiveDate.toISOString(), filename: String(filename).slice(0, 180) }, createdAt: changedAt },
+        { id: ulid(), actorUserId: actor.id, action: 'product.mrp.bulk_apply', entityType: 'ProductMrpBulkUpdate', entityId: batchId, summary: `Applied ${updates.length} Product Master MRP changes from Excel`, metadata: { batchId, changed: updates.length, reason: cleanReason, effectiveFrom: effectiveDate.toISOString(), filename: String(filename).slice(0, 180) }, createdAt: changedAt },
       ] });
     }, { timeout: 120000 });
     return { status: 'applied', batchId, applied: updates.length, unchanged: rows.length - updates.length, reason: cleanReason, effectiveFrom: effectiveDate.toISOString(), appliedAt: changedAt.toISOString(), message: `${updates.length.toLocaleString('en-IN')} Product Master MRP${updates.length === 1 ? '' : 's'} updated with history and audit records.` };

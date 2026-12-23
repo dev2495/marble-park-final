@@ -140,16 +140,17 @@ export function SalesRepDashboard({ effectiveRole, user }: { effectiveRole: stri
 
         <Panel title="Confirmed share of sent quotes" subtitle="Register share; not a cohort conversion KPI" tone="success">
           <div className="h-60 w-full">
-            <ResponsiveContainer width="100%" height="100%">
-              <RadialBarChart innerRadius="70%" outerRadius="100%" startAngle={210} endAngle={-30} data={[{ name: 'confirmed', value: confirmedShare, fill: '#059669' }]}>
+            {/* The percentage is written out below. */}
+            <div aria-hidden="true" className="h-full w-full"><ResponsiveContainer width="100%" height="100%">
+              <RadialBarChart accessibilityLayer={false} innerRadius="70%" outerRadius="100%" startAngle={210} endAngle={-30} data={[{ name: 'confirmed', value: confirmedShare, fill: '#059669' }]}>
                 <PolarAngleAxis type="number" domain={[0, 100]} angleAxisId={0} tick={false} />
                 <RadialBar dataKey="value" cornerRadius={20} background={{ fill: '#f4f4f5' } as any} angleAxisId={0} animationDuration={900} />
               </RadialBarChart>
-            </ResponsiveContainer>
+            </ResponsiveContainer></div>
             <div className="-mt-32 flex flex-col items-center text-center">
               <div className="font-display text-3xl font-bold tabular-nums text-[#18181b]">{Math.round(confirmedShare)}%</div>
-              <p className="mt-1 text-xs text-[#71717a]">confirmed / sent register</p>
-              <p className="mt-1 text-[11px] text-[#52525b]">Targets require a governed target master</p>
+              <p className="mt-1 text-xs text-[var(--ink-4)]">confirmed / sent register</p>
+              <p className="mt-1 text-[11px] text-[#52525b]">Targets are not shown here yet</p>
             </div>
           </div>
         </Panel>
@@ -163,7 +164,7 @@ export function SalesRepDashboard({ effectiveRole, user }: { effectiveRole: stri
                 <li key={f.id} className="flex items-center justify-between gap-3 rounded-r3 border border-[#f4f4f5] bg-white px-3 py-2">
                   <div className="min-w-0">
                     <p className="truncate text-sm font-medium text-[#18181b]">{f.notes || 'Follow-up'}</p>
-                    <p className="truncate text-[11px] text-[#71717a]">{f.dueAt ? new Date(f.dueAt).toLocaleString('en-IN', { hour: '2-digit', minute: '2-digit', day: 'numeric', month: 'short' }) : 'no due time'}</p>
+                    <p className="truncate text-[11px] text-[var(--ink-4)]">{f.dueAt ? new Date(f.dueAt).toLocaleString('en-IN', { hour: '2-digit', minute: '2-digit', day: 'numeric', month: 'short' }) : 'no due time'}</p>
                   </div>
                   <Link href={f.leadId ? `/dashboard/leads/${f.leadId}` : '/dashboard/sales'} className="inline-flex shrink-0 items-center gap-1 rounded-md bg-[#eff6ff] px-2 py-1 text-[11px] font-medium text-[#1d4ed8]">
                     Open <ArrowRight className="h-3 w-3" />
@@ -192,7 +193,7 @@ export function SalesRepDashboard({ effectiveRole, user }: { effectiveRole: stri
         {myQuotes.length ? (
           <div className="overflow-hidden rounded-r3 border border-[#f4f4f5]">
             <table className="mp-table-skin w-full text-sm">
-              <thead className="bg-[#fafafa] text-left text-[11px] font-semibold uppercase tracking-wider text-[#71717a]">
+              <thead className="bg-[#fafafa] text-left text-[11px] font-semibold uppercase tracking-wider text-[var(--ink-4)]">
                 <tr>
                   <th className="px-3 py-2.5">Quote</th>
                   <th className="px-3 py-2.5">Customer</th>

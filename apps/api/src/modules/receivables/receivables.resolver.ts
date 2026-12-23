@@ -123,7 +123,7 @@ export class ReceivablesResolver {
     @Context() ctx: GraphqlRequestContext,
     @Args('reason', { type: () => String, nullable: true }) reason?: string,
   ) {
-    const user = await requireRoles(this.prisma, ctx, ['admin', 'owner']);
+    const user = await requireRoles(this.prisma, ctx, ['admin', 'owner'], 'payments.manage');
     return this.receivables.voidCustomerPayment(id, user.id, reason);
   }
 
@@ -136,7 +136,7 @@ export class ReceivablesResolver {
     @Args('refundMode', { type: () => String, nullable: true }) refundMode?: string,
     @Args('shownAmount', { type: () => Float, nullable: true, description: 'The amount the person confirmed; refused if it changed.' }) shownAmount?: number,
   ) {
-    const user = await requireRoles(this.prisma, ctx, ['admin', 'owner']);
+    const user = await requireRoles(this.prisma, ctx, ['admin', 'owner'], 'payments.manage');
     return this.receivables.refundOrderAdvance(paymentId, reason, user.id, refundMode, shownAmount);
   }
 
@@ -171,7 +171,7 @@ export class ReceivablesResolver {
     @Args('reason', { type: () => String }) reason: string,
     @Context() ctx: GraphqlRequestContext,
   ) {
-    const user = await requireRoles(this.prisma, ctx, ['admin', 'owner']);
+    const user = await requireRoles(this.prisma, ctx, ['admin', 'owner'], 'payments.manage');
     return this.receivables.voidSalesInvoice(id, reason, user.id);
   }
 
@@ -218,7 +218,7 @@ export class ReceivablesResolver {
     @Args('input') input: CustomerCreditProfileInput,
     @Context() ctx: GraphqlRequestContext,
   ) {
-    const user = await requireRoles(this.prisma, ctx, ['admin', 'owner', 'sales_manager']);
+    const user = await requireRoles(this.prisma, ctx, ['admin', 'owner', 'sales_manager'], 'payments.manage');
     return this.receivables.upsertCreditProfile(customerId, input, user.id);
   }
 

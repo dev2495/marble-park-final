@@ -8,7 +8,7 @@ import { HELP_GUIDES, WHATS_NEW } from '@/lib/help-content';
 const ROLES = ['All', 'Sales', 'Office', 'Inventory', 'Dispatch', 'Owner'];
 const TODAY_WORKFLOWS = [
   { id: 'showroom-scan-intent', title: 'Sales: scan to intent', summary: 'Scan a showroom QR into a new lead or editable intent, verify the item, then save.', href: '/dashboard/leads/new', icon: ScanLine },
-  { id: 'setup-master-data', title: 'Tiles: design to variant', summary: 'Create catalogue design, governed size and the permanent inwardable warehouse SKU.', href: '/dashboard/master-data/tiles', icon: Grid3X3 },
+  { id: 'setup-master-data', title: 'Tiles: design to variant', summary: 'Create catalogue design, size and the permanent inwardable warehouse SKU.', href: '/dashboard/master-data/tiles', icon: Grid3X3 },
   { id: 'procurement-inward', title: 'Inward: PO or manual GRN', summary: 'Receive boxes/pieces into an exact costed lot, then hand that GRN to labels.', href: '/dashboard/procurement', icon: PackageCheck },
   { id: 'display-assets', title: 'Display: stock or vendor sample', summary: 'Issue from an exact lot, or register a genuine non-stock vendor display.', href: '/dashboard/inventory/display-assets', icon: Store },
 ];

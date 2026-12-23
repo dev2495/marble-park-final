@@ -1,6 +1,6 @@
 'use client';
 
-import { useDeferredValue, useEffect, useMemo, useState } from 'react';
+import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { gql, useApolloClient, useMutation, useQuery } from '@apollo/client';
@@ -119,6 +119,8 @@ export default function StockAlertPolicyPage() {
   const [loadingMore, setLoadingMore] = useState(false);
   const apollo = useApolloClient();
   const [rows, setRows] = useState<any[]>([]);
+  const [listReset, setListReset] = useState(0);
+  const listVersion = useRef(0); // raised whenever the list starts again, so a late "Load more" answer is dropped
   const [selected, setSelected] = useState<Record<string, boolean>>({});
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
   const [bulkWarning, setBulkWarning] = useState('5');
@@ -171,9 +173,12 @@ export default function StockAlertPolicyPage() {
     if (meData?.me && !allowed) router.replace('/dashboard/inventory');
   }, [meLoading, meData, allowed, router]);
 
+  // Only a real answer fills the list. A stand-in list made on every draw kept this running for ever
+  // while loading or after an error. `listReset` refills it when a filter ends up where it was.
+  const loadedItems: any[] | undefined = data?.stockAlertPolicies?.items;
   useEffect(() => {
-    if (!cursor && !loading) {
-      const items = payload.items || [];
+    if (!cursor && !loading && loadedItems) {
+      const items = loadedItems;
       setRows(items);
       setDrafts((prev) => {
         const next = { ...prev };
@@ -183,7 +188,7 @@ export default function StockAlertPolicyPage() {
         return next;
       });
     }
-  }, [payload.items, cursor, loading]);
+  }, [loadedItems, cursor, loading, listReset]);
 
   const selectedIds = Object.keys(selected).filter((id) => selected[id]);
   const allSelected = rows.length > 0 && rows.every((row) => selected[row.id]);
@@ -192,6 +197,8 @@ export default function StockAlertPolicyPage() {
   const resetPage = (fn: () => void) => {
     setCursor('');
     setRows([]);
+    setListReset((count) => count + 1);
+      listVersion.current += 1;
     setSelected({});
     setStatusMessage('');
     setActionError('');
@@ -202,15 +209,17 @@ export default function StockAlertPolicyPage() {
     const after = cursor ? moreCursor : payload.nextCursor;
     if (!after || loading || loadingMore) return;
     setLoadingMore(true);
+    const version = listVersion.current;
     let result: any;
     try {
       result = await apollo.query({ query: POLICIES, variables: { search: deferredSearch || undefined, category: category || undefined, brand: brand || undefined, alertState: alertState || undefined, take: 50, cursor: after }, fetchPolicy: 'no-cache' });
     } catch (failure: any) {
-      setActionError(String(failure?.message || 'More items could not be loaded'));
+      if (version === listVersion.current) setActionError(String(failure?.message || 'More items could not be loaded'));
       setLoadingMore(false);
       return;
     }
     setLoadingMore(false);
+    if (version !== listVersion.current) return;
     const nextRows = result.data?.stockAlertPolicies?.items || [];
     setMoreCursor(result.data?.stockAlertPolicies?.nextCursor || null);
     setRows((current) => {
@@ -291,6 +300,8 @@ export default function StockAlertPolicyPage() {
       await bulkUpdate({ variables: { input } });
       setCursor('');
       setRows([]);
+      setListReset((count) => count + 1);
+      listVersion.current += 1;
       setSelected({});
       setStatusMessage(`Saved ${input.length} selected SKU polic${input.length === 1 ? 'y' : 'ies'}.`);
       await refetch();
@@ -327,6 +338,8 @@ export default function StockAlertPolicyPage() {
       });
       setCursor('');
       setRows([]);
+      setListReset((count) => count + 1);
+      listVersion.current += 1;
       setSelected({});
       setStatusMessage(`Applied warning ${warning} / critical ${critical} to ${selectedIds.length} SKU(s).`);
       await refetch();
@@ -392,7 +405,7 @@ export default function StockAlertPolicyPage() {
             </p>
           </div>
           <Link href="/dashboard/inventory" className="text-sm font-semibold text-[var(--brand-700)] hover:underline">
-            Inventory tower →
+            Back to inventory →
           </Link>
         </div>
 
@@ -430,7 +443,7 @@ export default function StockAlertPolicyPage() {
             placeholder="Search SKU, name, brand…"
             className="h-[42px] min-w-[240px] rounded-xl border border-[var(--line)] bg-white px-3 text-sm outline-none focus:border-[var(--brand-500)]"
           />
-          <select
+          <select aria-label="Category"
             value={category}
             onChange={(e) => resetPage(() => setCategory(e.target.value))}
             className="h-[42px] rounded-xl border border-[var(--line)] bg-white px-3 text-sm"
@@ -438,7 +451,7 @@ export default function StockAlertPolicyPage() {
             <option value="">All categories</option>
             {categories.map((value) => <option key={value} value={value}>{value}</option>)}
           </select>
-          <select
+          <select aria-label="Brand"
             value={brand}
             onChange={(e) => resetPage(() => setBrand(e.target.value))}
             className="h-[42px] rounded-xl border border-[var(--line)] bg-white px-3 text-sm"
@@ -544,8 +557,8 @@ export default function StockAlertPolicyPage() {
                   <td colSpan={7} className="px-4 py-12 text-center">
                     <BellRing className="mx-auto h-8 w-8 text-[var(--brand-600)]" />
                     <p className="mt-3 font-semibold text-[var(--ink)]">No SKUs match this filter.</p>
-                    <p className="mt-1 text-sm text-[var(--ink-4)]">Clear filters or open the inventory tower to add balances.</p>
-                    <Link href="/dashboard/inventory" className="mt-3 inline-block text-sm font-semibold text-[var(--brand-700)]">Inventory tower</Link>
+                    <p className="mt-1 text-sm text-[var(--ink-4)]">Clear filters or open Inventory to add stock.</p>
+                    <Link href="/dashboard/inventory" className="mt-3 inline-block text-sm font-semibold text-[var(--brand-700)]">Open Inventory</Link>
                   </td>
                 </tr>
               ) : null}

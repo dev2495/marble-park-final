@@ -207,8 +207,8 @@ export default function InventoryPage() {
       <section className="mp-page-header">
         <div className="contents">
           <div className="min-w-0 max-w-4xl">
-            <p className="mp-eyebrow">Inventory control tower</p>
-            <h1 className="mp-page-title">One view for on-hand truth, reservations and what still needs inward.</h1>
+            <p className="mp-eyebrow">Inventory</p>
+            <h1 className="mp-page-title">What is in stock, what is reserved and what is still to come.</h1>
             <p className="mp-page-sub">Product Master records remain visible at zero stock. Physical availability changes only through opening stock, GRN, reservation, dispatch, return, or approved adjustment.</p>
           </div>
           <div className="mp-page-actions">

@@ -72,6 +72,19 @@ Then run the repository smoke suites with `API_URL=https://${APP_HOST}/graphql`
 and `WEB_URL=https://${APP_HOST}`. Verify desktop, tablet, and mobile routes in a
 real browser before handing over the owner credentials.
 
+### Putting a backup back
+
+```bash
+tmux            # so a dropped connection does not stop it half way
+sudo ./restore.sh /srv/marble-park/backups/<timestamp>
+```
+
+It checks the files, loads the backup into a separate database and unpacks the files next to the
+live ones. It then shows the figures in the backup beside the live ones and asks you to type
+`RESTORE`. Until then live keeps running and nothing is changed. The swap itself takes seconds.
+The database and files that were live are kept under a dated name, which the script prints; delete
+them by hand once you are sure. If the swap fails, the script puts the previous data back.
+
 Local backups are included in the initial server-only deployment. An S3 target
 can be added later by setting `BACKUP_S3_URI` and attaching a narrowly scoped IAM
 instance profile, but that is intentionally not created without client approval.

@@ -191,8 +191,8 @@ export class ImportsService {
     instructions.getCell('A1').alignment = { vertical: 'middle', horizontal: 'left' };
     const instructionRows = [
       ['1', 'Use the Product Master tab', 'Enter one new saleable design/SKU per row. Do not rename the sheet or headers.'],
-      ['2', 'Read the column labels', 'A red header with * is required. Every SKU needs a positive MRP and governed price basis/UOM/source/effective date. NRP and floor price are optional.'],
-      ['3', 'Choose governed values', 'Dropdowns come from live master data at download time. Category, brand, finish and tax are required. Tile rows also require Tile Design Code. Set price as PIECE / PC, AREA / SQM, or AREA / SQFT. Coverage Per Pack is always SQFT per stock pack.'],
+      ['2', 'Read the column labels', 'A red header with * is required. Every SKU needs a positive MRP and price basis/UOM/source/effective date. NRP and floor price are optional.'],
+      ['3', 'Choose values', 'Dropdowns come from live master data at download time. Category, brand, finish and tax are required. Tile rows also require Tile Design Code. Set price as PIECE / PC, AREA / SQM, or AREA / SQFT. Coverage Per Pack is always SQFT per stock pack.'],
       ['4', 'Add a product image', 'Optional: paste a public HTTPS image URL or use Excel Insert > Pictures > Place over cells. Keep one JPG/PNG/WebP picture inside the Product Image cell on that row. Do not use Place in Cell.'],
       ['5', 'Preview before creation', 'Upload the workbook in Excel Import Center. Nothing is written until every row passes and you explicitly confirm.'],
       ['6', 'Existing SKUs are protected', 'Bulk import creates new SKUs only. Edit existing products individually in Product Master; the SKU code itself remains locked.'],
@@ -735,7 +735,7 @@ export class ImportsService {
     if (!row.brand) errors.push('Brand is required. Create it in Brand Master before importing');
     if (!row.finish) errors.push('Finish is required. Create it in Finish Master before importing');
     if (!row.hasTaxClass) errors.push('Tax Code is required');
-    if (this.key(row.category) === 'tiles' && (!row.hasDesignCode || !row.designCode)) errors.push('Tile Design Code is required for Tiles so all size and finish variants share one governed design');
+    if (this.key(row.category) === 'tiles' && (!row.hasDesignCode || !row.designCode)) errors.push('Tile Design Code is required for Tiles so all size and finish variants share one design');
     if (this.key(row.category) === 'tiles' && (!row.hasDesignName || !row.designName)) errors.push('Tile Design Name is required for Tiles and remains independent of the size/finish variant name');
     if (!row.hasDefaultMrpInclusive || !Number.isFinite(row.defaultMrpInclusive) || row.defaultMrpInclusive <= 0) errors.push('Default MRP incl GST is required and must be greater than zero for every new SKU');
     if (row.hasDefaultNrpInclusive && (!Number.isFinite(row.defaultNrpInclusive) || row.defaultNrpInclusive <= 0)) errors.push('Default NRP incl GST must be greater than zero');

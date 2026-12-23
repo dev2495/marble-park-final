@@ -794,7 +794,7 @@ export default function TileWorkspacePage() {
               Tile design, variant and display workspace
             </h1>
             <p className="mp-page-sub">
-              Design owns code, name, governed brand and imagery. Size owns
+              Design owns code, name, brand and photos. Size owns
               geometry. Variant owns finish, immutable warehouse SKU and
               packing. Every inward posts to a variant lot; every display is a
               separately audited asset.
@@ -1617,7 +1617,7 @@ export default function TileWorkspacePage() {
                     });
                   }}
                   options={sizes.map((x: any) => ({ value: x.id, label: `${x.code} · ${x.name}`, description: x.pcsPerBox ? `${x.pcsPerBox} pc / box` : undefined, keywords: `${x.widthMm || ""} ${x.heightMm || ""}` }))}
-                  placeholder="Select governed size"
+                  placeholder="Select size"
                   searchPlaceholder="Search size or dimensions…"
                 />
               </label>
@@ -1704,7 +1704,7 @@ export default function TileWorkspacePage() {
                 Allow loose-piece inward and sale
               </label>
               <div className="rounded-xl bg-[#f8f4ef] p-4">
-                <p className="text-xs font-black uppercase tracking-[0.18em] text-[#9f342d]">Governed tile selling policy</p>
+                <p className="text-xs font-black uppercase tracking-[0.18em] text-[#9f342d]">Tile selling price rules</p>
                 <p className="mt-1 text-xs text-[var(--ink-4)]">Choose the tile selling unit, then enter MRP in that unit. NRP and floor use the same unit. Stock remains in boxes and pieces; actual cost comes from PO → GRN → inventory lot.</p>
                 <div className="mt-3 grid gap-3 sm:grid-cols-2">
                 <label className="block text-xs font-semibold text-[var(--ink-4)]">Tile rate unit *

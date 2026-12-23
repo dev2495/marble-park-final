@@ -65,7 +65,7 @@ try {
   await page.waitForURL(/\/dashboard\/reports\/setup#accounting/);
   await page.getByRole('heading', { name: /make missing report data actionable/i }).waitFor();
   for (const source of ['Targets and budgets', 'Historical quoted margin', 'Realised gross margin', 'Master-data readiness', 'Supplier payables', 'Accounting statements']) await page.getByText(source, { exact: true }).waitFor();
-  await page.getByRole('button', { name: /save governed target/i }).waitFor();
+  await page.getByRole('button', { name: /save target/i }).waitFor();
   await page.screenshot({ path: path.join(outputDir, '02-data-readiness-desktop.png'), fullPage: true });
 
   await page.setViewportSize({ width: 390, height: 844 });

@@ -34,7 +34,7 @@ export function tilePricingChoice(
 export function tileCoveragePerPack(coveragePerPackSqFt: unknown, areaUom: string): number {
   const coverage = Number(coveragePerPackSqFt);
   if (!Number.isFinite(coverage) || coverage <= 0) {
-    throw new BadRequestException('Area-priced tile needs positive governed SQFT coverage per pack');
+    throw new BadRequestException('Area-priced tile needs positive SQFT coverage per pack');
   }
   const unit = String(areaUom || '').trim().toUpperCase();
   if (unit === 'SQFT') return coverage;
@@ -59,7 +59,7 @@ export function convertTileRate(
   if (source === target) return Number(rate.toFixed(2));
   const pieces = Number(piecesPerPack);
   if (!Number.isInteger(pieces) || pieces <= 0) {
-    throw new BadRequestException('Tile rate conversion needs positive governed pieces per pack');
+    throw new BadRequestException('Tile rate conversion needs positive pieces per pack');
   }
   const unitsPerPack = (unit: string) => unit === 'PC' ? pieces : tileCoveragePerPack(coveragePerPackSqFt, unit);
   const converted = rate * unitsPerPack(source) / unitsPerPack(target);

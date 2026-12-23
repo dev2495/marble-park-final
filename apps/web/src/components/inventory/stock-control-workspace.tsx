@@ -60,7 +60,7 @@ export function StockControlWorkspace({
           <div className="pointer-events-none absolute inset-y-0 right-0 w-1/3 bg-[radial-gradient(circle_at_90%_10%,rgba(157,42,36,0.10),transparent_64%)]" />
           <div className="relative flex flex-col justify-between gap-4 lg:flex-row lg:items-end">
             <div>
-              <p className="text-[11px] font-black uppercase tracking-[0.18em] text-[var(--brand-700)]">Inventory truth · one workspace</p>
+              <p className="text-[11px] font-black uppercase tracking-[0.18em] text-[var(--brand-700)]">Stock control</p>
               <h1 className="mt-2 font-display text-3xl font-bold tracking-[-0.03em] text-[var(--ink)]">{title}</h1>
               <p className="mt-2 max-w-3xl text-sm font-medium leading-6 text-[var(--ink-3)]">{description}</p>
             </div>

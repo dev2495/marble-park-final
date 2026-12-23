@@ -59,7 +59,7 @@ export class IntentsResolver {
 
   @Mutation(() => GraphQLJSON)
   async createIntent(@Args('input') input: CreateIntentInputDto, @Context() ctx: GraphqlRequestContext) {
-    const user = await requireRoles(this.prisma, ctx, ['admin', 'owner', 'sales_manager', 'sales', 'office_staff']);
+    const user = await requireRoles(this.prisma, ctx, ['admin', 'owner', 'sales_manager', 'sales', 'office_staff'], 'quotes.manage');
     return this.intents.create(input as any, { id: user.id, role: user.role });
   }
 
@@ -75,7 +75,7 @@ export class IntentsResolver {
 
   @Mutation(() => GraphQLJSON)
   async submitIntent(@Args('id', { type: () => ID }) id: string, @Context() ctx: GraphqlRequestContext) {
-    const user = await requireRoles(this.prisma, ctx, ['admin', 'owner', 'sales_manager', 'sales', 'office_staff']);
+    const user = await requireRoles(this.prisma, ctx, ['admin', 'owner', 'sales_manager', 'sales', 'office_staff'], 'quotes.manage');
     return this.intents.submit(id, { id: user.id, role: user.role });
   }
 
@@ -101,7 +101,7 @@ export class IntentsResolver {
     @Context() ctx: GraphqlRequestContext,
     @Args('message', { nullable: true }) message?: string,
   ) {
-    const user = await requireRoles(this.prisma, ctx, ['admin', 'owner', 'sales_manager', 'sales']);
+    const user = await requireRoles(this.prisma, ctx, ['admin', 'owner', 'sales_manager', 'sales'], 'quotes.manage');
     return this.intents.requestChanges(id, { id: user.id, role: user.role }, message);
   }
 
@@ -111,13 +111,13 @@ export class IntentsResolver {
     @Context() ctx: GraphqlRequestContext,
     @Args('reason', { nullable: true }) reason?: string,
   ) {
-    const user = await requireRoles(this.prisma, ctx, ['admin', 'owner', 'sales_manager', 'sales', 'office_staff']);
+    const user = await requireRoles(this.prisma, ctx, ['admin', 'owner', 'sales_manager', 'sales', 'office_staff'], 'quotes.manage');
     return this.intents.cancel(id, { id: user.id, role: user.role }, reason);
   }
 
   @Mutation(() => GraphQLJSON)
   async startQuoteRevision(@Args('quoteId') quoteId: string, @Context() ctx: GraphqlRequestContext) {
-    const user = await requireRoles(this.prisma, ctx, ['admin', 'owner', 'sales_manager', 'sales', 'office_staff']);
+    const user = await requireRoles(this.prisma, ctx, ['admin', 'owner', 'sales_manager', 'sales', 'office_staff'], 'quotes.manage');
     return this.intents.startRevisionFromQuote(quoteId, { id: user.id, role: user.role });
   }
 }

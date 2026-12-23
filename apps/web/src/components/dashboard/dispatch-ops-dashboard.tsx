@@ -177,7 +177,7 @@ export function DispatchOpsDashboard({ effectiveRole, user }: { effectiveRole: s
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
                     <p className="truncate text-sm font-semibold text-[#18181b]">{j.customer?.name || 'Customer'}</p>
-                    <p className="mt-0.5 truncate text-[11px] text-[#71717a]"><MapPin className="-mt-0.5 mr-1 inline h-3 w-3" />{j.siteAddress || 'No address'}</p>
+                    <p className="mt-0.5 truncate text-[11px] text-[var(--ink-4)]"><MapPin className="-mt-0.5 mr-1 inline h-3 w-3" />{j.siteAddress || 'No address'}</p>
                   </div>
                   <span className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-semibold uppercase mp-kpi-icon-${STATUS_TONE[j.status] || 'neutral'}`}>{STATUS_LABEL[j.status] || j.status}</span>
                 </div>
@@ -198,9 +198,9 @@ export function DispatchOpsDashboard({ effectiveRole, user }: { effectiveRole: s
               <li key={j.id} className="flex items-center justify-between gap-3 rounded-r3 border border-[#fecaca] bg-[#fff5f5] px-3 py-2">
                 <div className="min-w-0">
                   <p className="truncate text-sm font-semibold text-[#18181b]">{j.customer?.name || 'Customer'}</p>
-                  <p className="truncate text-[11px] text-[#71717a]">{j.siteAddress || '—'} · due {j.dueDate ? new Date(j.dueDate).toLocaleDateString('en-IN') : '—'}</p>
+                  <p className="truncate text-[11px] text-[var(--ink-4)]">{j.siteAddress || '—'} · due {j.dueDate ? new Date(j.dueDate).toLocaleDateString('en-IN') : '—'}</p>
                 </div>
-                <span className="shrink-0 rounded-full bg-[#fecaca] px-2 py-0.5 text-xs font-semibold uppercase text-[#b91c1c]">Overdue</span>
+                <span className="shrink-0 rounded-full bg-[#fecaca] px-2 py-0.5 text-xs font-semibold uppercase text-[#991b1b]">Overdue</span>
               </li>
             ))}
           </ul>
