@@ -178,9 +178,9 @@ export async function returnOk(w: World, o: Parameters<typeof returnRaw>[1]) {
   return r.data.createReturnOrder;
 }
 
-export async function receiptRaw(w: World, o: { amount: number; salesOrderId?: string; salesInvoiceId?: string; key?: string; receivedAt?: string; backdateReason?: string; mode?: string }) {
+export async function receiptRaw(w: World, o: { amount: number; salesOrderId?: string; salesInvoiceId?: string; key?: string; receivedAt?: string; mode?: string }) {
   return w.s.gqlRaw(`mutation($input: CustomerPaymentInput!) { recordCustomerPayment(input: $input) }`, {
-    input: { customerId: w.customer.id, salesOrderId: o.salesOrderId, salesInvoiceId: o.salesInvoiceId, paymentMode: o.mode || 'upi', amount: o.amount, autoAllocate: true, receivedAt: o.receivedAt, backdateReason: o.backdateReason, idempotencyKey: o.key || `HT-PAY-${stamp()}` },
+    input: { customerId: w.customer.id, salesOrderId: o.salesOrderId, salesInvoiceId: o.salesInvoiceId, paymentMode: o.mode || 'upi', reference: o.mode === 'cash' ? undefined : 'HT-REF', amount: o.amount, autoAllocate: true, receivedAt: o.receivedAt, idempotencyKey: o.key || `HT-PAY-${stamp()}` },
   });
 }
 

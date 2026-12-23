@@ -5,26 +5,34 @@ import { inventoryTruthByProduct, zeroInventoryTruth } from '../common/inventory
 import { NotificationsService } from '../notifications/notifications.service';
 import { nextDocumentNumber } from '../common/sequence';
 import { applyStockPostingTx, syncSalesOrderLinesForQuoteTx } from '../common/stock-posting';
-import { fillBackordersForProductsTx } from '../common/backorder-fill';
-import { isFraction, wholeQuantity } from '../common/whole-quantity';
+import { fillBackordersForProductsTx, sellingText } from '../common/backorder-fill';
+import { customerCounts } from '../common/customer-has';
+import { cancelSlipsTx } from '../dispatch/cancel-slips';
+import { refuseWalkIn } from '../common/counter-orders';
+import { isFraction, sellingQuantityOf, storedQuantity, wholeQuantity } from '../common/whole-quantity';
 import { releaseReservedLotsTx, reservableLotQuantityTx, reserveAvailableLotsTx } from '../common/lot-allocation';
-import { stockFactor, tileBoxReading, toBaseQty, toSellingQtyFloor } from '../common/stock-units';
+import { isRetryableTransactionError } from '../common/serializable-retry';
+import { isAreaStock, sameUnitTotal, stockFactor, tidyQuantity, tileBoxReading, toBaseQty, toSellingQtyFloor } from '../common/stock-units';
 import { commercialTotalsFromLines, priceQuoteLines, RETAIL_LADDER_VERSION } from '../common/pricing';
 import { ProductsService } from '../products/products.service';
 import { ulid } from 'ulid';
 import { randomBytes } from 'crypto';
 import { StoredImageService } from '../assets/stored-image.service';
-import { ReceivablesService, refundedFrom } from '../receivables/receivables.service';
+import { refundedFrom } from '../receivables/receivables.service';
 import { tileCoveragePerPack, tilePricingChoice } from '../common/tile-pricing-unit';
 import { quoteLineKey as sharedQuoteLineKey } from '@marble-park/pricing-contract/quote-line-key';
 import { Prisma } from '@prisma/client';
 import { billToName, resolveBillToTx, sameBillTo } from '../billing-parties/bill-to';
 import { assertOneOffOrderStockTx } from '../common/one-off';
+import { readOptionalReason, readReason, saveReasonUse } from '../reasons/reasons';
 import { cancelOrderItemsOnPoTx, openPurchaseOrdersOfOrder } from '../common/incoming-cover';
 import { ACTIVE_DEMAND_STATUSES, demandNotOnPoQuantity, demandOnPurchaseOrder, settleDemandOfCancelledOrderTx } from '../common/demand-status';
 import { addToUnits, loadWaitingSupply, unitLabel, unitsText, waitingDetail, type UnitQuantity } from '../fulfilment/order-readings';
 import { takeStockForNewOrderTx } from '../fulfilment/order-changes.service';
 import { loadOrderMoney } from '../receivables/order-money';
+import { PaymentRequestsService } from '../receivables/payment-requests.service';
+import { paymentDate, paymentReference } from '../receivables/payment-date';
+import { addMoney, parseCharges } from '../common/charges';
 import { assertCustomerCreditAvailableTx, customerCreditPositionTx } from '../receivables/credit-position';
 import { indiaDateWhere } from '../common/india-time';
 import { CUSTOMER_MOBILE_KEY_SQL, mobileKey } from '../common/phone';
@@ -48,6 +56,8 @@ export interface CreateQuoteInput {
   saveAsDraft?: boolean;
   /** Bill-to as JSON (or object); null/empty = the customer. Left out on a revision: copied from the quote it revises. */
   billTo?: unknown;
+  /** Freight, loading and unloading as JSON [{ kind, label, amount }]. Left out on a revision: copied from the quote it revises. */
+  charges?: unknown;
   /** Internal only (not in GraphQL): runs inside the quote's own transaction. */
   afterCreateTx?: (tx: any, quote: any) => Promise<void>;
 }
@@ -67,6 +77,8 @@ export interface UpdateQuoteInput {
   saveAsDraft?: boolean;
   /** Bill-to as JSON (or object); null/empty = the customer. Left out = unchanged. */
   billTo?: unknown;
+  /** Freight, loading and unloading as JSON [{ kind, label, amount }]. Left out = unchanged. */
+  charges?: unknown;
 }
 
 export interface UpdateQuotePresentationInput {
@@ -86,6 +98,12 @@ export interface CreateDirectSalesOrderInput {
   notes?: string;
   lines: any[] | string;
   idempotencyKey?: string;
+  /** How the advance was paid (cash when left out), its reference and the day it came. */
+  advancePaymentMode?: string;
+  advanceReference?: string;
+  advanceReceivedAt?: string;
+  /** Freight, loading and unloading as JSON [{ kind, label, amount }]. */
+  charges?: unknown;
   /** Bill-to as JSON (or object); null/empty = the customer. */
   billTo?: unknown;
   /** Part challans are refused unless an owner overrides. */
@@ -104,6 +122,10 @@ export interface CreateSalesOrderInput {
   idempotencyKey?: string;
   promisedDate?: Date;
   paymentTerms?: string;
+  /** How the advance was paid (cash when left out), its reference and the day it came. */
+  advancePaymentMode?: string;
+  advanceReference?: string;
+  advanceReceivedAt?: string;
   /** Bill-to as JSON; left out = the quote's bill-to. */
   billTo?: unknown;
   /** Part challans are refused unless an owner overrides. */
@@ -168,6 +190,12 @@ const ADVANCE_RECEIPT_MODES = ['cash', 'upi', 'neft', 'rtgs', 'card', 'cheque', 
 function advanceReceiptMode(value: unknown): string {
   const mode = String(value || '').trim().toLowerCase();
   return ADVANCE_RECEIPT_MODES.includes(mode) ? mode : 'cash';
+}
+/** The advance as typed on a new order, checked with the same date and reference rules as every other payment. */
+function readAdvance(input: { advancePaymentMode?: string; advanceReference?: string; advanceReceivedAt?: string }, amount: number) {
+  const mode = advanceReceiptMode(input.advancePaymentMode);
+  if (!(amount > 0)) return { paymentMode: mode, reference: '', receivedAt: null, backdated: null };
+  return { paymentMode: mode, reference: paymentReference(mode, input.advanceReference), ...paymentDate(input.advanceReceivedAt, mode) };
 }
 /** Statuses after which a quote is no longer an open offer. */
 const CLOSED_QUOTE_STATUSES = ['cancelled', 'superseded', 'closed', 'lost', 'expired', 'won'];
@@ -244,13 +272,16 @@ export function quoteOwnText(value: unknown): string {
   return text && !LEGACY_QUOTE_TEXT.has(text) ? text : '';
 }
 
+/** Tiles, chemicals and stone go together on a tile quote. */
+const inTileFamily = (line: any) => isAreaStock(line) || ['tiles', 'chemicals'].includes(String(line?.category || '').trim().toLowerCase());
+
 @Injectable()
 export class QuotesService {
   constructor(
     private prisma: PrismaService,
     private notifications: NotificationsService,
     private storedImages: StoredImageService,
-    private receivables: ReceivablesService,
+    private paymentRequests: PaymentRequestsService,
   ) {}
 
   /**
@@ -365,6 +396,8 @@ export class QuotesService {
           ...quote,
           commercial: {
             ...commercial,
+            // The stored pricing is the goods; what the customer pays has the charges on top.
+            grandTotal: addMoney(commercial.grandTotal, quote.chargesTotal),
             itemCount: lines.length,
             quantity: lines.reduce((sum: number, line: any) => sum + Number(line.qty || line.quantity || 0), 0),
             pricingReady: this.isQuoteCommercialReady(quote, lines),
@@ -460,6 +493,8 @@ export class QuotesService {
       data.supersedesQuoteId ? this.prisma.quote.findUnique({ where: { id: data.supersedesQuoteId } }) : Promise.resolve(null),
     ]);
     const baseNumberForRevision = parentRow ? this.baseQuoteNumber(parentRow) : '';
+    const { charges, total: chargesTotal } = parseCharges(data.charges !== undefined ? data.charges : parentRow?.charges);
+    const quoteTotal = addMoney(pricing.totals.grandTotal, chargesTotal);
     // Who the quote is made out to (null = the customer). A revision keeps its parent's unless the screen sent one.
     const requestedBillTo = await resolveBillToTx(this.prisma, customerId, data.billTo);
     const billTo = requestedBillTo !== undefined
@@ -507,7 +542,7 @@ export class QuotesService {
                 title: data.projectName || data.title || 'Retail quote opportunity',
                 source: 'Quote desk',
                 stage: 'quoted',
-                expectedValue: pricing.totals.grandTotal,
+                expectedValue: quoteTotal,
                 lastContactAt: new Date(),
                 nextActionAt: new Date(Date.now() + 86400000 * 2),
                 notes: 'Auto-created from quote builder.',
@@ -546,7 +581,9 @@ export class QuotesService {
               status: incompletePricing ? 'incomplete_pricing' : pricing.requiresApproval ? 'pending_approval' : 'draft',
               approvalStatus: incompletePricing ? 'incomplete' : pricing.requiresApproval ? 'pending' : 'approved',
               discountPercent: pricing.quoteDiscountPercent,
-              commercialTotal: pricing.totals.grandTotal,
+              charges,
+              chargesTotal,
+              commercialTotal: quoteTotal,
               quoteDiscountMode: pricing.quoteDiscountMode,
               quoteDiscountValue: pricing.quoteDiscountValue,
               pricingVersion: RETAIL_LADDER_VERSION,
@@ -569,7 +606,7 @@ export class QuotesService {
                 availabilityIssues,
                 pricing: pricing.totals,
                 discountPercent: pricing.quoteDiscountPercent,
-                total: pricing.totals.grandTotal,
+                total: quoteTotal,
                 requiresPriceApproval: pricing.requiresApproval,
                 pricingReadiness: pricing.pricingErrors,
                 displayMode,
@@ -655,7 +692,9 @@ export class QuotesService {
     if (expectedUpdatedAt && !Number.isNaN(expectedUpdatedAt.getTime()) && Math.abs(new Date(current.updatedAt).getTime() - expectedUpdatedAt.getTime()) > 1) {
       throw new BadRequestException({ message: 'Someone else saved this quote after you opened it. Reload to see their changes, then make yours again.', code: 'QUOTE_EDIT_CLASH' });
     }
-    if (data.discountPercent !== undefined || data.lines !== undefined || data.quoteType !== undefined) {
+    const nextCharges = parseCharges(data.charges !== undefined ? data.charges : current.charges);
+    const chargesChanged = JSON.stringify(nextCharges.charges) !== JSON.stringify(parseCharges(current.charges).charges);
+    if (data.discountPercent !== undefined || data.lines !== undefined || data.quoteType !== undefined || chargesChanged) {
       const [existingOrders, carriedLines] = await Promise.all([
         this.prisma.salesOrder.count({ where: { quoteId: id, status: { not: 'cancelled' } } }),
         this.prisma.quoteLine.count({ where: { quoteId: id, orderedQuantity: { gt: 0 } } }),
@@ -673,6 +712,7 @@ export class QuotesService {
     const saveAsDraft = Boolean((data as any).saveAsDraft);
     const updateData: any = { ...data };
     delete updateData.saveAsDraft;
+    delete updateData.charges;
     // Bill-to: changed while the quote can be edited; once it has an order, the order holds it.
     delete updateData.billTo;
     let billToChange: { from: any; to: any } | null = null;
@@ -686,7 +726,7 @@ export class QuotesService {
     const currentServerMeta = this.serverMeta(current.quoteMeta);
     const actorId = actorUserId || current.ownerId;
     let revisionBump: { versionNumber: number; quoteNumber: string; previousNumber: string; previousTotal: number } | null = null;
-    if (data.discountPercent !== undefined || data.lines !== undefined || data.quoteType !== undefined) {
+    if (data.discountPercent !== undefined || data.lines !== undefined || data.quoteType !== undefined || chargesChanged) {
       const assertedLines = await this.persistQuoteLineImages(data.lines !== undefined
         ? this.withTaxTreatment(await this.assertQuoteLines(data.lines, 'updating a quote', true, saveAsDraft), this.quoteTaxTreatment(current))
         : await this.assertQuoteLines(current.lines, 'updating a quote'));
@@ -705,7 +745,7 @@ export class QuotesService {
       updateData.lines = this.withMrpConfirmation(pricing.lines, saveAsDraft ? null : actorId);
       const actorName = await this.actorName(actorId);
       const nowIso = new Date().toISOString();
-      const commercialChanged = this.commercialSignature(current.lines, this.quoteDiscountForQuote(current), currentType)
+      const commercialChanged = chargesChanged || this.commercialSignature(current.lines, this.quoteDiscountForQuote(current), currentType)
         !== this.commercialSignature(assertedLines, nextDiscount, quoteType);
       // Editing a confirmed quote saves a lettered revision of the same quote:
       // one number family, one live PDF, no second quote.
@@ -730,7 +770,9 @@ export class QuotesService {
         currentServerMeta.confirmedAt = nowIso;
       }
       updateData.discountPercent = pricing.quoteDiscountPercent;
-      updateData.commercialTotal = pricing.totals.grandTotal;
+      updateData.charges = nextCharges.charges;
+      updateData.chargesTotal = nextCharges.total;
+      updateData.commercialTotal = addMoney(pricing.totals.grandTotal, nextCharges.total);
       updateData.quoteDiscountMode = pricing.quoteDiscountMode;
       updateData.quoteDiscountValue = pricing.quoteDiscountValue;
       updateData.pricingVersion = RETAIL_LADDER_VERSION;
@@ -753,14 +795,14 @@ export class QuotesService {
         availabilityIssues: await this.getAvailabilityIssues(pricing.lines),
         pricing: pricing.totals,
         discountPercent: pricing.quoteDiscountPercent,
-        total: pricing.totals.grandTotal,
+        total: updateData.commercialTotal,
         requiresPriceApproval: pricing.requiresApproval,
         pricingReadiness: pricing.pricingErrors,
         ...(pricing.requiresApproval ? {} : { autoApprovedAt: new Date().toISOString() }),
       };
     }
     if (data.displayMode !== undefined) updateData.displayMode = this.normalizeDisplayMode(data.displayMode);
-    const commercialChange = data.discountPercent !== undefined || data.lines !== undefined || data.quoteType !== undefined;
+    const commercialChange = data.discountPercent !== undefined || data.lines !== undefined || data.quoteType !== undefined || chargesChanged;
     if (data.quoteMeta !== undefined && !commercialChange) {
       const metadataLines = await this.assertQuoteLines((await this.findById(id)).lines, 'updating quote metadata');
       const metadataType = this.normalizeQuoteType(current.quoteType || this.parseQuoteMeta(data.quoteMeta).quoteType, metadataLines);
@@ -960,6 +1002,9 @@ export class QuotesService {
       architectName: quote.architectName,
       lines,
       quoteMeta,
+      // A selection shows no prices, so its charges stay out too.
+      charges: quote.displayMode === 'selection' ? [] : quote.charges || [],
+      chargesTotal: quote.displayMode === 'selection' ? 0 : Number(quote.chargesTotal || 0),
       // Who the quote is made out to (null = the customer), so the shared PDF prints the same name as the staff PDF.
       billTo: quote.billTo || null,
       customer: { name: customer.name, mobile: customer.mobile, phone: customer.phone, siteAddress: customer.siteAddress, city: customer.city, coverImage: customer.coverImage, architectName: customer.architectName, designerName: customer.designerName },
@@ -1131,11 +1176,14 @@ export class QuotesService {
 
   /** The customer said no. Needs a reason; a quote with a live order cannot be lost (cancel the order first). */
   async markQuoteLost(id: string, reasonInput: string, actorUserId: string) {
-    const reason = String(reasonInput || '').replace(/\s+/g, ' ').trim().slice(0, 500);
-    if (!reason) throw new BadRequestException('Enter why the customer did not go ahead.');
+    const given = await readReason(this.prisma, 'quote_lost', reasonInput, { missing: 'Enter why the customer did not go ahead.' });
+    const reason = given.text;
     const quote = await this.findById(id);
     if (CLOSED_QUOTE_STATUSES.includes(quote.status) || quote.supersededByQuoteId) throw new BadRequestException(`This quote is already ${quote.supersededByQuoteId ? 'replaced by a newer version' : quote.status.replace(/_/g, ' ')}.`);
     const updated = await this.prisma.$transaction(async (tx) => {
+      // Locks the quote and reads it again: pressed twice, the second press finds it lost already.
+      const claimed = await tx.quote.updateMany({ where: { id, status: { notIn: CLOSED_QUOTE_STATUSES } }, data: { updatedAt: new Date() } });
+      if (!claimed.count) throw new BadRequestException('This quote was already closed. Refresh the page.');
       const family = await this.quoteFamilyTx(tx, id);
       const liveOrders = await tx.salesOrder.count({ where: { quoteId: { in: family.ids }, status: { not: 'cancelled' } } });
       if (liveOrders) throw new BadRequestException('This quote has an order. Cancel the order first, or use Close remaining for what was not ordered.');
@@ -1152,6 +1200,7 @@ export class QuotesService {
       if (!otherLiveOrders && !otherOpenQuotes) await tx.lead.update({ where: { id: quote.leadId }, data: { stage: 'lost', updatedAt: new Date(), lastContactAt: new Date() } });
       await tx.activity.create({ data: { id: ulid(), leadId: quote.leadId, quoteId: id, userId: actorUserId, type: 'quote_lost', message: `${quote.quoteNumber} marked lost: ${reason}` } });
       await tx.auditEvent.create({ data: { id: ulid(), actorUserId, action: 'quote.lost', entityType: 'Quote', entityId: id, summary: `Marked ${quote.quoteNumber} lost`, metadata: { reason, previousStatus: quote.status } } });
+      await saveReasonUse(tx, given, { entityType: 'Quote', entityId: id, actorUserId, amount: Number(quote.commercialTotal || 0) });
       return next;
     }, { timeout: 15000 });
     return updated;
@@ -1226,7 +1275,7 @@ export class QuotesService {
       try {
         return await this.prisma.$transaction(async (tx) => {
           const existing = await tx.salesOrder.findUnique({ where: { idempotencyKey } }).catch(() => null);
-          if (existing) return existing;
+          if (existing) return { ...existing, advanceWaiting: await this.paymentRequests.waitingOnOrderTx(tx, existing.id) };
 
           const latestQuote = await tx.quote.findUnique({ where: { id: quote.id }, include: quoteInclude } as any) as any;
           if (!latestQuote) throw new NotFoundException('Quote not found');
@@ -1246,7 +1295,10 @@ export class QuotesService {
           const selected = this.selectOrderLines(latestQuote, quoteLines as any[], requestedSelections);
           await this.assertOneOffStockTx(tx, selected.items.map((item: any) => ({ productId: item.quoteLine.productId, qty: item.quantity })));
           const commercial = priceQuoteLines(selected.lines, { mode: 'FIXED_AMOUNT', value: 0 }, { requireMrp: true, preserveAllocatedDiscount: true });
-          const totalAmount = commercial.totals.grandTotal;
+          // The first order from a quote carries its freight, loading and unloading; later ones do not repeat them.
+          const carriedBy = await this.chargesCarriedBy(tx, latestQuote.id);
+          const { charges, total: chargesTotal } = parseCharges(carriedBy ? [] : latestQuote.charges);
+          const totalAmount = addMoney(commercial.totals.grandTotal, chargesTotal);
           const advanceAmount = paymentMode === 'cash' ? Number(input.advanceAmount || 0) : 0;
           if (!Number.isFinite(advanceAmount) || advanceAmount < 0 || advanceAmount > totalAmount) {
             throw new BadRequestException('Advance amount must be between zero and the selected order total.');
@@ -1254,7 +1306,10 @@ export class QuotesService {
           if (paymentMode === 'credit') {
             await assertCustomerCreditAvailableTx(tx, latestQuote.customerId, totalAmount);
           }
-          const paymentStatus = paymentMode === 'credit' ? 'credit' : advanceAmount >= totalAmount ? 'paid' : advanceAmount > 0 ? 'advance' : 'pending_cash';
+          const advance = readAdvance(input, advanceAmount);
+          // An advance that must be confirmed first is not counted on the order until it is.
+          const countedAdvance = advanceAmount > 0 && await this.paymentRequests.waitsTx(tx, advance.paymentMode, actorUserId) ? 0 : advanceAmount;
+          const paymentStatus = paymentMode === 'credit' ? 'credit' : countedAdvance >= totalAmount ? 'paid' : countedAdvance > 0 ? 'advance' : 'pending_cash';
           const salesOrderId = ulid();
           const orderNumber = await nextDocumentNumber(tx as any, 'sales_order', 'SO', new Date(), {
             existingNumbers: async (prefixForYear) => (await tx.salesOrder.findMany({
@@ -1267,8 +1322,8 @@ export class QuotesService {
             const updated = await tx.quoteLine.updateMany({
               where: { id: item.quoteLine.id, orderedQuantity: Number(item.quoteLine.orderedQuantity || 0) },
               data: {
-                orderedQuantity: { increment: item.quantity },
-                status: Number(item.quoteLine.orderedQuantity || 0) + item.quantity >= Number(item.quoteLine.quantity || 0)
+                orderedQuantity: tidyQuantity(Number(item.quoteLine.orderedQuantity || 0) + item.quantity),
+                status: tidyQuantity(Number(item.quoteLine.orderedQuantity || 0) + item.quantity) >= Number(item.quoteLine.quantity || 0)
                   ? 'fully_ordered'
                   : 'partially_ordered',
                 updatedAt: new Date(),
@@ -1293,7 +1348,9 @@ export class QuotesService {
               paymentStatus,
               paymentTerms: String(input.paymentTerms || (paymentMode === 'credit' ? 'Net 30' : 'Cash on order')).trim(),
               promisedDate: input.promisedDate ? new Date(input.promisedDate) : new Date(Date.now() + 86400000),
-              advanceAmount,
+              advanceAmount: countedAdvance,
+              charges,
+              chargesTotal,
               totalAmount,
               quoteDiscountMode: commercial.quoteDiscountMode,
               quoteDiscountValue: commercial.quoteDiscountValue,
@@ -1306,6 +1363,7 @@ export class QuotesService {
                 quotePdf: { url: `/api/pdf/quote/${latestQuote.id}`, status: 'generated_on_request', checkedAt: new Date().toISOString() },
                 salesOrderPdf: { url: `/api/pdf/order/${salesOrderId}`, status: 'generated_on_request', checkedAt: new Date().toISOString() },
                 pricing: commercial.totals,
+                ...(chargesTotal > 0 ? { quoteChargesTaken: true } : {}),
                 generatedAt: new Date().toISOString(),
               },
               updatedAt: new Date(),
@@ -1337,10 +1395,10 @@ export class QuotesService {
           // unapplied receipt. A credit order creates no zero-value receipt;
           // it becomes receivable only when dispatched value is invoiced.
           if (advanceAmount > 0) {
-            await this.receivables.recordCustomerPaymentTx(tx, {
+            await this.paymentRequests.takeTx(tx, {
               customerId: salesOrder.customerId,
               salesOrderId: salesOrder.id,
-              paymentMode: advanceReceiptMode((input as any).advancePaymentMode),
+              ...advance,
               amount: advanceAmount,
               notes: `Advance received during ${orderNumber} conversion.`,
               autoAllocate: false,
@@ -1379,7 +1437,7 @@ export class QuotesService {
               { id: ulid(), title: 'Sales order ready for dispatch', message: `${salesOrder.orderNumber} has its own dispatch job and reservations.`, type: 'dispatch_ready', entityType: 'SalesOrder', entityId: salesOrder.id, href: '/dashboard/dispatch', targetRole: 'dispatch_ops', metadata: { quoteId: latestQuote.id, salesOrderId: salesOrder.id, salesOrderPdfUrl: `/api/pdf/order/${salesOrder.id}` } },
             ],
           }).catch(() => null);
-          return salesOrder;
+          return { ...salesOrder, advanceWaiting: advanceAmount - countedAdvance };
         }, { timeout: 20000, isolationLevel: 'Serializable' as any });
       } catch (error: any) {
         if ((error?.code === 'P2034' || error?.code === 'P2002') && attempt < 2) continue;
@@ -1389,17 +1447,30 @@ export class QuotesService {
     throw new BadRequestException('Could not safely create this sales order. Review remaining quote quantities and try again.');
   }
 
-  async createDirectSalesOrder(input: CreateDirectSalesOrderInput, actorUserId: string, actorRole = '') {
+  /** The live order of this quote (any version) that already carries its charges: { id, orderNumber } or null. */
+  private async chargesCarriedBy(tx: any, quoteId: string): Promise<{ id: string; orderNumber: string } | null> {
+    const family = await this.quoteFamilyTx(tx, quoteId);
+    return tx.salesOrder.findFirst({
+      where: { quoteId: { in: family.ids }, status: { not: 'cancelled' }, documents: { path: ['quoteChargesTaken'], equals: true } },
+      select: { id: true, orderNumber: true }, orderBy: { createdAt: 'asc' },
+    });
+  }
+
+  /** `counter`: a sale over the counter, inside the transaction that also takes the money and hands the goods over. `batches`: by line key, the batches scanned (base units). */
+  async createDirectSalesOrder(input: CreateDirectSalesOrderInput, actorUserId: string, actorRole = '', counter?: { tx: any; leadId?: string | null; batches?: Map<string, Array<{ lotId: string; quantity: number }>> }) {
+    const db: any = counter?.tx || this.prisma;
     const customerId = String(input.customerId || '').trim();
+    if (!counter) refuseWalkIn(customerId);
     const ownerId = String(input.ownerId || '').trim();
     if (!customerId) throw new BadRequestException('Select a customer.');
     if (!ownerId) throw new BadRequestException('Select the responsible sales user.');
     const [customer, owner] = await Promise.all([
-      this.prisma.customer.findUnique({ where: { id: customerId } }),
-      this.prisma.user.findUnique({ where: { id: ownerId } }),
+      db.customer.findUnique({ where: { id: customerId } }),
+      db.user.findUnique({ where: { id: ownerId } }),
     ]);
     if (!customer) throw new NotFoundException('Customer not found.');
-    if (!owner || !owner.active || !['sales', 'sales_manager', 'owner', 'admin'].includes(owner.role)) {
+    // At the counter the person selling is on the sale, whatever their role.
+    if (!owner || !owner.active || (!counter && !['sales', 'sales_manager', 'owner', 'admin'].includes(owner.role))) {
       throw new BadRequestException('Select an active sales user.');
     }
     // Same rules as a quote: Product Master MRP and unit, GST added on top,
@@ -1435,26 +1506,30 @@ export class QuotesService {
     if (commercial.totals.grandTotal <= 0) throw new BadRequestException('A direct sales order must have a positive value.');
     const paymentMode = String(input.paymentMode || '').toLowerCase() === 'credit' ? 'credit' : 'cash';
     const advanceAmount = paymentMode === 'cash' ? Number(input.advanceAmount || 0) : 0;
-    if (!Number.isFinite(advanceAmount) || advanceAmount < 0 || advanceAmount > commercial.totals.grandTotal) {
+    const { charges, total: chargesTotal } = parseCharges(input.charges);
+    const totalAmount = addMoney(commercial.totals.grandTotal, chargesTotal);
+    if (!Number.isFinite(advanceAmount) || advanceAmount < 0 || advanceAmount > totalAmount) {
       throw new BadRequestException('Advance amount must be between zero and the order total.');
     }
+    const advance = readAdvance(input, advanceAmount);
     const idempotencyKey = String(input.idempotencyKey || ulid()).trim();
     // Who the order is made out to (null = the customer).
-    const directBillTo: any = (await resolveBillToTx(this.prisma, customerId, (input as any).billTo)) || null;
+    const directBillTo: any = (await resolveBillToTx(db, customerId, (input as any).billTo)) || null;
+    const saved = <T>(work: (tx: any) => Promise<T>): Promise<T> => (counter ? work(counter.tx) : this.prisma.$transaction(work, { isolationLevel: 'Serializable', timeout: 30000 }));
 
     for (let attempt = 0; attempt < 3; attempt += 1) {
       try {
-        return await this.prisma.$transaction(async (tx) => {
+        return await saved(async (tx) => {
           const existing = await tx.salesOrder.findUnique({ where: { idempotencyKey } }).catch(() => null);
-          if (existing) return existing;
+          if (existing) return { ...existing, advanceWaiting: await this.paymentRequests.waitingOnOrderTx(tx, existing.id) };
           await this.assertOneOffStockTx(tx, lines);
           if (paymentMode === 'credit') {
-            await assertCustomerCreditAvailableTx(tx, customerId, commercial.totals.grandTotal);
+            await assertCustomerCreditAvailableTx(tx, customerId, totalAmount);
           }
-          const lead = await tx.lead.create({
+          const lead = counter?.leadId ? { id: counter.leadId } : await tx.lead.create({
             data: {
-              id: ulid(), customerId, ownerId, title: `Direct sales order for ${customer.name}`,
-              source: 'Direct sales order', stage: 'won', expectedValue: commercial.totals.grandTotal,
+              id: ulid(), customerId, ownerId, title: `${counter ? 'Counter sale' : 'Direct sales order'} for ${customer.name}`,
+              source: counter ? 'Counter sale' : 'Direct sales order', stage: 'won', expectedValue: totalAmount,
               lastContactAt: new Date(), nextActionAt: new Date(Date.now() + 86400000), notes: 'Auto-created for a direct sales order without a quotation.', updatedAt: new Date(),
             },
           });
@@ -1462,16 +1537,18 @@ export class QuotesService {
           const orderNumber = await nextDocumentNumber(tx as any, 'sales_order', 'SO', new Date(), {
             existingNumbers: async (prefixForYear) => (await tx.salesOrder.findMany({ where: { orderNumber: { startsWith: prefixForYear } }, select: { orderNumber: true } })).map((row: any) => row.orderNumber),
           });
-          const paymentStatus = paymentMode === 'credit' ? 'credit' : advanceAmount >= commercial.totals.grandTotal ? 'paid' : advanceAmount > 0 ? 'advance' : 'pending_cash';
+          // An advance that must be confirmed first is not counted on the order until it is.
+          const countedAdvance = advanceAmount > 0 && await this.paymentRequests.waitsTx(tx, advance.paymentMode, actorUserId) ? 0 : advanceAmount;
+          const paymentStatus = paymentMode === 'credit' ? 'credit' : countedAdvance >= totalAmount ? 'paid' : countedAdvance > 0 ? 'advance' : 'pending_cash';
           const salesOrder = await tx.salesOrder.create({
             data: {
-              id: salesOrderId, orderNumber, quoteId: null, idempotencyKey, leadId: lead.id, customerId, ownerId,
+              id: salesOrderId, orderNumber, quoteId: null, idempotencyKey, leadId: lead.id, customerId, ownerId, channel: counter ? 'counter' : 'order',
               billTo: directBillTo || Prisma.DbNull,
               deliverComplete: Boolean(input.deliverComplete),
               status: 'open', paymentMode, paymentStatus,
               paymentTerms: String(input.paymentTerms || (paymentMode === 'credit' ? 'Net 30' : 'Cash on order')).trim(),
               promisedDate: input.promisedDate ? new Date(input.promisedDate) : new Date(Date.now() + 86400000),
-              advanceAmount, totalAmount: commercial.totals.grandTotal, lines, notes: String(input.notes || ''),
+              advanceAmount: countedAdvance, charges, chargesTotal, totalAmount, lines, notes: String(input.notes || ''),
               quoteDiscountMode: commercial.quoteDiscountMode,
               quoteDiscountValue: commercial.quoteDiscountValue,
               pricingVersion: RETAIL_LADDER_VERSION,
@@ -1519,7 +1596,7 @@ export class QuotesService {
             }));
           }
           const source = { id: null, ownerId, customerId, quoteNumber: 'Direct order' };
-          await this.createReservationsForSalesOrder(tx, { quote: source, salesOrder, lines, salesOrderLines: orderLines, actorUserId });
+          await this.createReservationsForSalesOrder(tx, { quote: source, salesOrder, lines, salesOrderLines: orderLines, actorUserId, batches: counter?.batches });
           // "Take N from SO/…": held stock moves from other orders to this one, in this same transaction.
           await takeStockForNewOrderTx(tx, { salesOrder, takeFrom: input.takeFrom, reason: input.takeFromReason, actorUserId, idempotencyKey });
           await tx.dispatchJob.create({
@@ -1527,19 +1604,19 @@ export class QuotesService {
           });
           await this.upsertDocumentJobTx(tx, { entityType: 'SalesOrder', entityId: salesOrderId, documentType: 'sales_order_pdf', url: `/api/pdf/order/${salesOrderId}`, actorUserId, metadata: { orderNumber, source: 'direct_order' } });
           if (advanceAmount > 0) {
-            await this.receivables.recordCustomerPaymentTx(tx, { customerId, salesOrderId, paymentMode: advanceReceiptMode((input as any).advancePaymentMode), amount: advanceAmount, notes: `Advance received for ${orderNumber}.`, autoAllocate: false, idempotencyKey: `sales-order-advance:${salesOrderId}` }, actorUserId);
+            await this.paymentRequests.takeTx(tx, { customerId, salesOrderId, ...advance, amount: advanceAmount, notes: `Advance received for ${orderNumber}.`, autoAllocate: false, idempotencyKey: `sales-order-advance:${salesOrderId}` }, actorUserId);
           }
           await this.createPurchaseDemandForSalesOrderTx(tx, { quote: source, salesOrder, lines });
           await tx.activity.create({ data: { id: ulid(), leadId: lead.id, quoteId: null, userId: actorUserId, type: 'sales_order_created', message: `${orderNumber} created directly and assigned to ${owner.name}.` } });
-          await tx.notification.createMany({ data: [
+          if (!counter) await tx.notification.createMany({ data: [
             { id: ulid(), title: 'Direct sales order created', message: `${orderNumber} is assigned to you. Track fulfilment from the order register.`, type: 'sales_order_created', entityType: 'SalesOrder', entityId: salesOrderId, targetUserId: ownerId, href: `/dashboard/orders?search=${encodeURIComponent(orderNumber)}` },
             { id: ulid(), title: 'New direct order for fulfilment', message: `${orderNumber}. Review reserved and pending-inward quantities before dispatch.`, type: 'dispatch_ready', entityType: 'SalesOrder', entityId: salesOrderId, targetRole: 'dispatch_ops', href: `/dashboard/dispatch?search=${encodeURIComponent(orderNumber)}` },
           ] });
-          await tx.auditEvent.create({ data: { id: ulid(), actorUserId, action: 'sales_order.direct_create', entityType: 'SalesOrder', entityId: salesOrderId, summary: `Created direct order ${orderNumber}${directBillTo ? ` in the name of ${directBillTo.name}` : ''}`, metadata: { salesOrderId, customerId, ownerId, totalAmount: commercial.totals.grandTotal, taxTreatment: 'EXCLUSIVE', taxMode, billTo: directBillTo, ...(floorOverride ? { belowFloorApprovedBy: actorUserId, floorBreaches: commercial.floorBreaches } : {}) } } });
-          return salesOrder;
-        }, { isolationLevel: 'Serializable', timeout: 30000 });
+          await tx.auditEvent.create({ data: { id: ulid(), actorUserId, action: 'sales_order.direct_create', entityType: 'SalesOrder', entityId: salesOrderId, summary: `Created direct order ${orderNumber}${directBillTo ? ` in the name of ${directBillTo.name}` : ''}`, metadata: { salesOrderId, customerId, ownerId, totalAmount, taxTreatment: 'EXCLUSIVE', taxMode, billTo: directBillTo, ...(floorOverride ? { belowFloorApprovedBy: actorUserId, floorBreaches: commercial.floorBreaches } : {}) } } });
+          return { ...salesOrder, advanceWaiting: advanceAmount - countedAdvance };
+        });
       } catch (error: any) {
-        if ((error?.code === 'P2034' || error?.code === 'P2002') && attempt < 2) continue;
+        if (!counter && (error?.code === 'P2034' || error?.code === 'P2002') && attempt < 2) continue;
         throw error;
       }
     }
@@ -1549,7 +1626,7 @@ export class QuotesService {
   private async syncQuoteLinesTx(tx: any, quote: any, lines: any[]) {
     for (const [index, line] of this.normalizeLines(lines).entries()) {
       const key = this.quoteLineKey(line, index);
-      const quantity = Math.trunc(Number(line.qty || line.quantity || 0));
+      const quantity = storedQuantity(line);
       const mrpInclusive = line.mrpInclusive == null ? null : Number(line.mrpInclusive);
       const nrpInclusive = line.nrpInclusive == null ? null : Number(line.nrpInclusive);
       const specialRateInclusive = line.specialRateInclusive == null ? null : Number(line.specialRateInclusive);
@@ -1774,13 +1851,13 @@ export class QuotesService {
     const selectedRows: Array<{ quoteLine: any; quantity: number }> = [];
     const requested = selections.size
       ? Array.from(selections.entries()).map(([key, quantity]) => ({ key, quantity }))
-      : quoteLines.map((line: any) => ({ key: line.id, quantity: Math.max(0, Number(line.quantity || 0) - Number(line.orderedQuantity || 0) - Number(line.cancelledQuantity || 0) - Number(line.closedQuantity || 0)) })).filter((item) => item.quantity > 0);
+      : quoteLines.map((line: any) => ({ key: line.id, quantity: tidyQuantity(Math.max(0, Number(line.quantity || 0) - Number(line.orderedQuantity || 0) - Number(line.cancelledQuantity || 0) - Number(line.closedQuantity || 0))) })).filter((item) => item.quantity > 0);
 
     for (const request of requested) {
       const quoteLine = quoteLinesById.get(request.key) || quoteLinesByKey.get(request.key);
       if (!quoteLine) throw new BadRequestException('A selected line no longer belongs to this quote. Refresh the quote and try again.');
-      wholeQuantity(request.quantity, quoteLine.unit, quoteLine.sku);
-      const remaining = Math.max(0, Number(quoteLine.quantity || 0) - Number(quoteLine.orderedQuantity || 0) - Number(quoteLine.cancelledQuantity || 0) - Number(quoteLine.closedQuantity || 0));
+      sellingQuantityOf(request.quantity, rawByKey.get(quoteLine.lineKey) || (quoteLine.metadata as any)?.snapshot, quoteLine.unit, quoteLine.sku);
+      const remaining = tidyQuantity(Math.max(0, Number(quoteLine.quantity || 0) - Number(quoteLine.orderedQuantity || 0) - Number(quoteLine.cancelledQuantity || 0) - Number(quoteLine.closedQuantity || 0)));
       if (request.quantity > remaining) {
         throw new BadRequestException(`${quoteLine.sku} has only ${remaining} remaining on this quote.`);
       }
@@ -1790,7 +1867,7 @@ export class QuotesService {
 
     const lines = selectedRows.map(({ quoteLine, quantity }) => {
       const snapshot = (quoteLine.metadata as any)?.snapshot || rawByKey.get(quoteLine.lineKey) || {};
-      const originalQuantity = Math.max(1, Number(quoteLine.quantity || 1));
+      const originalQuantity = Number(quoteLine.quantity) > 0 ? Number(quoteLine.quantity) : 1; // stone can be under 1 sq ft
       const originalPricingQuantity = Math.max(0.000001, Number(snapshot.pricingQuantity || originalQuantity));
       const pricingQuantity = Number((originalPricingQuantity * quantity / originalQuantity).toFixed(6));
       const allocatedQuoteDiscount = Number((Number(quoteLine.quoteDiscountAllocatedInclusive || snapshot.quoteDiscountAllocatedInclusive || 0) * quantity / originalQuantity).toFixed(2));
@@ -1955,6 +2032,8 @@ export class QuotesService {
         paymentTerms: true,
         promisedDate: true,
         advanceAmount: true,
+        charges: true,
+        chargesTotal: true,
         totalAmount: true,
         billTo: true,
         lines: true,
@@ -2022,7 +2101,7 @@ export class QuotesService {
       const unitTotals: Record<'ordered' | 'ready' | 'waiting' | 'leftToDispatch' | 'dispatched' | 'delivered', UnitQuantity[]> = { ordered: [], ready: [], waiting: [], leftToDispatch: [], dispatched: [], delivered: [] };
       const lineReadings = new Map<string, { ready: number; waitingText: string | null }>();
       for (const line of orderLines as any[]) {
-        const left = Math.max(0, Number(line.orderedQuantity || 0) - Number(line.dispatchedQuantity || 0));
+        const left = tidyQuantity(Math.max(0, Number(line.orderedQuantity || 0) - Number(line.dispatchedQuantity || 0)));
         const ready = order.status === 'cancelled' ? 0 : Math.max(0, Math.min(left, Number(line.reservedQuantity || 0) + Number(line.allocatedQuantity || 0)));
         const waiting = order.status === 'cancelled' ? 0 : Math.max(0, Number(line.backorderedQuantity || 0));
         addToUnits(unitTotals.ordered, line.unit, Number(line.orderedQuantity || 0));
@@ -2066,7 +2145,7 @@ export class QuotesService {
           backorderedQuantity: line.backorderedQuantity,
           dispatchedQuantity: line.dispatchedQuantity,
           deliveredQuantity: line.deliveredQuantity,
-          remainingQuantity: Math.max(0, Number(line.orderedQuantity || 0) - Number(line.dispatchedQuantity || 0)),
+          remainingQuantity: tidyQuantity(Math.max(0, Number(line.orderedQuantity || 0) - Number(line.dispatchedQuantity || 0))),
           piecesPerUnit: towerFactor.get(line.productId) || 1,
           ...tileBoxReading(towerProductById.get(line.productId)),
           mrpInclusive: Number(line.mrpInclusive) > 0 ? Number(line.mrpInclusive) : null,
@@ -2117,7 +2196,7 @@ export class QuotesService {
     const byUnit: Record<'readyToPick' | 'leftToDispatch' | 'pendingInward' | 'delivered', UnitQuantity[]> = { readyToPick: [], leftToDispatch: [], pendingInward: [], delivered: [] };
     for (const group of unitGroups) {
       const sum = group._sum || {};
-      const left = Math.max(0, Number(sum.orderedQuantity || 0) - Number(sum.dispatchedQuantity || 0));
+      const left = tidyQuantity(Math.max(0, Number(sum.orderedQuantity || 0) - Number(sum.dispatchedQuantity || 0)));
       addToUnits(byUnit.readyToPick, group.unit, Math.min(left, Number(sum.reservedQuantity || 0) + Number(sum.allocatedQuantity || 0)));
       addToUnits(byUnit.leftToDispatch, group.unit, left);
       addToUnits(byUnit.pendingInward, group.unit, Number(sum.backorderedQuantity || 0));
@@ -2144,8 +2223,8 @@ export class QuotesService {
         advanceValue: advanceAmount,
         balanceValue: Math.max(0, totalAmount - advanceAmount),
         reservedQty: Number(summaryMetrics.reservedQuantity || 0),
-        readyToPickQty: Math.max(0, Math.min(Number(summaryMetrics.orderedQuantity || 0) - Number(summaryMetrics.dispatchedQuantity || 0), Number(summaryMetrics.reservedQuantity || 0) + Number(summaryMetrics.allocatedQuantity || 0))),
-        leftToDispatchQty: Math.max(0, Number(summaryMetrics.orderedQuantity || 0) - Number(summaryMetrics.dispatchedQuantity || 0)),
+        readyToPickQty: tidyQuantity(Math.max(0, Math.min(Number(summaryMetrics.orderedQuantity || 0) - Number(summaryMetrics.dispatchedQuantity || 0), Number(summaryMetrics.reservedQuantity || 0) + Number(summaryMetrics.allocatedQuantity || 0)))),
+        leftToDispatchQty: tidyQuantity(Math.max(0, Number(summaryMetrics.orderedQuantity || 0) - Number(summaryMetrics.dispatchedQuantity || 0))),
         pendingInwardQty: Number(summaryMetrics.backorderedQuantity || 0),
         deliveredQty: Number(summaryMetrics.deliveredQuantity || 0),
         overdueOrders,
@@ -2308,6 +2387,9 @@ export class QuotesService {
       quoteId: quote.id,
       quoteNumber: quote.quoteNumber,
       status: quote.status,
+      charges: quote.charges || [], chargesTotal: Number(quote.chargesTotal || 0),
+      /** Order number that already carries the charges; null while the next order will. */
+      chargesOnOrder: (await this.chargesCarriedBy(this.prisma, quoteId))?.orderNumber || null,
       lines: lines.map((line: any) => {
         const quantity = Number(line.quantity || 0);
         const ordered = Number(line.orderedQuantity || 0);
@@ -2323,7 +2405,7 @@ export class QuotesService {
           ordered,
           cancelled,
           closed,
-          remaining: Math.max(0, quantity - ordered - cancelled - closed),
+          remaining: tidyQuantity(Math.max(0, quantity - ordered - cancelled - closed)),
           status: line.status,
           unit: line.unit,
           piecesPerUnit: fulfilmentFactor.get(line.productId) || 1,
@@ -2353,15 +2435,19 @@ export class QuotesService {
   }
 
   async closeQuoteRemainder(quoteId: string, actorUserId: string, reason: string) {
-    const note = String(reason || '').trim();
-    if (!note) throw new BadRequestException('A reason is required when closing remaining quote quantity.');
     return this.prisma.$transaction(async (tx) => {
+      const given = await readReason(tx, 'quote_close_rest', reason, { missing: 'A reason is required when closing remaining quote quantity.' });
+      const note = given.text;
+      // Locks the quote: pressed twice, the second press waits, then finds nothing left to close.
+      await tx.quote.updateMany({ where: { id: quoteId }, data: { updatedAt: new Date() } });
       const quote = await tx.quote.findUnique({ where: { id: quoteId } });
       if (!quote) throw new NotFoundException('Quote not found');
       const lines = await tx.quoteLine.findMany({ where: { quoteId } });
+      const closed: Array<{ quantity: number; unit: string }> = [];
       for (const line of lines as any[]) {
-        const remaining = Math.max(0, Number(line.quantity || 0) - Number(line.orderedQuantity || 0) - Number(line.cancelledQuantity || 0) - Number(line.closedQuantity || 0));
+        const remaining = tidyQuantity(Math.max(0, Number(line.quantity || 0) - Number(line.orderedQuantity || 0) - Number(line.cancelledQuantity || 0) - Number(line.closedQuantity || 0)));
         if (!remaining) continue;
+        closed.push({ quantity: remaining, unit: String(line.unit || 'PC').toUpperCase() });
         await tx.quoteLine.update({
           where: { id: line.id },
           data: { closedQuantity: { increment: remaining }, status: 'closed', updatedAt: new Date() },
@@ -2375,6 +2461,7 @@ export class QuotesService {
       await tx.auditEvent.create({
         data: { id: ulid(), actorUserId, action: 'quote.remainder.close', entityType: 'Quote', entityId: quoteId, summary: `Closed remaining quantity on ${quote.quoteNumber}`, metadata: { reason: note } },
       }).catch(() => null);
+      if (closed.length) await saveReasonUse(tx, given, { entityType: 'Quote', entityId: quoteId, actorUserId, ...sameUnitTotal(closed) });
       return updated;
     });
   }
@@ -2382,26 +2469,33 @@ export class QuotesService {
   async approveQuote(id: string, approvedByUserId: string, note?: string) {
     const quote = await this.findById(id);
     this.ensureCommercialReady(quote, 'approving this quote');
-    const approved = await this.prisma.quote.update({
-      where: { id },
-      data: {
-        approvalStatus: 'approved',
-        status: quote.status === 'pending_approval' ? 'approved' : quote.status,
-        // Keeps the stored pricing snapshot and request reason; adds who approved.
-        approval: {
-          ...((quote.approval as any) || {}),
-          approvedByUserId,
-          approvedAt: new Date().toISOString(),
-          note: note || '',
-          previousStatus: quote.status,
-          displayMode: quote.displayMode,
-          rejection: undefined,
+    const given = await readOptionalReason(this.prisma, 'price_approved', note);
+    const approved = await this.prisma.$transaction(async (tx) => {
+      // Pressed twice, the reason counts once.
+      const firstTime = (await tx.quote.updateMany({ where: { id, approvalStatus: { not: 'approved' } }, data: { approvalStatus: 'approved' } })).count > 0;
+      const saved = await tx.quote.update({
+        where: { id },
+        data: {
+          approvalStatus: 'approved',
+          status: quote.status === 'pending_approval' ? 'approved' : quote.status,
+          // Keeps the stored pricing snapshot and request reason; adds who approved.
+          approval: {
+            ...((quote.approval as any) || {}),
+            approvedByUserId,
+            approvedAt: new Date().toISOString(),
+            note: given?.text || '',
+            previousStatus: quote.status,
+            displayMode: quote.displayMode,
+            rejection: undefined,
+          },
+          updatedAt: new Date(),
         },
-        updatedAt: new Date(),
-      },
-      include: quoteInclude,
-    } as any) as any;
-    await this.audit(approvedByUserId, 'quote.approve', id, `Approved ${approved.quoteNumber}`, { note });
+        include: quoteInclude,
+      } as any) as any;
+      if (firstTime) await saveReasonUse(tx, given, { entityType: 'Quote', entityId: id, actorUserId: approvedByUserId, amount: Number(quote.commercialTotal || 0) });
+      return saved;
+    });
+    await this.audit(approvedByUserId, 'quote.approve', id, `Approved ${approved.quoteNumber}`, { note: given?.text });
     await this.notifications.create({
       title: 'Quote approved',
       message: `${approved.quoteNumber} is approved. Sales can send PDF and office can convert to sales order after confirmation.`,
@@ -2420,8 +2514,8 @@ export class QuotesService {
    * person as a draft with the owner's note; saving a new price asks again.
    */
   async rejectQuote(id: string, rejectedByUserId: string, noteInput: string) {
-    const note = String(noteInput || '').replace(/\s+/g, ' ').trim().slice(0, 500);
-    if (!note) throw new BadRequestException('Write a note for the sales person: what price would you accept?');
+    const given = await readReason(this.prisma, 'price_refused', noteInput, { missing: 'Write a note for the sales person: what price would you accept?' });
+    const note = given.text;
     const quote = await this.findById(id);
     if (quote.approvalStatus !== 'pending') throw new BadRequestException('Only a quote waiting for price approval can be turned down.');
     const rejectedAt = new Date().toISOString();
@@ -2439,6 +2533,7 @@ export class QuotesService {
         include: quoteInclude,
       } as any) as any;
       await tx.auditEvent.create({ data: { id: ulid(), actorUserId: rejectedByUserId, action: 'quote.reject', entityType: 'Quote', entityId: id, summary: `Turned down the price on ${quote.quoteNumber}`, metadata: { note, previousStatus: quote.status } } });
+      await saveReasonUse(tx, given, { entityType: 'Quote', entityId: id, actorUserId: rejectedByUserId, amount: Number(quote.commercialTotal || 0) });
       return next;
     });
     await this.notifications.create({
@@ -2462,6 +2557,7 @@ export class QuotesService {
       version: versions.length + 1,
       lines: quote.lines,
       discountPercent: quote.discountPercent,
+      charges: quote.charges,
       displayMode: quote.displayMode,
       quoteMeta: quote.quoteMeta,
       createdAt: new Date().toISOString(),
@@ -2477,8 +2573,8 @@ export class QuotesService {
   async cancelQuote(id: string, reason: string, actorUserId: string) {
     const quote = await this.findById(id);
     if (quote.status === 'cancelled') return quote;
-    const cancellationReason = String(reason || '').trim();
-    if (!cancellationReason) throw new BadRequestException('Enter a cancellation reason.');
+    const given = await readReason(this.prisma, 'quote_cancel', reason, { missing: 'Enter a cancellation reason.' });
+    const cancellationReason = given.text;
     if (quote.supersededByQuoteId) throw new BadRequestException('A newer version replaced this quote. Cancel the current version instead.');
 
     const cancelled: any = await this.withSerializableRetry(() => this.prisma.$transaction(async (tx) => {
@@ -2548,6 +2644,8 @@ export class QuotesService {
           metadata: { reason: cancellationReason, orderIds, pickListIds: activePickListIds, challanIds: pendingChallanIds, advanceHeld, leadStage },
         },
       });
+      // Counted once, for the quote; its orders were cancelled because of it.
+      await saveReasonUse(tx, given, { entityType: 'Quote', entityId: id, actorUserId, amount: Number(quote.commercialTotal || 0) });
       return { ...updated, cancelledOrders: orderResults, advanceHeld };
     }, { isolationLevel: 'Serializable', timeout: 30000 }));
     for (const order of cancelled.cancelledOrders || []) if (!order.alreadyCancelled) await this.notifyOrderCancelled(order, `quote cancelled, ${cancellationReason}`);
@@ -2563,11 +2661,15 @@ export class QuotesService {
    * so it can be refunded or used on another order.
    */
   async cancelSalesOrder(id: string, reason: string, actorUserId: string, options: { cancelPurchaseOrderIds?: string[] } = {}) {
-    const cancellationReason = String(reason || '').replace(/\s+/g, ' ').trim().slice(0, 500);
-    if (!cancellationReason) throw new BadRequestException('Enter why the order is cancelled.');
+    const given = await readReason(this.prisma, 'order_cancel', reason, { missing: 'Enter why the order is cancelled.' });
+    const cancellationReason = given.text;
     const cancelPurchaseOrderIds = Array.from(new Set((options.cancelPurchaseOrderIds || []).filter(Boolean)));
     const result = await this.withSerializableRetry(() => this.prisma.$transaction(
-      (tx) => this.cancelSalesOrderTx(tx, id, cancellationReason, actorUserId, { viaQuoteCancel: false, cancelPurchaseOrderIds }),
+      async (tx) => {
+        const done = await this.cancelSalesOrderTx(tx, id, cancellationReason, actorUserId, { viaQuoteCancel: false, cancelPurchaseOrderIds });
+        if (!done.alreadyCancelled) await saveReasonUse(tx, given, { entityType: 'SalesOrder', entityId: id, actorUserId, amount: done.totalAmount });
+        return done;
+      },
       { isolationLevel: 'Serializable', timeout: 30000 },
     ));
     if (!result.alreadyCancelled) await this.notifyOrderCancelled(result, cancellationReason);
@@ -2595,7 +2697,7 @@ export class QuotesService {
       // An owner who is also the salesperson is told once, with the other owners.
       ...(result.ownerId && owner?.role !== 'owner' ? [{ ...told, targetUserId: result.ownerId }] : []),
       { ...told, targetRole: 'owner' },
-      { ...base, title: 'Order cancelled: stop picking', message: `${result.orderNumber} was cancelled. Its pick list and pending challans are cancelled and the held stock is free again.`, href: '/dashboard/dispatch', targetRole: 'dispatch_ops', metadata: { pickListIds: result.pickListIds, challanIds: result.challanIds } },
+      { ...base, title: 'Order cancelled: do not send it', message: `${result.orderNumber} was cancelled. Its slips that had not left are cancelled and the goods are free again.`, href: '/dashboard/dispatch', targetRole: 'dispatch_ops', metadata: { pickListIds: result.pickListIds, challanIds: result.challanIds } },
       ...(purchaseText ? ['inventory_manager', 'office_staff'].map((targetRole) => ({ ...base, type: 'order_cancelled_purchase', title: 'Order cancelled: check its purchase order', message: `${result.orderNumber} was cancelled. ${purchaseText}`.slice(0, 1000), href: '/dashboard/procurement?view=orders', targetRole, metadata: { stillComing, takenOff } })) : []),
       ...(result.specialOrderReleased?.length ? [{ ...base, title: 'Special-order goods no longer needed', message: `${result.orderNumber} was cancelled. Special-order goods already received for it are no longer set aside: ${result.specialOrderReleased.map((row: any) => `${row.quantity} of ${row.sku}`).join(', ')}. Sell them on another order or return them to the supplier.`, href: '/dashboard/inventory', targetRole: 'inventory_manager', metadata: { specialOrderReleased: result.specialOrderReleased } }] : []),
     ]).catch(() => null);
@@ -2606,7 +2708,11 @@ export class QuotesService {
       try {
         return await run();
       } catch (error: any) {
-        if (error?.code === 'P2034' && attempt < 2) continue;
+        // Also a deadlock: two orders of one load cancelled at once both write that load.
+        if (error?.code !== 'P2002' && isRetryableTransactionError(error) && attempt < 4) {
+          await new Promise((resolve) => setTimeout(resolve, 20 + Math.floor(Math.random() * 60) * (attempt + 1)));
+          continue;
+        }
         throw error;
       }
     }
@@ -2684,34 +2790,38 @@ export class QuotesService {
     await tx.reservation.update({ where: { id: reservation.id }, data: { status: 'released', updatedAt: new Date() } });
   }
 
-  private async cancelSalesOrderTx(tx: any, orderId: string, reason: string, actorUserId: string, options: { viaQuoteCancel: boolean; cancelPurchaseOrderIds?: string[] }) {
+  async cancelSalesOrderTx(tx: any, orderId: string, reason: string, actorUserId: string, options: { viaQuoteCancel: boolean; cancelPurchaseOrderIds?: string[] }) {
     const order = await tx.salesOrder.findUnique({ where: { id: orderId } });
     if (!order) throw new NotFoundException('Sales order not found');
     const emptyAdvance = { amount: 0, receipts: [] as any[] };
     if (order.status === 'cancelled') {
-      return { id: order.id, orderNumber: order.orderNumber, ownerId: order.ownerId, status: 'cancelled', alreadyCancelled: true, advance: emptyAdvance, pickListIds: [], challanIds: [] };
+      return { id: order.id, orderNumber: order.orderNumber, ownerId: order.ownerId, status: 'cancelled', alreadyCancelled: true, totalAmount: Number(order.totalAmount || 0), advance: emptyAdvance, pickListIds: [], challanIds: [] };
     }
     const [orderLines, invoices] = await Promise.all([
       tx.salesOrderLine.findMany({ where: { salesOrderId: orderId } }),
       tx.salesInvoice.findMany({ where: { salesOrderId: orderId, status: { not: 'void' } }, select: { invoiceNumber: true } }),
     ]);
-    const stillOut = orderLines.find((line: any) => Math.max(Number(line.dispatchedQuantity || 0), Number(line.deliveredQuantity || 0)) - Number(line.returnedQuantity || 0) > 0);
-    if (stillOut) {
-      const out = Math.max(Number(stillOut.dispatchedQuantity || 0), Number(stillOut.deliveredQuantity || 0)) - Number(stillOut.returnedQuantity || 0);
-      throw new BadRequestException(`${order.orderNumber} cannot be cancelled: ${out} ${String(stillOut.unit || '').toLowerCase()} of ${stillOut.sku} left the warehouse and have not come back. Record the return first, then cancel.`);
+    // Counted in pieces from the slips: the order line rounds down to whole boxes and would miss a part box.
+    const slipLines = await tx.dispatchLine.findMany({ where: { salesOrderId: orderId }, select: { salesOrderLineId: true, status: true, dispatchedQuantity: true, returnedQuantity: true } }) as any[];
+    const lineProducts = new Map(((await tx.product.findMany({ where: { id: { in: orderLines.map((line: any) => line.productId).filter(Boolean) } } })) as any[]).map((row) => [row.id, row]));
+    for (const line of orderLines as any[]) {
+      const product = line.productId ? lineProducts.get(line.productId) || null : null;
+      const out = customerCounts(line, slipLines.filter((row) => row.salesOrderLineId === line.id), product).withCustomer;
+      if (out <= 0) continue;
+      throw new BadRequestException(`${order.orderNumber} cannot be cancelled: ${product ? sellingText(product, out) : `${out} ${String(line.unit || '').toLowerCase()}`} of ${line.sku} left the warehouse and have not come back. Record the return first, then cancel.`);
     }
     if (invoices.length) {
-      throw new BadRequestException(`${order.orderNumber} cannot be cancelled while invoice ${invoices[0].invoiceNumber} is open on it. Void or credit the invoice first.`);
+      throw new BadRequestException(`${order.orderNumber} cannot be cancelled while invoice ${invoices[0].invoiceNumber} is open on it. Cancel or credit the invoice first.`);
     }
     const now = new Date();
 
     // Challans that have not left.
-    const pendingChallans = await tx.dispatchChallan.findMany({ where: { salesOrderId: orderId, status: 'pending' }, select: { id: true } });
+    const pendingChallans = await tx.dispatchChallan.findMany({ where: { salesOrderId: orderId, status: 'pending' }, select: { id: true, loadId: true } });
     const challanIds = pendingChallans.map((challan: any) => challan.id);
     if (challanIds.length) {
       await tx.dispatchLine.updateMany({ where: { challanId: { in: challanIds }, dispatchedQuantity: 0, deliveredQuantity: 0 }, data: { status: 'cancelled', updatedAt: now } });
       await tx.shipment.updateMany({ where: { challanId: { in: challanIds }, status: { notIn: ['dispatched', 'delivered'] } }, data: { status: 'cancelled', updatedAt: now } });
-      await tx.dispatchChallan.updateMany({ where: { id: { in: challanIds }, status: 'pending' }, data: { status: 'cancelled', updatedAt: now } });
+      await cancelSlipsTx(tx, pendingChallans, actorUserId);
     }
 
     // Pick lists still on the floor; their stock is released with the reservations below.
@@ -2804,7 +2914,7 @@ export class QuotesService {
         for (const line of orderLines) {
           const quoteLine: any = byKey.get(line.lineKey);
           if (!quoteLine) continue;
-          const ordered = Math.max(0, Number(quoteLine.orderedQuantity || 0) - Number(line.orderedQuantity || 0));
+          const ordered = tidyQuantity(Math.max(0, Number(quoteLine.orderedQuantity || 0) - Number(line.orderedQuantity || 0)));
           await tx.quoteLine.update({ where: { id: quoteLine.id }, data: { orderedQuantity: ordered, status: ordered > 0 ? 'partially_ordered' : 'quoted', updatedAt: now } });
         }
         if (['partially_ordered', 'confirmed'].includes(head.status)) {
@@ -2834,7 +2944,7 @@ export class QuotesService {
     await tx.auditEvent.create({
       data: { id: ulid(), actorUserId, action: 'sales_order.cancel', entityType: 'SalesOrder', entityId: orderId, summary: `Cancelled ${order.orderNumber}`, metadata: JSON.parse(JSON.stringify({ reason, quoteId: order.quoteId || null, viaQuoteCancel: options.viaQuoteCancel, ...summary })) },
     });
-    return { id: order.id, orderNumber: order.orderNumber, ownerId: order.ownerId, status: 'cancelled', alreadyCancelled: false, quoteId: order.quoteId || null, ...summary };
+    return { id: order.id, orderNumber: order.orderNumber, ownerId: order.ownerId, status: 'cancelled', alreadyCancelled: false, quoteId: order.quoteId || null, totalAmount: Number(order.totalAmount || 0), ...summary };
   }
 
   private async generateQuoteNumber(customerName?: string | null): Promise<string> {
@@ -2870,7 +2980,8 @@ export class QuotesService {
     const next = await this.prisma.user.findUnique({ where: { id: String(nextOwnerId || '') }, select: { id: true, name: true, role: true, active: true } });
     if (!next || !next.active || !['sales', 'sales_manager', 'owner', 'admin'].includes(next.role)) throw new BadRequestException('Choose an active sales person.');
     if (next.id === quote.ownerId) throw new BadRequestException(`${next.name} is already the sales person on ${quote.quoteNumber}.`);
-    const reason = String(reasonInput || '').replace(/\s+/g, ' ').trim().slice(0, 300);
+    const given = await readOptionalReason(this.prisma, 'salesperson_change', reasonInput);
+    const reason = given?.text || '';
     const previous = { id: quote.ownerId as string, name: String(quote.owner?.name || '') };
     const actorName = actor.name || (await this.actorName(actor.id));
     const at = new Date();
@@ -2890,6 +3001,7 @@ export class QuotesService {
       await tx.activity.create({ data: { id: ulid(), leadId: lead?.id || null, quoteId: quote.id, userId: actor.id, type: 'owner_changed', message } });
       await tx.auditEvent.create({ data: { id: ulid(), actorUserId: actor.id, action: 'quote.owner_change', entityType: 'Quote', entityId: quote.id, summary: `${quote.quoteNumber}: ${message}`,
         metadata: { from: previous, to: { id: next.id, name: next.name }, reason, leadMoved, followUpsMoved: followUps.count, intentsMoved: intents.count, ordersKept: keptOrders } } });
+      await saveReasonUse(tx, given, { entityType: 'Quote', entityId: quote.id, actorUserId: actor.id });
       return { leadMoved, followUpsMoved: followUps.count, intentsMoved: intents.count, ordersKept: keptOrders };
     });
     await this.notifications.createMany([
@@ -3184,8 +3296,8 @@ export class QuotesService {
       }
       // Fresh input (useProductPricing) refuses a fraction; lines already saved keep the old whole-number reading.
       const qty = useProductPricing
-        ? wholeQuantity(line.qty || line.quantity || 0, product.salesUom || product.unit || line.unit, product.sku)
-        : Math.trunc(Number(line.qty || line.quantity || 0));
+        ? sellingQuantityOf(line.qty || line.quantity || 0, product, product.salesUom || product.unit || line.unit, product.sku)
+        : storedQuantity(line, product);
       if (!Number.isFinite(qty) || qty <= 0) {
         throw new BadRequestException(`${product.sku} needs a positive whole-number quantity`);
       }
@@ -3215,6 +3327,8 @@ export class QuotesService {
         finish: product.finish,
         dimensions: product.dimensions,
         unit: isChemical ? chemicalUnit(product.unit) : product.unit,
+        // A stone line says so itself, so its sq ft are never read as a whole number later.
+        ...(isAreaStock(product) ? { baseUom: product.baseUom, coveragePerPack: 1, piecesPerPack: 1, pricingQuantity: qty } : {}),
         inventoryUom: isChemical ? chemicalUnit(product.unit) : String((useProductPricing ? null : line.inventoryUom) || product.purchaseUom || product.unit || 'PC').trim().toUpperCase(),
         pricingUom: isChemical ? chemicalUnit(product.unit) : String((useProductPricing ? null : line.pricingUom) || product.priceUom || (rateBasis === 'PIECE' ? 'PC' : product.salesUom || product.unit) || 'PC').trim().toUpperCase(),
         qty,
@@ -3277,7 +3391,7 @@ export class QuotesService {
     if (['tile', 'tiles', 'tile_quote', 'tile_quotation'].includes(raw)) return 'tile';
     if (['cp', 'cp_sanitary', 'cp_sanitaryware', 'cp___sanitary', 'cp_quote', 'sanitary'].includes(raw)) return 'cp_sanitary';
     const lines = this.normalizeLines(linesInput);
-    return lines.some((line: any) => ['tiles', 'chemicals'].includes(String(line?.category || '').trim().toLowerCase()))
+    return lines.some(inTileFamily)
       ? 'tile'
       : 'cp_sanitary';
   }
@@ -3352,17 +3466,14 @@ export class QuotesService {
     const quoteType = this.normalizeQuoteType(quoteTypeInput, linesInput);
     const lines = this.normalizeLines(linesInput);
     const invalid = lines.find((line: any) => {
-      const category = String(line?.category || '').trim().toLowerCase();
-      return quoteType === 'tile'
-        ? !['tiles', 'chemicals'].includes(category)
-        : ['tiles', 'chemicals'].includes(category);
+      return quoteType === 'tile' ? !inTileFamily(line) : inTileFamily(line);
     });
     if (!invalid) return quoteType;
     const label = invalid.sku || invalid.name || 'One selected item';
     if (quoteType === 'tile') {
-      throw new BadRequestException(`${label} cannot be added while ${action}. Tile quotations accept only Tiles and Chemicals.`);
+      throw new BadRequestException(`${label} cannot be added while ${action}. Tile quotations accept only Tiles and Chemicals, granite and other stone.`);
     }
-    throw new BadRequestException(`${label} cannot be added while ${action}. CP & Sanitary quotations exclude Tiles and Chemicals.`);
+    throw new BadRequestException(`${label} cannot be added while ${action}. CP & Sanitary quotations exclude Tiles and Chemicals, granite and other stone.`);
   }
 
   private async resolveConsultingArchitect(architectId?: string | null) {
@@ -3480,7 +3591,7 @@ export class QuotesService {
     await assertOneOffOrderStockTx(tx, lines);
   }
 
-  private async createReservationsForSalesOrder(tx: any, args: { quote: any; salesOrder: any; lines: any[]; salesOrderLines: any[]; actorUserId?: string }) {
+  private async createReservationsForSalesOrder(tx: any, args: { quote: any; salesOrder: any; lines: any[]; salesOrderLines: any[]; actorUserId?: string; batches?: Map<string, Array<{ lotId: string; quantity: number }>> }) {
     const { quote, salesOrder, lines, salesOrderLines } = args;
     const existing = await tx.reservation.count({ where: { salesOrderId: salesOrder.id } });
     if (existing > 0) return;
@@ -3507,7 +3618,7 @@ export class QuotesService {
       // Same rule as the fill when stock comes in (common/backorder-fill fillableQuantity).
       const factor = stockFactor(product);
       let reserveQty = Math.min(quantity, available);
-      if (reserveQty < quantity && factor > 1 && !(product as any)?.allowLoose) reserveQty = Math.floor(reserveQty / factor) * factor;
+      if (reserveQty < quantity && factor > 1 && !(product as any)?.allowLoose && !isAreaStock(product as any)) reserveQty = Math.floor(reserveQty / factor) * factor;
       const backorderQty = Math.max(0, quantity - reserveQty);
 
       if (reserveQty > 0) {
@@ -3527,7 +3638,7 @@ export class QuotesService {
         const allocations = await reserveAvailableLotsTx(tx, {
           reservationId: reservation.id, salesOrderLineId: salesOrderLine?.id,
           productId, quantity: reserveQty, actorUserId: quote.ownerId, quoteId: quote.id || null,
-          orderNumber: salesOrder.orderNumber,
+          orderNumber: salesOrder.orderNumber, batches: args.batches?.get(lineKey),
         });
         const locations = Array.from(new Set(allocations.map((row: any) => row.locationId)));
         await tx.reservation.update({
@@ -3551,7 +3662,7 @@ export class QuotesService {
       }
       if (salesOrderLine) {
         const reservedSelling = Math.min(orderedQty, toSellingQtyFloor(product, reserveQty));
-        const backorderedSelling = Math.max(0, orderedQty - reservedSelling);
+        const backorderedSelling = tidyQuantity(Math.max(0, orderedQty - reservedSelling));
         await tx.salesOrderLine.update({
           where: { id: salesOrderLine.id },
           data: {

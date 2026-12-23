@@ -4,7 +4,9 @@ import { NotificationsService } from '../notifications/notifications.service';
 import { ulid } from 'ulid';
 import { applyStockPostingTx, syncSalesOrderLinesForQuoteTx } from '../common/stock-posting';
 import { Prisma } from '@prisma/client';
-import { mrpPerBaseUnit } from '../common/stock-units';
+import { AREA_BASE } from '@marble-park/pricing-contract/box-quantity';
+import { baseUnit, isAreaStock, mrpPerBaseUnit } from '../common/stock-units';
+import { typedStock } from '../common/stone-view';
 import { computeStockAlertState, evaluateStockAlertTransitionsTx, isAlertingState, normalizeThreshold } from './stock-alerts';
 import { stockThreshold } from '../common/stock-status';
 import { inventoryTruthByProduct, zeroInventoryTruth } from '../common/inventory-truth';
@@ -32,6 +34,19 @@ export interface StockAlertPolicyRowInput {
 
 // SQL form of common/stock-status: never-stocked products get no threshold, so they are never low.
 const effectiveLowThreshold = (category: Prisma.Sql) => Prisma.sql`CASE WHEN COUNT(lot."id") = 0 THEN 0 WHEN MAX(policy."lowStockThreshold") <> 5 THEN MAX(policy."lowStockThreshold") WHEN lower(${category}) = 'tiles' THEN 10 WHEN lower(${category}) LIKE '%sanitary%' THEN 2 WHEN lower(${category}) LIKE '%faucet%' THEN 3 WHEN lower(${category}) LIKE '%shower%' OR lower(${category}) LIKE '%sink%' THEN 2 ELSE 5 END`;
+
+// Stone is kept in hundredths of a sq ft: its sq ft are added on their own, never with pieces and boxes.
+const STONE = Prisma.sql`p."baseUom" = ${AREA_BASE}`;
+const sqft = (column: Prisma.Sql) => Prisma.sql`COALESCE(SUM(${column}) FILTER (WHERE ${STONE}), 0)::double precision / 100`;
+const unitsOf = (column: Prisma.Sql) => Prisma.sql`COALESCE(SUM(${column}) FILTER (WHERE ${STONE} IS NOT TRUE), 0)::double precision`;
+/** An item's rate is per sq ft for stone, per selling unit for everything else. */
+const perRate = Prisma.sql`CASE WHEN ${STONE} THEN 100.0 ELSE 1 END`;
+
+/** A stock level typed on screen, in the unit stock is kept in: sq ft for stone. */
+function typedLevel(product: any, value: unknown): any {
+  if (value === null || value === undefined || value === '' || !isAreaStock(product)) return value;
+  return typedStock(product, value, `${product?.sku || 'Item'} level`, { zero: true });
+}
 
 @Injectable()
 export class InventoryService {
@@ -199,10 +214,10 @@ export class InventoryService {
         stockState: !stocked && onHand === 0 ? 'not_stocked' : available === 0 ? 'out_of_stock' : isAlertingState(alertState) ? 'low_stock' : reserved > 0 ? 'reserved' : 'available',
         onHandValue: Number(scoped.onHandValue || 0),
         availableValue: Number(scoped.availableValue || 0),
-        retailValue: available * Number(row.product?.defaultNrpInclusive || 0),
+        retailValue: (isAreaStock(row.product) ? available / 100 : available) * Number(row.product?.defaultNrpInclusive || 0),
         completenessCodes: [Number(row.product?.defaultNrpInclusive || 0) <= 0 ? 'DEFAULT_NRP_MISSING' : null, Number(scoped.missingCostQuantity || 0) > 0 ? 'LOT_COST_MISSING' : null].filter(Boolean),
         lots: (lotsByProduct.get(row.productId) || []).slice(0, 10).map((lot: any) => ({
-          id: lot.id, lotNumber: lot.lotNumber, sourceType: lot.sourceType, sourceId: lot.sourceId,
+          id: lot.id, lotNumber: lot.lotNumber, shade: lot.shade, shadeNotMarked: lot.shadeNotMarked, sourceType: lot.sourceType, sourceId: lot.sourceId,
           qualityStatus: lot.qualityStatus, receivedAt: lot.receivedAt, unitCost: Number(lot.unitCost || 0),
           locations: (lot.balances || []).filter((balance: any) => !args?.locationId || balance.locationId === args.locationId).map((balance: any) => ({
             id: balance.id, locationId: balance.locationId, locationCode: balance.location?.code, locationName: balance.location?.name,
@@ -265,11 +280,16 @@ export class InventoryService {
     const rows = await this.prisma.$queryRaw<any[]>(Prisma.sql`
       SELECT
         COUNT(*)::int AS "productCount",
-        COALESCE(SUM(b."onHand"), 0)::double precision AS "total",
-        COALESCE(SUM(b."available"), 0)::double precision AS "available",
-        COALESCE(SUM(b."reserved"), 0)::double precision AS "reserved",
-        COALESCE(SUM(b."hold"), 0)::double precision AS "hold",
-        COALESCE(SUM(b."damaged"), 0)::double precision AS "damaged",
+        ${unitsOf(Prisma.sql`b."onHand"`)} AS "total",
+        ${unitsOf(Prisma.sql`b."available"`)} AS "available",
+        ${unitsOf(Prisma.sql`b."reserved"`)} AS "reserved",
+        ${unitsOf(Prisma.sql`b."hold"`)} AS "hold",
+        ${unitsOf(Prisma.sql`b."damaged"`)} AS "damaged",
+        ${sqft(Prisma.sql`b."onHand"`)} AS "stoneOnHand",
+        ${sqft(Prisma.sql`b."available"`)} AS "stoneAvailable",
+        ${sqft(Prisma.sql`b."reserved"`)} AS "stoneReserved",
+        ${sqft(Prisma.sql`b."hold"`)} AS "stoneHold",
+        ${sqft(Prisma.sql`b."damaged"`)} AS "stoneDamaged",
         COUNT(*) FILTER (WHERE
           (COALESCE(b."criticalStockThreshold", 0) > 0 AND b."available" <= COALESCE(b."criticalStockThreshold", 0))
           OR (b."lowStockThreshold" > 0 AND b."available" <= b."lowStockThreshold")
@@ -279,13 +299,15 @@ export class InventoryService {
           AND NOT (COALESCE(b."criticalStockThreshold", 0) > 0 AND b."available" <= COALESCE(b."criticalStockThreshold", 0)))::int AS "warningStock",
         COUNT(*) FILTER (WHERE b."available" = 0 AND b."everStocked")::int AS "outOfStock",
         COALESCE(SUM(b."onHandValue"), 0)::double precision AS "onHandValue",
-        COALESCE(SUM(b."available" * COALESCE(p."defaultNrpInclusive", 0)), 0)::double precision AS "retailValue",
+        COALESCE(SUM(b."available" * COALESCE(p."defaultNrpInclusive", 0) / ${perRate}), 0)::double precision AS "retailValue",
         COUNT(*) FILTER (WHERE COALESCE(p."defaultNrpInclusive", 0) <= 0)::int AS "zeroDefaultNrp",
         COUNT(*) FILTER (WHERE b."missingCostQuantity" > 0)::int AS "zeroCostOnHand",
-        COALESCE(SUM(b."missingCostQuantity"), 0)::double precision AS "missingCostUnits",
+        ${unitsOf(Prisma.sql`b."missingCostQuantity"`)} AS "missingCostUnits",
+        ${sqft(Prisma.sql`b."missingCostQuantity"`)} AS "stoneMissingCost",
         COALESCE(SUM(CASE WHEN COALESCE(p."defaultMrpInclusive", 0) > 0 THEN b."onHand" * p."defaultMrpInclusive" ELSE 0 END), 0)::double precision AS "mrpValue",
         COUNT(*) FILTER (WHERE b."onHand" > 0 AND COALESCE(p."defaultMrpInclusive", 0) <= 0)::int AS "mrpMissingProducts",
-        COALESCE(SUM(CASE WHEN COALESCE(p."defaultMrpInclusive", 0) <= 0 THEN b."onHand" ELSE 0 END), 0)::double precision AS "mrpMissingUnits",
+        ${unitsOf(Prisma.sql`CASE WHEN COALESCE(p."defaultMrpInclusive", 0) <= 0 THEN b."onHand" ELSE 0 END`)} AS "mrpMissingUnits",
+        ${sqft(Prisma.sql`CASE WHEN COALESCE(p."defaultMrpInclusive", 0) <= 0 THEN b."onHand" ELSE 0 END`)} AS "stoneMrpMissing",
         COUNT(*) FILTER (WHERE b."onHand" > 0)::int AS "stockedProducts",
         COUNT(*) FILTER (WHERE EXISTS (SELECT 1 FROM "InventoryLot" lot WHERE lot."productId" = p."id" AND lot."status" = 'active' AND lot."receivedAt" < NOW() - INTERVAL '180 days'))::int AS "staleStock"
       ${source} ${where}
@@ -300,17 +322,25 @@ export class InventoryService {
       ${source} ${mrpWhere}
     `);
     row.mrpValue = (mrpRows as any[]).reduce((sum, item) => sum + Number(item.onHand || 0) * mrpPerBaseUnit({ ...item, defaultMrpInclusive: Number(item.defaultMrpInclusive || 0) }), 0);
-    const demand = await this.prisma.purchaseDemand.aggregate({
+    const demand = await this.prisma.purchaseDemand.groupBy({
+      by: ['unit'],
       where: { status: { in: ACTIVE_DEMAND_STATUSES }, ...(args.category ? { category: { equals: args.category, mode: 'insensitive' } } : {}), ...(args.brand ? { brand: { equals: args.brand, mode: 'insensitive' } } : {}) } as any,
       _sum: { quantity: true, receivedQuantity: true },
     });
+    const coming = (stone: boolean) => demand.filter((group) => (String(group.unit || '').toUpperCase() === AREA_BASE) === stone)
+      .reduce((sum, group) => sum + Number(group._sum.quantity || 0) - Number(group._sum.receivedQuantity || 0), 0);
     return {
       total: Number(row.total || 0), available: Number(row.available || 0), reserved: Number(row.reserved || 0), hold: Number(row.hold || 0), damaged: Number(row.damaged || 0),
       lowStock: Number(row.lowStock || 0), criticalStock: Number(row.criticalStock || 0), warningStock: Number(row.warningStock || 0), outOfStock: Number(row.outOfStock || 0), productCount: Number(row.productCount || 0),
       onHandValue: Number(row.onHandValue || 0), retailValue: Number(row.retailValue || 0), zeroDefaultNrp: Number(row.zeroDefaultNrp || 0), zeroCostOnHand: Number(row.zeroCostOnHand || 0), staleStock: Number(row.staleStock || 0),
       missingCostUnits: Number(row.missingCostUnits || 0), costedUnits: Math.max(0, Number(row.total || 0) - Number(row.missingCostUnits || 0)),
       mrpValue: Number(row.mrpValue || 0), mrpMissingProducts: Number(row.mrpMissingProducts || 0), mrpMissingUnits: Number(row.mrpMissingUnits || 0), stockedProducts: Number(row.stockedProducts || 0),
-      inbound: Math.max(0, Number(demand._sum.quantity || 0) - Number(demand._sum.receivedQuantity || 0)),
+      inbound: Math.max(0, coming(false)),
+      // Granite and other stone, in sq ft.
+      stone: {
+        onHand: Number(row.stoneOnHand || 0), available: Number(row.stoneAvailable || 0), reserved: Number(row.stoneReserved || 0), hold: Number(row.stoneHold || 0), damaged: Number(row.stoneDamaged || 0),
+        missingCost: Number(row.stoneMissingCost || 0), mrpMissing: Number(row.stoneMrpMissing || 0), inbound: Math.max(0, coming(true)) / 100,
+      },
     };
   }
 
@@ -497,11 +527,11 @@ export class InventoryService {
     const current = await this.findById(id);
     const stockFieldTouched = data.onHand !== undefined || data.reserved !== undefined || data.damaged !== undefined;
     const policyData: any = {};
-    if (data.lowStockThreshold !== undefined) policyData.lowStockThreshold = normalizeThreshold(data.lowStockThreshold) as number;
+    if (data.lowStockThreshold !== undefined) policyData.lowStockThreshold = normalizeThreshold(typedLevel(current.product, data.lowStockThreshold)) as number;
     if (data.criticalStockThreshold !== undefined) {
-      policyData.criticalStockThreshold = normalizeThreshold(data.criticalStockThreshold, true);
+      policyData.criticalStockThreshold = normalizeThreshold(typedLevel(current.product, data.criticalStockThreshold), true);
     }
-    if (data.reorderPoint !== undefined) policyData.reorderPoint = data.reorderPoint === null ? null : Math.max(0, Math.trunc(Number(data.reorderPoint || 0)));
+    if (data.reorderPoint !== undefined) policyData.reorderPoint = data.reorderPoint === null ? null : Math.max(0, Math.trunc(Number(typedLevel(current.product, data.reorderPoint) || 0)));
 
     if (!stockFieldTouched) {
       const nextWarning = policyData.lowStockThreshold !== undefined ? policyData.lowStockThreshold : Number(current.lowStockThreshold || 0);
@@ -546,8 +576,8 @@ export class InventoryService {
       if (!balanceId) throw new BadRequestException('Every policy row needs a balance ID');
       return {
         balanceId,
-        lowStockThreshold: normalizeThreshold(row.lowStockThreshold) as number,
-        criticalStockThreshold: normalizeThreshold(row.criticalStockThreshold, true),
+        lowStockThreshold: row.lowStockThreshold,
+        criticalStockThreshold: row.criticalStockThreshold,
       };
     });
     if (new Set(normalized.map((row) => row.balanceId)).size !== normalized.length) throw new BadRequestException('The same balance cannot appear twice in one bulk update');
@@ -556,8 +586,13 @@ export class InventoryService {
       if (currentRows.length !== normalized.length) throw new BadRequestException('One or more inventory balances no longer exist. Refresh and retry.');
       const byId = new Map(currentRows.map((row) => [row.id, row]));
       const result: any[] = [];
-      for (const row of normalized) {
-        const current = byId.get(row.balanceId)!;
+      for (const typed of normalized) {
+        const current = byId.get(typed.balanceId)!;
+        const row = {
+          balanceId: typed.balanceId,
+          lowStockThreshold: normalizeThreshold(typedLevel(current.product, typed.lowStockThreshold)) as number,
+          criticalStockThreshold: normalizeThreshold(typedLevel(current.product, typed.criticalStockThreshold), true),
+        };
         this.assertPolicyThresholds(row.lowStockThreshold, row.criticalStockThreshold);
         const next = await tx.inventoryBalance.update({
           where: { id: row.balanceId },
@@ -611,10 +646,11 @@ export class InventoryService {
       )
       SELECT
         COUNT(*)::int AS "productCount",
-        COALESCE(SUM(b."onHand"), 0)::double precision AS "total",
-        COALESCE(SUM(b."available"), 0)::double precision AS "available",
-        COALESCE(SUM(b."reserved"), 0)::double precision AS "reserved",
-        COALESCE(SUM(b."damaged"), 0)::double precision AS "damaged",
+        COALESCE(SUM(b."onHand") FILTER (WHERE p."baseUom" IS DISTINCT FROM 'SQFT100'), 0)::double precision AS "total",
+        COALESCE(SUM(b."available") FILTER (WHERE p."baseUom" IS DISTINCT FROM 'SQFT100'), 0)::double precision AS "available",
+        COALESCE(SUM(b."reserved") FILTER (WHERE p."baseUom" IS DISTINCT FROM 'SQFT100'), 0)::double precision AS "reserved",
+        COALESCE(SUM(b."damaged") FILTER (WHERE p."baseUom" IS DISTINCT FROM 'SQFT100'), 0)::double precision AS "damaged",
+        COALESCE(SUM(b."onHand") FILTER (WHERE p."baseUom" = 'SQFT100'), 0)::double precision / 100 AS "stoneSqft",
         COUNT(*) FILTER (
           WHERE (COALESCE(b."criticalStockThreshold", 0) > 0 AND b."available" <= COALESCE(b."criticalStockThreshold", 0))
             OR (b."lowStockThreshold" > 0 AND b."available" <= b."lowStockThreshold")
@@ -622,7 +658,7 @@ export class InventoryService {
         COUNT(*) FILTER (WHERE b."available" = 0)::int AS "outOfStock",
         COALESCE(SUM(b."onHandValue"), 0)::double precision AS "onHandValue",
         COALESCE(SUM(b."availableValue"), 0)::double precision AS "availableValue",
-        COALESCE(SUM(b."available" * COALESCE(p."defaultNrpInclusive", 0)), 0)::double precision AS "retailValue",
+        COALESCE(SUM(b."available" * COALESCE(p."defaultNrpInclusive", 0) / CASE WHEN p."baseUom" = 'SQFT100' THEN 100.0 ELSE 1 END), 0)::double precision AS "retailValue",
         COUNT(*) FILTER (WHERE COALESCE(p."defaultNrpInclusive", 0) <= 0)::int AS "zeroDefaultNrp",
         COUNT(*) FILTER (WHERE b."missingCostQuantity" > 0)::int AS "zeroCostOnHand",
         COUNT(*) FILTER (WHERE COALESCE(p."defaultNrpInclusive", 0) > 0)::int AS "priceCompleteProducts"
@@ -635,6 +671,7 @@ export class InventoryService {
       available: Number(row.available || 0),
       reserved: Number(row.reserved || 0),
       damaged: Number(row.damaged || 0),
+      stoneSqft: Number(row.stoneSqft || 0),
       lowStock: Number(row.lowStock || 0),
       outOfStock: Number(row.outOfStock || 0),
       productCount: Number(row.productCount || 0),
@@ -740,6 +777,8 @@ export class InventoryService {
         category: product?.category || '',
         brand: product?.brand || '',
         finish: product?.finish || '',
+        baseUom: product?.baseUom || 'PC',
+        unit: baseUnit(product),
         quantity,
         available,
         shortage: Math.max(0, quantity - available),
@@ -909,7 +948,7 @@ export class InventoryService {
         },
         {
           title: 'Pending dispatch item ready',
-          message: `${balance.product?.sku || 'Item'} is inwarded and reserved. Dispatch can create the remaining challan when scheduled.`,
+          message: `${balance.product?.sku || 'Item'} is inwarded and reserved. Dispatch can send it now.`,
           type: 'stock_ready',
           entityType: 'Quote',
           entityId: quote.id,

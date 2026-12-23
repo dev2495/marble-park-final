@@ -1,3 +1,4 @@
+import { STONE_TYPES, STONE_UNITS } from '../common/stone';
 import { chemicalUnit } from '../common/chemical-unit';
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
@@ -7,9 +8,16 @@ import { StoredImageService } from '../assets/stored-image.service';
 import { applyLotStockPostingTx } from '../common/lot-stock-posting';
 import { fillBackordersTx } from '../common/backorder-fill';
 import { tilePricingChoice } from '../common/tile-pricing-unit';
+import { baseUnit, isAreaStock } from '../common/stock-units';
+import { allowStoneLossTx } from '../operations/stone-count';
+import { readCost, readQty, typedStock } from '../common/stone-view';
+import { readOptionalReason, readReason, saveReasonUse } from '../reasons/reasons';
 import { makeProductRegularTx, oneOffStockReadings, sweepSoldOutOneOffs } from '../common/one-off';
 
 export interface CreateProductInput {
+  stoneType?: string | null;
+  thicknessMm?: number | null;
+  weightKg?: number | null;
   sku: string;
   name: string;
   category: string;
@@ -43,6 +51,9 @@ export interface CreateProductInput {
 }
 
 export interface UpdateProductInput {
+  stoneType?: string | null;
+  thicknessMm?: number | null;
+  weightKg?: number | null;
   name?: string;
   category?: string;
   brand?: string;
@@ -124,7 +135,30 @@ export class ProductsService {
     return this.prisma.product.findUnique({ where: { sku: this.normalizeSku(sku) } });
   }
 
-  async create(data: CreateProductInput, actorUserId?: string): Promise<any> {
+  /** Granite, marble and other stone: its units are fixed (sold by the sq ft, stocked in hundredths), whatever the screen sends. */
+  private stoneInput(data: any): { stoneType: string; thicknessMm: number | null } {
+    const stoneType = String(data.stoneType || '').trim().toLowerCase();
+    if (!(STONE_TYPES as readonly string[]).includes(stoneType)) throw new BadRequestException('Choose the kind of stone.');
+    if (['tiles', 'chemicals'].includes(String(data.category || '').trim().toLowerCase())) throw new BadRequestException('Stone needs its own category, for example Granite. Tiles are sold by the box.');
+    const thickness = data.thicknessMm == null || data.thicknessMm === '' ? null : Number(data.thicknessMm);
+    if (thickness !== null && !(thickness > 0 && thickness <= 500)) throw new BadRequestException('Thickness is in mm, for example 18.');
+    return { stoneType, thicknessMm: thickness };
+  }
+
+  /** Weight of one selling unit in kg, or null when it is not known. */
+  private weightInput(value: unknown): number | null {
+    if (value === undefined || value === null || value === '') return null;
+    const weight = Number(value);
+    if (!(weight > 0 && weight <= 5000)) throw new BadRequestException('Weight is in kg for one unit sold, for example 28.5 for a box.');
+    return Math.round(weight * 1000) / 1000;
+  }
+
+  async create(input: CreateProductInput, actorUserId?: string): Promise<any> {
+    const stone = input.stoneType ? this.stoneInput(input) : null;
+    const data: CreateProductInput = stone ? { ...input, ...STONE_UNITS } : input;
+    if (!stone && [data.unit, data.baseUom, data.purchaseUom, data.salesUom].some((unit) => String(unit || '').trim().toUpperCase() === 'SQFT100')) {
+      throw new BadRequestException('Add granite and other stone on the Stone page under Master Data.');
+    }
     const sku = this.normalizeSku(data.sku);
     const name = String(data.name || '').trim();
     const category = String(data.category || '').trim();
@@ -218,6 +252,7 @@ export class ProductsService {
           coveragePerPack: chemicalDefaults ? 0 : coveragePerPack,
           hsnCode: String(data.hsnCode || '').trim() || null,
           trackLots: true, allowLoose: chemicalDefaults ? chemUnit === 'KG' : Boolean(data.allowLoose),
+          stoneType: stone?.stoneType || null, thicknessMm: stone ? stone.thicknessMm : data.thicknessMm ?? null, weightKg: this.weightInput(data.weightKg),
           updatedAt: new Date(),
         } as any,
       });
@@ -230,6 +265,8 @@ export class ProductsService {
           reserved: 0,
           damaged: 0,
           hold: 0,
+          // Stone levels are kept in hundredths of a sq ft: warn at 50 sq ft until someone sets another level.
+          ...(stone ? { lowStockThreshold: 5000 } : {}),
           updatedAt: new Date(),
         } as any,
       });
@@ -276,8 +313,15 @@ export class ProductsService {
     });
   }
 
-  async update(id: string, data: UpdateProductInput, actorUserId?: string): Promise<any> {
+  async update(id: string, input: UpdateProductInput, actorUserId?: string): Promise<any> {
     const current = await this.findById(id);
+    let data: UpdateProductInput = input;
+    const wasStone = isAreaStock(current);
+    if (wasStone && input.stoneType === null) throw new BadRequestException('A stone item stays a stone item. Switch it off and add a new one instead.');
+    if (!wasStone && [data.unit, data.baseUom].some((unit) => String(unit || '').trim().toUpperCase() === 'SQFT100')) throw new BadRequestException('Add granite and other stone on the Stone page under Master Data.');
+    if (!wasStone && input.stoneType) throw new BadRequestException('This item is stocked in another unit. Add the stone as a new item.');
+    // Its units never change; a price is always per sq ft.
+    if (wasStone) data = { ...input, unit: undefined, baseUom: undefined, purchaseUom: undefined, salesUom: undefined, piecesPerPack: undefined, coveragePerPack: undefined, allowLoose: undefined, priceRateBasis: undefined, priceUom: undefined } as UpdateProductInput;
     const expectedUpdatedAt = data.expectedUpdatedAt ? new Date(data.expectedUpdatedAt) : null;
     if (data.expectedUpdatedAt && (!expectedUpdatedAt || !Number.isFinite(expectedUpdatedAt.getTime()) || current.updatedAt.getTime() !== expectedUpdatedAt.getTime())) {
       throw new BadRequestException('This product was changed by another user. Refresh it before saving your changes.');
@@ -289,6 +333,10 @@ export class ProductsService {
       if ((data as any)[key] !== undefined) update[key] = String((data as any)[key] || '').trim();
     }
     if (update.unit !== undefined) update.unit = update.unit.toUpperCase() || 'PC';
+    if (data.weightKg !== undefined) update.weightKg = this.weightInput(data.weightKg);
+    if (wasStone && (data.stoneType !== undefined || data.thicknessMm !== undefined || data.category !== undefined)) {
+      Object.assign(update, this.stoneInput({ stoneType: data.stoneType ?? current.stoneType, thicknessMm: data.thicknessMm === undefined ? current.thicknessMm : data.thicknessMm, category: data.category ?? current.category }));
+    } else if (data.thicknessMm !== undefined) update.thicknessMm = data.thicknessMm;
     if (update.name !== undefined && !update.name) throw new BadRequestException('Product name is required');
     if (update.category !== undefined && !update.category) throw new BadRequestException('Category is required');
     if (update.status !== undefined && !['active', 'inactive', 'archived'].includes(update.status)) {
@@ -350,10 +398,10 @@ export class ProductsService {
       : update.defaultMrpInclusive == null ? null : Number(update.defaultMrpInclusive);
     const mrpChanged = nextMrp !== null && (currentMrp === null || Math.abs(nextMrp - currentMrp) > 0.0001);
     const priceRevision = mrpChanged || rateUnitChanged;
-    const mrpChangeReason = String(data.mrpChangeReason || '').trim();
-    if (priceRevision && currentMrp !== null && mrpChangeReason.length < 3) {
-      throw new BadRequestException('Enter a short reason for changing an existing MRP or price unit. It will be kept in the SKU price history.');
-    }
+    const mrpReason = !priceRevision ? null : currentMrp === null
+      ? await readOptionalReason(this.prisma, 'price_change', data.mrpChangeReason)
+      : await readReason(this.prisma, 'price_change', data.mrpChangeReason, { min: 3, missing: 'Enter a short reason for changing an existing MRP or price unit. It will be kept in the SKU price history.' });
+    const mrpChangeReason = mrpReason?.text || '';
     if (data.media !== undefined) update.media = await this.normalizeMedia(data.media);
     if (update.category) update.categoryId = (await this.ensureCategory(update.category))?.id || null;
     if (update.brand) update.brandId = (await this.ensureBrand(update.brand))?.id || null;
@@ -447,6 +495,7 @@ export class ProductsService {
             },
           },
         });
+        await saveReasonUse(tx, mrpReason, { entityType: 'Product', entityId: product.id, actorUserId: actorUserId || 'system', quantity: 1, unit: 'ITEM' });
       }
       await tx.auditEvent.create({
         data: {
@@ -578,7 +627,8 @@ export class ProductsService {
       this.prisma.productFinish.findMany({ where: { status: 'active' }, orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }] }),
       this.prisma.productMaterial.findMany({ where: { status: 'active' }, orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }] }),
       this.prisma.tileSize.findMany({ where: { status: 'active' }, orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }] }),
-      this.prisma.unitOfMeasure.findMany({ where: { status: 'active' }, orderBy: [{ sortOrder: 'asc' }, { code: 'asc' }] }),
+      // The unit stone is stocked in is never chosen by hand.
+      this.prisma.unitOfMeasure.findMany({ where: { status: 'active', code: { not: 'SQFT100' } }, orderBy: [{ sortOrder: 'asc' }, { code: 'asc' }] }),
       this.prisma.taxCode.findMany({ where: { status: 'active' }, orderBy: [{ sortOrder: 'asc' }, { rate: 'asc' }] }),
     ]);
     return { categories, brands, finishes, materials, tileSizes, uoms, taxCodes };
@@ -1122,7 +1172,7 @@ export class ProductsService {
     if (!location) throw new BadRequestException('Choose an active stock/showroom location');
     if (await this.prisma.displaySample.findUnique({ where: { internalCode } })) throw new BadRequestException('This display code is already registered');
     await this.assertCodeAvailable(internalCode, product.id);
-    const issuedQuantity = Math.max(0, Math.trunc(Number(input.issuedQuantity || 0)));
+    const issuedQuantity = isAreaStock(product) ? typedStock(product, input.issuedQuantity, `${product.sku} quantity`, { zero: true }) : Math.max(0, Math.trunc(Number(input.issuedQuantity || 0)));
     if ((input.sourceLotId && issuedQuantity <= 0) || (!input.sourceLotId && issuedQuantity > 0)) {
       throw new BadRequestException('Choose both a source lot and issued quantity when a display consumes stock');
     }
@@ -1159,14 +1209,23 @@ export class ProductsService {
         create: { id: ulid(), productId: product.id, type: 'showroom_code', value: internalCode, normalizedValue: internalCode, status: 'active', isPrimary: false, metadata: { displaySampleId: sample.id }, updatedAt: new Date() },
       });
       await tx.auditEvent.create({ data: { id: ulid(), actorUserId, action: 'display_sample.create', entityType: 'DisplaySample', entityId: sample.id,
-        summary: `Registered display ${internalCode}`, metadata: { productId: product.id, sampleNumber, sourceLotId: input.sourceLotId || null, issuedQuantity } } });
+        summary: `Registered display ${internalCode}`, metadata: { productId: product.id, sampleNumber, sourceLotId: input.sourceLotId || null, issuedQuantity: readQty(product, issuedQuantity) } } });
       await tx.displaySampleEvent.create({ data: { id: ulid(), displaySampleId: sample.id, action: issuedQuantity > 0 ? 'issue_to_display' : 'register', toStatus: 'active', quantity: issuedQuantity, reason: issuedQuantity > 0 ? 'Stock issued to showroom display' : 'Non-stock display asset registered', createdBy: actorUserId, metadata: { sourceLotId: input.sourceLotId || null } } });
       return tx.displaySample.findUnique({ where: { id: sample.id }, include: { product: true } });
       // Strict mode like every other stock posting (stock lane, B3).
     }, { isolationLevel: 'Serializable', timeout: 20000 });
   }
 
-  async updateDisplaySample(id: string, input: any, actorUserId: string) {
+  /** Removing a display made of stone loses that stone for good, so it counts towards the wastage limit. Nothing for other items. */
+  private async stoneDisplayLossTx(tx: any, sample: any, actorRole?: string): Promise<{ ownerApproved: boolean; stoneLost: number } | null> {
+    if (!isAreaStock(sample.product) || !sample.sourceLotId || Number(sample.issuedQuantity || 0) <= 0) return null;
+    const issue = await tx.inventoryLotLedgerEntry.findUnique({ where: { idempotencyKey: `display-issue:${sample.id}` }, select: { locationId: true } });
+    const quantity = Number(sample.issuedQuantity);
+    const ownerApproved = await allowStoneLossTx(tx, { lotId: sample.sourceLotId, locationId: issue?.locationId || sample.locationId, quantity, sku: sample.product.sku }, actorRole, 'remove this display');
+    return { ownerApproved, stoneLost: readQty(sample.product, quantity) };
+  }
+
+  async updateDisplaySample(id: string, input: any, actorUserId: string, actorRole?: string) {
     const existing = await this.prisma.displaySample.findUnique({ where: { id }, include: { product: true } });
     if (!existing) throw new NotFoundException('Display sample not found');
     const internalCode = input.internalCode === undefined ? existing.internalCode : this.normalizeInternalCode(input.internalCode);
@@ -1174,7 +1233,10 @@ export class ProductsService {
     await this.assertCodeAvailable(internalCode, existing.productId, id);
     const status = String(input.status ?? existing.status).trim().toLowerCase();
     if (!['active', 'removed', 'maintenance'].includes(status)) throw new BadRequestException('Display status must be active, maintenance, or removed');
+    const losesStone = status === 'removed' && existing.status !== 'removed' && isAreaStock(existing.product);
     return this.prisma.$transaction(async (tx: any) => {
+      const loss = losesStone ? await this.stoneDisplayLossTx(tx, existing, actorRole) : null;
+      if (loss) await tx.displaySampleEvent.create({ data: { id: ulid(), displaySampleId: id, action: 'remove', fromStatus: existing.status, toStatus: status, quantity: 0, reason: String(input.removalReason || '').trim() || 'Display removed', createdBy: actorUserId, metadata: { sourceLotId: existing.sourceLotId, ...loss } } });
       const sample = await tx.displaySample.update({
         where: { id },
         data: {
@@ -1204,24 +1266,25 @@ export class ProductsService {
         summary: `Updated display ${internalCode}`, metadata: { status, locationId: sample.locationId },
       } });
       return sample;
-    });
+    }, losesStone ? { isolationLevel: 'Serializable', timeout: 20000 } : undefined);
   }
 
-  async transitionDisplaySample(id: string, input: any, actorUserId: string) {
+  async transitionDisplaySample(id: string, input: any, actorUserId: string, actorRole?: string) {
     const existing = await this.prisma.displaySample.findUnique({ where: { id }, include: { product: true } });
     if (!existing) throw new NotFoundException('Display sample not found');
     const action = String(input.action || '').trim().toLowerCase();
-    const reason = String(input.reason || '').trim();
-    if (!reason) throw new BadRequestException('A reason is required for every display lifecycle action');
+    const given = await readReason(this.prisma, 'sample_move', input.reason, { missing: 'A reason is required for every display lifecycle action' });
+    const reason = given.text;
     if (!['inspect', 'maintenance', 'reactivate', 'remove', 'return_to_stock'].includes(action)) throw new BadRequestException('Unsupported display lifecycle action');
     if (existing.status === 'removed' && !['inspect'].includes(action)) throw new BadRequestException('Removed displays cannot be reactivated; register a new display asset');
-    const returnQuantity = Math.max(0, Math.trunc(Number(input.returnQuantity || 0)));
+    const returnQuantity = isAreaStock(existing.product) ? typedStock(existing.product, input.returnQuantity, `${existing.product.sku} quantity`, { zero: true }) : Math.max(0, Math.trunc(Number(input.returnQuantity || 0)));
     if (action === 'return_to_stock') {
       if (!existing.sourceLotId || Number(existing.issuedQuantity || 0) <= 0) throw new BadRequestException('This display was not issued from an inventory lot');
       if (returnQuantity !== Number(existing.issuedQuantity || 0)) throw new BadRequestException('Return the complete issued display quantity; split or partial stock returns are not allowed for one display asset');
     }
     const toStatus = action === 'maintenance' ? 'maintenance' : action === 'reactivate' ? 'active' : ['remove', 'return_to_stock'].includes(action) ? 'removed' : existing.status;
     return this.prisma.$transaction(async (tx: any) => {
+      const loss = action === 'remove' ? await this.stoneDisplayLossTx(tx, existing, actorRole) : null;
       if (action === 'return_to_stock') {
         const balances = await tx.inventoryLotBalance.findMany({ where: { lotId: existing.sourceLotId }, orderBy: { updatedAt: 'desc' } });
         const balance = (existing.locationId && balances.find((row: any) => row.locationId === existing.locationId)) || balances[0];
@@ -1246,8 +1309,9 @@ export class ProductsService {
           updatedAt: new Date(),
         }, include: { product: true },
       });
-      await tx.displaySampleEvent.create({ data: { id: ulid(), displaySampleId: id, action, fromStatus: existing.status, toStatus, quantity: action === 'return_to_stock' ? returnQuantity : 0, reason, createdBy: actorUserId, metadata: { condition: sample.condition, sourceLotId: existing.sourceLotId } } });
-      await tx.auditEvent.create({ data: { id: ulid(), actorUserId, action: `display_sample.${action}`, entityType: 'DisplaySample', entityId: id, summary: `${action.replaceAll('_', ' ')} for display ${existing.internalCode}`, metadata: { reason, fromStatus: existing.status, toStatus, returnQuantity } } });
+      await tx.displaySampleEvent.create({ data: { id: ulid(), displaySampleId: id, action, fromStatus: existing.status, toStatus, quantity: action === 'return_to_stock' ? returnQuantity : 0, reason, createdBy: actorUserId, metadata: { condition: sample.condition, sourceLotId: existing.sourceLotId, ...(loss || {}) } } });
+      await tx.auditEvent.create({ data: { id: ulid(), actorUserId, action: `display_sample.${action}`, entityType: 'DisplaySample', entityId: id, summary: `${action.replaceAll('_', ' ')} for display ${existing.internalCode}`, metadata: { reason, fromStatus: existing.status, toStatus, returnQuantity: readQty(existing.product, returnQuantity) } } });
+      await saveReasonUse(tx, given, { entityType: 'DisplaySample', entityId: id, actorUserId, ...(action === 'return_to_stock' ? { quantity: returnQuantity, unit: baseUnit(existing.product) } : {}) });
       // A display piece back in stock goes to waiting orders first (stock lane, B9).
       if (action === 'return_to_stock') await fillBackordersTx(tx, existing.productId, { actorUserId, source: 'display_return' });
       return sample;
@@ -1291,9 +1355,12 @@ export class ProductsService {
   }
 
   async makeRegular(id: string, actorUserId: string, reason?: string) {
-    const note = String(reason || '').trim().slice(0, 300) || 'Will be restocked';
-    const { product } = await this.prisma.$transaction((tx) => makeProductRegularTx(tx, id, actorUserId, note));
-    return product;
+    return this.prisma.$transaction(async (tx) => {
+      const given = await readOptionalReason(tx, 'item_regular', reason);
+      const { product, changed } = await makeProductRegularTx(tx, id, actorUserId, given?.text || 'Will be restocked');
+      if (changed) await saveReasonUse(tx, given, { entityType: 'Product', entityId: id, actorUserId });
+      return product;
+    });
   }
 
   async oneOffStock(productIds: string[]) {
@@ -1426,12 +1493,13 @@ export class ProductsService {
         defaultMrpInclusive: product.defaultMrpInclusive == null ? null : Number(product.defaultMrpInclusive),
         defaultNrpInclusive: product.defaultNrpInclusive == null ? null : Number(product.defaultNrpInclusive),
         floorPriceInclusive: product.floorPriceInclusive == null ? null : Number(product.floorPriceInclusive),
-        priceRateBasis: product.priceRateBasis, priceUom: product.priceUom,
+        priceRateBasis: product.priceRateBasis, priceUom: product.priceUom, baseUom: product.baseUom,
         mrpSource: product.mrpSource, pricingEffectiveFrom: product.pricingEffectiveFrom,
         updatedAt: product.updatedAt,
         cost: {
-          onHand, coveredQuantity: costQuantity, completeCostLots,
-          weightedUnitCost: costQuantity > 0 ? Number((costValue / costQuantity).toFixed(4)) : null,
+          // Stone reads in sq ft with its cost per sq ft.
+          onHand: readQty(product, onHand), coveredQuantity: readQty(product, costQuantity), completeCostLots,
+          weightedUnitCost: costQuantity > 0 ? Number(readCost(product, costValue / costQuantity).toFixed(4)) : null,
           coveragePercent: onHand > 0 ? Number(Math.min(100, costQuantity / onHand * 100).toFixed(1)) : null,
           authority: 'INVENTORY_LOT',
         },

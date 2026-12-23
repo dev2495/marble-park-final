@@ -2,6 +2,8 @@
 
 import { gql } from "@apollo/client";
 import type { StatusTone } from "@/components/ui/status-pill";
+import { isStone, sqftText } from "@/lib/stone";
+import { exactRupees } from "@/lib/payment-reminder";
 
 /** Queries and words shared by the PO register, the PO page and the receive panels (5 Dec 2026). */
 
@@ -68,6 +70,12 @@ export function poStatus(po: any): { label: string; tone: StatusTone } {
   }
 }
 
+/** Ordered, received and so on for a whole PO. Stone on the same PO is a second figure in sq ft. */
+export function progressText(progress: any, key: "ordered" | "received" | "cancelled" | "stillToCome") {
+  const main = progress?.units === "SQFT" ? sqftText(progress?.[key]) : `${Number(progress?.[key] || 0).toLocaleString("en-IN")} ${progress?.units || "PC"}`;
+  return progress?.stone ? `${main} + ${sqftText(progress.stone[key])}` : main;
+}
+
 export function isTile(line: any) {
   return String(line?.product?.category || line?.category || "").toLowerCase() === "tiles";
 }
@@ -75,6 +83,7 @@ export function isTile(line: any) {
 /** "12 BOX + 3 PC" for tiles packed in boxes, else "5 PC". Quantities are kept in base pieces. */
 export function qtyText(quantity: number, line: any) {
   const n = Math.max(0, Number(quantity || 0));
+  if (isStone(line?.product || line)) return sqftText(n);
   const per = Math.max(1, Number(line?.product?.piecesPerPack || line?.piecesPerPack || 1));
   if (isTile(line) && per > 1) {
     const boxes = Math.floor(n / per);
@@ -86,7 +95,7 @@ export function qtyText(quantity: number, line: any) {
 }
 
 export function money(value: any) {
-  return `₹${Number(value || 0).toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
+  return exactRupees(value);
 }
 
 export function shortDate(value: any) {

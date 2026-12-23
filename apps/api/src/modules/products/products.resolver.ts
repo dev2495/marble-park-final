@@ -1,4 +1,5 @@
 import { Resolver, Query, Mutation, Args, ID, InputType, Field, ObjectType, Int, Context, GraphQLISODateTime } from '@nestjs/graphql';
+import { stoneView } from '../common/stone-view';
 import { ProductsService } from './products.service';
 import { GraphQLJSON } from 'graphql-scalars';
 import { GraphqlRequestContext, requirePermission, requireSession } from '../auth/session-context';
@@ -78,6 +79,11 @@ export class ProductOutput {
 
 @InputType()
 export class CreateProductInput {
+  /** Stone: granite, marble, quartz, kota or other. Its units are then fixed to sq ft. */
+  @Field(() => String, { nullable: true }) stoneType?: string | null;
+  @Field(() => Number, { nullable: true }) thicknessMm?: number | null;
+  /** Weight of one unit sold, in kg. */
+  @Field(() => Number, { nullable: true }) weightKg?: number | null;
   @Field(() => String, { nullable: true })
   sku?: string;
 
@@ -135,6 +141,11 @@ export class CreateProductInput {
 
 @InputType()
 export class UpdateProductInput {
+  /** Stone: granite, marble, quartz, kota or other. Its units are then fixed to sq ft. */
+  @Field(() => String, { nullable: true }) stoneType?: string | null;
+  @Field(() => Number, { nullable: true }) thicknessMm?: number | null;
+  /** Weight of one unit sold, in kg. */
+  @Field(() => Number, { nullable: true }) weightKg?: number | null;
   @Field(() => String, { nullable: true })
   name?: string;
 
@@ -200,7 +211,7 @@ class DisplaySampleInput {
   @Field({ nullable: true }) imageUrl?: string;
   @Field({ nullable: true }) installedAt?: string;
   @Field({ nullable: true }) sourceLotId?: string;
-  @Field(() => Int, { nullable: true }) issuedQuantity?: number;
+  @Field(() => Number, { nullable: true }) issuedQuantity?: number;
   @Field({ nullable: true }) condition?: string;
   @Field({ nullable: true }) nextInspectionAt?: string;
   @Field(() => GraphQLJSON, { nullable: true }) metadata?: any;
@@ -226,7 +237,7 @@ class DisplaySampleTransitionInput {
   @Field() action!: string;
   @Field() reason!: string;
   @Field({ nullable: true }) condition?: string;
-  @Field(() => Int, { nullable: true }) returnQuantity?: number;
+  @Field(() => Number, { nullable: true }) returnQuantity?: number;
   @Field({ nullable: true }) nextInspectionAt?: string;
 }
 
@@ -371,7 +382,7 @@ export class ProductsResolver {
     @Args('take', { type: () => Int, nullable: true }) take?: number,
   ) {
     await requireSession(this.prisma, ctx);
-    return this.products.displaySamples({ productId, locationId, status, take });
+    return stoneView(await this.products.displaySamples({ productId, locationId, status, take }));
   }
 
   @Query(() => GraphQLJSON)
@@ -385,7 +396,7 @@ export class ProductsResolver {
     @Args('take', { type: () => Int, nullable: true }) take?: number,
   ) {
     await requireSession(this.prisma, ctx);
-    return this.products.displaySamplesPage({ search, locationId, status, sort, skip, take });
+    return stoneView(await this.products.displaySamplesPage({ search, locationId, status, sort, skip, take }));
   }
 
   @Query(() => GraphQLJSON)
@@ -581,7 +592,7 @@ export class ProductsResolver {
   @Mutation(() => GraphQLJSON)
   async createDisplaySample(@Args('input') input: DisplaySampleInput, @Context() ctx: GraphqlRequestContext) {
     const user = await requirePermission(this.prisma, ctx, 'display_assets.manage');
-    return this.products.createDisplaySample(input, user.id);
+    return stoneView(await this.products.createDisplaySample(input, user.id));
   }
 
   @Mutation(() => GraphQLJSON)
@@ -591,7 +602,7 @@ export class ProductsResolver {
     @Context() ctx: GraphqlRequestContext,
   ) {
     const user = await requirePermission(this.prisma, ctx, 'display_assets.manage');
-    return this.products.updateDisplaySample(id, input, user.id);
+    return stoneView(await this.products.updateDisplaySample(id, input, user.id, user.role));
   }
 
   @Mutation(() => GraphQLJSON)
@@ -601,7 +612,7 @@ export class ProductsResolver {
     @Context() ctx: GraphqlRequestContext,
   ) {
     const user = await requirePermission(this.prisma, ctx, 'display_assets.manage');
-    return this.products.transitionDisplaySample(id, input, user.id);
+    return stoneView(await this.products.transitionDisplaySample(id, input, user.id, user.role));
   }
 
   @Mutation(() => ProductOutput)

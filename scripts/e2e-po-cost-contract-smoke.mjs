@@ -74,7 +74,7 @@ async function main() {
   const optionalLine = optionalRatePo.lines[0];
   const pendingReceipt = (await gql(
     'mutation($input:ReceivePurchaseOrderInput!){receivePurchaseOrder(input:$input)}',
-    { input: { purchaseOrderId: optionalRatePo.id, locationId, lines: JSON.stringify([{ purchaseOrderLineId: optionalLine.id, boxes: 1 }]) } },
+    { input: { purchaseOrderId: optionalRatePo.id, locationId, lines: JSON.stringify([{ purchaseOrderLineId: optionalLine.id, shadeNotMarked: true, boxes: 1 }]) } },
     token,
   )).receivePurchaseOrder;
   close(pendingReceipt.lines[0].unitCost, 0, 'Unrated inward invented an inventory cost');
@@ -111,7 +111,7 @@ async function main() {
   const inwardRateLine = inwardRatePo.lines[0];
   const firstInward = (await gql(
     'mutation($input:ReceivePurchaseOrderInput!){receivePurchaseOrder(input:$input)}',
-    { input: { purchaseOrderId: inwardRatePo.id, locationId, lines: JSON.stringify([{ purchaseOrderLineId: inwardRateLine.id, boxes: 1, enteredUnitCost: 440, rateUom: 'BOX' }]) } },
+    { input: { purchaseOrderId: inwardRatePo.id, locationId, lines: JSON.stringify([{ purchaseOrderLineId: inwardRateLine.id, shadeNotMarked: true, boxes: 1, enteredUnitCost: 440, rateUom: 'BOX' }]) } },
     token,
   )).receivePurchaseOrder;
   close(firstInward.lines[0].unitCost, 104.5, 'First inward did not apply the saved PO discount to the captured supplier rate');
@@ -144,7 +144,7 @@ async function main() {
 
   const overrideError = await gql(
     'mutation($input:ReceivePurchaseOrderInput!){receivePurchaseOrder(input:$input)}',
-    { input: { purchaseOrderId: created.id, locationId, lines: JSON.stringify([{ purchaseOrderLineId: poLine.id, boxes: 1, unitCost: 1 }]) } },
+    { input: { purchaseOrderId: created.id, locationId, lines: JSON.stringify([{ purchaseOrderLineId: poLine.id, shadeNotMarked: true, boxes: 1, unitCost: 1 }]) } },
     token,
     true,
   );
@@ -152,7 +152,7 @@ async function main() {
 
   const receipt = (await gql(
     'mutation($input:ReceivePurchaseOrderInput!){receivePurchaseOrder(input:$input)}',
-    { input: { purchaseOrderId: created.id, locationId, supplierBill: `BILL-${stamp}`, lines: JSON.stringify([{ purchaseOrderLineId: poLine.id, boxes: 1, loosePieces: 0 }]) } },
+    { input: { purchaseOrderId: created.id, locationId, supplierBill: `BILL-${stamp}`, lines: JSON.stringify([{ purchaseOrderLineId: poLine.id, shadeNotMarked: true, boxes: 1, loosePieces: 0 }]) } },
     token,
   )).receivePurchaseOrder;
   assert(receipt?.id && receipt.lines?.length === 1, 'PO GRN was not posted');
@@ -164,7 +164,7 @@ async function main() {
 
   const manual = (await gql(
     'mutation($input:ManualGoodsReceiptInput!){createManualGoodsReceipt(input:$input)}',
-    { input: { vendorId, vendorName: `Contract Supplier ${stamp}`, locationId, reason: 'Isolated cost contract acceptance', lines: JSON.stringify([{ productId, boxes: 1, loosePieces: 0, enteredUnitCost: 440, rateUom: 'BOX' }]) } },
+    { input: { vendorId, vendorName: `Contract Supplier ${stamp}`, locationId, reason: 'Isolated cost contract acceptance', lines: JSON.stringify([{ productId, shadeNotMarked: true, boxes: 1, loosePieces: 0, enteredUnitCost: 440, rateUom: 'BOX' }]) } },
     token,
   )).createManualGoodsReceipt;
   close(manual.lines[0].unitCost, 110, 'Manual GRN supplier BOX rate was not normalized to base PC cost');

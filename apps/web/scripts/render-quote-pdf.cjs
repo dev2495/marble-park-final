@@ -24,7 +24,9 @@ const React = require('react');
 const { groupQuoteLines, requestedQuantityLabel } = require('@marble-park/pricing-contract/quote-display');
 const { Document, Page, Text, View, StyleSheet, Image, renderToBuffer } = require('@react-pdf/renderer');
 const { PRICING_VERSION, priceQuoteLines } = require('@marble-park/pricing-contract');
-const { formatBoxQuantity } = require('@marble-park/pricing-contract/box-quantity');
+const { formatBoxQuantity, isAreaStock, areaText } = require('@marble-park/pricing-contract/box-quantity');
+// Tiles, chemicals and stone go together on a tile quote. A stone line carries its own base unit.
+const inTileFamily = (line) => isAreaStock(line) || ['tiles', 'chemicals'].includes(String(line.category || '').trim().toLowerCase());
 const { documentParty } = require('@marble-park/pricing-contract/document-party');
 
 // A tile quote line counts boxes; for a boxed tile (N pieces a box) it reads
@@ -434,7 +436,7 @@ function quoteTypeFor(quote) {
   const quoteMeta = safeJson(quote?.quoteMeta, {});
   const explicit = String(quote?.quoteType || quoteMeta.quoteType || '').trim().toLowerCase();
   if (explicit === 'tile' || explicit === 'cp_sanitary') return explicit;
-  return asArray(quote?.lines).some((line) => ['tiles', 'chemicals'].includes(String(line.category || '').trim().toLowerCase()))
+  return asArray(quote?.lines).some(inTileFamily)
     ? 'tile'
     : 'cp_sanitary';
 }
@@ -446,12 +448,11 @@ function quoteTypeLabel(quote) {
 function assertQuoteTypeEligibility(quote) {
   const quoteType = quoteTypeFor(quote);
   const invalid = asArray(quote.lines).find((line) => {
-    const category = String(line.category || '').trim().toLowerCase();
-    const tileFamily = category === 'tiles' || category === 'chemicals';
+    const tileFamily = inTileFamily(line);
     return quoteType === 'tile' ? !tileFamily : tileFamily;
   });
   if (invalid) {
-    const allowed = quoteType === 'tile' ? 'Tiles and Chemicals' : 'CP and Sanitary products';
+    const allowed = quoteType === 'tile' ? 'Tiles, Chemicals and stone' : 'CP and Sanitary products';
     throw new Error(`Quote PDF blocked: ${invalid.sku || invalid.name || 'line'} does not belong in a ${quoteTypeLabel(quote)} quotation. Only ${allowed} are allowed.`);
   }
   return quoteType;
@@ -597,7 +598,7 @@ async function fetchQuote(id, apiUrl) {
   const query = `query QuoteForPdf($id: ID!) {
     quote(id: $id) {
       id quoteNumber quoteType title projectName validUntil createdAt versionNumber
-      lines quoteMeta displayMode discountPercent notes billTo
+      lines quoteMeta displayMode discountPercent notes billTo charges
       architectId architectName architect
       customer owner lead approval
     }
@@ -897,7 +898,7 @@ function PricedAreaTable({ group, showPrices, requestUrl, taxMode, brands, compa
         ),
         e(Text, { style: [styles.td, styles.qtyCol] }, boxedLineQty(line)
           ? `${boxedHeadline(boxedLineQty(line))}\n${rate.pricingQuantity} ${rate.pricingUom}`
-          : `${rate.pricingQuantity} ${rate.pricingUom}`),
+          : isAreaStock(line) ? `${areaText(rate.pricingQuantity)} sq ft` : `${rate.pricingQuantity} ${rate.pricingUom}`),
         showPrices ? e(Text, { style: [styles.td, styles.rateCol] }, `${money(rate.mrp)}\nper ${rate.mrpUom}`) : null,
         showPrices ? e(Text, { style: [styles.td, styles.discCol] }, discountPercent(rate)) : null,
         showPrices ? e(Text, { style: [styles.td, styles.finalRateCol] }, `${money(rate.finalUnitPayable)}\nper ${rate.pricingUom}`) : null,
@@ -909,15 +910,16 @@ function PricedAreaTable({ group, showPrices, requestUrl, taxMode, brands, compa
 
 function TileAreaTable({ group, requestUrl, brands, compact = false }) {
   const e = React.createElement;
+  const stone = group.rows.some((line) => isAreaStock(line));
   return e(View, { style: [styles.areaBlock, compact ? styles.areaBlockCompact : null], wrap: true },
     e(View, { style: styles.areaHeader },
       e(Text, { style: styles.areaTitle }, group.area),
-      e(Text, { style: styles.areaCount }, `${group.rows.length} tile / chemical item(s)`),
+      e(Text, { style: styles.areaCount }, `${group.rows.length} ${stone ? '' : 'tile / chemical '}item(s)`),
     ),
     e(View, { style: styles.tableHeader },
       e(Text, { style: [styles.th, styles.tileImageCol] }, 'Image'),
-      e(Text, { style: [styles.th, styles.tileDescCol] }, 'Tile / Chemical'),
-      e(Text, { style: [styles.th, styles.tileFulfilCol] }, 'Box / Pc / Kg'),
+      e(Text, { style: [styles.th, styles.tileDescCol] }, stone ? 'Item' : 'Tile / Chemical'),
+      e(Text, { style: [styles.th, styles.tileFulfilCol] }, stone ? 'Quantity' : 'Box / Pc / Kg'),
       e(Text, { style: [styles.th, styles.tileCoverageCol] }, 'Tile area'),
       e(Text, { style: [styles.th, styles.tileMrpCol] }, 'MRP RATE\nPER UNIT'),
       e(Text, { style: [styles.th, styles.tileDiscCol] }, 'DISC.\nON MRP'),
@@ -934,6 +936,8 @@ function TileAreaTable({ group, requestUrl, brands, compact = false }) {
       const boxed = boxedLineQty(line);
       const fulfilment = boxed
         ? `${boxedHeadline(boxed)}\n${boxed.piecesLabel}`
+        : isAreaStock(line)
+        ? `${areaText(rate.qty)}\nsq ft`
         : isTile
         ? `${rate.qty} ${inventoryUom}${inventoryUom !== 'PC' && piecesPerPack > 0 ? `\n${rate.qty * piecesPerPack} PC` : ''}`
         : `${rate.qty} KG`;
@@ -1033,7 +1037,9 @@ function PricedDocumentBody(payload, requestUrl) {
   const discountAmount = pricedLines.reduce((sum, rate) => sum + rate.quoteDiscountAmount, 0);
   const taxable = pricedLines.reduce((sum, rate) => sum + rate.taxableValue, 0);
   const tax = taxMode === 'non_gst' ? 0 : pricedLines.reduce((sum, rate) => sum + rate.taxAmount, 0);
-  const total = pricedLines.reduce((sum, rate) => sum + rate.amount, 0);
+  // Freight, loading and unloading, typed with GST in them: added after the goods, never discounted.
+  const charges = (Array.isArray(quote.charges) ? quote.charges : []).filter((row) => Number(row?.amount) > 0);
+  const total = pricedLines.reduce((sum, rate) => sum + rate.amount, 0) + charges.reduce((sum, row) => sum + Number(row.amount), 0);
   const gstOnTop = pricedLines.some((rate) => rate.gstOnTop);
   const DEFAULT_TERMS = 'Prices are valid until the quote validity date. Installation, unloading, plumbing and civil work are excluded unless mentioned.';
   const rawTermsSource = quoteTerms(quoteMeta, settings, DEFAULT_TERMS);
@@ -1109,6 +1115,7 @@ function PricedDocumentBody(payload, requestUrl) {
         discountAmount > 0 ? e(View, { style: styles.totalRow }, e(Text, { style: styles.totalLabel }, `Additional quote discount ${String(quoteDiscount.mode || quoteDiscount.type || 'PERCENT').toUpperCase() === 'FIXED_AMOUNT' ? money(quoteDiscount.value || 0) : `${Number(quoteDiscount.value ?? quote.discountPercent ?? 0)}%`}`), e(Text, { style: styles.totalValue }, money(discountAmount))) : null,
         e(View, { style: styles.totalRow }, e(Text, { style: styles.totalLabel }, 'Taxable value'), e(Text, { style: styles.totalValue }, money(taxable))),
         taxMode === 'gst' ? e(View, { style: styles.totalRow }, e(Text, { style: styles.totalLabel }, gstOnTop ? 'Add: GST' : 'GST (included)'), e(Text, { style: styles.totalValue }, money(tax))) : null,
+        ...charges.map((row, index) => e(View, { key: `charge-${index}`, style: styles.totalRow }, e(Text, { style: styles.totalLabel }, row.label), e(Text, { style: styles.totalValue }, money(row.amount)))),
         e(View, { style: [styles.totalRow, styles.grand] }, e(Text, { style: styles.grandText }, gstOnTop && taxMode === 'gst' ? 'Total incl. GST' : 'Total'), e(Text, { style: styles.grandText }, money(total))),
       ),
     ),
@@ -1157,6 +1164,7 @@ function ArchitectBundleDocument({ payload, requestUrl }) {
     const isTile = String(line.category || '').toLowerCase() === 'tiles';
     if (isTile && Number(line.requestedArea || 0) > 0) return `${line.requestedArea} ${line.pricingUom || 'SQFT'}`;
     const qty = Number(line.qty || line.quantity || 0);
+    if (isAreaStock(line)) return qty ? `${areaText(qty)} sq ft` : '';
     return qty ? `${qty} ${String(line.inventoryUom || line.unit || 'PC').toUpperCase()}` : '';
   };
   return e(Document, null,

@@ -63,7 +63,7 @@ async function main() {
   assert(location, 'an active stock location is required');
   await gql(
     `mutation($input: ManualGoodsReceiptInput!) { createManualGoodsReceipt(input: $input) }`,
-    { input: { vendorName: 'E2E CRM Vendor', locationId: location.id, reason: 'CRM role handoff smoke', lines: JSON.stringify([{ productId: product.id, receivedQuantity: 3, damagedQuantity: 0, unitCost: 9000 }]) } },
+    { input: { vendorName: 'E2E CRM Vendor', locationId: location.id, reason: 'CRM role handoff smoke', lines: JSON.stringify([{ productId: product.id, shadeNotMarked: true, receivedQuantity: 3, damagedQuantity: 0, unitCost: 9000 }]) } },
     admin.token,
   );
   const inventoryData = await gql(`query($productId: String) { inventoryBalances(productId: $productId) { id onHand available reserved product { id sku } } }`, { productId: product.id }, admin.token);

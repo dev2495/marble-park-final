@@ -21,7 +21,10 @@ import { useLocalDraft } from '@/hooks/use-local-draft';
 import { useUnsavedChanges } from '@/hooks/use-unsaved-changes';
 import { EmptyState } from '@/components/ui/empty-state';
 import { BillToPicker, billToInput, type BillToValue } from '@/components/bill-to/bill-to-picker';
+import { AdvanceFields, advanceInput, emptyPayment, paymentIssue, usePaymentRules, type PaymentDraft } from '@/components/cash-orders/payment-fields';
+import { ChargesEditor, readChargeRows, type ChargeRow } from '@/components/cash-orders/charges-editor';
 import { TakeFromStock, takeFromInput, type TakeFromRow } from '../_components/take-from-stock';
+import { isStone } from '@/lib/stone';
 import { formatSellingQuantity } from '@marble-park/pricing-contract/box-quantity';
 import {
   DEFAULT_AREA, isTileLine, lineFromProduct, lineIssues, money, mrpUom, patchLine, priceLines, pricingBasis,
@@ -37,8 +40,6 @@ const ORDER_STOCK = gql`query DirectOrderCreated($id: ID!) { salesOrder(id: $id)
 const CREATE = gql`mutation CreateDirectSalesOrder($input: CreateDirectSalesOrderInput!) { createDirectSalesOrder(input: $input) }`;
 
 const FLOOR_ROLES = ['owner', 'admin'];
-// How the advance was paid; the receipt is recorded with this mode.
-const ADVANCE_MODES: Array<[string, string]> = [['cash', 'Paid in cash'], ['upi', 'Paid by UPI'], ['card', 'Paid by card'], ['bank_transfer', 'Bank transfer'], ['neft', 'NEFT'], ['rtgs', 'RTGS'], ['cheque', 'Cheque'], ['other', 'Other']];
 const label = 'block text-xs font-semibold uppercase tracking-wider text-[var(--ink-4)]';
 const field = 'mt-1.5 h-10 w-full rounded-lg border border-[var(--line)] bg-[var(--surface)] px-3 text-sm text-[var(--ink)] outline-none focus:border-[var(--brand-400)]';
 
@@ -61,8 +62,12 @@ export default function DirectSalesOrderPage() {
   const [lines, setLines] = useState<Line[]>([]);
   const [taxMode, setTaxMode] = useState<TaxMode>('gst');
   const [paymentMode, setPaymentMode] = useState<'cash' | 'credit'>('cash');
-  const [advanceAmount, setAdvanceAmount] = useState('');
-  const [advanceMode, setAdvanceMode] = useState('cash');
+  const [advancePaid, setAdvancePaid] = useState<PaymentDraft>(emptyPayment());
+  const advanceAmount = advancePaid.amount;
+  const paymentRules = usePaymentRules();
+  // Freight, loading and unloading the customer pays, on top of the goods.
+  const [chargeList, setChargeList] = useState<ChargeRow[]>([]);
+  const charges = useMemo(() => readChargeRows(chargeList), [chargeList]);
   const [paymentTerms, setPaymentTerms] = useState('Cash on order');
   const [promisedDate, setPromisedDate] = useState(() => localDate(1));
   const [notes, setNotes] = useState('');
@@ -100,11 +105,12 @@ export default function DirectSalesOrderPage() {
   const withGst = taxMode === 'gst';
   const rowByKey = useMemo(() => new Map(pricing.rows.map((row: any) => [row._k, row])), [pricing.rows]);
   const issuesByKey = useMemo(() => new Map(lines.map((line) => [line._k, lineIssues(line, rowByKey.get(line._k), quoteTypeForProduct(line))])), [lines, rowByKey]);
-  const totals = useMemo(() => pricing.rows.reduce((sum: any, row: any) => ({
+  const goods = useMemo(() => pricing.rows.reduce((sum: any, row: any) => ({
     taxable: sum.taxable + Number(row.taxableValue || 0),
     gst: sum.gst + Number(row.taxAmount || 0),
     total: sum.total + Number(row.total || 0),
   }), { taxable: 0, gst: 0, total: 0 }), [pricing.rows]);
+  const totals = { ...goods, total: Math.round((goods.total + charges.total) * 100) / 100 };
   const blocking = lines.flatMap((line) => (issuesByKey.get(line._k) || []).filter((issue) => issue.blocking).map((issue) => ({ line, issue })));
   const belowFloor = lines.filter((line) => (issuesByKey.get(line._k) || []).some((issue) => issue.key === 'floor'));
   const creditPosition = credit.data?.directOrderCustomerCredit;
@@ -113,9 +119,9 @@ export default function DirectSalesOrderPage() {
   const advanceInvalid = paymentMode === 'cash' && (advance < 0 || advance > totals.total + 0.01);
 
   // Unsaved work: warn before leaving, and keep a copy on this device in case the page is lost.
-  const hasWork = lines.length > 0 || Boolean(customer) || notes.trim() !== '' || advanceAmount !== '';
+  const hasWork = lines.length > 0 || Boolean(customer) || notes.trim() !== '' || advanceAmount !== '' || chargeList.length > 0;
   useUnsavedChanges(hasWork, 'This order has not been created yet. Leave and lose what you entered?');
-  const draftValue = useMemo(() => ({ customer, ownerId, lines, taxMode, paymentMode, advanceAmount, paymentTerms, promisedDate, notes, billTo }), [advanceAmount, billTo, customer, lines, notes, ownerId, paymentMode, paymentTerms, promisedDate, taxMode]);
+  const draftValue = useMemo(() => ({ customer, ownerId, lines, taxMode, paymentMode, advancePaid, chargeList, paymentTerms, promisedDate, notes, billTo }), [advancePaid, billTo, chargeList, customer, lines, notes, ownerId, paymentMode, paymentTerms, promisedDate, taxMode]);
   const draft = useLocalDraft('direct-order:new', draftValue, { enabled: hasWork });
   const applyDraft = () => {
     const saved = draft.restored;
@@ -124,7 +130,7 @@ export default function DirectSalesOrderPage() {
     setBillToChoice({ customerId: saved.customer?.id || '', value: saved.billTo || null });
     setLines(Array.isArray(saved.lines) ? saved.lines : []);
     setTaxMode(saved.taxMode === 'non_gst' ? 'non_gst' : 'gst'); setPaymentMode(saved.paymentMode === 'credit' ? 'credit' : 'cash');
-    setAdvanceAmount(saved.advanceAmount || ''); setPaymentTerms(saved.paymentTerms || 'Cash on order'); if (saved.promisedDate) setPromisedDate(saved.promisedDate); setNotes(saved.notes || '');
+    setAdvancePaid(saved.advancePaid || emptyPayment()); setChargeList(Array.isArray(saved.chargeList) ? saved.chargeList : []); setPaymentTerms(saved.paymentTerms || 'Cash on order'); if (saved.promisedDate) setPromisedDate(saved.promisedDate); setNotes(saved.notes || '');
     draft.dismissRestored();
   };
 
@@ -150,12 +156,15 @@ export default function DirectSalesOrderPage() {
     if (blocking.length) return setValidation(`${blocking[0].line.sku}: ${blocking[0].issue.message}.`);
     if (belowFloor.length && !canPassFloor) return setValidation(`${belowFloor[0].sku} is below the owner floor rate. Raise the rate, or make a quote so the owner can approve it.`);
     if (creditShort) return setValidation(creditPosition.creditHold ? (creditPosition.holdReason || 'This customer is on credit hold.') : `This order is more than the customer's credit room of ${money(creditPosition.available)}.`);
+    if (charges.issue) return setValidation(charges.issue);
     if (advanceInvalid) return setValidation('Advance must be between zero and the order total.');
+    const advanceProblem = paymentMode === 'cash' && advance > 0 ? paymentIssue(advancePaid) : '';
+    if (advanceProblem) return setValidation(`Advance: ${advanceProblem}`);
     try {
       const input = {
         customerId: customer.id, ownerId, paymentMode,
-        advanceAmount: paymentMode === 'cash' ? advance : 0,
-        advancePaymentMode: paymentMode === 'cash' && advance > 0 ? advanceMode : undefined,
+        ...(paymentMode === 'cash' ? advanceInput(advancePaid) : { advanceAmount: 0 }),
+        charges: JSON.stringify(charges.charges),
         paymentTerms, notes,
         promisedDate: promisedDate ? new Date(`${promisedDate}T18:00:00`).toISOString() : undefined,
         taxMode,
@@ -173,7 +182,7 @@ export default function DirectSalesOrderPage() {
       draft.clear();
       setCreated(result.data?.createDirectSalesOrder);
       setDeliverComplete(false); setTakes([]); setTakeReason('');
-      setCustomer(null); setBillToChoice({ customerId: '', value: null }); setLines([]); setAdvanceAmount(''); setNotes(''); setPaymentMode('cash'); setTaxMode('gst'); setPaymentTerms('Cash on order'); setPromisedDate(localDate(1));
+      setCustomer(null); setBillToChoice({ customerId: '', value: null }); setLines([]); setAdvancePaid(emptyPayment()); setChargeList([]); setNotes(''); setPaymentMode('cash'); setTaxMode('gst'); setPaymentTerms('Cash on order'); setPromisedDate(localDate(1));
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (error) {
       setValidation(describeApolloError(error, 'CreateDirectSalesOrder').message);
@@ -199,6 +208,7 @@ export default function DirectSalesOrderPage() {
           <div className="flex justify-between gap-4 text-xs opacity-70"><span>Taxable</span><span className="tabular-nums">{money(totals.taxable)}</span></div>
           <div className="mt-0.5 flex justify-between gap-4 text-xs opacity-70"><span>GST added</span><span className="tabular-nums">{money(totals.gst)}</span></div>
         </> : <div className="text-xs opacity-70">Without GST bill</div>}
+        {charges.charges.map((row, index) => <div key={index} className="mt-0.5 flex justify-between gap-4 text-xs opacity-70"><span>{row.label}</span><span className="tabular-nums">{money(row.amount)}</span></div>)}
         <div className="mt-2 flex items-baseline justify-between gap-4 border-t border-[color:color-mix(in_srgb,var(--surface)_22%,transparent)] pt-2"><span className="text-xs font-semibold uppercase tracking-wider opacity-70">Order total</span><span className="text-2xl font-black tabular-nums">{money(totals.total)}</span></div>
       </div>
     </section>
@@ -259,16 +269,13 @@ export default function DirectSalesOrderPage() {
                   : <span>Credit room <b>{money(creditPosition.available)}</b> of {money(creditPosition.creditLimit)} · outstanding {money(creditPosition.exposure)}</span>}
               </div> : null
           ) : (
-            <label className={label}>Advance received<Input className="mt-1.5" type="number" min={0} max={totals.total} value={advanceAmount} onChange={(event) => setAdvanceAmount(event.target.value)} placeholder="₹ 0 (optional)"/>
-              {advanceInvalid ? <span className="mt-1 block normal-case tracking-normal text-[var(--danger,#b91c1c)]">Cannot be more than the order total.</span> : null}
-              {advance > 0 ? <select aria-label="How the advance was paid" value={advanceMode} onChange={(event) => setAdvanceMode(event.target.value)} className={field}>{ADVANCE_MODES.map(([value, text]) => <option key={value} value={value}>{text}</option>)}</select> : null}
-            </label>
+            <AdvanceFields value={advancePaid} onChange={setAdvancePaid} rules={paymentRules} max={totals.total} />
           )}
           <label className={label}>Payment terms<Input className="mt-1.5" value={paymentTerms} onChange={(event) => setPaymentTerms(event.target.value)}/></label>
           <label className={label}>Promised date<Input className="mt-1.5" type="date" min={localDate(0)} value={promisedDate} onChange={(event) => setPromisedDate(event.target.value)}/></label>
           <label className="flex items-start gap-2 rounded-lg border border-[var(--line)] px-3 py-2 text-sm normal-case tracking-normal">
             <input type="checkbox" checked={deliverComplete} onChange={(event) => setDeliverComplete(event.target.checked)} className="mt-0.5 h-4 w-4" />
-            <span><b className="text-[var(--ink)]">Deliver complete only</b><span className="block text-xs font-normal text-[var(--ink-4)]">Send everything together. Part challans need an owner&apos;s override.</span></span>
+            <span><b className="text-[var(--ink)]">Deliver complete only</b><span className="block text-xs font-normal text-[var(--ink-4)]">Send everything together. Only an owner can send part of it.</span></span>
           </label>
           <label className={label}>Notes<textarea value={notes} onChange={(event) => setNotes(event.target.value)} className="mt-1.5 min-h-20 w-full rounded-lg border border-[var(--line)] bg-[var(--surface)] p-3 text-sm normal-case tracking-normal text-[var(--ink)]" placeholder="Delivery or site instructions"/></label>
         </div>
@@ -295,6 +302,7 @@ export default function DirectSalesOrderPage() {
         {!lines.length ? <EmptyState icon={PackagePlus} className="rounded-r5 border border-dashed border-[var(--line-strong)]" title="No products on this order yet" description="Search above to add products to this order." /> : null}
         {lines.map((line) => <OrderLine key={line._k} line={line} row={rowByKey.get(line._k)} issues={issuesByKey.get(line._k) || []} canPassFloor={canPassFloor} withGst={withGst} onChange={(patch) => update(line._k, patch)} onRemove={() => setLines((rows) => rows.filter((row) => row._k !== line._k))} />)}
 
+        {lines.length ? <ChargesEditor rows={chargeList} onChange={setChargeList} disabled={busyAction.isBusy()} className="rounded-r5 border border-[var(--line)] bg-[var(--surface)] p-4" /> : null}
         <TakeFromStock items={lines.map((line: any) => ({ productId: String(line.productId || ''), sku: String(line.sku || ''), quantity: Number(line.qty ?? line.quantity ?? 0) }))} value={takes} onChange={setTakes} reason={takeReason} onReasonChange={setTakeReason} disabled={busyAction.isBusy()} />
         {belowFloor.length && canPassFloor ? <p className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900"><AlertTriangle className="mt-0.5 h-4 w-4 shrink-0"/>{belowFloor.length} line{belowFloor.length === 1 ? ' is' : 's are'} below the floor rate. Creating the order records your approval.</p> : null}
         {validation ? <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm font-semibold text-red-800">{validation}</p> : null}
@@ -312,13 +320,14 @@ function OrderLine({ line, row, issues, canPassFloor, withGst, onChange, onRemov
   const tile = isTileLine(line);
   const basis = pricingBasis(line);
   const tileUnit = tile ? tilePriceUom(line.pricingUom) : '';
-  const stockUnit = unitLabel(line.inventoryUom || line.unit);
+  const stockUnit = isStone(line) ? 'SQ FT' : unitLabel(line.inventoryUom || line.unit);
   const qty = Number(line.qty || 0);
   // Stock is counted in base units (pieces for a tile sold by the box); the order in selling units.
   const perUnit = String(line.baseUom || 'PC').toUpperCase() === 'PC' && ['BOX', 'PACK', 'CARTON'].includes(String(line.stockUnit || stockUnit).toUpperCase())
     ? Math.max(1, Math.trunc(Number(line.piecesPerPack || 1))) : 1;
-  const available = balance ? Math.floor(Math.max(0, Number(balance.available || 0)) / perUnit) : null;
-  const short = available != null && qty > available ? qty - available : 0;
+  // The server sends stone in sq ft already.
+  const available = balance ? isStone(line) ? Number(balance.available || 0) : Math.floor(Math.max(0, Number(balance.available || 0)) / perUnit) : null;
+  const short = available != null && qty > available ? Math.round((qty - available) * 100) / 100 : 0;
   const mrp = Number(row?.mrpInclusive || line.mrpInclusive || 0);
   const reason = (key: string) => issues.find((issue) => issue.blocking && issue.key === key)?.message;
   const shown = issues.filter((issue) => issue.key !== 'family' && !(issue.blocking && ['nrpInput', 'special'].includes(issue.key)));
@@ -336,7 +345,7 @@ function OrderLine({ line, row, issues, canPassFloor, withGst, onChange, onRemov
       ) : tile ? (
         <label className={label}>Pieces<Input className="mt-1.5" type="number" inputMode="numeric" min={0} step={1} value={line.requestedPieces || ''} onChange={(e) => onChange({ requestedPieces: e.target.value === '' ? '' : Number(e.target.value) })} placeholder="Enter pieces"/><span className="mt-1 block normal-case tracking-normal text-[var(--ink-4)]">{qty} {stockUnit.toLowerCase()}</span></label>
       ) : (
-        <label className={label}>Qty ({stockUnit.toLowerCase()})<Input className="mt-1.5" type="number" inputMode="numeric" min={1} step={1} value={line.qty || ''} onChange={(e) => onChange({ qty: e.target.value === '' ? '' : Math.max(0, Number(e.target.value)) })} placeholder="Qty"/></label>
+        <label className={label}>Qty ({stockUnit.toLowerCase()})<Input className="mt-1.5" type="number" inputMode={isStone(line) ? 'decimal' : 'numeric'} min={isStone(line) ? 0.01 : 1} step={isStone(line) ? 0.01 : 1} value={line.qty || ''} onChange={(e) => onChange({ qty: e.target.value === '' ? '' : Math.max(0, Number(e.target.value)) })} placeholder="Qty"/></label>
       )}
       <div className={label}>MRP / {mrpUom(line).toLowerCase()}
         <p className="mt-1.5 flex h-10 items-center rounded-lg bg-[var(--surface-2)] px-3 text-sm font-semibold normal-case tracking-normal text-[var(--ink)]">{mrp > 0 ? money(mrp) : <span className="text-[var(--warning)]">Missing</span>}</p>
@@ -374,9 +383,9 @@ function CreatedOrder({ order }: { order: any }) {
   const detail = useQuery(ORDER_STOCK, { variables: { id: order.id }, fetchPolicy: 'network-only' });
   const full = detail.data?.salesOrder;
   const lines: any[] = Array.isArray(full?.lines) ? full.lines : [];
-  const held = new Map<string, { reserved: number; waiting: number; factor?: number; piecesPerBox?: number; soldBy?: string | null }>();
+  const held = new Map<string, { reserved: number; waiting: number; factor?: number; piecesPerBox?: number; soldBy?: string | null; baseUom?: string }>();
   for (const reservation of full?.reservations || []) {
-    const entry = held.get(reservation.productId) || { reserved: 0, waiting: 0, factor: Number(reservation.factor || 1), piecesPerBox: reservation.piecesPerBox, soldBy: reservation.soldBy };
+    const entry = held.get(reservation.productId) || { reserved: 0, waiting: 0, factor: Number(reservation.factor || 1), piecesPerBox: reservation.piecesPerBox, soldBy: reservation.soldBy, baseUom: reservation.baseUom };
     const quantity = Number(reservation.sellingQuantity ?? reservation.quantity ?? 0);
     if (reservation.status === 'reserved') entry.reserved += quantity;
     else entry.waiting += quantity;
@@ -385,7 +394,7 @@ function CreatedOrder({ order }: { order: any }) {
   const waitingTotal = Array.from(held.values()).reduce((sum, entry) => sum + entry.waiting, 0);
   return <section className="rounded-r5 border border-emerald-200 bg-emerald-50 p-4 text-emerald-950">
     <div className="flex flex-wrap items-center justify-between gap-3">
-      <div className="flex items-center gap-3"><CheckCircle2 className="h-6 w-6"/><div><p className="font-bold">{order.orderNumber} created · {money(Number(order.totalAmount || 0))}</p><p className="text-sm">{full?.documents?.taxMode === 'non_gst' ? 'Without GST bill. ' : 'GST bill. '}{String(order.paymentMode || '').toUpperCase() === 'CREDIT' ? 'On credit.' : 'Cash.'} A dispatch job is ready.</p></div></div>
+      <div className="flex items-center gap-3"><CheckCircle2 className="h-6 w-6"/><div><p className="font-bold">{order.orderNumber} created · {money(Number(order.totalAmount || 0))}</p><p className="text-sm">{full?.documents?.taxMode === 'non_gst' ? 'Without GST bill. ' : 'GST bill. '}{String(order.paymentMode || '').toUpperCase() === 'CREDIT' ? 'On credit.' : 'Cash.'} A dispatch job is ready.</p>{Number(order.advanceWaiting) > 0 ? <p className="mt-1 text-sm font-semibold">The advance of {money(Number(order.advanceWaiting))} waits for the office to confirm. It is not counted yet.</p> : null}</div></div>
       <div className="flex flex-wrap gap-2">
         <Button asChild variant="outline"><a href={`/api/pdf/order/${order.id}`} target="_blank" rel="noreferrer">Open PDF</a></Button>
         {waitingTotal > 0 ? <Button asChild variant="outline"><Link href={`/dashboard/pending-inward?search=${encodeURIComponent(order.orderNumber || '')}`}>Pending inward</Link></Button> : null}
@@ -399,10 +408,10 @@ function CreatedOrder({ order }: { order: any }) {
           const entry = held.get(line.productId) || { reserved: 0, waiting: 0 };
           const unit = String(line.inventoryUom || line.unit || 'PC').toLowerCase();
           // A boxed tile reads in boxes, a broken box as "+ N pc"; everything else as before.
-          const units = { piecesPerUnit: Number(entry.factor || 1), orderUnit: line.inventoryUom || line.unit, unit: line.inventoryUom || line.unit || 'PC', piecesPerBox: entry.piecesPerBox, soldBy: entry.soldBy };
+          const units = { piecesPerUnit: Number(entry.factor || 1), orderUnit: line.inventoryUom || line.unit, unit: line.inventoryUom || line.unit || 'PC', piecesPerBox: entry.piecesPerBox, soldBy: entry.soldBy, baseUom: entry.baseUom || line.baseUom };
           const show = (value: number) => {
             const formatted = formatSellingQuantity(value, units);
-            return formatted.isBoxed ? formatted.label : `${Number(value.toFixed(2))} ${unit}`;
+            return formatted.isBoxed || formatted.isArea ? formatted.label : `${Number(value.toFixed(2))} ${unit}`;
           };
           return <tr key={`${line.lineKey || index}`} className="border-t border-emerald-100">
             <td className="px-3 py-2"><b className="font-semibold">{line.name}</b><span className="block text-xs text-emerald-900/70">{line.internalCode || line.sku}</span></td>

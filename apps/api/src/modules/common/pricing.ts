@@ -5,6 +5,7 @@ import {
   priceQuoteLines as priceCanonicalQuoteLines,
   priceUnit,
 } from '@marble-park/pricing-contract';
+import { isAreaStock } from './stock-units';
 import { tileCoveragePerPack } from './tile-pricing-unit';
 
 export const DEFAULT_TAX_RATE = 18;
@@ -48,6 +49,8 @@ function canonicalBasis(line: any) {
 
 function commercialQuantity(line: any) {
   const inventoryQuantity = Number(line?.qty ?? line?.quantity ?? 0);
+  // Stone: the quantity is the sq ft, and so is the price.
+  if (isAreaStock(line)) return inventoryQuantity;
   const basis = canonicalBasis(line);
   const piecesPerPack = Math.max(1, Math.trunc(Number(line?.piecesPerPack || line?.pcsPerBox || 1)));
   const coveragePerPack = Number(line?.coveragePerPack || 0);

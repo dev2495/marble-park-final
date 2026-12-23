@@ -1,4 +1,5 @@
 import { BadRequestException, Injectable, NotFoundException, Logger } from '@nestjs/common';
+import { bought, costReplacementsTx } from '../supplier-returns/supplier-return-stock';
 import { coverFromCancelledOrdersTx, hasCoverToMove, spareIncoming } from '../common/incoming-cover';
 import { ulid } from 'ulid';
 import { nextDocumentNumber } from '../common/sequence';
@@ -11,8 +12,13 @@ import { ACTIVE_DEMAND_STATUSES, TERMINAL_DEMAND_STATUSES, activeDemandStatus, c
 import { pricePoLines } from '../common/po-pricing';
 import { PrismaService } from '../prisma/prisma.service';
 import { indiaDay, reportRange } from '../reporting/reporting-time';
-import { stockFactor } from '../common/stock-units';
+import { baseUnit, isAreaStock, sameUnitTotal, stockFactor } from '../common/stock-units';
+import { stoneArea } from '../common/stone';
+import { readQty, stockText, stoneView, typedStock } from '../common/stone-view';
 import { createOneOffProductTx, normalizeOneOffInput, type OneOffInput, type OneOffSpec } from '../common/one-off';
+import { cleanShade } from '../common/shade';
+import { readOptionalReason, readReason, saveReasonUse, type Reason } from '../reasons/reasons';
+import { readReceiptFreightTx, spreadReceiptFreightTx, type ReceiptFreightInput } from '../transport/receipt-freight';
 
 export interface CreatePurchaseOrderInput {
   demandIds?: string[];
@@ -36,6 +42,7 @@ export interface ReceivePurchaseOrderInput {
   locationId?: string;
   lines?: any;
   idempotencyKey?: string;
+  freight?: ReceiptFreightInput;
 }
 
 export interface ManualGoodsReceiptInput {
@@ -49,6 +56,7 @@ export interface ManualGoodsReceiptInput {
   notes?: string;
   locationId?: string;
   lines?: any;
+  freight?: ReceiptFreightInput;
 }
 
 export interface CorrectGoodsReceiptInput {
@@ -61,6 +69,14 @@ export interface CorrectGoodsReceiptInput {
   notes?: string;
   reason: string;
   expectedUpdatedAt: Date;
+}
+
+/** How a stock quantity reads in a message: "210.50 sq ft" for stone, "12 PC" otherwise. */
+const say = (item: any, quantity: number) => (isAreaStock(item) ? stockText(item, quantity) : `${quantity} ${String(item?.baseUom || item?.unit || 'PC').toUpperCase()}`);
+
+/** The slabs of a stone receipt, kept on its lot. Null for anything else, or when only a total was typed. */
+function receivedSlabs(row: any, product: any) {
+  return isAreaStock(product) && row?.slabs !== undefined ? stoneArea(row, 'Received').slabs || undefined : undefined;
 }
 
 @Injectable()
@@ -122,12 +138,7 @@ export class ProcurementService {
       orderBy: { createdAt: 'desc' },
       take: this.limit(args?.take, 80),
     });
-    const grnIds = notes.map((note: any) => note.id);
-    const lines = grnIds.length
-      ? await (this.prisma as any).goodsReceiptLine.findMany({ where: { goodsReceiptNoteId: { in: grnIds } } })
-      : [];
-    const byGrn = this.groupBy(lines, 'goodsReceiptNoteId');
-    return notes.map((note: any) => ({ ...note, lines: byGrn.get(note.id) || [] }));
+    return this.decorateGrns(notes);
   }
 
   async purchaseDemandPage(args?: { search?: string; status?: string; sort?: string; skip?: number; take?: number }) {
@@ -234,7 +245,11 @@ export class ProcurementService {
         const forOrder = line.demand?.sourceOrderId ? soMap.get(line.demand.sourceOrderId) || null : null;
         return { ...line, stillToCome: Math.max(0, ordered - received - cancelled), forOrder, ratePending: line.costStatus === 'missing' };
       });
-      const sum = (key: string) => lines.reduce((total: number, line: any) => total + Number(line[key] || 0), 0);
+      // Stone is added in sq ft on its own: with pieces or boxes on the same PO it is a second figure.
+      const stoneLines = lines.filter((line: any) => isAreaStock(line.product || line));
+      const others = lines.filter((line: any) => !stoneLines.includes(line));
+      const sumOf = (rows: any[], key: string) => rows.reduce((total: number, line: any) => total + readQty(line.product || line, line[key]), 0);
+      const totals = (rows: any[]) => Object.fromEntries([['ordered', 'orderedQuantity'], ['received', 'receivedQuantity'], ['cancelled', 'cancelledQuantity'], ['stillToCome', 'stillToCome']].map(([name, key]) => [name, Math.round(sumOf(rows, key) * 100) / 100]));
       const forOrders = Array.from(new Map(lines.filter((line: any) => line.forOrder).map((line: any) => [line.forOrder.id, line.forOrder])).values());
       const receivable = ['ordered', 'sent', 'partial_received', 'partial'].includes(order.status);
       const eta = order.expectedDate ? indiaDay(new Date(order.expectedDate)) : null;
@@ -242,8 +257,9 @@ export class ProcurementService {
         ...order,
         lines,
         progress: {
-          ordered: sum('orderedQuantity'), received: sum('receivedQuantity'), cancelled: sum('cancelledQuantity'), stillToCome: sum('stillToCome'),
-          units: Array.from(new Set(lines.map((line: any) => line.unit || 'PC'))).join('/'),
+          ...totals(others.length ? others : stoneLines),
+          units: others.length || !stoneLines.length ? Array.from(new Set(others.map((line: any) => line.unit || 'PC'))).join('/') : 'SQFT',
+          stone: others.length && stoneLines.length ? totals(stoneLines) : null,
         },
         kind: lines.some((line: any) => line.purchaseDemandId) ? 'order' : 'restock',
         forOrders,
@@ -366,9 +382,9 @@ export class ProcurementService {
 
   async completePurchaseOrderCosts(input: { purchaseOrderId: string; lines?: any; reason?: string }, actorUserId: string) {
     const purchaseOrderId = String(input.purchaseOrderId || '').trim();
-    const reason = String(input.reason || '').trim();
     if (!purchaseOrderId) throw new BadRequestException('Purchase order is required');
-    if (reason.length < 3) throw new BadRequestException('Enter a clear reason for recording the delayed supplier rate');
+    const given = await readReason(this.prisma, 'cost_fix', input.reason, { min: 3, missing: 'Enter a clear reason for recording the delayed supplier rate' });
+    const reason = given.text;
     const order = await (this.prisma as any).purchaseOrder.findUnique({ where: { id: purchaseOrderId } });
     if (!order) throw new NotFoundException('Purchase order not found');
     if (String(order.status || '') === 'cancelled') throw new BadRequestException(`${order.poNumber} is cancelled and cannot be repriced`);
@@ -413,7 +429,7 @@ export class ProcurementService {
         const item: any = normalized[index];
         if (!item.selected) continue;
         const commercial = priced.lines[index];
-        const netUnitCost = this.money4(commercial.taxableValue / Math.max(1, commercial.orderedQuantity));
+        const netUnitCost = this.unitCostOf(commercial.taxableValue / Math.max(1, commercial.orderedQuantity));
         await tx.purchaseOrderLine.update({
           where: { id: item.row.id },
           data: {
@@ -498,8 +514,13 @@ export class ProcurementService {
           lotCostChanges.push({ lotId: lot.id, previousUnitCost: Number(lot.unitCost || 0), newUnitCost: netUnitCost });
         }
 
+        // Goods a supplier sent in place of these, while their cost was not known yet.
+        const replacements = await costReplacementsTx(tx, lots.map((lot: any) => lot.id), netUnitCost);
+        finalizedLotIds.push(...replacements);
+        for (const lotId of replacements) lotCostChanges.push({ lotId, previousUnitCost: 0, newUnitCost: netUnitCost });
+
         if (lots.length) {
-          const dispatchLines = await tx.dispatchLine.findMany({ where: { lotId: { in: lots.map((lot: any) => lot.id) } }, select: { id: true } });
+          const dispatchLines = await tx.dispatchLine.findMany({ where: { lotId: { in: [...lots.map((lot: any) => lot.id), ...replacements] } }, select: { id: true } });
           const invoiceLines = dispatchLines.length ? await tx.salesInvoiceLine.findMany({
             where: { dispatchLineId: { in: dispatchLines.map((row: any) => row.id) }, costSnapshot: null },
             select: { id: true },
@@ -507,7 +528,8 @@ export class ProcurementService {
           if (invoiceLines.length) {
             await tx.salesInvoiceLine.updateMany({
               where: { id: { in: invoiceLines.map((row: any) => row.id) }, costSnapshot: null },
-              data: { costSnapshot: netUnitCost, costSnapshotSource: 'InventoryLot.delayed_purchase_cost', costSnapshotAt: new Date() },
+              // An invoice line of stone counts sq ft, so its cost is per sq ft.
+              data: { costSnapshot: isAreaStock(productMap.get(item.row.productId)) ? netUnitCost * 100 : netUnitCost, costSnapshotSource: 'InventoryLot.delayed_purchase_cost', costSnapshotAt: new Date() },
             });
             backfilledInvoiceLineIds.push(...invoiceLines.map((row: any) => row.id));
           }
@@ -533,6 +555,7 @@ export class ProcurementService {
           },
         },
       });
+      await saveReasonUse(tx, given, { entityType: 'PurchaseOrder', entityId: purchaseOrderId, actorUserId });
     }, { timeout: 15000 });
     return this.purchaseOrder(purchaseOrderId);
   }
@@ -592,7 +615,7 @@ export class ProcurementService {
       const product = demandLines.find((row: any) => row.demand.id === demand.id)?.product;
       const factor = product ? stockFactor(product) : 1;
       // A boxed tile is bought in whole boxes; only the last loose tail of a demand may be ordered as it is.
-      if (factor > 1 && quantity < part.free && quantity % factor !== 0) {
+      if (factor > 1 && !isAreaStock(product) && quantity < part.free && quantity % factor !== 0) {
         throw new BadRequestException(`${demand.sku}: order whole boxes (${factor} ${String(product?.baseUom || 'PC').toUpperCase()} per box). ${quantity} is not a whole number of boxes.`);
       }
       return { ...part, quantity, rest: part.free - quantity };
@@ -741,7 +764,7 @@ export class ProcurementService {
       for (let index = 0; index < commercialDrafts.length; index += 1) {
         const draft = commercialDrafts[index];
         const commercial = priced.lines[index];
-        const netUnitCost = this.money4(commercial.taxableValue / Math.max(1, commercial.orderedQuantity));
+        const netUnitCost = this.unitCostOf(commercial.taxableValue / Math.max(1, commercial.orderedQuantity));
         if (draft.kind === 'demand') {
           const demand = draft.demand;
           await tx.purchaseOrderLine.create({
@@ -916,7 +939,7 @@ export class ProcurementService {
           metadata: {
             demandIds,
             // Per demand: how much went on this PO and how much is left to order on a later one.
-            demandParts: this.demandPartsAudit(demands, demandParts),
+            demandParts: stoneView(this.demandPartsAudit(demands, demandParts)),
             directLineCount: directLines.length,
             discountPercent: priced.totals.discountPercent,
             taxRate: priced.totals.taxRate,
@@ -972,7 +995,8 @@ export class ProcurementService {
       }
       const want = requested.get(demand.id);
       if (want !== undefined && want > free) {
-        throw new BadRequestException(`${demand.sku}: only ${free} ${String(demand.unit || 'PC').toUpperCase()} is still to order${open ? ` (${onPo} already on ${where})` : ''}. Enter ${free} or less.`);
+        const amount = (quantity: number) => (isAreaStock(demand) ? say(demand, quantity) : String(quantity));
+        throw new BadRequestException(`${demand.sku}: only ${say(demand, free)} is still to order${open ? ` (${amount(onPo)} already on ${where})` : ''}. Enter ${amount(free)} or less.`);
       }
       out.set(demand.id, { free, onPo, openPoNumbers: open?.poNumbers || [] });
     }
@@ -986,6 +1010,7 @@ export class ProcurementService {
   private demandPartRequest(captured: any, product: any, demand: any): number | null {
     const given = (value: any) => value !== undefined && value !== null && String(value).trim() !== '';
     const hasPack = given(captured?.boxes) || given(captured?.packs) || given(captured?.loosePieces);
+    if (isAreaStock(product) && given(captured?.sqft)) return this.baseQuantity({ sqft: captured.sqft }, product, `${demand.sku} quantity to order`);
     if (!hasPack && !given(captured?.quantity) && !given(captured?.orderedQuantity)) return null;
     return this.baseQuantity(
       hasPack ? { boxes: captured.boxes, packs: captured.packs, loosePieces: captured.loosePieces } : { quantity: captured.quantity ?? captured.orderedQuantity },
@@ -1050,17 +1075,17 @@ export class ProcurementService {
     if (!order) throw new NotFoundException('Purchase order not found');
     if (order.status === 'cancelled') return this.purchaseOrder(id);
     if (order.status === 'received' || order.status === 'closed') {
-      throw new BadRequestException('A received or closed purchase order cannot be cancelled. Use a supplier return or stock correction workflow.');
+      throw new BadRequestException('A received or closed purchase order cannot be cancelled. To send goods back, open Supplier returns and choose its goods receipt.');
     }
-    const cancellationReason = String(reason || '').trim();
-    if (!cancellationReason) throw new BadRequestException('Enter a cancellation reason.');
+    const given = await readReason(this.prisma, 'po_cancel', reason, { missing: 'Enter a cancellation reason.' });
+    const cancellationReason = given.text;
     // One strict transaction, retried on a clash: a goods receipt posting at the same moment must
     // either land before the cancel (and be counted) or see the PO already cancelled.
     await withSerializableRetry(() => this.prisma.$transaction(async (tx: any) => {
       const live = await tx.purchaseOrder.findUnique({ where: { id } });
       if (!live || live.status === 'cancelled') return;
       if (live.status === 'received' || live.status === 'closed') {
-        throw new BadRequestException('A received or closed purchase order cannot be cancelled. Use a supplier return or stock correction workflow.');
+        throw new BadRequestException('A received or closed purchase order cannot be cancelled. To send goods back, open Supplier returns and choose its goods receipt.');
       }
       const lines = await tx.purchaseOrderLine.findMany({ where: { purchaseOrderId: id } });
       const demandIds = Array.from(new Set(lines.map((line: any) => line.purchaseDemandId).filter(Boolean))) as string[];
@@ -1158,6 +1183,12 @@ export class ProcurementService {
           },
         },
       });
+      const items = await tx.product.findMany({ where: { id: { in: lines.map((line: any) => line.productId).filter(Boolean) } }, select: { id: true, baseUom: true, unit: true } });
+      const itemById = new Map(items.map((item: any) => [item.id, item]));
+      await saveReasonUse(tx, given, {
+        entityType: 'PurchaseOrder', entityId: id, actorUserId,
+        ...sameUnitTotal(lines.map((line: any) => ({ quantity: Math.max(0, Number(line.orderedQuantity || 0) - Number(line.receivedQuantity || 0)), unit: baseUnit(itemById.get(line.productId) || line) }))),
+      });
     }, { isolationLevel: 'Serializable', timeout: 30000 }), 3, 'Someone changed this purchase order at the same moment. Please try again.');
 
     return this.purchaseOrder(id);
@@ -1184,9 +1215,10 @@ export class ProcurementService {
     const selected = lineInputs;
     if (!selected.length) throw new BadRequestException('Enter at least one received quantity');
 
+    // Tried again when someone sends or receives the same goods at that moment: each try takes a new number and reads everything afresh.
+    const grn = await withSerializableRetry(async () => {
     const grnNumber = await this.generateGrnNumber();
-
-    const grn = await this.prisma.$transaction(async (tx: any) => {
+    return this.prisma.$transaction(async (tx: any) => {
       // A back-dated receipt must not land in a closed stock month.
       await assertInventoryPeriodOpenTx(tx, receivedDate);
       // Re-read the PO inside the transaction: a receipt posted a moment ago must count.
@@ -1197,18 +1229,29 @@ export class ProcurementService {
       // Two rows for the same PO line (two batches, or a double submit) are added
       // together before checking what is still to come on that line.
       const receivedByLine = new Map<string, number>();
+      // One purchase line has one rate, typed on any of its rows.
+      const rateRowByLine = new Map<string, any>();
       for (const row of selected) {
         const line = lineMap.get(String(row.purchaseOrderLineId || '')) as any;
         if (!line) throw new BadRequestException('One GRN line does not belong to this purchase order');
         const product = line.productId ? productMap.get(line.productId) as any : null;
         const received = this.baseQuantity(row, product || this.specialOrderUnitProduct(line), `${line.sku} received quantity`);
         receivedByLine.set(line.id, (receivedByLine.get(line.id) || 0) + received);
+        const rate = row.enteredUnitCost ?? row.unitCost;
+        if (rate === undefined || rate === null || String(rate).trim() === '') continue;
+        const other = rateRowByLine.get(line.id);
+        if (!other) rateRowByLine.set(line.id, row);
+        else if (Number(other.enteredUnitCost ?? other.unitCost) !== Number(rate) || String(other.rateUom || '') !== String(row.rateUom || '')) {
+          throw new BadRequestException(`${line.sku} has two different rates on this receipt. Enter one rate for the item.`);
+        }
       }
       for (const [lineId, total] of receivedByLine.entries()) {
         const line = lineMap.get(lineId) as any;
         const remaining = Math.max(0, Number(line.orderedQuantity || 0) - Number(line.receivedQuantity || 0) - Number(line.cancelledQuantity || 0));
         if (total > remaining) {
-          throw new BadRequestException(`${line.sku}: ${total} entered on this receipt, but only ${remaining} is still to come on ${po.poNumber}`);
+          const item = line.productId ? productMap.get(line.productId) : null;
+          const amount = (quantity: number) => (isAreaStock(item) ? say(item, quantity) : String(quantity));
+          throw new BadRequestException(`${line.sku}: ${amount(total)} entered on this receipt, but only ${amount(remaining)} is still to come on ${po.poNumber}`);
         }
       }
       const runningReceived = new Map<string, number>(livePoLines.map((line: any) => [line.id, Number(line.receivedQuantity || 0)]));
@@ -1229,34 +1272,48 @@ export class ProcurementService {
           supplierBill: input.supplierBill || null,
           receivedDate,
           receivedBy: actorUserId,
+          ...(await readReceiptFreightTx(tx, input.freight, actorUserId)),
           status: 'posted',
           notes: input.notes || '',
           updatedAt: new Date(),
         },
       });
 
-      for (const [lineIndex, row] of selected.entries()) {
+      // Rows of one purchase line (one per shade) are posted together, so its waiting order can be
+      // given one shade. Their batch numbers keep the order they were typed in.
+      const firstRowOf = new Map<string, number>();
+      selected.forEach((row: any, index: number) => { const id = String(row.purchaseOrderLineId || ''); if (!firstRowOf.has(id)) firstRowOf.set(id, index); });
+      const ordered = selected.map((row: any, lineIndex: number) => ({ row, lineIndex, first: Number(firstRowOf.get(String(row.purchaseOrderLineId || ''))) }))
+        .sort((left: any, right: any) => left.first - right.first || left.lineIndex - right.lineIndex);
+      const lineTotals = { accepted: 0, damaged: 0 };
+      for (const [position, { row, lineIndex, first }] of ordered.entries()) {
+        if (lineIndex === first) { lineTotals.accepted = 0; lineTotals.damaged = 0; }
+        const lastRowOfLine = ordered[position + 1]?.first !== first;
         const line = lineMap.get(String(row.purchaseOrderLineId || '')) as any;
         if (!line) throw new BadRequestException('One GRN line does not belong to this purchase order');
         const product = line.productId ? productMap.get(line.productId) as any : null;
         const received = this.baseQuantity(row, product || this.specialOrderUnitProduct(line), `${line.sku} received quantity`);
-        const damaged = this.wholeOrZero(row.damagedQuantity, `${line.sku} damaged quantity`);
+        const damaged = typedStock(product, row.damagedQuantity, `${line.sku} damaged quantity`, { zero: true });
         if (damaged > received) throw new BadRequestException(`${line.sku} damaged quantity cannot exceed received quantity`);
         const accepted = received - damaged;
-        if (received <= 0) continue;
+        lineTotals.accepted += accepted;
+        lineTotals.damaged += damaged;
+        const shade = this.receivedShade(row, line.productId ? product : null);
+        const damageReason = await this.damageReasonTx(tx, row, damaged, line.sku, product);
 
-        const rawRate = row.enteredUnitCost ?? row.unitCost;
-        const hasRateAmount = rawRate !== undefined && rawRate !== null && String(rawRate).trim() !== '';
-        const hasRateInput = hasRateAmount || row.rateUom !== undefined;
+        const rateRow = rateRowByLine.get(line.id) || row;
+        const hasRateAmount = rateRowByLine.has(line.id);
+        // An earlier row of this line has just saved the rate: nothing left to enter or refuse.
+        const hasRateInput = !capturedRateLineIds.includes(line.id) && (hasRateAmount || row.rateUom !== undefined);
         const rateMissing = String(line.costStatus || '') !== 'complete' || Number(line.unitCost || 0) <= 0 || Number(line.netUnitCost || 0) <= 0;
         let effectiveLine = line;
         if (rateMissing && hasRateAmount) {
-          const normalizedRate = this.normalizePurchaseRate(row, product || this.specialOrderUnitProduct(line), `${line.sku} inward supplier rate`);
+          const normalizedRate = this.normalizePurchaseRate(rateRow, product || this.specialOrderUnitProduct(line), `${line.sku} inward supplier rate`);
           const pricedLine = pricePoLines(
             [{ orderedQuantity: Number(line.orderedQuantity || 0), unitCost: normalizedRate.unitCost }],
             { discountPercent: po.discountPercent, taxRate: po.taxRate },
           ).lines[0];
-          const netUnitCost = this.money4(pricedLine.taxableValue / Math.max(1, pricedLine.orderedQuantity));
+          const netUnitCost = this.unitCostOf(pricedLine.taxableValue / Math.max(1, pricedLine.orderedQuantity));
           effectiveLine = await tx.purchaseOrderLine.update({
             where: { id: line.id },
             data: {
@@ -1288,6 +1345,7 @@ export class ProcurementService {
             },
           });
           capturedRateLineIds.push(line.id);
+          lineMap.set(line.id, effectiveLine);
           await tx.auditEvent.create({
             data: {
               id: ulid(),
@@ -1330,6 +1388,7 @@ export class ProcurementService {
             metadata: {
               purchaseDemandId: line.purchaseDemandId,
               note: row.note || '',
+              ...(damageReason ? { damageReason: damageReason.text } : {}),
               locationId: receiptLocation.id,
               costSource: receiptCost.source,
               costStatus: receiptCost.costStatus,
@@ -1352,7 +1411,7 @@ export class ProcurementService {
               supplierBatch: row.supplierBatch || null, qualityStatus: damaged === received ? 'damaged' : 'available',
               receivedAt: note.receivedDate, unitCost: receiptCost.unitCost, status: 'active',
               costStatus: receiptCost.costStatus,
-              attributes: { ...(row.attributes || {}), shade: row.shade || null, caliber: row.caliber || null, grade: row.grade || null },
+              ...shade, slabs: receivedSlabs(row, product) as any, attributes: { ...(row.attributes || {}), shade: shade.shade, caliber: row.caliber || null, grade: row.grade || null },
               metadata: {
                 purchaseOrderId: po.id,
                 purchaseOrderLineId: line.id,
@@ -1375,6 +1434,8 @@ export class ProcurementService {
           await tx.goodsReceiptLine.update({ where: { id: receiptLine.id }, data: { lotId: lot.id } });
         }
 
+        await saveReasonUse(tx, damageReason, { entityType: 'GoodsReceiptNote', entityId: note.id, actorUserId, quantity: damaged, unit: baseUnit(product || this.specialOrderUnitProduct(line)) });
+
         const lineReceived = Number(runningReceived.get(line.id) || 0) + accepted;
         runningReceived.set(line.id, lineReceived);
         const lineStatus = lineReceived >= Number(line.orderedQuantity || 0) ? 'received' : 'partial_received';
@@ -1383,18 +1444,8 @@ export class ProcurementService {
           data: { receivedQuantity: lineReceived, status: lineStatus, updatedAt: new Date() },
         });
 
-        // The order this line was bought for (PO line -> purchase demand -> its waiting reservation) is filled first.
-        const demand = line.purchaseDemandId ? await tx.purchaseDemand.findUnique({ where: { id: line.purchaseDemandId } }) : null;
-        const specialOrder = demand && !line.productId && accepted > 0
-          ? await this.allocateSpecialOrderReceiptTx(tx, demand, accepted, actorUserId, note.id, grnNumber)
-          : null;
-
-        let fills: BackorderFill[] = [];
         if (line.productId && lot) {
-          fills = await this.addReceivedStockTx(tx, {
-            preferReservationIds: demand?.sourceReservationId && !TERMINAL_DEMAND_STATUSES.includes(String(demand.status || '')) ? [demand.sourceReservationId] : [],
-            // These goods came on the demand's own PO: they fill its PO part, never its part still to order.
-            incomingForDemand: demand ? { demandId: demand.id, quantity: accepted } : null,
+          await this.addReceivedStockTx(tx, {
             productId: line.productId,
             lotId: lot.id,
             receivedQuantity: received,
@@ -1410,11 +1461,30 @@ export class ProcurementService {
             effectiveAt: receivedDate,
           });
         }
+        if (!lastRowOfLine) continue;
+
+        // Everything received on this line is in stock now. The order it was bought for
+        // (PO line -> purchase demand -> its waiting reservation) is filled first.
+        const lineAccepted = lineTotals.accepted;
+        const demand = line.purchaseDemandId ? await tx.purchaseDemand.findUnique({ where: { id: line.purchaseDemandId } }) : null;
+        const specialOrder = demand && !line.productId && lineAccepted > 0
+          ? await this.allocateSpecialOrderReceiptTx(tx, demand, lineAccepted, actorUserId, note.id, grnNumber)
+          : null;
+
+        let fills: BackorderFill[] = [];
+        if (line.productId && lineAccepted > 0) {
+          fills = await this.autoReserveBackordersTx(tx, line.productId, actorUserId, {
+            preferReservationIds: demand?.sourceReservationId && !TERMINAL_DEMAND_STATUSES.includes(String(demand.status || '')) ? [demand.sourceReservationId] : [],
+            // These goods came on the demand's own PO: they fill its PO part, never its part still to order.
+            incomingForDemand: demand ? { demandId: demand.id, quantity: lineAccepted } : null,
+            sourceDocumentNo: grnNumber,
+          });
+        }
 
         if (demand) {
           // Read again: the fill above may have marked it allocated or added to what its order holds.
           const live = (await tx.purchaseDemand.findUnique({ where: { id: demand.id } })) || demand;
-          const demandReceived = Number(live.receivedQuantity || 0) + accepted;
+          const demandReceived = Number(live.receivedQuantity || 0) + lineAccepted;
           const demandStatus = await this.demandStatusAfterReceiptTx(tx, live, demandReceived, specialOrder);
           const ownFill = fills.filter((fill) => fill.reservationId === live.sourceReservationId).reduce((sum, fill) => sum + fill.quantity, 0);
           const givenTo = fills.filter((fill) => fill.reservationId !== live.sourceReservationId)
@@ -1428,8 +1498,8 @@ export class ProcurementService {
               metadata: {
                 ...metadata,
                 lastReceipt: {
-                  grnNumber, grnId: note.id, acceptedQuantity: accepted, damagedQuantity: damaged,
-                  toOwnOrder: specialOrder ? accepted : ownFill, givenTo, at: new Date().toISOString(),
+                  grnNumber, grnId: note.id, acceptedQuantity: lineAccepted, damagedQuantity: lineTotals.damaged,
+                  toOwnOrder: specialOrder ? lineAccepted : ownFill, givenTo, at: new Date().toISOString(),
                 },
               },
               updatedAt: new Date(),
@@ -1442,6 +1512,7 @@ export class ProcurementService {
 
       if (capturedRateLineIds.length) await this.refreshPurchaseOrderCommercialTotalsTx(tx, po);
       await this.refreshPurchaseOrderStatusTx(tx, po.id);
+      await spreadReceiptFreightTx(tx, note.id);
       await tx.auditEvent.create({
         data: {
           id: ulid(),
@@ -1455,6 +1526,7 @@ export class ProcurementService {
       }).catch(() => null);
       return note;
     }, { isolationLevel: 'Serializable', timeout: 30000 });
+    }, 4, 'Someone was sending or receiving the same goods at that moment. Nothing was saved. Please try again.');
 
     const [decorated] = await this.decorateGrns([grn]);
     return decorated;
@@ -1478,23 +1550,26 @@ export class ProcurementService {
     const products = productIds.length ? await this.prisma.product.findMany({ where: { id: { in: productIds } } }) : [];
     const productMap = new Map(products.map((product: any) => [product.id, product]));
     // "+ New one-off item" rows: checked here, and the item is created inside the GRN transaction below.
-    const oneOffSpecs = new Map<number, OneOffSpec>();
+    const oneOffDrafts = new Map<number, OneOffSpec>();
     for (const [lineIndex, row] of lines.entries()) {
       if (!row?.newOneOff || row.productId) continue;
       const draft = row.newOneOff as OneOffInput;
       const size = draft.tileSizeId ? await this.prisma.tileSize.findUnique({ where: { id: String(draft.tileSizeId) } }) : null;
       if (draft.tileSizeId && (!size || size.status !== 'active')) throw new BadRequestException('Choose an active tile size for the new one-off item, or type the size.');
       const spec = normalizeOneOffInput(draft, size);
-      oneOffSpecs.set(lineIndex, { ...spec, vendorId: spec.vendorId || input.vendorId || vendor?.id || null, vendorName: spec.vendorName || vendorName });
+      oneOffDrafts.set(lineIndex, { ...spec, vendorId: spec.vendorId || input.vendorId || vendor?.id || null, vendorName: spec.vendorName || vendorName });
     }
+    const grn = await withSerializableRetry(async () => {
     const grnNumber = await this.generateGrnNumber();
-
-    const grn = await this.prisma.$transaction(async (tx: any) => {
+    // Copies: a try that was undone must not leave its supplier behind for the next one.
+    const oneOffSpecs = new Map(Array.from(oneOffDrafts, ([index, spec]) => [index, { ...spec }] as [number, OneOffSpec]));
+    return this.prisma.$transaction(async (tx: any) => {
       // A back-dated receipt must not land in a closed stock month.
       await assertInventoryPeriodOpenTx(tx, receivedDate);
       const receiptLocation = input.locationId
         ? await this.resolveStockLocationTx(tx, input.locationId)
         : await this.ensureDefaultLocationTx(tx);
+      const why = await readOptionalReason(tx, 'receipt_no_po', input.reason);
       // A typed supplier name that is not in the supplier list is added to it (5 Dec 2026),
       // so the next PO or receipt can pick it. Same name, any case, reuses the existing supplier.
       const supplierId = input.vendorId || vendor?.id || await this.supplierByNameTx(tx, vendorName, actorUserId, grnNumber);
@@ -1510,12 +1585,16 @@ export class ProcurementService {
           supplierBill: input.supplierBill || null,
           receivedDate,
           receivedBy: actorUserId,
-          notes: [input.reason ? `Reason: ${input.reason}` : '', input.notes || ''].filter(Boolean).join(' • '),
+          ...(await readReceiptFreightTx(tx, input.freight, actorUserId)),
+          notes: [why ? `Reason: ${why.text}` : '', input.notes || ''].filter(Boolean).join(' • '),
           updatedAt: new Date(),
         },
       });
 
       const createdOneOffs: Array<{ id: string; sku: string; name: string }> = [];
+      // Waiting orders are filled after every row is in, so two shades of one item can be weighed together.
+      const gained = new Set<string>();
+      const came: Array<{ quantity: number; unit: string }> = [];
       for (const [lineIndex, row] of lines.entries()) {
         const oneOffSpec = oneOffSpecs.get(lineIndex);
         const product = (oneOffSpec
@@ -1524,9 +1603,11 @@ export class ProcurementService {
         if (!product) throw new BadRequestException('Manual GRN rows must use an existing Product Master SKU, or add a new one-off item');
         if (oneOffSpec) createdOneOffs.push({ id: product.id, sku: product.sku, name: product.name });
         const received = this.baseQuantity(row, product, `${product.sku} received quantity`);
-        const damaged = this.wholeOrZero(row.damagedQuantity, `${product.sku} damaged quantity`);
+        const damaged = typedStock(product, row.damagedQuantity, `${product.sku} damaged quantity`, { zero: true });
         if (damaged > received) throw new BadRequestException(`${product.sku} damaged quantity cannot exceed received quantity`);
         const accepted = received - damaged;
+        const shade = this.receivedShade(row, product);
+        const damageReason = await this.damageReasonTx(tx, row, damaged, product.sku, product);
         const manualRate = this.normalizePurchaseRate(row, product, `${product.sku} manual GRN rate`);
         const receiptCost = { unitCost: manualRate.unitCost, source: 'manual_grn_entered_rate' };
 
@@ -1544,7 +1625,8 @@ export class ProcurementService {
             location: row.location || receiptLocation.name,
             unitCost: receiptCost.unitCost,
             metadata: {
-              manualReason: input.reason || '',
+              manualReason: why?.text || '',
+              ...(damageReason ? { damageReason: damageReason.text } : {}),
               locationId: receiptLocation.id,
               costSource: receiptCost.source,
               enteredRate: manualRate.enteredUnitCost,
@@ -1561,9 +1643,9 @@ export class ProcurementService {
             productId: product.id, sourceType: 'manual_grn', sourceId: note.id, sourceLineId: receiptLine.id,
             supplierBatch: row.supplierBatch || null, qualityStatus: damaged === received ? 'damaged' : 'available',
             receivedAt: note.receivedDate, unitCost: receiptCost.unitCost, status: 'active',
-            attributes: { ...(row.attributes || {}), shade: row.shade || null, caliber: row.caliber || null, grade: row.grade || null },
+            ...shade, slabs: receivedSlabs(row, product) as any, attributes: { ...(row.attributes || {}), shade: shade.shade, caliber: row.caliber || null, grade: row.grade || null },
             metadata: {
-              manualReason: input.reason || '',
+              manualReason: why?.text || '',
               costSource: receiptCost.source,
               enteredRate: manualRate.enteredUnitCost,
               rateUom: manualRate.rateUom,
@@ -1575,7 +1657,10 @@ export class ProcurementService {
         });
         await tx.goodsReceiptLine.update({ where: { id: receiptLine.id }, data: { lotId: lot.id } });
 
+        await saveReasonUse(tx, damageReason, { entityType: 'GoodsReceiptNote', entityId: note.id, actorUserId, quantity: damaged, unit: baseUnit(product) });
+        came.push({ quantity: received, unit: baseUnit(product) });
         if (received > 0) {
+          if (accepted > 0) gained.add(product.id);
           await this.addReceivedStockTx(tx, {
             productId: product.id,
             lotId: lot.id,
@@ -1592,6 +1677,9 @@ export class ProcurementService {
           });
         }
       }
+      for (const productId of gained) await this.autoReserveBackordersTx(tx, productId, actorUserId, { sourceDocumentNo: grnNumber });
+      await saveReasonUse(tx, why, { entityType: 'GoodsReceiptNote', entityId: note.id, actorUserId, ...sameUnitTotal(came) });
+      await spreadReceiptFreightTx(tx, note.id);
 
       await tx.auditEvent.create({
         data: {
@@ -1607,6 +1695,7 @@ export class ProcurementService {
       return note;
       // Same strict mode as the PO receipt: two postings for one item cannot overwrite each other.
     }, { isolationLevel: 'Serializable', timeout: 20000 });
+    }, 4, 'Someone was sending or receiving the same goods at that moment. Nothing was saved. Please try again.');
 
     const [decorated] = await this.decorateGrns([grn]);
     return decorated;
@@ -1614,9 +1703,9 @@ export class ProcurementService {
 
   async correctGoodsReceipt(input: CorrectGoodsReceiptInput, actorUserId: string) {
     const id = String(input.goodsReceiptNoteId || '').trim();
-    const reason = String(input.reason || '').trim();
     if (!id) throw new BadRequestException('Goods receipt is required');
-    if (reason.length < 8) throw new BadRequestException('Enter a clear correction reason of at least 8 characters');
+    const given = await readReason(this.prisma, 'receipt_correct', input.reason, { min: 8, missing: 'Enter a clear correction reason of at least 8 characters' });
+    const reason = given.text;
     const receivedDate = this.normalizeReceivedDate(input.receivedDate);
     const expectedUpdatedAt = new Date(input.expectedUpdatedAt);
     if (!Number.isFinite(expectedUpdatedAt.getTime())) throw new BadRequestException('Refresh the receipt before correcting it');
@@ -1701,6 +1790,7 @@ export class ProcurementService {
           metadata: { reason, before, after, affectedLotCount: lots.count, stockQuantitiesChanged: false },
         },
       });
+      await saveReasonUse(tx, given, { entityType: 'GoodsReceiptNote', entityId: id, actorUserId });
       return updated;
     }, { isolationLevel: 'Serializable', timeout: 15000 });
 
@@ -1727,7 +1817,7 @@ export class ProcurementService {
       activePoValue,
       valuedPurchaseOrders,
       recentGrn,
-      todayReceipts,
+      receiptsOfToday,
       expectedOrders,
       goodsReceiptsTotal,
     ] = await Promise.all([
@@ -1745,7 +1835,7 @@ export class ProcurementService {
       (this.prisma as any).goodsReceiptNote.count({ where: { createdAt: { gte: new Date(Date.now() - 86400000 * 7) } } }),
       (this.prisma as any).goodsReceiptNote.findMany({
         where: { receivedDate: { gte: todayFrom, lte: todayTo } },
-        select: { id: true, purchaseOrderId: true, supplierChallan: true, supplierBill: true },
+        select: { id: true, purchaseOrderId: true, supplierChallan: true, supplierBill: true, metadata: true },
       }),
       (this.prisma as any).purchaseOrder.findMany({
         where: { status: { in: receivingPoStatus } },
@@ -1755,21 +1845,28 @@ export class ProcurementService {
       (this.prisma as any).goodsReceiptNote.count(),
     ]);
 
+    // New goods for ones sent back are not purchases and have no supplier bill to chase.
+    const todayReceipts: any[] = bought(receiptsOfToday as any[]);
     const todayReceiptIds = todayReceipts.map((receipt: any) => receipt.id);
     const expectedOrderIds = expectedOrders.map((order: any) => order.id);
-    const [todayQuantity, expectedLines] = await Promise.all([
+    const [todayLines, expectedLines] = await Promise.all([
       todayReceiptIds.length
-        ? (this.prisma as any).goodsReceiptLine.aggregate({
+        ? (this.prisma as any).goodsReceiptLine.findMany({
             where: { goodsReceiptNoteId: { in: todayReceiptIds } },
-            _sum: { receivedQuantity: true, acceptedQuantity: true, damagedQuantity: true },
+            select: { productId: true, receivedQuantity: true, acceptedQuantity: true, damagedQuantity: true },
           })
-        : Promise.resolve({ _sum: {} }),
+        : Promise.resolve([]),
       expectedOrderIds.length
         ? (this.prisma as any).purchaseOrderLine.findMany({ where: { purchaseOrderId: { in: expectedOrderIds } } })
         : Promise.resolve([]),
     ]);
 
+    const todayProductIds = Array.from(new Set((todayLines as any[]).map((line) => line.productId).filter(Boolean))) as string[];
+    const stoneIds = new Set((todayProductIds.length ? await this.prisma.product.findMany({ where: { id: { in: todayProductIds }, baseUom: 'SQFT100' }, select: { id: true } }) : []).map((row) => row.id));
+    const todaySum = (key: string, stone: boolean) => (todayLines as any[]).filter((line) => stoneIds.has(line.productId) === stone).reduce((sum, line) => sum + Number(line[key] || 0), 0) / (stone ? 100 : 1);
+
     const linesByPo = this.groupBy(expectedLines, 'purchaseOrderId');
+    const left = (line: any) => Math.max(0, Number(line.orderedQuantity || 0) - Number(line.receivedQuantity || 0) - Number(line.cancelledQuantity || 0));
     const expectedReceipts = expectedOrders.map((order: any) => {
       const lines = linesByPo.get(order.id) || [];
       return {
@@ -1781,11 +1878,10 @@ export class ProcurementService {
         grandTotal: order.grandTotal,
         lineCount: lines.length,
         demandLineCount: lines.filter((line: any) => Boolean(line.purchaseDemandId)).length,
-        orderedQuantity: lines.reduce((sum: number, line: any) => sum + Number(line.orderedQuantity || 0), 0),
-        remainingQuantity: lines.reduce(
-          (sum: number, line: any) => sum + Math.max(0, Number(line.orderedQuantity || 0) - Number(line.receivedQuantity || 0) - Number(line.cancelledQuantity || 0)),
-          0,
-        ),
+        orderedQuantity: lines.filter((line: any) => !isAreaStock(line)).reduce((sum: number, line: any) => sum + Number(line.orderedQuantity || 0), 0),
+        remainingQuantity: lines.filter((line: any) => !isAreaStock(line)).reduce((sum: number, line: any) => sum + left(line), 0),
+        orderedSqft: lines.filter((line: any) => isAreaStock(line)).reduce((sum: number, line: any) => sum + Number(line.orderedQuantity || 0), 0) / 100,
+        remainingSqft: lines.filter((line: any) => isAreaStock(line)).reduce((sum: number, line: any) => sum + left(line), 0) / 100,
       };
     });
 
@@ -1812,9 +1908,12 @@ export class ProcurementService {
       valuedPurchaseOrders,
       receiptsToday: todayReceipts.length,
       manualReceiptsToday,
-      receivedUnitsToday: Number(todayQuantity?._sum?.receivedQuantity || 0),
-      acceptedUnitsToday: Number(todayQuantity?._sum?.acceptedQuantity || 0),
-      damagedUnitsToday: Number(todayQuantity?._sum?.damagedQuantity || 0),
+      replacementReceiptsToday: receiptsOfToday.length - todayReceipts.length,
+      receivedUnitsToday: todaySum('receivedQuantity', false),
+      acceptedUnitsToday: todaySum('acceptedQuantity', false),
+      damagedUnitsToday: todaySum('damagedQuantity', false),
+      receivedSqftToday: todaySum('receivedQuantity', true),
+      damagedSqftToday: todaySum('damagedQuantity', true),
       documentExceptionsToday,
       recentGrn,
       goodsReceiptsTotal,
@@ -2112,7 +2211,10 @@ export class ProcurementService {
     const poIds = Array.from(new Set(notes.map((note: any) => note.purchaseOrderId).filter(Boolean))) as string[];
     const pos = poIds.length ? await (this.prisma as any).purchaseOrder.findMany({ where: { id: { in: poIds } }, select: { id: true, poNumber: true } }) : [];
     const poNumberOf = new Map(pos.map((po: any) => [po.id, po.poNumber] as const));
-    return notes.map((note) => ({ ...note, poNumber: note.purchaseOrderId ? poNumberOf.get(note.purchaseOrderId) || null : null, lines: byGrn.get(note.id) || [] }));
+    const transporterIds = Array.from(new Set(notes.map((note: any) => note.transporterId).filter(Boolean))) as string[];
+    const transporters = transporterIds.length ? await this.prisma.transporter.findMany({ where: { id: { in: transporterIds } }, select: { id: true, name: true } }) : [];
+    const transporterOf = new Map(transporters.map((row) => [row.id, row.name] as const));
+    return notes.map((note) => ({ ...note, freightEntered: Number(note.freightCost) > 0, transporterName: transporterOf.get(note.transporterId) || null, poNumber: note.purchaseOrderId ? poNumberOf.get(note.purchaseOrderId) || null : null, lines: byGrn.get(note.id) || [] }));
   }
 
   private async allocateSpecialOrderReceiptTx(
@@ -2201,7 +2303,7 @@ export class ProcurementService {
         {
           id: ulid(),
           title: 'Pending inward item ready',
-          message: `${line.sku || demand.sku} is inwarded for ${order.orderNumber}. Dispatch can create the remaining challan.`,
+          message: `${line.sku || demand.sku} is inwarded for ${order.orderNumber}. Dispatch can send it now.`,
           type: 'stock_ready',
           entityType: 'SalesOrder',
           entityId: order.id,
@@ -2243,10 +2345,26 @@ export class ProcurementService {
     return { complete: nextBackordered <= 0 };
   }
 
+  /** The shade of one received row. A tile must say the shade, or that the box has none; other goods have no shade. */
+  private receivedShade(row: any, product: any): { shade: string | null; shadeNotMarked: boolean } {
+    if (String(product?.category || '').trim().toLowerCase() !== 'tiles') return { shade: null, shadeNotMarked: false };
+    const shade = cleanShade(row.shade);
+    const shadeNotMarked = row.shadeNotMarked === true;
+    if (shade && shadeNotMarked) throw new BadRequestException(`${product.sku}: write the shade or choose "No shade on the box", not both.`);
+    if (!shade && !shadeNotMarked) throw new BadRequestException(`${product.sku}: write the shade from the box, or choose "No shade on the box".`);
+    return { shade, shadeNotMarked };
+  }
+
+  /** Why the pieces came damaged. Asked only when some did. */
+  private async damageReasonTx(tx: any, row: any, damaged: number, sku: string, product?: any): Promise<Reason | null> {
+    if (damaged <= 0) return null;
+    return readReason(tx, 'receipt_damage', row.damageReason, { missing: `${sku}: choose why ${isAreaStock(product) ? say(product, damaged) : damaged} came damaged.` });
+  }
+
   private async addReceivedStockTx(
     tx: any,
-    args: { productId: string; lotId: string; receivedQuantity: number; damagedQuantity: number; unitCost?: number; costSource?: string; reason: string; actorUserId: string; locationId?: string; referenceId?: string; sourceDocumentNo?: string; effectiveAt?: Date; preferReservationIds?: string[]; incomingForDemand?: { demandId: string; quantity: number } | null },
-  ): Promise<BackorderFill[]> {
+    args: { productId: string; lotId: string; receivedQuantity: number; damagedQuantity: number; unitCost?: number; costSource?: string; reason: string; actorUserId: string; locationId?: string; referenceId?: string; sourceDocumentNo?: string; effectiveAt?: Date },
+  ) {
     await applyLotStockPostingTx(tx, {
       productId: args.productId,
       lotId: args.lotId,
@@ -2265,8 +2383,6 @@ export class ProcurementService {
       effectiveAt: args.effectiveAt,
       metadata: { source: 'procurement_service', costSource: args.costSource || 'unspecified', acceptedQuantity: args.receivedQuantity - args.damagedQuantity },
     });
-    if (args.receivedQuantity <= args.damagedQuantity) return [];
-    return this.autoReserveBackordersTx(tx, args.productId, args.actorUserId, { preferReservationIds: args.preferReservationIds, sourceDocumentNo: args.sourceDocumentNo, incomingForDemand: args.incomingForDemand || null });
   }
 
   private async autoReserveBackordersTx(tx: any, productId: string, actorUserId: string, options: { preferReservationIds?: string[]; sourceDocumentNo?: string | null; incomingForDemand?: { demandId: string; quantity: number } | null } = {}) {
@@ -2404,6 +2520,8 @@ export class ProcurementService {
   }
 
   private baseQuantity(row: any, product: any, label: string) {
+    // Stone: slabs (length x width in ft) or a total in sq ft, kept in hundredths.
+    if (isAreaStock(product) && (row?.slabs !== undefined || row?.sqft !== undefined)) return stoneArea(row, label).base;
     const hasPackInput = row?.boxes !== undefined || row?.packs !== undefined || row?.loosePieces !== undefined;
     if (!hasPackInput) return this.whole(row?.receivedQuantity ?? row?.quantity ?? row?.orderedQuantity, label);
     // Boxes become base units: pieces for a boxed tile, one each when the base unit is the box itself.
@@ -2421,7 +2539,9 @@ export class ProcurementService {
     const piecesPerPack = product ? stockFactor(product) : Math.max(1, Math.trunc(Number(row?.piecesPerPack || 1)));
     const boxes = row?.boxes === undefined && row?.packs === undefined ? null : Math.max(0, Math.trunc(Number(row?.boxes ?? row?.packs ?? 0)));
     const loosePieces = row?.loosePieces === undefined ? null : Math.max(0, Math.trunc(Number(row?.loosePieces || 0)));
-    const baseQuantity = boxes === null && loosePieces === null
+    const baseQuantity = isAreaStock(product) && (row?.slabs !== undefined || row?.sqft !== undefined)
+      ? stoneArea(row, 'Quantity').base
+      : boxes === null && loosePieces === null
       ? Math.max(0, Math.trunc(Number(row?.receivedQuantity ?? row?.quantity ?? row?.orderedQuantity ?? 0)))
       : Number(boxes || 0) * piecesPerPack + Number(loosePieces || 0);
     return {
@@ -2451,10 +2571,10 @@ export class ProcurementService {
       throw new BadRequestException(`${label} UOM ${rateUom} cannot be converted to ${baseUom}. Update the SKU packing master first.`);
     }
     return {
-      enteredUnitCost: this.money4(enteredUnitCost),
+      enteredUnitCost: this.unitCostOf(enteredUnitCost),
       rateUom,
       rateUomFactor,
-      unitCost: this.money4(enteredUnitCost / rateUomFactor),
+      unitCost: this.unitCostOf(enteredUnitCost / rateUomFactor),
     };
   }
 
@@ -2497,13 +2617,14 @@ export class ProcurementService {
     if (!Number.isFinite(value) || value <= 0) {
       return { unitCost: 0, source: 'pending_supplier_rate', costStatus: 'pending' as const };
     }
-    return { unitCost: this.money4(value), source: 'purchase_order_net_snapshot', costStatus: 'complete' as const };
+    return { unitCost: this.unitCostOf(value), source: 'purchase_order_net_snapshot', costStatus: 'complete' as const };
   }
 
-  private money4(value: any) {
+  /** Cost of one base unit, to six decimals: a box rate split over its pieces, or a sq ft over its hundredths, multiplies back exactly. */
+  private unitCostOf(value: any) {
     const number = Number(value);
     if (!Number.isFinite(number)) throw new BadRequestException('Purchase amount must be a valid number');
-    return Math.round((number + Number.EPSILON) * 10000) / 10000;
+    return Math.round((number + Number.EPSILON) * 1000000) / 1000000;
   }
 
   private limit(value: any, fallback: number) {
@@ -2576,7 +2697,8 @@ export class ProcurementService {
   }
 
   private async resolveStockLocationTx(tx: any, locationId: string) {
-    const location = await tx.stockLocation.findUnique({ where: { id: locationId } }).catch(() => null);
+    // A database error passes through: a write conflict must reach the retry, not read as a missing godown.
+    const location = locationId ? await tx.stockLocation.findUnique({ where: { id: locationId } }) : null;
     if (!location) throw new BadRequestException('Selected plant / stock location was not found');
     if (location.status !== 'active') throw new BadRequestException('Selected plant / stock location is inactive');
     return location;

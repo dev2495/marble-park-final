@@ -1,18 +1,18 @@
 'use client';
 
-// Money lane: void an invoice or a receipt (with a reason), and a customer
+// Money lane: cancel an invoice or a receipt (with a reason), and a customer
 // statement that adds up (opening balance, date range, every entry paged).
 
 import { gql, useMutation, useQuery } from '@apollo/client';
 import Link from 'next/link';
-import { useRef, useState } from 'react';
-import { AlertTriangle, FileText, Loader2 } from 'lucide-react';
+import { useState } from 'react';
+import { FileText } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { Input } from '@/components/ui/input';
 import { Pager } from '@/components/ui/pager';
 import { QueryErrorBanner, QueryLoading } from '@/components/query-state';
-import { useFocusTrap } from '@/hooks/use-focus-trap';
+import { ReasonPicker } from '@/components/reasons/reason-picker';
 
 const VOID_INVOICE = gql`
   mutation VoidSalesInvoice($id: ID!, $reason: String!) { voidSalesInvoice(id: $id, reason: $reason) }
@@ -33,7 +33,7 @@ const date = (value: string | undefined | null) => value ? new Date(value).toLoc
 
 export type VoidTarget = { kind: 'invoice'; row: any } | { kind: 'receipt'; row: any };
 
-/** Only owner and admin may void a receipt or an invoice (same rule as the API). */
+/** Only owner and admin may cancel a receipt or an invoice (same rule as the API). */
 export function canVoidReceipts(): boolean {
   try {
     const user = JSON.parse(localStorage.getItem('user') || 'null');
@@ -49,25 +49,23 @@ export function VoidDialog({ target, onClose, onDone }: { target: VoidTarget; on
   const [voidReceipt, receiptState] = useMutation(VOID_RECEIPT);
   const busy = invoiceState.loading || receiptState.loading;
   const error = invoiceState.error || receiptState.error;
-  const ref = useRef<HTMLDivElement>(null);
-  useFocusTrap(ref, true, { onEscape: () => { if (!busy) onClose(); } });
   const isInvoice = target.kind === 'invoice';
   const number = isInvoice ? target.row.invoiceNumber : target.row.receiptNumber;
-  const title = isInvoice ? `Void invoice ${number}?` : `Void receipt ${number}?`;
+  const title = isInvoice ? `Cancel invoice ${number}?` : `Cancel payment ${number}?`;
   const explain = isInvoice
-    ? 'The invoice stays on record marked void. Any payment applied to it goes back to the customer as unused credit, and the dispatched goods can be invoiced again.'
+    ? 'The invoice stays on record, marked cancelled. Any payment applied to it goes back to the customer as unused credit, and the dispatched goods can be invoiced again.'
     : target.row.metadata?.splitFrom
-      ? `This money was moved here from ${target.row.metadata.splitFrom.receiptNumber}. Voiding undoes the move: the money goes back to that receipt, and this order becomes due again.`
+      ? `This money was moved here from ${target.row.metadata.splitFrom.receiptNumber}. Cancelling undoes the move: the money goes back to that receipt, and this order becomes due again.`
       : target.row.metadata?.movedToOrder
-      ? 'This removes the payment itself. It does not move the money back to where it came from. Only void it if the money was never received.'
-      : 'The receipt stays on record marked void. The money is taken off the customer account and off any invoice it paid, so those invoices become due again.';
-  const ready = reason.trim().length >= 3;
+      ? 'This removes the payment itself. It does not move the money back to where it came from. Only cancel it if the money was never received.'
+      : 'The receipt stays on record, marked cancelled. The customer owes this money again.';
+  const ready = Boolean(reason);
 
   async function confirm() {
     if (!ready || busy) return;
     try {
-      if (isInvoice) await voidInvoice({ variables: { id: target.row.id, reason: reason.trim() } });
-      else await voidReceipt({ variables: { id: target.row.id, reason: reason.trim() } });
+      if (isInvoice) await voidInvoice({ variables: { id: target.row.id, reason } });
+      else await voidReceipt({ variables: { id: target.row.id, reason } });
       await onDone();
       onClose();
     } catch {
@@ -75,27 +73,26 @@ export function VoidDialog({ target, onClose, onDone }: { target: VoidTarget; on
     }
   }
 
-  return <div ref={ref} className="fixed inset-0 z-[80] flex items-end bg-black/45 sm:items-center sm:justify-center sm:p-5" role="alertdialog" aria-modal="true" aria-labelledby="void-title">
-    <button type="button" tabIndex={-1} className="absolute inset-0 cursor-default" aria-label="Close" onClick={() => { if (!busy) onClose(); }} />
-    <form className="relative w-full rounded-t-lg border border-[var(--line)] bg-[var(--surface)] p-5 shadow-2xl sm:max-w-md sm:rounded-lg" onSubmit={(event) => { event.preventDefault(); void confirm(); }}>
-      <div className="flex items-start gap-3">
-        <span aria-hidden="true" className="mt-0.5 grid h-9 w-9 shrink-0 place-items-center rounded-full bg-rose-50 text-rose-700"><AlertTriangle className="h-4 w-4" /></span>
-        <div>
-          <h2 id="void-title" className="font-display text-lg font-bold text-[var(--ink)]">{title}</h2>
-          <p className="mt-1 text-sm leading-6 text-[var(--ink-3)]">{explain} This cannot be undone.</p>
-          <p className="mt-1 text-sm font-semibold text-[var(--ink)]">{money(isInvoice ? target.row.totalAmount : target.row.amount)}</p>
-        </div>
+  return (
+    <ConfirmDialog
+      open
+      onOpenChange={(open) => { if (!open) onClose(); }}
+      title={title}
+      description={`${explain} This cannot be undone.`}
+      confirmLabel={isInvoice ? 'Cancel invoice' : 'Cancel payment'}
+      cancelLabel="Keep it"
+      tone="danger"
+      busy={busy}
+      confirmDisabled={!ready}
+      onConfirm={confirm}
+    >
+      <div className="space-y-3">
+        <p className="text-base font-semibold tabular-nums text-[var(--ink)]">{money(isInvoice ? target.row.totalAmount : target.row.amount)}</p>
+        <ReasonPicker use={isInvoice ? 'invoice_cancel' : 'payment_cancel'} onChange={setReason} />
+        {error ? <QueryErrorBanner error={error} /> : null}
       </div>
-      <label className="mt-4 block text-sm font-semibold text-[var(--ink-2)]" htmlFor="void-reason">Reason <span className="text-rose-700">*</span>
-        <textarea id="void-reason" data-autofocus value={reason} onChange={(event) => setReason(event.target.value)} required minLength={3} maxLength={500} className="mt-1 min-h-20 w-full rounded-md border border-[var(--line)] bg-[var(--surface)] p-3 text-sm font-normal" placeholder={isInvoice ? 'For example: wrong rate, billed to the wrong customer' : 'For example: cheque bounced, entered twice'} />
-      </label>
-      {error ? <div className="mt-3"><QueryErrorBanner error={error} /></div> : null}
-      <div className="mt-4 flex justify-end gap-2">
-        <Button type="button" variant="outline" onClick={onClose} disabled={busy}>Keep it</Button>
-        <Button type="submit" variant="destructive" disabled={!ready || busy}>{busy ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}{isInvoice ? 'Void invoice' : 'Void receipt'}</Button>
-      </div>
-    </form>
-  </div>;
+    </ConfirmDialog>
+  );
 }
 
 const REFUND_ADVANCE = gql`
@@ -115,14 +112,16 @@ type SpareAction = 'refund' | 'account' | 'order';
 /**
  * Money the customer paid that no order needs now: the advance of a cancelled order, what was paid
  * above an order's bill after it was reduced, or money kept on the account. Pay it back, or use it
- * on another order. Refund is for owner and admin only (same as voiding a receipt).
+ * on another order. Refund is for owner and admin only (same as cancelling a receipt).
  */
 export function SpareMoney({ account, canRefund, onDone }: { account: any; canRefund: boolean; onDone: () => Promise<unknown> | void }) {
   const orders: any[] = account?.ordersWithBalance || [];
-  const targetsFor = (row: any) => orders.filter((order) => order.id !== row.salesOrderId);
+  // Walk-in money has no account and no other order of the same person: it is refunded.
+  const walkIn = Boolean(account?.customer?.isWalkIn);
+  const targetsFor = (row: any) => walkIn ? [] : orders.filter((order) => order.id !== row.salesOrderId);
   const actionsFor = (row: any): SpareAction[] => [
     ...(targetsFor(row).length ? ['order' as const] : []),
-    ...(row.kind === 'cancelled' ? ['account' as const] : []),
+    ...(row.kind === 'cancelled' && !walkIn ? ['account' as const] : []),
     ...(canRefund && row.kind !== 'account' ? ['refund' as const] : []),
   ];
   const rows: any[] = (account?.spareReceipts || []).filter((row: any) => row.kind !== 'account' || actionsFor(row).length);
@@ -141,15 +140,15 @@ export function SpareMoney({ account, canRefund, onDone }: { account: any; canRe
     const choices = targetsFor(row);
     setReason(''); setMode('cash'); setOrderId(choices.length === 1 ? choices[0].id : ''); setTarget({ kind, row });
   };
-  const ready = reason.trim().length >= 3 && (target?.kind !== 'order' || Boolean(orderId));
+  const ready = Boolean(reason) && (target?.kind !== 'order' || Boolean(orderId));
   const chosen = orders.find((order) => order.id === orderId);
   const amount = target ? (target.kind === 'order' && chosen ? Math.min(Number(target.row.spare), Number(chosen.balance)) : Number(target.row.spare)) : 0;
   async function confirm() {
     if (!target || !ready || busy) return;
     try {
-      if (target.kind === 'refund') await refund({ variables: { paymentId: target.row.paymentId, reason: reason.trim(), refundMode: mode, shownAmount: amount } });
-      else if (target.kind === 'account') await move({ variables: { paymentId: target.row.paymentId, reason: reason.trim() } });
-      else await moveToOrder({ variables: { paymentId: target.row.paymentId, salesOrderId: orderId, reason: reason.trim(), shownAmount: amount } });
+      if (target.kind === 'refund') await refund({ variables: { paymentId: target.row.paymentId, reason, refundMode: mode, shownAmount: amount } });
+      else if (target.kind === 'account') await move({ variables: { paymentId: target.row.paymentId, reason } });
+      else await moveToOrder({ variables: { paymentId: target.row.paymentId, salesOrderId: orderId, reason, shownAmount: amount } });
       await onDone();
       setTarget(null);
     } catch {
@@ -182,14 +181,12 @@ export function SpareMoney({ account, canRefund, onDone }: { account: any; canRe
       onConfirm={confirm}
     >
       {target?.kind === 'refund' ? <label className="block text-sm font-semibold text-[var(--ink-2)]" htmlFor="advance-refund-mode">Paid back by
-        <select id="advance-refund-mode" value={mode} onChange={(event) => setMode(event.target.value)} className="mt-1 h-9 w-full rounded-md border border-[var(--line)] bg-[var(--surface)] px-3 text-sm font-normal"><option value="cash">Cash</option><option value="upi">UPI</option><option value="neft">NEFT</option><option value="rtgs">RTGS</option><option value="cheque">Cheque</option><option value="bank_transfer">Bank transfer</option></select>
+        <select id="advance-refund-mode" value={mode} onChange={(event) => setMode(event.target.value)} className="mt-1 h-11 w-full rounded-md border border-[var(--line)] bg-[var(--surface)] px-3 text-sm font-normal"><option value="cash">Cash</option><option value="upi">UPI</option><option value="neft">NEFT</option><option value="rtgs">RTGS</option><option value="cheque">Cheque</option><option value="bank_transfer">Bank transfer</option></select>
       </label> : null}
       {target?.kind === 'order' ? <label className="block text-sm font-semibold text-[var(--ink-2)]" htmlFor="spare-order">Order <span className="text-rose-700">*</span>
-        <select id="spare-order" value={orderId} onChange={(event) => setOrderId(event.target.value)} className="mt-1 h-9 w-full rounded-md border border-[var(--line)] bg-[var(--surface)] px-3 text-sm font-normal"><option value="">Choose the order</option>{targetsFor(target.row).map((order) => <option key={order.id} value={order.id}>{order.orderNumber} · {money(order.balance)} to pay</option>)}</select>
+        <select id="spare-order" value={orderId} onChange={(event) => setOrderId(event.target.value)} className="mt-1 h-11 w-full rounded-md border border-[var(--line)] bg-[var(--surface)] px-3 text-sm font-normal"><option value="">Choose the order</option>{targetsFor(target.row).map((order) => <option key={order.id} value={order.id}>{order.orderNumber} · {money(order.balance)} to pay</option>)}</select>
       </label> : null}
-      <label className="mt-3 block text-sm font-semibold text-[var(--ink-2)]" htmlFor="advance-reason">Reason <span className="text-rose-700">*</span>
-        <textarea id="advance-reason" value={reason} onChange={(event) => setReason(event.target.value)} required minLength={3} maxLength={500} className="mt-1 min-h-20 w-full rounded-md border border-[var(--line)] bg-[var(--surface)] p-3 text-sm font-normal" placeholder={target?.kind === 'refund' ? 'For example: customer asked for the money back' : 'For example: customer asked to use it on the next order'} />
-      </label>
+      {target ? <ReasonPicker key={`${target.kind}-${target.row.paymentId}`} use="money_move" className="mt-3" onChange={setReason} suggested={target.row.kind === 'cancelled' ? 'Order was cancelled' : target.row.kind === 'extra' ? 'Customer paid extra' : undefined} /> : null}
       {error ? <div className="mt-3"><QueryErrorBanner error={error} /></div> : null}
     </ConfirmDialog>
   </section>;

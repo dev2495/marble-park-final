@@ -71,21 +71,21 @@ async function main() {
   );
 
   await receive([
-    { purchaseOrderLineId: lines[0].id, receivedQuantity: 1, damagedQuantity: 0, supplierBatch: 'BATCH-A1', unitCost: 7200 },
-    { purchaseOrderLineId: lines[1].id, receivedQuantity: 1, damagedQuantity: 1, supplierBatch: 'BATCH-D1', unitCost: 7200 },
+    { purchaseOrderLineId: lines[0].id, shadeNotMarked: true, receivedQuantity: 1, damagedQuantity: 0, supplierBatch: 'BATCH-A1', unitCost: 7200 },
+    { purchaseOrderLineId: lines[1].id, shadeNotMarked: true, receivedQuantity: 1, damagedQuantity: 1, damageReason: 'Broken in transit', supplierBatch: 'BATCH-D1', unitCost: 7200 },
   ], 'PARTIAL-DAMAGE');
   let reservations = await prisma.reservation.findMany({ where: { productId: product.id, salesOrderId: { in: testedOrderIds } }, orderBy: { createdAt: 'asc' } });
   assert(reservations.every((row) => row.status === 'backordered'), 'An incomplete receipt must not partially reserve an order line');
 
   await receive([
-    { purchaseOrderLineId: lines[0].id, receivedQuantity: 1, damagedQuantity: 0, supplierBatch: 'BATCH-A2', unitCost: 7200 },
-    { purchaseOrderLineId: lines[1].id, receivedQuantity: 2, damagedQuantity: 0, supplierBatch: 'BATCH-B1', unitCost: 7200 },
+    { purchaseOrderLineId: lines[0].id, shadeNotMarked: true, receivedQuantity: 1, damagedQuantity: 0, supplierBatch: 'BATCH-A2', unitCost: 7200 },
+    { purchaseOrderLineId: lines[1].id, shadeNotMarked: true, receivedQuantity: 2, damagedQuantity: 0, supplierBatch: 'BATCH-B1', unitCost: 7200 },
   ], 'SECOND');
   reservations = await prisma.reservation.findMany({ where: { productId: product.id, salesOrderId: { in: testedOrderIds } }, orderBy: { createdAt: 'asc' } });
   assert(reservations[0].status === 'reserved' && reservations[1].status === 'backordered', 'FIFO backorder allocation must reserve only the first fully satisfiable order');
 
   await receive([
-    { purchaseOrderLineId: lines[1].id, receivedQuantity: 1, damagedQuantity: 0, supplierBatch: 'BATCH-B2', unitCost: 7200 },
+    { purchaseOrderLineId: lines[1].id, shadeNotMarked: true, receivedQuantity: 1, damagedQuantity: 0, supplierBatch: 'BATCH-B2', unitCost: 7200 },
   ], 'REPLACEMENT');
   reservations = await prisma.reservation.findMany({ where: { productId: product.id, salesOrderId: { in: testedOrderIds } }, orderBy: { createdAt: 'asc' } });
   assert(reservations.every((row) => row.status === 'reserved'), 'Replacement receipt must auto-reserve the remaining backorder');

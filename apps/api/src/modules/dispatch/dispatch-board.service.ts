@@ -1,18 +1,14 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
-import { DispatchService } from './dispatch.service';
 import { sellingText } from '../common/backorder-fill';
 
 /**
- * The dispatch team's screen (client brief, 4 Dec 2026): what has arrived and whose order it is,
- * a one-step dispatch slip, and delivery closed by the signed challans from the party and the driver.
- * No purchase orders and no planning figures: owners keep the full register for those.
+ * The first dispatch board (4 Dec 2026): ready, out for delivery, delivered. The screen now reads
+ * dispatch-desk.service.ts; this call stays for pages still open from before and for its tests.
  */
 
 export type BoardTab = 'ready' | 'out' | 'delivered';
 
-/** Pick lists that are still moving through the godown (not sent, not cancelled). */
-const OPEN_PICK = ['ready', 'picking', 'picked', 'partial_packed', 'packed', 'completed'];
 /** Challans on the "Out for delivery" tab: made but not loaded, on the road, or back from a failed attempt. */
 const OUT_STATUSES = ['pending', 'dispatched', 'failed_delivery'];
 
@@ -24,21 +20,12 @@ export interface DispatchBoardArgs {
   pageSize?: number;
 }
 
-export interface MakeDispatchSlipInput {
-  salesOrderId: string;
-  vehicleNo: string;
-  driverName?: string;
-  driverPhone?: string;
-  /** True (default): the tempo leaves now, so the slip is marked sent. False: it stays "loading". */
-  sendNow?: boolean;
-}
-
 const clean = (value: unknown) => String(value ?? '').replace(/\s+/g, ' ').trim();
 const lower = (unit: unknown) => clean(unit || 'pc').toLowerCase();
 
 @Injectable()
 export class DispatchBoardService {
-  constructor(private prisma: PrismaService, private dispatch: DispatchService) {}
+  constructor(private prisma: PrismaService) {}
 
   async board(args: DispatchBoardArgs = {}) {
     const tab: BoardTab = args.tab === 'out' || args.tab === 'delivered' ? args.tab : 'ready';
@@ -68,7 +55,7 @@ export class DispatchBoardService {
   /**
    * Orders with goods in the godown that are not on a slip yet. Per order line, in base units:
    * stock held for the line (lot holds stay reserved until the challan leaves) minus what already
-   * sits on a slip that has not left. Special-order tiles count what was received minus what is on slips.
+   * sits on a slip that has not left. Special-order tiles count what the order line has set aside, less what is on slips.
    */
   async readyOrders(args: { search?: string; ownerId?: string; salesOrderId?: string } = {}) {
     const orderWhere: any = { status: { not: 'cancelled' } };
@@ -113,7 +100,6 @@ export class DispatchBoardService {
 
     const [lines, onSlips] = await Promise.all([
       this.prisma.salesOrderLine.findMany({ where: { id: { in: lineIds } }, orderBy: { lineNo: 'asc' } }) as Promise<any[]>,
-      // On a slip that has not left the godown (stock lines), or on any live slip (special-order lines, which hold no lots).
       this.prisma.dispatchLine.findMany({
         where: { salesOrderLineId: { in: lineIds }, status: { notIn: ['cancelled', 'returned'] } },
         select: { salesOrderLineId: true, packedQuantity: true, status: true },
@@ -134,10 +120,8 @@ export class DispatchBoardService {
       heldByLine.set(hold.salesOrderLineId, row);
     }
     const waitingOnSlip = new Map<string, number>();
-    const onLiveSlips = new Map<string, number>();
     for (const row of onSlips) {
       const qty = Number(row.packedQuantity || 0);
-      onLiveSlips.set(row.salesOrderLineId, (onLiveSlips.get(row.salesOrderLineId) || 0) + qty);
       if (row.status === 'packed') waitingOnSlip.set(row.salesOrderLineId, (waitingOnSlip.get(row.salesOrderLineId) || 0) + qty);
     }
 
@@ -159,8 +143,7 @@ export class DispatchBoardService {
         const demand = demands.find((row) => row.sourceOrderId === line.salesOrderId && String(row.metadata?.salesOrderLineId || '') === line.id)
           || demands.find((row) => row.sourceOrderId === line.salesOrderId && row.sku === line.sku);
         if (!demand) continue;
-        const sent = onLiveSlips.get(line.id) || 0;
-        readyQty = Math.max(0, Math.min(Number(line.orderedQuantity || 0), Number(demand.receivedQuantity || 0)) - sent);
+        readyQty = Math.max(0, Number(line.allocatedQuantity || 0) - (waitingOnSlip.get(line.id) || 0));
         arrivedAt = new Date(demand.updatedAt || 0).getTime();
         qtyText = `${readyQty} ${lower(line.unit)}`;
       }
@@ -287,124 +270,5 @@ export class DispatchBoardService {
     if (!ids.length) return [];
     const users = await this.prisma.user.findMany({ where: { id: { in: ids } }, select: { id: true, name: true } } as any) as any[];
     return users.map((user) => ({ id: user.id, name: clean(user.name) || 'Unnamed' })).sort((a, b) => a.name.localeCompare(b.name));
-  }
-
-  /**
-   * One step from "arrived" to a dispatch slip: finishes any pick already started for the order,
-   * picks and packs everything else held for it at each godown, and makes one slip per godown
-   * (special-order tiles ride on the first). Every step goes through the same checks as the
-   * detailed pick and challan screens, so deliver-complete orders, part boxes and stock rules hold.
-   */
-  async makeDispatchSlip(input: MakeDispatchSlipInput, actorUserId: string, actorRole = '') {
-    const salesOrderId = clean(input.salesOrderId);
-    const order = await this.prisma.salesOrder.findUnique({ where: { id: salesOrderId } }) as any;
-    if (!order) throw new NotFoundException('Sales order not found');
-    const transport = { transportMode: 'vehicle', vehicleNo: input.vehicleNo, driverName: input.driverName, driverPhone: input.driverPhone };
-    // Refuse a bad vehicle number before anything in the godown moves.
-    this.dispatch.validateTransport(transport);
-    const job = await this.dispatch.createJob({ salesOrderId: order.id, customerId: order.customerId });
-
-    const before = (await this.readyOrders({ salesOrderId: order.id }))[0];
-    if (!before) throw new BadRequestException(`Nothing for ${order.orderNumber} is in the godown to send yet.`);
-    let specialPending = before.lines
-      .filter((line: any) => line.specialOrder)
-      .map((line: any) => ({ salesOrderLineId: line.id, dispatchQty: line.quantity }));
-
-    const created: any[] = [];
-    const makeSlip = async (pickListId?: string) => {
-      const challan = await this.dispatch.createChallan({
-        dispatchJobId: job.id,
-        salesOrderId: order.id,
-        ...(pickListId ? { pickListId } : {}),
-        ...transport,
-        ...(specialPending.length ? { lines: JSON.stringify(specialPending) } : {}),
-      }, actorUserId, actorRole);
-      specialPending = [];
-      created.push(challan);
-    };
-
-    // 1. Picks someone already started: finish them as they stand and put them on a slip.
-    const started = await this.prisma.pickList.findMany({ where: { salesOrderId: order.id, status: { in: OPEN_PICK } }, orderBy: { createdAt: 'asc' } }) as any[];
-    for (const pick of started) {
-      const done = await this.finishPick(pick.id, actorUserId);
-      if (done) await makeSlip(done.id);
-    }
-
-    // 2. Stock held for the order and not on any pick yet: one new pick per godown, in full.
-    const freeByLocation = await this.freeHolds(order.id);
-    for (const [locationId, rows] of freeByLocation) {
-      const pick = await this.dispatch.createPickList({ salesOrderId: order.id, locationId, lines: JSON.stringify(rows) }, actorUserId);
-      const done = await this.finishPick(pick.id, actorUserId);
-      if (done) await makeSlip(done.id);
-    }
-
-    // 3. Special-order tiles with no stock pick to ride on.
-    if (specialPending.length) await makeSlip();
-    if (!created.length) throw new BadRequestException(`Nothing for ${order.orderNumber} is in the godown to send yet.`);
-
-    const sendNow = input.sendNow !== false;
-    const slips: any[] = [];
-    for (const challan of created) {
-      const row = sendNow ? await this.dispatch.updateChallanStatus(challan.id, 'dispatched', actorUserId) : challan;
-      slips.push({ id: row.id, challanNumber: row.challanNumber, status: row.status });
-    }
-    return { orderNumber: order.orderNumber, slips };
-  }
-
-  /** Stock held for the order's lines that no open pick claims yet, per godown, as pick request rows. */
-  private async freeHolds(salesOrderId: string) {
-    const holds = await (this.prisma as any).lotReservation.findMany({
-      where: { status: 'reserved', quantity: { gt: 0 }, salesOrderLine: { salesOrderId } },
-      select: { salesOrderLineId: true, lotId: true, locationId: true, quantity: true },
-    }) as any[];
-    const picked = await this.prisma.pickLine.findMany({
-      where: {
-        salesOrderLine: { salesOrderId },
-        status: { notIn: ['dispatched', 'cancelled', 'returned'] },
-        pickList: { status: { in: [...OPEN_PICK, 'challan_created'] } },
-      } as any,
-      select: { salesOrderLineId: true, lotId: true, locationId: true, requestedQuantity: true },
-    }) as any[];
-    const claimed = new Map<string, number>();
-    for (const line of picked) {
-      const key = `${line.salesOrderLineId}:${line.lotId}:${line.locationId}`;
-      claimed.set(key, (claimed.get(key) || 0) + Number(line.requestedQuantity || 0));
-    }
-    const free = new Map<string, number>();
-    for (const hold of holds) {
-      const key = `${hold.salesOrderLineId}:${hold.lotId}:${hold.locationId}`;
-      free.set(key, (free.get(key) || 0) + Number(hold.quantity || 0));
-    }
-    const byLocation = new Map<string, any[]>();
-    for (const [key, qty] of free) {
-      const left = qty - (claimed.get(key) || 0);
-      if (left <= 0) continue;
-      const [salesOrderLineId, lotId, locationId] = key.split(':');
-      byLocation.set(locationId, [...(byLocation.get(locationId) || []), { salesOrderLineId, lotId, locationId, quantity: left }]);
-    }
-    return byLocation;
-  }
-
-  /**
-   * Walks a pick to "completed". Lines nobody has picked yet are taken in full; lines a picker
-   * already counted keep their count. Returns null when nothing on it can go (all counted as zero).
-   */
-  private async finishPick(pickListId: string, actorUserId: string) {
-    let pick = await this.prisma.pickList.findUnique({ where: { id: pickListId }, include: { lines: true } }) as any;
-    if (!pick) return null;
-    const live = () => (pick.lines as any[]).filter((line) => line.status !== 'cancelled');
-    if (pick.status === 'ready' || pick.status === 'picking') {
-      const rows = live().map((line) => ({ pickLineId: line.id, pickedQuantity: line.pickedAt ? Number(line.pickedQuantity || 0) : Number(line.requestedQuantity || 0) }));
-      pick = await this.dispatch.transitionPickList(pick.id, 'pick', { lines: JSON.stringify(rows) }, actorUserId);
-    }
-    if (['picking', 'picked', 'partial_packed'].includes(pick.status)) {
-      const rows = live().map((line) => ({ pickLineId: line.id, packedQuantity: Number(line.pickedQuantity || 0) }));
-      if (!rows.some((row) => row.packedQuantity > 0)) return null;
-      pick = await this.dispatch.transitionPickList(pick.id, 'pack', { lines: JSON.stringify(rows) }, actorUserId);
-    }
-    if (['packed', 'partial_packed'].includes(pick.status)) {
-      pick = await this.dispatch.transitionPickList(pick.id, 'complete', {}, actorUserId);
-    }
-    return pick.status === 'completed' ? pick : null;
   }
 }

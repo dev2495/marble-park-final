@@ -1,6 +1,7 @@
 'use client';
 import { statusLabel } from '@/lib/utils';
 
+import { isStone, splitText, sqftText, tooPrecise } from '@/lib/stone';
 import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { gql, useMutation, useQuery } from '@apollo/client';
@@ -10,9 +11,10 @@ import { Input } from '@/components/ui/input';
 import { QueryErrorBanner } from '@/components/query-state';
 import { StockControlWorkspace } from '@/components/inventory/stock-control-workspace';
 import { OpeningStockExcel } from './opening-stock-excel';
+import { ReasonPicker } from '@/components/reasons/reason-picker';
 
 const DATA = gql`query OpeningStockDesk($search: String, $recordId: String) {
-  products(search: $search, take: 80) { id sku internalCode name category brand salesUom piecesPerPack }
+  products(search: $search, take: 80) { id sku internalCode name category brand baseUom salesUom piecesPerPack }
   stockLocations(status: "active")
   openingStockSessions(take: 40, recordId: $recordId)
   me { id role }
@@ -25,7 +27,12 @@ type Tab = 'waiting' | 'new' | 'history';
 const WAITING = ['draft', 'submitted'];
 
 const dateLabel = (value?: string) => (value ? new Date(value).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : '');
-const units = (session: any) => (session.lines || []).reduce((sum: number, line: any) => sum + Number(line.quantity || 0), 0);
+/** Stone is added in sq ft beside the units, never with them. `product` finds the item of a line. */
+const added = (rows: any[], product: (row: any) => any = (row) => row.product) => {
+  const sum = (stone: boolean) => rows.filter((row) => isStone(product(row)) === stone).reduce((total, row) => total + Number(row.quantity || 0), 0);
+  return splitText(sum(false), Math.round(sum(true) * 100) / 100);
+};
+const units = (session: any) => added(session.lines || []);
 const missingCostLines = (session: any) => (session.lines || []).filter((line: any) => Number(line.unitCost || 0) <= 0);
 
 function SessionLines({ session }: { session: any }) {
@@ -46,8 +53,8 @@ function SessionLines({ session }: { session: any }) {
               <tr key={line.id} className={overlapIds.has(line.productId) ? 'bg-rose-50/60' : ''}>
                 <td className="p-3"><p className="font-semibold text-[var(--ink)]">{line.product?.internalCode || line.product?.sku}</p><p className="text-xs text-[var(--ink-4)]">{line.product?.name || 'Name missing in Product Master'}</p>{overlapIds.has(line.productId) ? <p className="text-xs font-semibold text-rose-800">Already posted as opening stock</p> : null}</td>
                 <td className="p-3 font-mono text-xs">{line.lot?.lotNumber || line.lotCode}</td>
-                <td className="p-3 text-right font-semibold tabular-nums">{Number(line.quantity).toLocaleString('en-IN')}</td>
-                <td className="p-3">{Number(line.unitCost || 0) > 0 ? <span className="tabular-nums">₹{Number(line.unitCost).toLocaleString('en-IN')}</span> : <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-900">Missing</span>}</td>
+                <td className="p-3 text-right font-semibold tabular-nums">{isStone(line.product) ? sqftText(line.quantity) : Number(line.quantity).toLocaleString('en-IN')}</td>
+                <td className="p-3">{Number(line.unitCost || 0) > 0 ? <span className="tabular-nums">₹{Number(line.unitCost).toLocaleString('en-IN')}{isStone(line.product) ? ' per sq ft' : ''}</span> : <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-900">Missing</span>}</td>
               </tr>
             ))}
           </tbody>
@@ -75,14 +82,14 @@ function WaitingCard({ session, isOwner, onPost, onCancel, busy }: { session: an
           </div>
           <p className="mt-1 text-sm text-[var(--ink-3)]">{session.location?.name} · stock date {dateLabel(session.effectiveAt)} · by {session.createdByName || 'staff'} on {dateLabel(session.createdAt)}</p>
           <p className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-sm">
-            <span className="font-semibold text-[var(--ink)]">{(session.lines || []).length} items · {units(session).toLocaleString('en-IN')} units</span>
+            <span className="font-semibold text-[var(--ink)]">{(session.lines || []).length} items · {units(session)}</span>
             {missing ? <span className="text-amber-800">{missing} without cost</span> : <span className="text-emerald-800">All costed</span>}
           </p>
           {session.notes ? <p className="mt-1 text-sm text-[var(--ink-3)]">Note: {session.notes}</p> : null}
         </div>
         <div className="flex flex-wrap gap-2">
           <Button type="button" variant="outline" onClick={() => setOpen(!open)} aria-expanded={open}><ChevronDown className={`mr-2 h-4 w-4 transition-transform ${open ? 'rotate-180' : ''}`} />{open ? 'Hide items' : 'Show items'}</Button>
-          <Button type="button" variant="ghost" onClick={() => setCancelling(!cancelling)}><XCircle className="mr-2 h-4 w-4" />Cancel</Button>
+          <Button type="button" variant="ghost" onClick={() => { setCancelling(!cancelling); setCancelReason(''); }}><XCircle className="mr-2 h-4 w-4" />Cancel</Button>
         </div>
       </div>
 
@@ -94,9 +101,9 @@ function WaitingCard({ session, isOwner, onPost, onCancel, busy }: { session: an
       ) : null}
 
       {cancelling ? (
-        <div className="mt-4 flex flex-col gap-2 rounded-md border border-[var(--line)] bg-[var(--bg-soft)] p-3 sm:flex-row sm:items-end">
-          <label className="flex-1 text-xs font-bold text-[var(--ink-4)]">Why cancel?<Input className="mt-1" value={cancelReason} onChange={(event) => setCancelReason(event.target.value)} placeholder={overlap?.allLines ? `Duplicate of ${overlap.sessionNumbers[0]}` : 'e.g. Wrong file uploaded'} /></label>
-          <Button type="button" variant="outline" disabled={busy || cancelReason.trim().length < 5} onClick={() => onCancel(cancelReason.trim())}>Cancel this session</Button>
+        <div className="mt-4 space-y-3 rounded-md border border-[var(--line)] bg-[var(--bg-soft)] p-3">
+          <ReasonPicker use="opening_stock" label="Why is it cancelled?" onChange={setCancelReason} />
+          <Button type="button" variant="outline" disabled={busy || !cancelReason} onClick={() => onCancel(cancelReason)}>Cancel this session</Button>
         </div>
       ) : null}
 
@@ -104,12 +111,11 @@ function WaitingCard({ session, isOwner, onPost, onCancel, busy }: { session: an
 
       <div className="mt-4 border-t border-[var(--line)] pt-4">
         {isOwner ? (
-          <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
-            {needsReason ? <label className="flex-1 text-xs font-bold text-[var(--ink-4)]">Reason for posting without cost ({missing} items)<Input className="mt-1" value={reason} onChange={(event) => setReason(event.target.value)} placeholder="e.g. Physical count verified, supplier costs to follow" /></label> : <p className="flex-1 text-sm text-[var(--ink-3)]">Ready to post. Lots and stock ledger entries are created in one step.</p>}
-            <Button type="button" disabled={busy || (needsReason && reason.trim().length < 12)} onClick={() => onPost(reason.trim())}>{busy ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <CheckCircle2 className="mr-2 h-4 w-4" />}Post {units(session).toLocaleString('en-IN')} units to stock</Button>
+          <div className={needsReason ? 'space-y-3' : 'flex flex-col gap-2 sm:flex-row sm:items-center'}>
+            {needsReason ? <ReasonPicker use="opening_stock" label={`Why post ${missing} item${missing === 1 ? '' : 's'} without a cost?`} onChange={setReason} /> : <p className="flex-1 text-sm text-[var(--ink-3)]">Ready to post. Lots and stock ledger entries are created in one step.</p>}
+            <Button type="button" disabled={busy || (needsReason && !reason)} onClick={() => onPost(reason)}>{busy ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <CheckCircle2 className="mr-2 h-4 w-4" />}Post {units(session)} to stock</Button>
           </div>
         ) : <p className="text-sm text-[var(--ink-3)]">An owner or admin posts this session. You can still cancel it if it was submitted by mistake.</p>}
-        {isOwner && needsReason && reason.trim().length > 0 && reason.trim().length < 12 ? <p className="mt-1 text-xs text-amber-800">Use at least 12 characters so the reason is clear later.</p> : null}
       </div>
     </article>
   );
@@ -142,14 +148,14 @@ export default function OpeningStockPage() {
   const isOwner = ['owner', 'admin'].includes(data?.me?.role || '');
   const canViewCost = isOwner;
   const selectedLocation = locationId || locations.find((row: any) => row.defaultStockScope)?.id || locations[0]?.id || '';
-  const totalUnits = useMemo(() => lines.reduce((sum, row) => sum + Number(row.quantity || 0), 0), [lines]);
+  const totalText = useMemo(() => added(lines, (row) => row), [lines]);
   const missingReferences = lines.filter((row) => !String(row.lotCode || '').trim()).length;
   const missingCosts = lines.filter((row) => Number(row.unitCost || 0) <= 0).length;
-  const invalidQuantities = lines.filter((row) => !(Number(row.quantity || 0) > 0) || !Number.isInteger(Number(row.quantity))).length;
+  const invalidQuantities = lines.filter((row) => !(Number(row.quantity || 0) > 0) || (isStone(row) ? tooPrecise(row.quantity) : !Number.isInteger(Number(row.quantity)))).length;
   const productPageCount = Math.max(1, Math.ceil(products.length / 12));
   const visibleProducts = products.slice(productPage * 12, (productPage + 1) * 12);
   const selectedHistory = history.find((session) => session.id === historyId) || history[0];
-  const postedUnits = sessions.filter((session) => session.status === 'posted').reduce((sum, session) => sum + units(session), 0);
+  const postedUnits = added(sessions.filter((session) => session.status === 'posted').flatMap((session) => session.lines || []));
 
   // Land on the waiting list when something needs the owner, otherwise on a new batch.
   useEffect(() => {
@@ -160,7 +166,7 @@ export default function OpeningStockPage() {
 
   function addProduct(product: any) {
     if (lines.some((row) => row.productId === product.id)) return;
-    setLines((current) => [...current, { productId: product.id, sku: product.sku, internalCode: product.internalCode, name: product.name, lotCode: `OPEN-${effectiveAt.slice(0, 7)}`, quantity: '', unitCost: '', qualityStatus: 'available', packCount: '', labelTemplate: 'stock_pack' }]);
+    setLines((current) => [...current, { productId: product.id, sku: product.sku, internalCode: product.internalCode, name: product.name, baseUom: product.baseUom, lotCode: `OPEN-${effectiveAt.slice(0, 7)}`, quantity: '', unitCost: '', qualityStatus: 'available', packCount: '', labelTemplate: 'stock_pack' }]);
   }
   function update(index: number, key: string, value: any) {
     setLines((current) => current.map((row, rowIndex) => (rowIndex === index ? { ...row, [key]: value } : row)));
@@ -168,10 +174,10 @@ export default function OpeningStockPage() {
   async function submit() {
     setMessage('');
     try {
-      await create({ variables: { input: { locationId: selectedLocation, effectiveAt: new Date(`${effectiveAt}T12:00:00`).toISOString(), notes, submit: true, lines: JSON.stringify(lines.map(({ sku, internalCode, name, unitCost, ...row }) => ({ ...row, quantity: Number(row.quantity), ...(canViewCost && unitCost !== '' ? { unitCost: Number(unitCost) } : {}), packCount: Number(row.packCount || 0) }))) } } });
+      await create({ variables: { input: { locationId: selectedLocation, effectiveAt: new Date(`${effectiveAt}T12:00:00`).toISOString(), notes, submit: true, lines: JSON.stringify(lines.map(({ sku, internalCode, name, baseUom: _baseUom, unitCost, ...row }) => ({ ...row, quantity: Number(row.quantity), ...(canViewCost && unitCost !== '' ? { unitCost: Number(unitCost) } : {}), packCount: Number(row.packCount || 0) }))) } } });
       setLines([]); setNotes(''); setSearch(''); setProductPage(0);
       await refetch();
-      setMessage(`Batch submitted with ${totalUnits.toLocaleString('en-IN')} units. It is now waiting for the owner to post it.`);
+      setMessage(`Batch submitted with ${totalText}. It is now waiting for the owner to post it.`);
       choose('waiting');
     } catch (caught: any) { setMessage(caught.message || 'Unable to create opening stock'); }
   }
@@ -180,7 +186,7 @@ export default function OpeningStockPage() {
     try {
       await post({ variables: { id: session.id, ownerOverrideReason: reason || undefined } });
       await refetch();
-      setMessage(`${session.sessionNumber} posted: ${units(session).toLocaleString('en-IN')} units are now in stock.`);
+      setMessage(`${session.sessionNumber} posted: ${units(session)} now in stock.`);
     } catch { /* shown by the error banner */ } finally { setBusyId(''); }
   }
   async function cancelSession(session: any, reason: string) {
@@ -200,10 +206,10 @@ export default function OpeningStockPage() {
     description="Bring physically counted stock into the system: build a batch from a spreadsheet or by picking items, submit it, and the owner posts it to stock."
     action={<Button asChild variant="outline"><Link href="/dashboard/inventory/control">Open close controls</Link></Button>}
     metrics={[
-      { label: 'Waiting for owner', value: waiting.length, note: waiting.length ? `${waiting.reduce((sum, session) => sum + units(session), 0).toLocaleString('en-IN')} units to review` : 'Nothing to approve', tone: waiting.length ? 'warning' : 'success' },
+      { label: 'Waiting for owner', value: waiting.length, note: waiting.length ? `${added(waiting.flatMap((session) => session.lines || []))} to review` : 'Nothing to approve', tone: waiting.length ? 'warning' : 'success' },
       { label: 'Possible duplicates', value: waiting.filter((session) => session.overlap).length, note: 'Items already posted before', tone: waiting.some((session) => session.overlap) ? 'warning' : 'neutral' },
-      { label: 'Posted so far', value: postedUnits.toLocaleString('en-IN'), note: `units in ${sessions.filter((session) => session.status === 'posted').length} sessions`, tone: 'success' },
-      { label: 'Current batch', value: totalUnits.toLocaleString('en-IN'), note: `${lines.length} items not yet submitted`, tone: lines.length ? 'info' : 'neutral' },
+      { label: 'Posted so far', value: postedUnits.replace(/ units$/, ''), note: `units in ${sessions.filter((session) => session.status === 'posted').length} sessions`, tone: 'success' },
+      { label: 'Current batch', value: totalText.replace(/ units$/, ''), note: `${lines.length} items not yet submitted`, tone: lines.length ? 'info' : 'neutral' },
     ]}
   >
     {[error, createError, postError, cancelError].filter(Boolean).map((item: any, index) => <QueryErrorBanner key={index} error={item} />)}
@@ -268,7 +274,7 @@ export default function OpeningStockPage() {
 
           <div className="mp-panel overflow-hidden">
             <div className="flex flex-col justify-between gap-2 border-b border-[var(--line)] p-4 sm:flex-row sm:items-center">
-              <div><p className="text-[11px] font-black uppercase tracking-[0.16em] text-[var(--brand-700)]">Step 3 · Check and submit</p><h2 className="mt-1 text-lg font-black text-[var(--ink)]">{lines.length} items · {totalUnits.toLocaleString('en-IN')} units</h2></div>
+              <div><p className="text-[11px] font-black uppercase tracking-[0.16em] text-[var(--brand-700)]">Step 3 · Check and submit</p><h2 className="mt-1 text-lg font-black text-[var(--ink)]">{lines.length} items · {totalText}</h2></div>
               {lines.length ? <Button type="button" variant="ghost" size="sm" onClick={() => { if (window.confirm(`Remove all ${lines.length} items from this batch?`)) setLines([]); }}><Trash2 className="mr-1.5 h-4 w-4" />Clear batch</Button> : null}
             </div>
             {lines.length ? (
@@ -280,8 +286,8 @@ export default function OpeningStockPage() {
                       <tr key={row.productId}>
                         <td className="p-3"><p className="font-semibold text-[var(--ink)]">{row.internalCode || row.sku}</p><p className="max-w-[18rem] truncate text-xs text-[var(--ink-4)]">{row.name || 'Name missing in Product Master'}</p></td>
                         <td className="px-2"><Input className="w-36" value={row.lotCode} onChange={(event) => update(index, 'lotCode', event.target.value)} placeholder="Lot code" aria-label={`Lot for ${row.sku}`} data-needs-value /></td>
-                        <td className="px-2"><Input className="w-24" type="number" min={1} value={row.quantity} onChange={(event) => update(index, 'quantity', event.target.value)} placeholder="Qty" aria-label={`Quantity for ${row.sku}`} data-needs-value /></td>
-                        {canViewCost ? <td className="px-2"><Input className="w-28" type="number" min={0} value={row.unitCost} onChange={(event) => update(index, 'unitCost', event.target.value)} placeholder="Cost ₹" aria-label={`Unit cost for ${row.sku}`} /></td> : null}
+                        <td className="px-2"><Input className="w-24" type="number" min={isStone(row) ? 0.01 : 1} step={isStone(row) ? 0.01 : 1} value={row.quantity} onChange={(event) => update(index, 'quantity', event.target.value)} placeholder={isStone(row) ? 'Sq ft' : 'Qty'} aria-label={`${isStone(row) ? 'Sq ft' : 'Quantity'} for ${row.sku}`} data-needs-value /></td>
+                        {canViewCost ? <td className="px-2"><Input className="w-28" type="number" min={0} value={row.unitCost} onChange={(event) => update(index, 'unitCost', event.target.value)} placeholder={isStone(row) ? '₹ per sq ft' : 'Cost ₹'} aria-label={isStone(row) ? `Cost per sq ft for ${row.sku}` : `Unit cost for ${row.sku}`} /></td> : null}
                         <td className="px-2"><select value={row.qualityStatus} onChange={(event) => update(index, 'qualityStatus', event.target.value)} aria-label={`Condition for ${row.sku}`} className="h-10 rounded-md border border-[var(--line)] bg-[var(--surface)] px-2"><option value="available">Available</option><option value="inspection">Inspection</option><option value="damaged">Damaged</option></select></td>
                         <td className="px-2"><Input className="w-20" type="number" min={0} value={row.packCount} onChange={(event) => update(index, 'packCount', event.target.value)} placeholder="0" aria-label={`Stickers to print for ${row.sku}`} /></td>
                         <td className="pr-3"><button type="button" aria-label={`Remove ${row.sku}`} onClick={() => setLines((current) => current.filter((_, itemIndex) => itemIndex !== index))} className="grid h-9 w-9 place-items-center rounded-md text-red-700 hover:bg-red-50"><Trash2 className="h-4 w-4" /></button></td>
@@ -302,7 +308,7 @@ export default function OpeningStockPage() {
               </div>
               <div className="flex flex-col items-stretch gap-2 sm:flex-row sm:items-center sm:justify-end">
                 {submitBlocker ? <p className="text-sm text-[var(--ink-3)]" role="status">{submitBlocker}</p> : null}
-                <Button onClick={submit} disabled={creating || Boolean(submitBlocker)}>{creating ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <PackagePlus className="mr-2 h-4 w-4" />}Submit {totalUnits ? `${totalUnits.toLocaleString('en-IN')} units ` : ''}for owner approval</Button>
+                <Button onClick={submit} disabled={creating || Boolean(submitBlocker)}>{creating ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <PackagePlus className="mr-2 h-4 w-4" />}Submit {lines.length ? `${totalText} ` : ''}for owner approval</Button>
               </div>
             </div>
           </div>
@@ -323,7 +329,7 @@ export default function OpeningStockPage() {
             {history.map((session) => (
               <button key={session.id} type="button" onClick={() => setHistoryId(session.id)} aria-current={selectedHistory?.id === session.id} className={`w-full p-4 text-left hover:bg-[var(--bg-soft)] ${selectedHistory?.id === session.id ? 'bg-[var(--brand-50)]' : ''}`}>
                 <span className="flex items-center justify-between"><span className="font-black text-[var(--ink)]">{session.sessionNumber}</span><span className={`rounded-full px-2 py-0.5 text-xs font-bold ${session.status === 'posted' ? 'bg-emerald-100 text-emerald-800' : 'bg-[var(--bg-soft)] text-[var(--ink-3)]'}`}>{statusLabel(session.status)}</span></span>
-                <span className="mt-1 block text-xs text-[var(--ink-4)]">{(session.lines || []).length} items · {units(session).toLocaleString('en-IN')} units · {dateLabel(session.effectiveAt)}</span>
+                <span className="mt-1 block text-xs text-[var(--ink-4)]">{(session.lines || []).length} items · {units(session)} · {dateLabel(session.effectiveAt)}</span>
               </button>
             ))}
             {!history.length ? <p className="p-8 text-center text-sm text-[var(--ink-4)]">No sessions here yet.</p> : null}
@@ -333,7 +339,7 @@ export default function OpeningStockPage() {
               <>
                 <h3 className="text-xl font-black text-[var(--ink)]">{selectedHistory.sessionNumber} · {selectedHistory.location?.name}</h3>
                 <p className="mt-1 text-sm text-[var(--ink-3)]">Stock date {dateLabel(selectedHistory.effectiveAt)} · submitted by {selectedHistory.createdByName || 'staff'}{selectedHistory.status === 'posted' ? ` · posted ${dateLabel(selectedHistory.postedAt)}${selectedHistory.approvedByName ? ` by ${selectedHistory.approvedByName}` : ''}` : ''}{selectedHistory.status === 'cancelled' ? ` · cancelled${selectedHistory.cancelledByName ? ` by ${selectedHistory.cancelledByName}` : ''}: ${selectedHistory.metadata?.cancelReason || ''}` : ''}</p>
-                <p className="mt-1 text-sm font-semibold text-[var(--ink)]">{(selectedHistory.lines || []).length} items · {units(selectedHistory).toLocaleString('en-IN')} units · {missingCostLines(selectedHistory).length} without cost</p>
+                <p className="mt-1 text-sm font-semibold text-[var(--ink)]">{(selectedHistory.lines || []).length} items · {units(selectedHistory)} · {missingCostLines(selectedHistory).length} without cost</p>
                 <SessionLines session={selectedHistory} />
                 {selectedHistory.status === 'posted' ? <div className="mt-4 flex flex-wrap gap-2"><Button asChild size="sm" variant="outline"><Link href={`/dashboard/inventory/ledger?search=${encodeURIComponent(selectedHistory.sessionNumber)}`}>Trace ledger entries<ArrowRight className="ml-2 h-4 w-4" /></Link></Button><Button asChild size="sm" variant="outline"><Link href="/dashboard/inventory">Open stock position</Link></Button></div> : null}
               </>

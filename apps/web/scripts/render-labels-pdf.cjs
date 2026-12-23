@@ -116,6 +116,18 @@ function singleLineFont(value, width, preferredFont = 20, minimumFont = 8) {
   throw blocked('The rate is too long to fit legibly on this sticker. Check the master rate before printing.');
 }
 
+/** The shade sits at the right end of the title line: it never moves the QR or any other field. */
+function shadeFit(value, width, preferredFont) {
+  let text = clean(value) ? `SHADE ${clean(value).toUpperCase()}` : '';
+  if (!text) return null;
+  for (let fontSize = preferredFont; fontSize >= 4.5; fontSize -= 0.5) {
+    fontMetrics.fontSize(fontSize);
+    if (fontMetrics.widthOfString(text) <= width - 2) return { text, fontSize };
+  }
+  while (fontMetrics.widthOfString(text) > width - 2) text = text.slice(0, -1);
+  return { text, fontSize: 4.5 };
+}
+
 function Field({ caption, value, style, fontSize = 10, compact = false }) {
   return e(View, { style },
     e(Text, { style: { fontSize: compact ? 3.5 : 5.3, letterSpacing: compact ? 0.35 : 0.7, fontFamily: 'Helvetica-Bold', marginBottom: mm(compact ? 0.2 : 0.5) } }, caption),
@@ -158,6 +170,10 @@ function Sticker({ label, geometry, offset }) {
   const safe = SAFE_MARGIN_MM[size];
   const innerWidth = width - safe * 2;
   const innerHeight = height - safe * 2;
+  const title = { text: 'MP  MARBLE PARK', fontSize: pick(6.3, 5.8, 5), letterSpacing: pick(1, 0.8, 0.6) };
+  fontMetrics.fontSize(title.fontSize);
+  const titleWidth = fontMetrics.widthOfString(title.text) + title.text.length * title.letterSpacing;
+  const shade = shadeFit(payload.shade, mm(innerWidth - 1.5) - titleWidth, pick(7, 6.5, 5.5));
   const headerGap = pick(0.7, 0.6, 0.5);
   const bodyHeight = innerHeight - layout.header - headerGap;
   const detailPad = pick(1.8, 1.5, 1);
@@ -185,7 +201,8 @@ function Sticker({ label, geometry, offset }) {
   // design without changing its size or reflowing any field.
   e(View, { wrap: false, style: { position: 'absolute', left: mm(safe + offset.x), top: mm(safe + offset.y), width: mm(innerWidth), height: mm(innerHeight) } },
     e(View, { style: { height: mm(layout.header), borderBottomWidth: 0.65, borderColor: '#111111', marginBottom: mm(headerGap), flexDirection: 'row', alignItems: 'center' } },
-      e(Text, { style: { fontSize: pick(6.3, 5.8, 5), fontFamily: 'Helvetica-Bold', letterSpacing: pick(1, 0.8, 0.6) } }, 'MP  MARBLE PARK'),
+      e(Text, { style: { fontSize: title.fontSize, fontFamily: 'Helvetica-Bold', letterSpacing: title.letterSpacing } }, title.text),
+      shade ? e(Text, { style: { marginLeft: 'auto', fontSize: shade.fontSize, fontFamily: 'Helvetica-Bold' } }, shade.text) : null,
     ),
     e(View, { style: bodyStyle },
       e(View, { style: { width: landscape ? mm(layout.qrPanel) : '100%', height: landscape ? '100%' : mm(layout.qrPanel), alignItems: 'center', justifyContent: 'center', paddingRight: landscape ? mm(pick(1, 0.8, 0.5)) : 0 } },

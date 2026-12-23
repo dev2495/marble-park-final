@@ -4,7 +4,7 @@ import { Injectable } from '@nestjs/common';
 import { inventoryTruthByProduct, zeroInventoryTruth } from '../common/inventory-truth';
 import { PrismaService } from '../prisma/prisma.service';
 import { COUNTED_QUOTE_WHERE, CONFIRMED_QUOTE_STATUSES, isQuoteConfirmed, quoteValue } from '../owner-reports/quote-value';
-import { mrpPerBaseUnit } from '../common/stock-units';
+import { isAreaStock, mrpPerBaseUnit } from '../common/stock-units';
 
 @Injectable()
 export class DashboardsService {
@@ -230,13 +230,26 @@ export class DashboardsService {
       missingCostUnits: 0,
       missingCostProducts: 0,
       stockedProducts: 0,
+      // Granite and other stone, in sq ft: never added to pieces and boxes.
+      stoneSqft: 0,
+      stoneAvailableSqft: 0,
+      stoneReservedSqft: 0,
+      stoneMissingCostSqft: 0,
+      stoneMrpMissingSqft: 0,
     };
 
     for (const balance of balances) {
       const stock = truth.get(balance.productId) || zeroInventoryTruth(balance.productId);
-      summary.totalQuantity += stock.onHand;
-      summary.totalAvailable += stock.available;
-      summary.totalReserved += stock.reserved;
+      const stone = isAreaStock(balance.product);
+      if (stone) {
+        summary.stoneSqft += stock.onHand / 100;
+        summary.stoneAvailableSqft += stock.available / 100;
+        summary.stoneReservedSqft += stock.reserved / 100;
+      } else {
+        summary.totalQuantity += stock.onHand;
+        summary.totalAvailable += stock.available;
+        summary.totalReserved += stock.reserved;
+      }
       const status = stockStatus({ everStocked: stockedBefore.has(balance.productId), onHand: stock.onHand, available: stock.available, threshold: stockThreshold(balance.product?.category, balance.lowStockThreshold, balance.reorderPoint), lifecycle: balance.product?.lifecycle });
       // A sold-out one-off item is not a stock problem: it will not be restocked.
       if ((status === 'Running low' || status === 'Ran out') && balance.product?.lifecycle !== 'one_off') summary.lowStock++;
@@ -247,14 +260,18 @@ export class DashboardsService {
         // On hand is in stock base units (pieces for boxed tiles); convert MRP to that unit first.
         const mrp = mrpPerBaseUnit(balance.product);
         if (mrp > 0) summary.mrpValue += Math.round(stock.onHand * mrp * 100) / 100;
-        else { summary.mrpMissingProducts++; summary.mrpMissingUnits += stock.onHand; }
+        else { summary.mrpMissingProducts++; if (stone) summary.stoneMrpMissingSqft += stock.onHand / 100; else summary.mrpMissingUnits += stock.onHand; }
         const missing = Math.min(stock.onHand, stock.missingCostQuantity);
-        summary.missingCostUnits += missing;
-        summary.costedUnits += stock.onHand - missing;
+        if (stone) summary.stoneMissingCostSqft += missing / 100;
+        else {
+          summary.missingCostUnits += missing;
+          summary.costedUnits += stock.onHand - missing;
+        }
         if (missing > 0) summary.missingCostProducts++;
       }
     }
 
+    for (const key of ['stoneSqft', 'stoneAvailableSqft', 'stoneReservedSqft', 'stoneMissingCostSqft', 'stoneMrpMissingSqft'] as const) summary[key] = Math.round(summary[key] * 100) / 100;
     return { stats: summary, summary };
   }
 

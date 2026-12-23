@@ -1,7 +1,7 @@
 /* eslint-disable */
 const React = require('react');
 const { Document, Page, Text, View, StyleSheet, Image, renderToBuffer } = require('@react-pdf/renderer');
-const { formatSellingQuantity } = require('../packages/pricing-contract/box-quantity');
+const { formatSellingQuantity, isAreaStock, areaText } = require('../packages/pricing-contract/box-quantity');
 const { documentParty } = require('../packages/pricing-contract/document-party');
 
 // Long codes have no spaces; a hair-space break point after each separator
@@ -311,8 +311,9 @@ function buildDocument(payload, requestUrl) {
   const readingByLineKey = new Map();
   const readingByProduct = new Map();
   for (const sent of sentRows || []) {
-    if (sent.soldBy) {
-      const reading = { piecesPerBox: sent.piecesPerBox, soldBy: sent.soldBy };
+    // Stone (baseUom SQFT100) reads in sq ft.
+    if (sent.soldBy || sent.baseUom) {
+      const reading = { piecesPerBox: sent.piecesPerBox, soldBy: sent.soldBy, baseUom: sent.baseUom };
       if (sent.lineKey) readingByLineKey.set(String(sent.lineKey), reading);
       if (sent.productId) readingByProduct.set(sent.productId, reading);
     }
@@ -349,6 +350,8 @@ function buildDocument(payload, requestUrl) {
     || (exact && lines.length > 0 && lines.every((line) => line.taxRate != null && Number(line.taxRate) === 0));
   const advance = Number(order.advanceAmount || 0);
   const balance = Math.max(0, Number(order.totalAmount || subtotal) - advance);
+  // Freight, loading and unloading, typed with GST in them. Already inside the order total.
+  const charges = (Array.isArray(order.charges) ? order.charges : []).filter((row) => Number(row?.amount) > 0);
   const companyName = settings?.companyName || 'Marble Park';
   const support = [settings?.supportPhone, settings?.supportEmail].filter(Boolean).join(' | ');
   // Made out to the order's bill-to (a company of the customer's) when it has one; the
@@ -383,9 +386,10 @@ function buildDocument(payload, requestUrl) {
       : sentByProduct.get(line.productId || line.sku) ?? dispatchedMap.get(key)) || 0;
     const remaining = Math.max(0, qty - dispatched);
     // Boxed tiles: whole boxes, a broken box as "+ N pc"; everything else as before.
-    const unitInfo = { piecesPerUnit: (lineKey && factorByLineKey.get(String(lineKey))) || factorByProduct.get(line.productId) || 1, orderUnit: line.unit, unit: line.unit || 'PC', ...((lineKey && readingByLineKey.get(String(lineKey))) || readingByProduct.get(line.productId) || {}) };
+    const unitInfo = { piecesPerUnit: (lineKey && factorByLineKey.get(String(lineKey))) || factorByProduct.get(line.productId) || 1, orderUnit: line.unit, unit: line.unit || 'PC', ...((lineKey && readingByLineKey.get(String(lineKey))) || readingByProduct.get(line.productId) || {}), ...(isAreaStock(line) ? { baseUom: line.baseUom } : {}) };
     const boxedQty = (value) => {
       const formatted = formatSellingQuantity(value, unitInfo);
+      if (formatted.isArea) return areaText(value);
       return formatted.isBoxed ? `${formatted.boxes}${formatted.loosePieces ? ` + ${formatted.loosePieces} pc` : ''}` : String(Number(Number(value || 0).toFixed(2)));
     };
     const boxInfo = formatSellingQuantity(qty, unitInfo);
@@ -408,14 +412,14 @@ function buildDocument(payload, requestUrl) {
         e(Text, { style: styles.meta }, [line.finish || product?.finish, line.dimensions || product?.dimensions, boxInfo.isBoxed ? `${boxInfo.unitLabel} (${boxInfo.piecesPerBox} pc/box, ${boxInfo.piecesLabel})` : line.unit || product?.unit].filter(Boolean).join(' | ')),
         pricing.modern && pricing.unit !== String(line.unit || '').toUpperCase() ? e(Text, { style: styles.meta }, `Billed: ${quantityText(pricing.billed)} ${pricing.unit}`) : null,
       ),
-      e(Text, { style: [styles.td, styles.qtyCol] }, boxInfo.isBoxed ? boxedQty(qty) : String(qty)),
+      e(Text, { style: [styles.td, styles.qtyCol] }, boxInfo.isBoxed || boxInfo.isArea ? boxedQty(qty) : String(qty)),
       e(Text, { style: [styles.td, styles.moneyCol] }, pricing.modern
         ? `${pricing.mrp == null ? '-' : money(pricing.mrp, true)}\n${money(pricing.rate, true)}\n/${pricing.unit}`
         : `${pricing.mrp == null ? '-' : money(pricing.mrp)}\n${money(pricing.rate)}`),
       e(Text, { style: [styles.td, styles.moneyCol] }, money(pricing.amount, pricing.modern)),
       e(Text, { style: [styles.td, styles.statusCol, ready ? styles.statusReady : styles.statusBackorder] }, stockLabel),
-      e(Text, { style: [styles.td, styles.qtyCol] }, boxInfo.isBoxed ? boxedQty(dispatched) : String(dispatched)),
-      e(Text, { style: [styles.td, styles.qtyCol] }, boxInfo.isBoxed ? boxedQty(remaining) : String(remaining)),
+      e(Text, { style: [styles.td, styles.qtyCol] }, boxInfo.isBoxed || boxInfo.isArea ? boxedQty(dispatched) : String(dispatched)),
+      e(Text, { style: [styles.td, styles.qtyCol] }, boxInfo.isBoxed || boxInfo.isArea ? boxedQty(remaining) : String(remaining)),
     );
   };
 
@@ -479,6 +483,7 @@ function buildDocument(payload, requestUrl) {
           showGst ? e(View, { style: styles.totalRow }, e(Text, { style: styles.totalLabel }, 'Taxable value'), e(Text, { style: styles.totalValue }, money(taxable, exact))) : null,
           showGst ? e(View, { style: styles.totalRow }, e(Text, { style: styles.totalLabel }, gstOnTop ? 'Add: GST' : 'GST (included)'), e(Text, { style: styles.totalValue }, money(gst, exact))) : null,
           showGst ? null : e(View, { style: styles.totalRow }, e(Text, { style: styles.totalLabel }, 'Subtotal'), e(Text, { style: styles.totalValue }, money(subtotal, exact))),
+          ...charges.map((row, index) => e(View, { key: `charge-${index}`, style: styles.totalRow }, e(Text, { style: styles.totalLabel }, row.label), e(Text, { style: styles.totalValue }, money(row.amount, exact)))),
           e(View, { style: styles.totalRow }, e(Text, { style: styles.totalLabel }, 'Order total'), e(Text, { style: styles.totalValue }, money(order.totalAmount || subtotal, exact))),
           e(View, { style: styles.totalRow }, e(Text, { style: styles.totalLabel }, 'Advance'), e(Text, { style: styles.totalValue }, money(advance, exact))),
           e(View, { style: styles.grand }, e(View, { style: styles.totalRow }, e(Text, { style: styles.grandText }, 'Balance'), e(Text, { style: styles.grandText }, money(balance, exact)))),

@@ -1,7 +1,8 @@
 import { BadRequestException } from '@nestjs/common';
 import { ulid } from 'ulid';
 import { evaluateStockAlertTransitionsTx } from '../inventory/stock-alerts';
-import { stockFactor } from './stock-units';
+import { stockFactor, tidyQuantity, toSellingQtyCeil, toSellingQtyFloor } from './stock-units';
+import { storedQuantity } from './whole-quantity';
 import { quoteLineKey as sharedQuoteLineKey } from '@marble-park/pricing-contract/quote-line-key';
 
 type Tx = any;
@@ -70,12 +71,12 @@ export async function ensureDefaultStockLocationTx(tx: Tx) {
   const locations = await tx.stockLocation.findMany({
     where: { status: 'active' },
     orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
-  }).catch(() => []);
+  });
   const flagged = locations.find((location: any) => location.metadata?.defaultStockScope);
   if (flagged) return flagged;
   const activePlant = locations.find((location: any) => location.type === 'plant');
   if (activePlant) return activePlant;
-  const existing = locations.find((location: any) => location.code === 'MAIN') || await tx.stockLocation.findFirst({ where: { code: 'MAIN' } }).catch(() => null);
+  const existing = locations.find((location: any) => location.code === 'MAIN') || await tx.stockLocation.findFirst({ where: { code: 'MAIN' } });
   if (existing) return existing;
   return tx.stockLocation.create({
     data: {
@@ -93,7 +94,8 @@ export async function ensureDefaultStockLocationTx(tx: Tx) {
 
 export async function resolveStockLocationTx(tx: Tx, locationId?: string | null) {
   if (!locationId) return ensureDefaultStockLocationTx(tx);
-  const location = await tx.stockLocation.findUnique({ where: { id: locationId } }).catch(() => null);
+  // Database errors pass through here and below: a write conflict must reach the caller's retry.
+  const location = await tx.stockLocation.findUnique({ where: { id: locationId } });
   if (!location) throw new BadRequestException('Selected plant / stock location was not found');
   if (location.status !== 'active') throw new BadRequestException('Selected plant / stock location is inactive');
   return location;
@@ -110,7 +112,7 @@ export async function applyStockPostingTx(tx: Tx, input: StockPostingInput) {
   }
 
   if (input.idempotencyKey) {
-    const existingPosting = await tx.stockLedgerEntry.findUnique({ where: { idempotencyKey: input.idempotencyKey } }).catch(() => null);
+    const existingPosting = await tx.stockLedgerEntry.findUnique({ where: { idempotencyKey: input.idempotencyKey } });
     if (existingPosting) {
       if (existingPosting.productId !== productId) throw new BadRequestException('Stock idempotency key belongs to another product');
       return tx.inventoryBalance.findUnique({ where: { productId } });
@@ -131,7 +133,7 @@ export async function applyStockPostingTx(tx: Tx, input: StockPostingInput) {
   const location = hasLocationDelta || !input.skipLedger ? await resolveStockLocationTx(tx, input.locationId) : null;
 
   await lockStockRowTx(tx, 'InventoryBalance', { productId });
-  const current = await tx.inventoryBalance.findUnique({ where: { productId } }).catch(() => null);
+  const current = await tx.inventoryBalance.findUnique({ where: { productId } });
   if (!current && (onHandDelta < 0 || reservedDelta < 0 || damagedDelta < 0 || holdDelta < 0)) {
     throw new BadRequestException('Cannot reduce stock for a SKU without an inventory balance');
   }
@@ -271,7 +273,7 @@ export async function assertInventoryPeriodOpenTx(tx: Tx, effectiveAt: Date | st
       ],
     },
     select: { closeNumber: true, periodKey: true },
-  }).catch(() => null);
+  });
   if (closed) throw new BadRequestException(`Inventory period ${closed.periodKey} is closed (${closed.closeNumber}); stock posting is locked`);
 }
 
@@ -296,11 +298,11 @@ async function applyLocationBucketDeltaTx(
   await lockStockRowTx(tx, 'StockBalanceByLocation', { productId: args.productId, locationId: args.locationId });
   const existing = await tx.stockBalanceByLocation.findUnique({
     where: { productId_locationId: { productId: args.productId, locationId: args.locationId } },
-  }).catch(() => null);
+  });
 
   let base = existing;
   if (!base) {
-    const locationRowCount = await tx.stockBalanceByLocation.count({ where: { productId: args.productId } }).catch(() => 0);
+    const locationRowCount = await tx.stockBalanceByLocation.count({ where: { productId: args.productId } });
     // Legacy SKUs may have aggregate balance but no location row yet. Seed the
     // first location from aggregate only in that migration case; otherwise new
     // location buckets start at zero to avoid duplicating stock across plants.
@@ -383,18 +385,19 @@ export function tileDemandKey(orderId: string, line: any, index: number) {
 
 export async function syncSalesOrderLinesForQuoteTx(tx: Tx, quoteId: string) {
   const [quote, salesOrders, reservations, quoteLines] = await Promise.all([
-    tx.quote.findUnique({ where: { id: quoteId } }).catch(() => null),
-    tx.salesOrder.findMany({ where: { quoteId } }).catch(() => []),
-    tx.reservation.findMany({ where: { quoteId } }).catch(() => []),
-    tx.quoteLine.findMany({ where: { quoteId } }).catch(() => []),
+    tx.quote.findUnique({ where: { id: quoteId } }),
+    tx.salesOrder.findMany({ where: { quoteId } }),
+    tx.reservation.findMany({ where: { quoteId } }),
+    tx.quoteLine.findMany({ where: { quoteId } }),
   ]);
   if (!quote || !salesOrders.length) return;
 
   // Reservations are in base units (pieces); order lines in selling units (boxes).
   const reservationProductIds = Array.from(new Set((reservations as any[]).map((row) => row.productId).filter(Boolean)));
   const reservationProducts = reservationProductIds.length
-    ? await tx.product.findMany({ where: { id: { in: reservationProductIds } } }).catch(() => [])
+    ? await tx.product.findMany({ where: { id: { in: reservationProductIds } } })
     : [];
+  const productById = new Map<string, any>((reservationProducts as any[]).map((product) => [product.id, product]));
   const factorByProduct = new Map((reservationProducts as any[]).map((product) => [product.id, stockFactor(product)]));
   const quoteLineMap = new Map((quoteLines as any[]).map((row) => [row.lineKey, row]));
   const quoteLineById = new Map((quoteLines as any[]).map((row) => [row.id, row]));
@@ -408,7 +411,7 @@ export async function syncSalesOrderLinesForQuoteTx(tx: Tx, quoteId: string) {
     // A reservation that names its order line counts on that line only (the same item in two rooms is
     // two lines, and move, release and a PO bought for one room work by line). Only legacy rows with no
     // order line of this order are handed out by item, in line order.
-    const orderLineRows = await tx.salesOrderLine.findMany({ where: { salesOrderId: salesOrder.id }, select: { id: true } }).catch(() => []);
+    const orderLineRows = await tx.salesOrderLine.findMany({ where: { salesOrderId: salesOrder.id }, select: { id: true } });
     const orderLineIds = new Set((orderLineRows as any[]).map((row) => row.id));
     const byLine = new Map<string, { reserved: number; backordered: number }>();
     const unlinked: any[] = [];
@@ -431,7 +434,8 @@ export async function syncSalesOrderLinesForQuoteTx(tx: Tx, quoteId: string) {
       const qKey = String(line.lineKey || quoteLineKey(line, index));
       const quoteLine = quoteLineById.get(String(line.quoteLineId || '')) || quoteLineMap.get(qKey);
       const key = qKey || (productId ? quoteLineKey(line, index) : tileDemandKey(salesOrder.id, line, index));
-      const orderedQuantity = Math.trunc(Number(line.qty || line.quantity || 0));
+      const product = productId ? productById.get(productId) || null : null;
+      const orderedQuantity = storedQuantity(line, product);
       const mrpInclusive = line.mrpInclusive == null ? null : Number(line.mrpInclusive);
       const nrpInclusive = line.nrpInclusive == null ? null : Number(line.nrpInclusive);
       const specialRateInclusive = line.specialRateInclusive == null ? null : Number(line.specialRateInclusive);
@@ -442,15 +446,15 @@ export async function syncSalesOrderLinesForQuoteTx(tx: Tx, quoteId: string) {
       const grossLineTotal = Number(line.grossLineTotal ?? line.total ?? taxableValue + taxAmount);
       const existing = await tx.salesOrderLine.findUnique({
         where: { salesOrderId_lineKey: { salesOrderId: salesOrder.id, lineKey: key } },
-      }).catch(() => null);
+      });
 
       const factor = productId ? (factorByProduct.get(productId) || 1) : 1;
       const own = (existing && byLine.get(existing.id)) || { reserved: 0, backordered: 0 };
-      const reservedBase = productId ? own.reserved + takeFromBucket(reservedByProduct, productId, Math.max(0, orderedQuantity * factor - own.reserved)) : 0;
-      const reservedQuantity = productId ? Math.min(orderedQuantity, Math.floor(reservedBase / factor + 1e-9)) : Number(existing?.reservedQuantity || 0);
-      const backorderedBase = productId ? own.backordered + takeFromBucket(backorderedByProduct, productId, Math.max(0, orderedQuantity * factor - reservedBase - own.backordered)) : 0;
+      const reservedBase = productId ? own.reserved + takeFromBucket(reservedByProduct, productId, Math.max(0, Math.round(orderedQuantity * factor) - own.reserved)) : 0;
+      const reservedQuantity = productId ? Math.min(orderedQuantity, toSellingQtyFloor(product, reservedBase)) : Number(existing?.reservedQuantity || 0);
+      const backorderedBase = productId ? own.backordered + takeFromBucket(backorderedByProduct, productId, Math.max(0, Math.round(orderedQuantity * factor) - reservedBase - own.backordered)) : 0;
       const backorderedQuantity = productId
-        ? Math.min(Math.max(0, orderedQuantity - reservedQuantity), Math.ceil(backorderedBase / factor - 1e-9))
+        ? Math.min(tidyQuantity(Math.max(0, orderedQuantity - reservedQuantity)), toSellingQtyCeil(product, backorderedBase))
         : Number(existing?.backorderedQuantity ?? orderedQuantity);
       const allocatedQuantity = Number(existing?.allocatedQuantity || 0);
       const dispatchedQuantity = Number(existing?.dispatchedQuantity || 0);

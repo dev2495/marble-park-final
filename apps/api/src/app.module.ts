@@ -12,6 +12,7 @@ import { LeadsModule } from './modules/leads/leads.module';
 import { QuotesModule } from './modules/quotes/quotes.module';
 import { InventoryModule } from './modules/inventory/inventory.module';
 import { DispatchModule } from './modules/dispatch/dispatch.module';
+import { TransportModule } from './modules/transport/transport.module';
 import { DashboardsModule } from './modules/dashboards/dashboards.module';
 import { DocumentsModule } from './modules/documents/documents.module';
 import { ImportsModule } from './modules/imports/imports.module';
@@ -33,6 +34,9 @@ import { FollowUpsModule } from './modules/follow-ups/follow-ups.module';
 import { AssetsModule } from './modules/assets/assets.module';
 import { FulfilmentModule } from './modules/fulfilment/fulfilment.module';
 import { BillingPartiesModule } from './modules/billing-parties/billing-parties.module';
+import { SupplierReturnsModule } from './modules/supplier-returns/supplier-returns.module';
+import { ReasonsModule } from './modules/reasons/reasons.module';
+import { CounterSaleModule } from './modules/counter-sale/counter-sale.module';
 import { databaseErrorReply } from './modules/common/database-error';
 import { stripSecrets } from './modules/common/public-user';
 
@@ -122,6 +126,7 @@ export function isDatabaseError(error: any) {
     QuotesModule,
     InventoryModule,
     DispatchModule,
+    TransportModule,
     DashboardsModule,
     DocumentsModule,
     ImportsModule,
@@ -137,6 +142,9 @@ export function isDatabaseError(error: any) {
     FollowUpsModule,
     FulfilmentModule,
     BillingPartiesModule,
+    ReasonsModule,
+    CounterSaleModule,
+    SupplierReturnsModule,
   ],
   controllers: [HealthController],
 })

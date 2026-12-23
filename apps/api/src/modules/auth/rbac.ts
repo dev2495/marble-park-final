@@ -14,6 +14,12 @@ export type PermissionKey =
   | 'dispatch.manage'
   | 'returns.manage'
   | 'payments.manage'
+  | 'payments.record'
+  | 'payments.confirm_cash'
+  | 'transport.manage'
+  | 'transport.pay'
+  | 'counter_sale.manage'
+  | 'supplier_returns.manage'
   | 'quotes.manage'
   | 'reports.view'
   | 'reports.executive'
@@ -54,6 +60,12 @@ export const PERMISSION_KEYS: PermissionKey[] = [
   'dispatch.manage',
   'returns.manage',
   'payments.manage',
+  'payments.record',
+  'payments.confirm_cash',
+  'transport.manage',
+  'transport.pay',
+  'counter_sale.manage',
+  'supplier_returns.manage',
   'quotes.manage',
   'reports.view',
   'reports.executive',
@@ -97,8 +109,9 @@ export const ROLE_PERMISSIONS: Record<string, PermissionKey[]> = {
     'quotes.manage',
     'reservations.move',
     'orders.amend',
+    'counter_sale.manage',
   ],
-  sales: ['documents.view', 'documents.manage', 'reports.sales'],
+  sales: ['documents.view', 'documents.manage', 'reports.sales', 'payments.record'],
   inventory_manager: [
     'products.manage',
     'master_data.manage',
@@ -108,6 +121,7 @@ export const ROLE_PERMISSIONS: Record<string, PermissionKey[]> = {
     'stock_counts.manage',
     'procurement.manage',
     'goods_receipts.manage',
+    'supplier_returns.manage',
     'reports.view',
     'reports.inventory',
     'reports.procurement',
@@ -116,6 +130,7 @@ export const ROLE_PERMISSIONS: Record<string, PermissionKey[]> = {
   ],
   dispatch_ops: [
     'dispatch.manage',
+    'transport.manage',
     'returns.manage',
     'reports.fulfilment',
     'documents.view',
@@ -128,6 +143,12 @@ export const ROLE_PERMISSIONS: Record<string, PermissionKey[]> = {
     'documents.view',
     'documents.manage',
     'quotes.manage',
+    'payments.record',
+    'payments.confirm_cash',
+    'transport.manage',
+    'transport.pay',
+    'counter_sale.manage',
+    'supplier_returns.manage',
   ],
 };
 
@@ -151,6 +172,7 @@ export const IMPLIED_PERMISSIONS: Partial<Record<PermissionKey, PermissionKey[]>
   'follow_ups.manage': ['quotes.manage', 'master_data.manage', 'products.manage'],
   'quick_add.sku': ['quotes.manage', 'products.manage'],
   'quick_add.masters': ['master_data.manage'],
+  'payments.record': ['payments.manage'],
 };
 
 export type PermissionInfo = { key: PermissionKey; label: string; description: string; group: string; risk?: 'high' };
@@ -181,7 +203,13 @@ export const PERMISSION_CATALOG: PermissionInfo[] = [
   { key: 'orders.amend', group: 'Fulfilment & money', label: 'Change an order after it is placed', description: 'Reduce or cancel one order line, change the bill-to name before invoicing, set deliver-complete-only.', risk: 'high' },
   { key: 'dispatch.manage', group: 'Fulfilment & money', label: 'Dispatch and challans', description: 'Pick, pack and dispatch orders.' },
   { key: 'returns.manage', group: 'Fulfilment & money', label: 'Returns', description: 'Accept returns and issue credit notes.' },
-  { key: 'payments.manage', group: 'Fulfilment & money', label: 'Payments and receivables', description: 'Record payments and manage customer accounts.', risk: 'high' },
+  { key: 'payments.manage', group: 'Fulfilment & money', label: 'Payments and receivables', description: 'Correct payments and manage customer accounts.', risk: 'high' },
+  { key: 'payments.record', group: 'Fulfilment & money', label: 'Record a payment', description: 'Enter money a customer paid. Sales see their own orders only. Cash waits until someone confirms it.' },
+  { key: 'payments.confirm_cash', group: 'Fulfilment & money', label: 'Confirm cash received', description: 'Say that cash is in hand. It counts as paid, and the receipt is made, only then.', risk: 'high' },
+  { key: 'transport.manage', group: 'Fulfilment & money', label: 'Transport', description: 'Transporters, vehicles, freight rates, trip details, and what a trip costs.' },
+  { key: 'transport.pay', group: 'Fulfilment & money', label: 'Freight payments', description: 'Mark freight as paid to a transporter, and cancel such a payment.', risk: 'high' },
+  { key: 'counter_sale.manage', group: 'Sales & quotes', label: 'Counter sale', description: 'Sell from stock, take the money and hand over the goods in one step.' },
+  { key: 'supplier_returns.manage', group: 'Buying & receiving', label: 'Supplier returns', description: 'Set goods aside, send them back to a supplier and settle the return.' },
   { key: 'documents.view', group: 'Documents', label: 'View document vault', description: 'Open files in the vault.' },
   { key: 'documents.manage', group: 'Documents', label: 'Upload and share files', description: 'Upload, edit and share vault files.' },
   { key: 'documents.delete', group: 'Documents', label: 'Delete archived files', description: 'Permanently delete archived vault files. Cannot be undone.', risk: 'high' },

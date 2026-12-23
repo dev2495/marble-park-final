@@ -8,6 +8,7 @@ import { Pager } from '@/components/ui/pager';
 import { Button } from '@/components/ui/button';
 import { QueryErrorBanner, QueryLoading } from '@/components/query-state';
 import { StockControlWorkspace } from '@/components/inventory/stock-control-workspace';
+import { isStone, sqftText } from '@/lib/stone';
 import { cn, statusLabel } from '@/lib/utils';
 
 const RECONCILIATION = gql`
@@ -19,6 +20,9 @@ const RECONCILIATION = gql`
 function number(value: unknown) {
   return Number(value || 0).toLocaleString('en-IN');
 }
+
+/** Stock of one item: sq ft for stone. */
+const amount = (row: any, value: unknown) => (isStone(row) ? sqftText(value) : number(value));
 
 function statusTone(status: string) {
   if (status === 'critical') return 'border-red-200 bg-red-50 text-red-800';
@@ -127,22 +131,22 @@ export default function StockReconciliationPage() {
                     </button>
                   </td>
                   <td className="px-5 py-4 text-sm font-bold text-[var(--ink-3)]">
-                    <p>On hand: <span className="text-[var(--ink-1)]">{number(row.aggregate?.onHand)}</span></p>
-                    <p>Available: <span className="text-emerald-700">{number(row.aggregate?.available)}</span></p>
-                    <p>Reserved: <span className="text-[#2563eb]">{number(row.aggregate?.reserved)}</span></p>
-                    <p>Damaged: <span className="text-red-700">{number(row.aggregate?.damaged)}</span></p>
+                    <p>On hand: <span className="text-[var(--ink-1)]">{amount(row, row.aggregate?.onHand)}</span></p>
+                    <p>Available: <span className="text-emerald-700">{amount(row, row.aggregate?.available)}</span></p>
+                    <p>Reserved: <span className="text-[#2563eb]">{amount(row, row.aggregate?.reserved)}</span></p>
+                    <p>Damaged: <span className="text-red-700">{amount(row, row.aggregate?.damaged)}</span></p>
                   </td>
                   <td className="px-5 py-4 text-sm font-bold text-[var(--ink-3)]">
                     <p>Rows: <span className="text-[var(--ink-1)]">{number(row.location?.rowCount)}</span></p>
-                    <p>On hand: <span className="text-[var(--ink-1)]">{number(row.location?.onHand)}</span></p>
-                    <p>Reserved: <span className="text-[#2563eb]">{number(row.location?.reserved)}</span></p>
-                    <p>Damaged: <span className="text-red-700">{number(row.location?.damaged)}</span></p>
+                    <p>On hand: <span className="text-[var(--ink-1)]">{amount(row, row.location?.onHand)}</span></p>
+                    <p>Reserved: <span className="text-[#2563eb]">{amount(row, row.location?.reserved)}</span></p>
+                    <p>Damaged: <span className="text-red-700">{amount(row, row.location?.damaged)}</span></p>
                   </td>
                   <td className="px-5 py-4 text-sm font-bold text-[var(--ink-3)]">
-                    <p>Reserved rows: <span className="text-[#2563eb]">{number(row.reservations?.reserved)}</span></p>
-                    <p>Backordered: <span className="text-amber-700">{number(row.reservations?.backordered)}</span></p>
-                    <p>SO reserved: <span className="text-[var(--ink-1)]">{number(row.salesOrderLines?.reserved)}</span></p>
-                    <p>SO backorder: <span className="text-[var(--ink-1)]">{number(row.salesOrderLines?.backordered)}</span></p>
+                    <p>Reserved rows: <span className="text-[#2563eb]">{amount(row, row.reservations?.reserved)}</span></p>
+                    <p>Backordered: <span className="text-amber-700">{amount(row, row.reservations?.backordered)}</span></p>
+                    <p>SO reserved: <span className="text-[var(--ink-1)]">{amount(row, row.salesOrderLines?.reserved)}</span></p>
+                    <p>SO backorder: <span className="text-[var(--ink-1)]">{amount(row, row.salesOrderLines?.backordered)}</span></p>
                   </td>
                   <td className="px-5 py-4 font-black text-[var(--ink-1)]">{number(row.ledgerEntries)}</td>
                   <td className="px-5 py-4">
@@ -157,7 +161,7 @@ export default function StockReconciliationPage() {
                       </div>
                     ) : null}
                   </td>
-                </tr>{expandedId === row.productId ? <tr className="bg-[var(--bg-soft)]/80"><td colSpan={6} className="p-5"><div className="grid gap-3 lg:grid-cols-4"><div className="rounded-r3 border border-[var(--line)] bg-[var(--surface)] p-4"><p className="text-xs font-black uppercase tracking-wider text-[var(--ink-4)]">Aggregate product</p><p className="mt-2 text-2xl font-black text-[var(--ink)]">{number(row.aggregate?.onHand)}</p><p className="text-xs text-[var(--ink-4)]">available {number(row.aggregate?.available)} · reserved {number(row.aggregate?.reserved)}</p></div><div className="rounded-r3 border border-[var(--line)] bg-[var(--surface)] p-4"><p className="text-xs font-black uppercase tracking-wider text-[var(--ink-4)]">Location total</p><p className="mt-2 text-2xl font-black text-[var(--ink)]">{number(row.location?.onHand)}</p><p className="text-xs text-[var(--ink-4)]">{number(row.location?.rowCount)} location row(s)</p></div><div className="rounded-r3 border border-[var(--line)] bg-[var(--surface)] p-4"><p className="text-xs font-black uppercase tracking-wider text-[var(--ink-4)]">Lot total</p><p className="mt-2 text-2xl font-black text-[var(--ink)]">{number(row.lots?.onHand)}</p><p className="text-xs text-[var(--ink-4)]">{number(row.lots?.rowCount)} physical lot balance(s)</p></div><div className="rounded-r3 border border-[var(--line)] bg-[var(--surface)] p-4"><p className="text-xs font-black uppercase tracking-wider text-[var(--ink-4)]">Reservations</p><p className="mt-2 text-2xl font-black text-[var(--ink)]">{number(row.reservations?.reserved)}</p><p className="text-xs text-[var(--ink-4)]">SO rows {number(row.salesOrderLines?.reserved)} reserved</p></div></div><div className="mt-4 flex flex-col justify-between gap-3 rounded-r3 border border-[var(--line)] bg-[var(--surface)] p-4 sm:flex-row sm:items-center"><div><p className="font-black text-[var(--ink)]">Recommended investigation</p><p className="mt-1 text-sm text-[var(--ink-4)]">Trace source documents for this product, verify the exact lot/location, then correct the stock only after counting the goods.</p></div><Button asChild size="sm"><Link href={`/dashboard/inventory/ledger?productId=${row.productId}`}>Open product ledger<ArrowRight className="ml-2 h-4 w-4"/></Link></Button></div></td></tr> : null}</Fragment>
+                </tr>{expandedId === row.productId ? <tr className="bg-[var(--bg-soft)]/80"><td colSpan={6} className="p-5"><div className="grid gap-3 lg:grid-cols-4"><div className="rounded-r3 border border-[var(--line)] bg-[var(--surface)] p-4"><p className="text-xs font-black uppercase tracking-wider text-[var(--ink-4)]">Aggregate product</p><p className="mt-2 text-2xl font-black text-[var(--ink)]">{amount(row, row.aggregate?.onHand)}</p><p className="text-xs text-[var(--ink-4)]">available {amount(row, row.aggregate?.available)} · reserved {amount(row, row.aggregate?.reserved)}</p></div><div className="rounded-r3 border border-[var(--line)] bg-[var(--surface)] p-4"><p className="text-xs font-black uppercase tracking-wider text-[var(--ink-4)]">Location total</p><p className="mt-2 text-2xl font-black text-[var(--ink)]">{amount(row, row.location?.onHand)}</p><p className="text-xs text-[var(--ink-4)]">{number(row.location?.rowCount)} location row(s)</p></div><div className="rounded-r3 border border-[var(--line)] bg-[var(--surface)] p-4"><p className="text-xs font-black uppercase tracking-wider text-[var(--ink-4)]">Lot total</p><p className="mt-2 text-2xl font-black text-[var(--ink)]">{amount(row, row.lots?.onHand)}</p><p className="text-xs text-[var(--ink-4)]">{number(row.lots?.rowCount)} physical lot balance(s)</p></div><div className="rounded-r3 border border-[var(--line)] bg-[var(--surface)] p-4"><p className="text-xs font-black uppercase tracking-wider text-[var(--ink-4)]">Reservations</p><p className="mt-2 text-2xl font-black text-[var(--ink)]">{amount(row, row.reservations?.reserved)}</p><p className="text-xs text-[var(--ink-4)]">SO rows {amount(row, row.salesOrderLines?.reserved)} reserved</p></div></div><div className="mt-4 flex flex-col justify-between gap-3 rounded-r3 border border-[var(--line)] bg-[var(--surface)] p-4 sm:flex-row sm:items-center"><div><p className="font-black text-[var(--ink)]">Recommended investigation</p><p className="mt-1 text-sm text-[var(--ink-4)]">Trace source documents for this product, verify the exact lot/location, then correct the stock only after counting the goods.</p></div><Button asChild size="sm"><Link href={`/dashboard/inventory/ledger?productId=${row.productId}`}>Open product ledger<ArrowRight className="ml-2 h-4 w-4"/></Link></Button></div></td></tr> : null}</Fragment>
               ))}
               {!loading && filteredRows.length === 0 ? (
                 <tr>

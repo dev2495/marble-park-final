@@ -1,6 +1,8 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { useRouter } from 'next/navigation';
+import { isStone, looksLikeStone } from '@/lib/stone';
 import { gql, useMutation, useQuery } from '@apollo/client';
 import Link from 'next/link';
 import { Archive, ArrowLeft, ArrowRight, Boxes, ChevronLeft, ChevronRight, History, ImagePlus, PackagePlus, Plus, Save, ScanLine, Trash2 } from 'lucide-react';
@@ -11,6 +13,7 @@ import { SearchableSelect } from '@/components/ui/searchable-select';
 import { useDebouncedValue } from '@/hooks/use-debounced-value';
 import { QuickSkuButton } from '@/components/quick-add/quick-add';
 import { MakeRegularButton } from '@/components/quick-add/one-off';
+import { ReasonPicker } from '@/components/reasons/reason-picker';
 
 const MASTER_DATA = gql`
   query ProductMasterData {
@@ -82,6 +85,7 @@ async function fileBase64(file: File) {
 }
 
 export default function ProductMasterPage() {
+  const router = useRouter();
   const pageSize = 50;
   const [search, setSearch] = useState('');
   // Follow-ups and global search link here with ?search=<SKU>.
@@ -131,7 +135,7 @@ export default function ProductMasterPage() {
     !form.name.trim() ? { label: 'Name', target: 'sku-name' } : null,
     !form.category.trim() ? { label: 'Category', target: 'sku-category' } : null,
     !(Number(form.defaultMrpInclusive) > 0) ? { label: 'MRP', target: 'sku-mrp' } : null,
-    mrpChanged && mrpChangeReason.trim().length < 3 ? { label: 'Reason for the MRP change', target: 'sku-mrp-reason' } : null,
+    mrpChanged && !mrpChangeReason ? { label: 'Reason for the MRP change', target: 'sku-mrp-reason' } : null,
   ].filter(Boolean) as Array<{ label: string; target: string }>;
   const canSave = missingFields.length === 0;
   const jumpTo = (target: string) => {
@@ -142,6 +146,8 @@ export default function ProductMasterPage() {
   const mrpHistory = historyData?.productMrpHistoryPage?.items || [];
 
   function chooseProduct(product: any) {
+    // Stone has its own screen: its unit is fixed and it has no boxes or pieces.
+    if (isStone(product)) { router.push(`/dashboard/master-data/stone?id=${product.id}`); return; }
     setSelectedId(product.id);
     setOriginalMrp(product.defaultMrpInclusive == null ? '' : String(product.defaultMrpInclusive));
     setOriginalPriceUom(product.priceUom || 'SQFT');
@@ -235,7 +241,7 @@ export default function ProductMasterPage() {
     shared.priceRateBasis = isTile ? (form.priceUom === 'PC' ? 'PIECE' : 'AREA') : isChemical ? 'BOX' : form.priceRateBasis;
     shared.priceUom = isChemical ? chemUnit : form.priceUom;
     shared.mrpSource = form.mrpSource;
-    if (mrpChanged) shared.mrpChangeReason = mrpChangeReason.trim();
+    if (mrpChanged) shared.mrpChangeReason = mrpChangeReason;
     shared.pricingEffectiveFrom = form.pricingEffectiveFrom || undefined;
     if (form.defaultNrpInclusive !== '') {
       shared.defaultNrpInclusive = Number(form.defaultNrpInclusive);
@@ -379,7 +385,7 @@ export default function ProductMasterPage() {
           <label className="space-y-2"><span className="text-xs font-medium uppercase tracking-widest text-[#52525b]">SKU code *</span><Input id="sku-code" data-needs-value={!isEditing || undefined} value={form.sku} disabled={isEditing} onChange={(event) => setForm({ ...form, sku: event.target.value })} placeholder="Example: GRO-12345" /></label>
           <label className="space-y-2"><span className="text-xs font-medium uppercase tracking-widest text-[#52525b]">Internal / display code *</span><Input id="sku-internal-code" data-needs-value value={form.internalCode} onChange={(event) => setForm({ ...form, internalCode: event.target.value })} placeholder="Existing showroom code" /></label>
           <label className="space-y-2"><span className="text-xs font-medium uppercase tracking-widest text-[#52525b]">Name *</span><Input id="sku-name" data-needs-value value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} placeholder="Product name as on the price list" /></label>
-          <label className="space-y-2"><span className="text-xs font-medium uppercase tracking-widest text-[#52525b]">Category *</span><span id="sku-category" className="block"><SearchableSelect value={form.category} onValueChange={changeCategory} options={categories.map((item: any) => ({ value: item.name, label: item.name, description: item.code ? `Code ${item.code}` : undefined }))} placeholder="Select category" searchPlaceholder="Search categories…" /></span></label>
+          <label className="space-y-2"><span className="text-xs font-medium uppercase tracking-widest text-[#52525b]">Category *</span><span id="sku-category" className="block"><SearchableSelect value={form.category} onValueChange={changeCategory} options={categories.map((item: any) => ({ value: item.name, label: item.name, description: item.code ? `Code ${item.code}` : undefined }))} placeholder="Select category" searchPlaceholder="Search categories…" /></span>{!isEditing && looksLikeStone(form.category) ? <span className="block text-[13px] font-medium text-[var(--ink-3)]">Granite, marble and other stone sold by the sq ft is added on the <Link href="/dashboard/master-data/stone?new=1" className="font-semibold text-[var(--brand-700)] underline underline-offset-2">Stone page</Link>.</span> : null}</label>
           <label className="space-y-2"><span className="text-xs font-medium uppercase tracking-widest text-[#52525b]">Brand <span className="normal-case tracking-normal text-[var(--ink-4)]">(optional)</span></span><SearchableSelect value={form.brand} onValueChange={(brand) => setForm({ ...form, brand })} options={[{ value: '', label: 'No brand' }, ...brands.map((item: any) => ({ value: item.name, label: item.name, description: item.code ? `Brand code ${item.code}` : undefined, keywords: item.code }))]} placeholder="No brand" searchPlaceholder="Search brand name or code…" /></label>
           <label className="space-y-2"><span className="text-xs font-medium uppercase tracking-widest text-[#52525b]">Finish <span className="normal-case tracking-normal text-[var(--ink-4)]">(optional)</span></span><SearchableSelect value={form.finish} onValueChange={(finish) => setForm({ ...form, finish })} options={[{ value: '', label: 'No finish' }, ...finishes.map((item: any) => ({ value: item.name, label: item.name, description: item.code ? `Finish code ${item.code}` : undefined, keywords: item.code }))]} placeholder="No finish" searchPlaceholder="Search finishes…" /></label>
           <label className="space-y-2"><span className="text-xs font-medium uppercase tracking-widest text-[#52525b]">Material <span className="normal-case tracking-normal text-[var(--ink-4)]">(optional)</span></span><SearchableSelect value={form.materialId} onValueChange={(materialId) => setForm({ ...form, materialId })} options={[{ value: '', label: 'No material' }, ...materials.map((item: any) => ({ value: item.id, label: item.name, description: item.code ? `Code ${item.code}` : undefined, keywords: item.code }))]} placeholder="No material" searchPlaceholder="Search materials…" /></label>
@@ -408,7 +414,7 @@ export default function ProductMasterPage() {
             <label className="space-y-2"><span className="text-xs font-medium uppercase tracking-widest text-[#52525b]">MRP source</span><select value={form.mrpSource} onChange={(event) => setForm({ ...form, mrpSource: event.target.value })} disabled={!form.defaultMrpInclusive} className="h-10 w-full rounded-lg border border-input bg-background px-3 text-sm disabled:opacity-50"><option value="MANUAL">Verified manually</option><option value="PACKAGE">Printed package</option><option value="BRAND_LIST">Brand price list</option></select></label>
             <label className="space-y-2"><span className="text-xs font-medium uppercase tracking-widest text-[#52525b]">Effective from</span><Input type="date" value={form.pricingEffectiveFrom} onChange={(event) => setForm({ ...form, pricingEffectiveFrom: event.target.value })} disabled={!form.defaultMrpInclusive && !form.defaultNrpInclusive} /></label>
             <p className="text-[11px] leading-5 text-[var(--ink-4)] md:col-span-2 xl:col-span-3">A quote must still confirm its immutable MRP and NRP snapshot. Changing these defaults never changes an existing quote, order, invoice or credit note.{form.mrpVerifiedAt ? ` Last MRP verification ${new Date(form.mrpVerifiedAt).toLocaleString('en-IN')}.` : ''}</p>
-            {mrpChanged ? <label className="space-y-2 md:col-span-2 xl:col-span-3"><span className="text-xs font-medium uppercase tracking-widest text-[#9f342d]">Why is this MRP changing? *</span><Input id="sku-mrp-reason" value={mrpChangeReason} onChange={(event) => setMrpChangeReason(event.target.value)} placeholder="Example: Brand price list revised from 1 September" /><span className="block text-[11px] leading-5 text-[var(--ink-4)]">This reason, old MRP, new MRP, user, source, UOM and effective date are kept permanently in the SKU MRP history.</span></label> : null}
+            {mrpChanged ? <div id="sku-mrp-reason" tabIndex={-1} className="space-y-1.5 md:col-span-2 xl:col-span-3"><ReasonPicker use="price_change" label="Why is this MRP changing?" onChange={setMrpChangeReason} /><p className="text-[13px] leading-5 text-[var(--ink-4)]">Kept with the old and new MRP in this item's price history.</p></div> : null}
           </div>
           {isEditing ? <section className="rounded-xl border border-[#ead8cf] bg-white p-4 md:col-span-2"><div className="flex items-center justify-between gap-3"><div><p className="flex items-center gap-2 text-xs font-black uppercase tracking-[0.16em] text-[#9f342d]"><History className="h-4 w-4" />MRP history</p><p className="mt-1 text-xs text-[var(--ink-4)]">Append-only changes for this permanent SKU.</p></div><Link href={`/dashboard/audit?entityType=Product&entityId=${selectedId}&tab=mrp`} className="text-xs font-black text-[#9f342d] underline underline-offset-4">Open full audit</Link></div><div className="mt-3 divide-y divide-[#f0e4de]">{mrpHistory.map((entry:any)=><div key={entry.id} className="grid gap-1 py-2 text-xs sm:grid-cols-[1fr_auto] sm:items-center"><div><p className="font-bold text-[#18181b]">{entry.previousMrpInclusive==null?'Initial MRP':`₹${Number(entry.previousMrpInclusive).toLocaleString('en-IN')} →`} ₹{Number(entry.newMrpInclusive).toLocaleString('en-IN')} / {entry.priceUom}</p><p className="mt-1 text-[var(--ink-4)]">{entry.reason} · {entry.actor?.name||entry.changedById}</p></div><time className="font-semibold text-[var(--ink-4)]">{new Date(entry.createdAt).toLocaleString('en-IN')}</time></div>)}{!mrpHistory.length?<p className="py-3 text-xs font-semibold text-[var(--ink-4)]">No MRP history is available yet. It starts with the next MRP change.</p>:null}</div></section> : null}
           <label className="space-y-2"><span className="text-xs font-medium uppercase tracking-widest text-[#52525b]">Status</span><select value={form.status} onChange={(event) => setForm({ ...form, status: event.target.value })} className="h-10 w-full rounded-lg border border-input bg-background px-3 text-sm"><option value="active">Active</option><option value="inactive">Inactive</option><option value="archived">Archived</option></select></label>

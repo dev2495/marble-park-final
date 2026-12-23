@@ -97,7 +97,7 @@ const DialogContent: React.FC<React.HTMLAttributes<HTMLDivElement> & { showClose
   return (
     <div
       className={cn(
-        "mp-dialog-panel relative w-full max-w-lg rounded-r6 border border-[var(--line)] bg-[var(--surface)] p-5 text-[var(--ink-2)] shadow-[var(--sh-xl)] sm:p-6",
+        "mp-dialog-panel relative h-fit w-full max-w-lg rounded-r6 border border-[var(--line)] bg-[var(--surface)] p-5 text-[var(--ink-2)] shadow-[var(--sh-xl)] sm:p-6",
         className,
       )}
       {...props}

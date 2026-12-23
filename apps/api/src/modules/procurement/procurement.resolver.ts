@@ -4,7 +4,11 @@ import { GraphQLJSON } from 'graphql-scalars';
 import { GraphqlRequestContext, requireAnyPermission, requirePermission, requireRoles, requireSession, requireRolesOrPermission } from '../auth/session-context';
 import { PrismaService } from '../prisma/prisma.service';
 import { ProcurementService } from './procurement.service';
-import { assertNoCostInput, inventoryCostView, procurementCostView } from '../common/cost-visibility';
+import { assertNoCostInput, inventoryCostView, procurementCostView as procurementView } from '../common/cost-visibility';
+import { stoneView } from '../common/stone-view';
+import { Type } from 'class-transformer';
+import { IsOptional, ValidateNested } from 'class-validator';
+import { GoodsReceiptFreightInput } from '../transport/receipt-freight.input';
 
 @InputType()
 class CreatePurchaseOrderInput {
@@ -58,6 +62,10 @@ class ReceivePurchaseOrderInput {
 
   @Field({ nullable: true })
   idempotencyKey?: string;
+
+  @IsOptional() @ValidateNested() @Type(() => GoodsReceiptFreightInput)
+  @Field(() => GoodsReceiptFreightInput, { nullable: true })
+  freight?: GoodsReceiptFreightInput;
 }
 
 @InputType()
@@ -91,6 +99,10 @@ class ManualGoodsReceiptInput {
 
   @Field({ nullable: true })
   idempotencyKey?: string;
+
+  @IsOptional() @ValidateNested() @Type(() => GoodsReceiptFreightInput)
+  @Field(() => GoodsReceiptFreightInput, { nullable: true })
+  freight?: GoodsReceiptFreightInput;
 }
 
 @InputType()
@@ -134,6 +146,9 @@ class CompletePurchaseOrderCostsInput {
   @Field()
   reason!: string;
 }
+
+/** Stone in sq ft, and supplier rates only for people who may see them. */
+const procurementCostView = <T>(value: T, user: { role?: string; effectivePermissions?: string[] }): T => procurementView(stoneView(value), user);
 
 @Resolver()
 export class ProcurementResolver {
@@ -250,13 +265,13 @@ export class ProcurementResolver {
   async createPurchaseOrder(@Args('input') input: CreatePurchaseOrderInput, @Context() ctx: GraphqlRequestContext) {
     const user = await requirePermission(this.prisma, ctx, 'procurement.manage');
     assertNoCostInput(input.lines, user, (message) => new BadRequestException(message));
-    return this.procurement.createPurchaseOrder(input as any, user.id);
+    return stoneView(await this.procurement.createPurchaseOrder(input as any, user.id));
   }
 
   @Mutation(() => GraphQLJSON)
   async completePurchaseOrderCosts(@Args('input') input: CompletePurchaseOrderCostsInput, @Context() ctx: GraphqlRequestContext) {
     const user = await requireRoles(this.prisma, ctx, ['admin', 'owner'], 'procurement.manage');
-    return this.procurement.completePurchaseOrderCosts(input as any, user.id);
+    return stoneView(await this.procurement.completePurchaseOrderCosts(input as any, user.id));
   }
 
   @Mutation(() => GraphQLJSON)
@@ -266,7 +281,7 @@ export class ProcurementResolver {
     @Context() ctx: GraphqlRequestContext,
   ) {
     const user = await requirePermission(this.prisma, ctx, 'procurement.manage');
-    return this.procurement.updatePurchaseOrderStatus(id, status, user.id);
+    return stoneView(await this.procurement.updatePurchaseOrderStatus(id, status, user.id));
   }
 
   @Mutation(() => GraphQLJSON)
@@ -276,21 +291,21 @@ export class ProcurementResolver {
     @Context() ctx: GraphqlRequestContext,
   ) {
     const user = await requireRoles(this.prisma, ctx, ['admin', 'owner'], 'procurement.manage');
-    return this.procurement.cancelPurchaseOrder(id, reason, user.id);
+    return stoneView(await this.procurement.cancelPurchaseOrder(id, reason, user.id));
   }
 
   @Mutation(() => GraphQLJSON)
   async receivePurchaseOrder(@Args('input') input: ReceivePurchaseOrderInput, @Context() ctx: GraphqlRequestContext) {
     const user = await requirePermission(this.prisma, ctx, 'goods_receipts.manage');
     assertNoCostInput(input.lines, user, (message) => new BadRequestException(message));
-    return this.procurement.receivePurchaseOrder(input as any, user.id);
+    return stoneView(await this.procurement.receivePurchaseOrder(input as any, user.id));
   }
 
   @Mutation(() => GraphQLJSON)
   async createManualGoodsReceipt(@Args('input') input: ManualGoodsReceiptInput, @Context() ctx: GraphqlRequestContext) {
     const user = await requirePermission(this.prisma, ctx, 'goods_receipts.manage');
     assertNoCostInput(input.lines, user, (message) => new BadRequestException(message));
-    return this.procurement.createManualGoodsReceipt(input as any, user.id);
+    return stoneView(await this.procurement.createManualGoodsReceipt(input as any, user.id));
   }
 
   @Mutation(() => GraphQLJSON)

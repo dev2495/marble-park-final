@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { QueryErrorBanner } from '@/components/query-state';
+import { isStone, sqftText, stockQty } from '@/lib/stone';
 import {
   KpiTile, MotionGrid, MotionItem, Panel, EmptyState, GreetingStrip,
   moneyShort, type Tone,
@@ -23,11 +24,11 @@ const INV_DASH = gql`
     inventoryDashboard { stats summary }
     lowStockBalances(take: 12) {
       id available reserved onHand damaged lowStockThreshold reorderPoint
-      product { id sku name brand category defaultNrpInclusive }
+      product { id sku name brand category defaultNrpInclusive baseUom unit }
     }
     inventoryBalances(take: 200) {
       id available reserved onHand damaged
-      product { id sku name brand category defaultNrpInclusive }
+      product { id sku name brand category defaultNrpInclusive baseUom unit }
     }
   }
 `;
@@ -38,7 +39,9 @@ export function InventoryManagerDashboard({ effectiveRole, user }: { effectiveRo
   const stats = data?.inventoryDashboard?.stats || {};
   const summary = data?.inventoryDashboard?.summary || {};
   const lowStock = useMemo<any[]>(() => data?.lowStockBalances || [], [data?.lowStockBalances]);
-  const balances = useMemo<any[]>(() => data?.inventoryBalances || [], [data?.inventoryBalances]);
+  // Stone is counted in sq ft: it is shown beside the units, never added to them.
+  const allBalances = useMemo<any[]>(() => data?.inventoryBalances || [], [data?.inventoryBalances]);
+  const balances = useMemo(() => allBalances.filter((row) => !isStone(row.product)), [allBalances]);
 
   // Quantity composition is safe on the legacy balance query. Lot-cost value
   // lives in the governed reporting suite where lot coverage is explicit.
@@ -70,10 +73,10 @@ export function InventoryManagerDashboard({ effectiveRole, user }: { effectiveRo
   const damagedQty = useMemo(() => balances.reduce((s, b) => s + Number(b.damaged || 0), 0), [balances]);
 
   const tiles: Array<{ label: string; value: any; caption: string; icon: any; tone: Tone; href: string; numeric?: boolean; format?: (v: number) => string }> = [
-    { label: 'Tracked stock SKUs', value: balances.length, caption: 'Lot-cost valuation is in Reports', icon: Warehouse, tone: 'success', href: '/dashboard/reports', numeric: true },
-    { label: 'Available qty', value: totalAvailable, caption: `${reservedQty.toLocaleString('en-IN')} reserved`, icon: Boxes, tone: 'brand', href: '/dashboard/inventory', numeric: true },
+    { label: 'Tracked stock SKUs', value: allBalances.length, caption: 'Lot-cost valuation is in Reports', icon: Warehouse, tone: 'success', href: '/dashboard/reports', numeric: true },
+    { label: 'Available qty', value: totalAvailable, caption: `${reservedQty.toLocaleString('en-IN')} reserved${Number(stats.stoneAvailableSqft || 0) ? ` · and ${sqftText(stats.stoneAvailableSqft)} of stone` : ''}`, icon: Boxes, tone: 'brand', href: '/dashboard/inventory', numeric: true },
     { label: 'Low-stock SKUs', value: lowStock.length, caption: lowStock.length ? 'Below threshold, re-order' : 'All above threshold', icon: AlertTriangle, tone: lowStock.length ? 'danger' : 'success', href: '/dashboard/inventory', numeric: true },
-    { label: 'Damaged qty', value: damagedQty, caption: 'Removed from sellable stock', icon: TrendingDown, tone: damagedQty > 0 ? 'warning' : 'neutral', href: '/dashboard/inventory', numeric: true },
+    { label: 'Damaged qty', value: damagedQty, caption: 'Removed from sellable stock', icon: TrendingDown, tone: damagedQty > 0 ? 'warning' : 'neutral', href: '/dashboard/inventory?lotState=damaged', numeric: true },
   ];
 
   const COLORS = ['#2563eb', '#059669', '#d97706', '#7c3aed', '#0ea5e9', '#db2777', '#dc2626', '#14b8a6'];
@@ -162,12 +165,12 @@ export function InventoryManagerDashboard({ effectiveRole, user }: { effectiveRo
                       <p className="text-[11px] text-[var(--ink-4)]">{row.product?.category} · {row.product?.brand}</p>
                     </td>
                     <td className="px-3 py-2.5 mp-mono text-[12px] text-[#52525b]">{row.product?.sku}</td>
-                    <td className="px-3 py-2.5 text-right tabular-nums">{row.onHand}</td>
+                    <td className="px-3 py-2.5 text-right tabular-nums">{stockQty(row.onHand, row.product)}</td>
                     <td className="px-3 py-2.5 text-right tabular-nums">
-                      <span className="rounded-full bg-[#fecaca] px-2 py-0.5 text-[11px] font-semibold text-[#991b1b]">{row.available}</span>
+                      <span className="rounded-full bg-[#fecaca] px-2 py-0.5 text-[11px] font-semibold text-[#991b1b]">{stockQty(row.available, row.product)}</span>
                     </td>
-                    <td className="px-3 py-2.5 text-right tabular-nums text-[#52525b]">{row.reserved}</td>
-                    <td className="px-3 py-2.5 text-right tabular-nums text-[var(--ink-4)]">≤ {row.reorderPoint ?? row.lowStockThreshold}</td>
+                    <td className="px-3 py-2.5 text-right tabular-nums text-[#52525b]">{stockQty(row.reserved, row.product)}</td>
+                    <td className="px-3 py-2.5 text-right tabular-nums text-[var(--ink-4)]">≤ {stockQty(row.reorderPoint ?? row.lowStockThreshold, row.product)}</td>
                     <td className="px-3 py-2.5 text-right font-semibold tabular-nums">{row.product?.defaultNrpInclusive == null ? 'Not set' : moneyShort(row.product.defaultNrpInclusive)}</td>
                   </tr>
                 ))}

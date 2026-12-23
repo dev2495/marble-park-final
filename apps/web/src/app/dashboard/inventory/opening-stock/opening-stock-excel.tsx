@@ -1,6 +1,7 @@
 'use client';
 
 import { useRef, useState } from 'react';
+import { splitText } from '@/lib/stone';
 import { gql, useApolloClient, useMutation } from '@apollo/client';
 import { Download, FileSpreadsheet, ListChecks, Loader2, Upload } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -56,7 +57,7 @@ export function OpeningStockExcel({ onAdd, existingProductIds, defaultLot }: { o
 
   function add() {
     onAdd(fresh.map((line: any) => ({
-      productId: line.productId, sku: line.sku, internalCode: line.internalCode, name: line.name,
+      productId: line.productId, sku: line.sku, internalCode: line.internalCode, name: line.name, baseUom: line.baseUom,
       lotCode: line.lotCode || defaultLot, quantity: String(line.quantity), unitCost: line.unitCost ? String(line.unitCost) : '',
       qualityStatus: 'available', packCount: '', labelTemplate: 'stock_pack',
     })));
@@ -86,7 +87,7 @@ export function OpeningStockExcel({ onAdd, existingProductIds, defaultLot }: { o
       {error ? <p role="alert" className="mx-5 my-4 rounded-md border border-rose-200 bg-rose-50 p-3 text-sm text-rose-900">{error}</p> : null}
       {result ? (
         <div className="m-5 rounded-md border border-[var(--line)] bg-[var(--surface)] p-4" role="status">
-          <p className="flex items-center gap-1.5 font-semibold text-[var(--ink)]"><FileSpreadsheet className="h-4 w-4" aria-hidden="true" />{fileName}: {result.matchedCount} rows ready · {Number(result.totalUnits || 0).toLocaleString('en-IN')} units</p>
+          <p className="flex items-center gap-1.5 font-semibold text-[var(--ink)]"><FileSpreadsheet className="h-4 w-4" aria-hidden="true" />{fileName}: {result.matchedCount} rows ready · {splitText(result.totalUnits, result.totalSqft)}</p>
           <ul className="mt-2 flex flex-wrap gap-x-5 gap-y-1 text-sm">
             {result.zeroRows ? <li className="text-[var(--ink-3)]">{result.zeroRows} rows with 0 skipped</li> : null}
             {result.missingCost ? <li className="text-amber-800">{result.missingCost} without unit cost (owner gives a reason when posting)</li> : null}

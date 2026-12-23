@@ -1,6 +1,7 @@
 "use client";
 import { statusLabel } from "@/lib/utils";
 
+import { isStone, sqftText } from "@/lib/stone";
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { gql, useMutation, useQuery } from "@apollo/client";
@@ -30,6 +31,7 @@ import { useUnsavedChanges } from "@/hooks/use-unsaved-changes";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Skeleton } from "@/components/ui/skeleton";
 import { StatusPill } from "@/components/ui/status-pill";
+import { ReasonPicker } from "@/components/reasons/reason-picker";
 
 const DATA = gql`
   query DisplayAssetDesk(
@@ -147,6 +149,9 @@ function imageOf(value: any) {
     ""
   );
 }
+/** "12.50 sq ft" for stone, the number otherwise. */
+const amount = (lot: any, value: unknown) => (isStone(lot?.product) ? sqftText(value) : `${value ?? 0}`);
+
 function available(lot: any) {
   return (lot?.balances || []).reduce(
     (sum: number, row: any) => sum + Number(row.available || 0),
@@ -180,9 +185,7 @@ export default function DisplayAssetsPage() {
   const [notice, setNotice] = useState("");
   const [formError, setFormError] = useState("");
   const [labelRecovery, setLabelRecovery] = useState<{ displayId: string; displayCode: string } | null>(null);
-  const [reason, setReason] = useState(
-    "Routine showroom display lifecycle update",
-  );
+  const [reason, setReason] = useState("");
   const formRef = useRef<HTMLFormElement>(null);
   const { isBusy, run: runBusy } = useBusyAction();
   const [pendingAction, setPendingAction] = useState<string | null>(null);
@@ -289,7 +292,7 @@ export default function DisplayAssetsPage() {
     setFormError("");
     setProductSearch("");
     setLotSearch("");
-    setReason("Routine showroom display lifecycle update");
+    setReason("");
   }
   function save(event: React.FormEvent) {
     event.preventDefault();
@@ -356,7 +359,7 @@ export default function DisplayAssetsPage() {
       }
       setNotice(
         sourceMode === "inventory"
-          ? `${saved?.sampleNumber || "Display"} created. ${form.issuedQuantity} unit(s) moved out of the exact saleable lot and a label job is ready.`
+          ? `${saved?.sampleNumber || "Display"} created. ${isStone(selectedLot?.product) ? sqftText(form.issuedQuantity) : `${form.issuedQuantity} unit(s)`} moved out of the exact saleable lot and a label job is ready.`
           : `${saved?.sampleNumber || "Display"} registered as a non-stock vendor sample. Saleable inventory was not changed and a label job is ready.`,
       );
     }
@@ -385,7 +388,7 @@ export default function DisplayAssetsPage() {
     await runBusy(`act:${action}`, () => actInner(action));
   }
   async function actInner(action: string) {
-    if (!form.id || !reason.trim()) return;
+    if (!form.id || !reason) return;
     await transition({
       variables: {
         id: form.id,
@@ -710,7 +713,7 @@ export default function DisplayAssetsPage() {
                               </small>
                             </span>
                             <span className="shrink-0 rounded-md bg-emerald-50 px-2 py-1 text-xs font-bold text-emerald-800">
-                              {available(lot)} available
+                              {amount(lot, available(lot))} available
                             </span>
                           </span>
                           <span className="mt-2 block text-[11px] text-[var(--ink-4)]">
@@ -725,7 +728,7 @@ export default function DisplayAssetsPage() {
                               .filter((row: any) => Number(row.available) > 0)
                               .map(
                                 (row: any) =>
-                                  `${row.location?.code || row.locationId}: ${row.available}`,
+                                  `${row.location?.code || row.locationId}: ${amount(lot, row.available)}`,
                               )
                               .join(" · ")}`}
                           </span>
@@ -742,24 +745,25 @@ export default function DisplayAssetsPage() {
                 </div>
                 {selectedLot ? (
                   <div className="rounded-xl bg-emerald-50 p-3 text-xs leading-5 text-emerald-900">
-                    <b>{selectedLot.lotNumber}</b> · {available(selectedLot)}{" "}
+                    <b>{selectedLot.lotNumber}</b> · {amount(selectedLot, available(selectedLot))}{" "}
                     available
                     <br />
                     {(selectedLot.balances || [])
                       .map(
                         (row: any) =>
-                          `${row.location?.code || row.locationId}: ${row.available}`,
+                          `${row.location?.code || row.locationId}: ${amount(selectedLot, row.available)}`,
                       )
                       .join(" · ")}
                   </div>
                 ) : null}
                 <label className="block text-xs font-semibold text-[var(--ink-4)]">
-                  Quantity removed from saleable stock
+                  {isStone(selectedLot?.product) ? "Sq ft" : "Quantity"} removed from saleable stock
                   <Input
                     className="mt-1"
                     type="number"
-                    min={1}
-                    max={Math.max(1, available(selectedLot))}
+                    min={isStone(selectedLot?.product) ? 0.01 : 1}
+                    step={isStone(selectedLot?.product) ? 0.01 : 1}
+                    max={Math.max(isStone(selectedLot?.product) ? 0.01 : 1, available(selectedLot))}
                     required
                     value={form.issuedQuantity}
                     placeholder="Enter qty"
@@ -827,15 +831,7 @@ export default function DisplayAssetsPage() {
             </Button>
             {form.id ? (
               <div className="border-t border-[var(--line)] pt-3">
-                <label className="block text-xs font-semibold text-[var(--ink-4)]">
-                  Mandatory lifecycle reason
-                  <Input
-                    className="mt-1"
-                    value={reason}
-                    onChange={(e) => setReason(e.target.value)}
-                  />
-                </label>
-                <div className="mt-3 grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-2 gap-2">
                   <Button
                     type="button"
                     variant="outline"
@@ -881,23 +877,21 @@ export default function DisplayAssetsPage() {
         </form>
         <ConfirmDialog
           open={pendingAction !== null}
-          onOpenChange={(open) => { if (!open) setPendingAction(null); }}
+          onOpenChange={(open) => { if (!open) { setPendingAction(null); setReason(""); } }}
           title={`${actionLabels[pendingAction || ""] || "Confirm"}?`}
           description={`This changes ${form.internalCode || "the asset"} and posts a stock entry where stock is involved. The reason is saved in the audit history.`}
           confirmLabel="Yes, do it"
           tone={pendingAction === "remove" || pendingAction === "return_to_stock" ? "danger" : "default"}
           busy={isBusy(`act:${pendingAction}`)}
-          confirmDisabled={!reason.trim()}
+          confirmDisabled={!reason}
           onConfirm={async () => {
             if (!pendingAction) return;
             await act(pendingAction);
             setPendingAction(null);
+            setReason("");
           }}
         >
-          <label className="block text-xs font-semibold text-[var(--ink-4)]">
-            Reason (required)
-            <Input className="mt-1" value={reason} onChange={(e) => setReason(e.target.value)} />
-          </label>
+          <ReasonPicker key={pendingAction || ""} use="sample_move" onChange={setReason} />
         </ConfirmDialog>
         <div className="min-w-0 space-y-4">
           <div className="grid gap-3 md:grid-cols-3">
@@ -1004,7 +998,7 @@ export default function DisplayAssetsPage() {
                       </span>
                       <small className="mt-1 block text-[var(--ink-4)]">
                         <StatusPill tone={row.status === "active" ? "success" : row.status === "maintenance" ? "warning" : "neutral"}>{statusLabel(row.status)}</StatusPill>{" "}
-                        {row.condition} · {row.issuedQuantity || 0} stock units
+                        {row.condition} · {isStone(row.product) ? sqftText(row.issuedQuantity) : `${row.issuedQuantity || 0} stock units`}
                       </small>
                     </span>
                   </div>

@@ -85,7 +85,7 @@ async function main() {
   assert(orderLine?.id && reservation?.salesOrderLineId === orderLine.id && Number(orderLine.reservedQuantity) === 2, 'Direct reservation must remain linked to its order line');
   assert(orderLine.costSnapshot === null && orderLine.costSnapshotSource === null, 'Direct order must not invent a Product Master cost snapshot before lot fulfilment');
 
-  const receipt = (await gql(`mutation($input: CustomerPaymentInput!) { recordCustomerPayment(input: $input) }`, { input: { customerId: customer.id, salesOrderId: direct.id, paymentMode: 'upi', amount: 1500, autoAllocate: true, idempotencyKey: `${sku}-PAY` } }, token)).recordCustomerPayment;
+  const receipt = (await gql(`mutation($input: CustomerPaymentInput!) { recordCustomerPayment(input: $input) }`, { input: { customerId: customer.id, salesOrderId: direct.id, paymentMode: 'upi', reference: `${sku}-UPI`, amount: 1500, autoAllocate: true, idempotencyKey: `${sku}-PAY` } }, token)).recordCustomerPayment;
   assert(Number(receipt.unappliedAmount) === 1500, 'Pre-invoice order payment must remain available customer credit');
   const paidOrder = await prisma.salesOrder.findUnique({ where: { id: direct.id } });
   assert(paidOrder.paymentStatus === 'paid' && Number(paidOrder.advanceAmount) === 2000, 'Order payment status must include all posted pre-invoice receipts');

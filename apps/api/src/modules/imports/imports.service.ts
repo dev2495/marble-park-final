@@ -512,7 +512,7 @@ export class ImportsService {
       this.prisma.productFinish.findMany({ where: { status: 'active' }, select: { id: true, name: true } }),
       this.prisma.productMaterial.findMany({ where: { status: 'active' }, select: { id: true, name: true } }),
       this.prisma.tileSize.findMany({ where: { status: 'active' }, select: { id: true, name: true } }),
-      this.prisma.unitOfMeasure.findMany({ where: { status: 'active' }, select: { code: true } }),
+      this.prisma.unitOfMeasure.findMany({ where: { status: 'active', code: { not: 'SQFT100' } }, select: { code: true } }),
       this.prisma.taxCode.findMany({ where: { status: 'active' }, select: { code: true } }),
     ]);
 
@@ -1199,7 +1199,7 @@ export class ImportsService {
       this.prisma.productFinish.findMany({ where: { status: 'active' }, orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }], select: { name: true, code: true } }),
       this.prisma.productMaterial.findMany({ where: { status: 'active' }, orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }], select: { name: true, code: true } }),
       this.prisma.tileSize.findMany({ where: { status: 'active' }, orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }], select: { name: true, code: true, uom: true, pcsPerBox: true } }),
-      this.prisma.unitOfMeasure.findMany({ where: { status: 'active' }, orderBy: [{ sortOrder: 'asc' }, { code: 'asc' }], select: { code: true, name: true, dimension: true } }),
+      this.prisma.unitOfMeasure.findMany({ where: { status: 'active', code: { not: 'SQFT100' } }, orderBy: [{ sortOrder: 'asc' }, { code: 'asc' }], select: { code: true, name: true, dimension: true } }),
       this.prisma.taxCode.findMany({ where: { status: 'active' }, orderBy: [{ sortOrder: 'asc' }, { code: 'asc' }], select: { code: true, name: true, rate: true, hsnCode: true } }),
     ]);
     return { categories, brands, finishes, materials, tileSizes, uoms, taxCodes };

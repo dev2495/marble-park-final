@@ -1,4 +1,6 @@
 import { ulid } from 'ulid';
+import { isAreaStock } from '../common/stock-units';
+import { stockText } from '../common/stone-view';
 
 export type StockAlertState = 'off' | 'healthy' | 'warning' | 'critical';
 
@@ -89,7 +91,7 @@ export async function evaluateStockAlertTransitionsTx(
 
   const product = await tx.product.findUnique({
     where: { id: productId },
-    select: { id: true, sku: true, name: true, lifecycle: true },
+    select: { id: true, sku: true, name: true, lifecycle: true, baseUom: true, unit: true },
   }).catch(() => null);
   // One-off items are never reordered, so they never raise a low-stock alert.
   if (product?.lifecycle === 'one_off') return;
@@ -99,14 +101,16 @@ export async function evaluateStockAlertTransitionsTx(
   const threshold = nextState === 'critical'
     ? Math.max(0, Math.trunc(Number(critical || 0)))
     : Math.max(0, Math.trunc(Number(warning || 0)));
+  const say = (quantity: number) => (isAreaStock(product) ? stockText(product, quantity) : String(quantity));
   const title = nextState === 'critical' ? 'Critical stock breach' : 'Low stock warning';
   const message = nextState === 'critical'
-    ? `${sku} · ${name} is at ${available} (critical ≤ ${threshold}). Reorder urgently.`
-    : `${sku} · ${name} is at ${available} (warning ≤ ${threshold}). Review reorder.`;
+    ? `${sku} · ${name} is at ${say(available)} (critical ≤ ${say(threshold)}). Reorder urgently.`
+    : `${sku} · ${name} is at ${say(available)} (warning ≤ ${say(threshold)}). Review reorder.`;
   const href = `/dashboard/inventory/stock-alerts?sku=${encodeURIComponent(sku)}`;
   const metadata = {
     productId,
     sku,
+    baseUom: product?.baseUom || 'PC',
     available,
     threshold,
     alertState: nextState,

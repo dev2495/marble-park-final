@@ -166,7 +166,7 @@ export async function createOneOffProductTx(tx: any, spec: OneOffSpec, actorUser
   const category = await tx.productCategory.findFirst({ where: { name: { equals: spec.category, mode: 'insensitive' }, status: 'active' } });
   if (!category) throw new BadRequestException(`Choose a category from the list (${spec.category} is not an active category).`);
   const uoms = Array.from(new Set([spec.unit, spec.baseUom, spec.purchaseUom, spec.salesUom, spec.priceUom].map((value) => String(value).toUpperCase())));
-  const validUoms = await tx.unitOfMeasure.count({ where: { code: { in: uoms }, status: 'active' } });
+  const validUoms = await tx.unitOfMeasure.count({ where: { code: { in: uoms, not: 'SQFT100' }, status: 'active' } });
   if (validUoms !== uoms.length) throw new BadRequestException(`Unit ${spec.unit} is not an active unit. Choose another unit.`);
   const [brandMaster, finishMaster, defaults] = await Promise.all([
     upsertNamedMasterTx(tx, 'productBrand', spec.brand),

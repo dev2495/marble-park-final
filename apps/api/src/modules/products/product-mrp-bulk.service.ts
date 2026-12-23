@@ -2,6 +2,7 @@ import { BadRequestException, Injectable } from '@nestjs/common';
 import { createHash, createHmac, timingSafeEqual } from 'crypto';
 import { PrismaService } from '../prisma/prisma.service';
 import { ulid } from 'ulid';
+import { readReason, saveReasonUse } from '../reasons/reasons';
 
 const MAX_WORKBOOK_BYTES = 5 * 1024 * 1024;
 const MAX_ROWS = 2500;
@@ -356,8 +357,10 @@ export class ProductMrpBulkService {
   }
 
   async apply(filename: string, contentBase64: string, confirmationToken: string, reason: string, effectiveFrom: string, actor: { id: string; name: string }) {
-    const cleanReason = String(reason || '').trim();
-    if (cleanReason.length < 5 || cleanReason.length > 240) throw new BadRequestException('Enter a clear MRP update reason between 5 and 240 characters');
+    const reasonRule = 'Enter a clear MRP update reason between 5 and 240 characters';
+    const given = await readReason(this.prisma, 'price_change', reason, { min: 5, missing: reasonRule });
+    const cleanReason = given.text;
+    if (cleanReason.length > 240) throw new BadRequestException(reasonRule);
     const effectiveDate = new Date(String(effectiveFrom || ''));
     if (!Number.isFinite(effectiveDate.getTime())) throw new BadRequestException('Choose a valid MRP effective date');
     const { content, rows } = await this.parse(filename, contentBase64);
@@ -400,6 +403,7 @@ export class ProductMrpBulkService {
         ...updates.map((row) => ({ id: ulid(), actorUserId: actor.id, action: 'product.mrp.bulk_update', entityType: 'Product', entityId: row.id, summary: `Bulk MRP update ${row.internalCode || row.sku}: ${row.currentMrp == null ? 'missing' : `₹${row.currentMrp}`} → ₹${row.newMrp}`, metadata: { batchId, sku: row.sku, previousMrpInclusive: row.currentMrp, newMrpInclusive: row.newMrp, reason: cleanReason, effectiveFrom: effectiveDate.toISOString(), source: 'BULK_EXCEL' }, createdAt: changedAt })),
         { id: ulid(), actorUserId: actor.id, action: 'product.mrp.bulk_apply', entityType: 'ProductMrpBulkUpdate', entityId: batchId, summary: `Applied ${updates.length} Product Master MRP changes from Excel`, metadata: { batchId, changed: updates.length, reason: cleanReason, effectiveFrom: effectiveDate.toISOString(), filename: String(filename).slice(0, 180) }, createdAt: changedAt },
       ] });
+      await saveReasonUse(tx, given, { entityType: 'ProductMrpBulkUpdate', entityId: batchId, actorUserId: actor.id, quantity: updates.length, unit: 'ITEM' });
     }, { timeout: 120000 });
     return { status: 'applied', batchId, applied: updates.length, unchanged: rows.length - updates.length, reason: cleanReason, effectiveFrom: effectiveDate.toISOString(), appliedAt: changedAt.toISOString(), message: `${updates.length.toLocaleString('en-IN')} Product Master MRP${updates.length === 1 ? '' : 's'} updated with history and audit records.` };
   }

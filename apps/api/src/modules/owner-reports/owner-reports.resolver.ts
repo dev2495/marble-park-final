@@ -1,3 +1,4 @@
+import { hasPermission } from '../auth/rbac';
 import { Args, Context, Field, InputType, Mutation, Query, Resolver } from '@nestjs/graphql';
 import { ForbiddenException } from '@nestjs/common';
 import { GraphQLJSON } from 'graphql-scalars';
@@ -20,6 +21,8 @@ class OwnerReportFilters {
   @Field({ nullable: true, description: 'Credit orders: order number, customer, mobile or billed name contains this.' }) search?: string;
   @Field({ nullable: true, description: 'Credit orders: open / dispatched / delivered / closed / cancelled, "all" for every status. Empty = all but cancelled.' }) status?: string;
   @Field({ nullable: true, description: 'Credit orders: "outstanding" or "overdue" to show only orders with money open or past due.' }) due?: string;
+  @Field({ nullable: true, description: 'Reasons: one list, for example order_cancel.' }) use?: string;
+  @Field({ nullable: true, description: 'Reasons: one reason of that list by id, or "other" for typed ones.' }) reason?: string;
 }
 
 @Resolver()
@@ -28,7 +31,7 @@ export class OwnerReportsResolver {
 
   private async viewer(ctx: GraphqlRequestContext) {
     const user = await requireSession(this.prisma, ctx);
-    return { user, viewer: { id: user.id, role: user.role, canCost: canViewCommercialCost(user) } };
+    return { user, viewer: { id: user.id, role: user.role, canCost: canViewCommercialCost(user), canMoney: (['reports.sales', 'reports.finance', 'reports.executive'] as const).some((right) => hasPermission(user, right)), canFreight: hasPermission(user, 'transport.manage') } };
   }
 
   private assertAccess(user: any, kind: string) {

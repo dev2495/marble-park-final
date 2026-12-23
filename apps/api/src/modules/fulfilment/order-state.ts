@@ -1,4 +1,6 @@
-import { stockFactor, tileBoxReading } from '../common/stock-units';
+import { isAreaStock, stockFactor, tileBoxReading } from '../common/stock-units';
+import { sellingText } from '../common/backorder-fill';
+import { customerCounts } from '../common/customer-has';
 import { UnitQuantity, addToUnits, capSupplyToWaiting, loadWaitingSupply, unitLabel, type WaitingSupply } from './order-readings';
 import { loadOrderMoney, type OrderMoney } from '../receivables/order-money';
 
@@ -42,6 +44,11 @@ export type LineState = {
   sent: number;
   delivered: number;
   returned: number;
+  /** Pieces sent, as staff say it, and the smallest quantity the line may be reduced to (common/customer-has.ts). */
+  sentText: string;
+  lowestQuantity: number;
+  /** Base units the customer has now: an order with any of these cannot be cancelled. */
+  withCustomer: number;
   waiting: number;
   /** What each lot holds for this line, not yet picked (selling units). */
   holds: Array<{ lotId: string; lotNumber: string | null; locationId: string; locationName: string | null; locationCode: string | null; quantity: number; pieces: number; reservationId: string | null }>;
@@ -115,7 +122,7 @@ export async function loadOrderStates(db: any, orderIds: string[]): Promise<Map<
       where: { id: { in: ids } },
       select: {
         id: true, orderNumber: true, quoteId: true, leadId: true, customerId: true, ownerId: true, status: true, paymentMode: true, paymentStatus: true,
-        paymentTerms: true, promisedDate: true, advanceAmount: true, totalAmount: true, billTo: true, deliverComplete: true, notes: true, documents: true,
+        paymentTerms: true, promisedDate: true, advanceAmount: true, totalAmount: true, charges: true, chargesTotal: true, channel: true, billTo: true, deliverComplete: true, notes: true, documents: true,
         createdAt: true, updatedAt: true,
       },
     }),
@@ -204,7 +211,7 @@ export async function loadOrderStates(db: any, orderIds: string[]): Promise<Map<
         const free = Math.max(0, row.base - (onPickByKey.get(row.key) || 0));
         if (free <= 0) continue;
         readyBase += free;
-        holds.push({ lotId: row.lotId, lotNumber: row.lotNumber, locationId: row.locationId, locationName: row.locationName, locationCode: row.locationCode, quantity: toSell(free), pieces: free, reservationId: row.reservationId });
+        holds.push({ lotId: row.lotId, lotNumber: row.lotNumber, locationId: row.locationId, locationName: row.locationName, locationCode: row.locationCode, quantity: toSell(free), pieces: isAreaStock(product) ? toSell(free) : free, reservationId: row.reservationId });
       }
 
       const lineDispatch = dispatchByLine.get(line.id) || [];
@@ -225,12 +232,14 @@ export async function loadOrderStates(db: any, orderIds: string[]): Promise<Map<
         ready = Math.max(0, n(line.reservedQuantity) - toSell(onPickBase));
         toPick = ready + toSell(pickStageBase);
       }
+      const counts = customerCounts(line, lineDispatch, product);
       return {
         line, product, factor, unit: unitLabel(line.unit),
+        sentText: product ? sellingText(product, counts.sent) : `${counts.sent} ${unitLabel(line.unit)}`, lowestQuantity: counts.lowest, withCustomer: counts.withCustomer,
         ordered: n(line.orderedQuantity), ready, picked: toSell(onPickBase), toPick, toChallan,
         awaitingSend: toSell(awaitingBase), inTransit: toSell(inTransitBase), failedOut: toSell(failedBase),
         sent: n(line.dispatchedQuantity), delivered: n(line.deliveredQuantity), returned: n(line.returnedQuantity), waiting: n(line.backorderedQuantity),
-        holds, picks, supply: capSupplyToWaiting(supply.get(line.id) || [], n(line.backorderedQuantity) * factor),
+        holds, picks, supply: capSupplyToWaiting(supply.get(line.id) || [], Math.round(n(line.backorderedQuantity) * factor)),
       } as LineState;
     });
     const creditNoteTotal = creditByOrder.get(order.id) || 0;

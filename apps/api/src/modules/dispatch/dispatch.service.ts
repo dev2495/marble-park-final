@@ -3,19 +3,26 @@ import { PrismaService } from '../prisma/prisma.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { nextDocumentNumber } from '../common/sequence';
 import { syncSalesOrderLinesForQuoteTx } from '../common/stock-posting';
-import { consumeExactReservedLotTx, consumeReservedLotsTx } from '../common/lot-allocation';
+import { consumeExactReservedLotTx, consumeReservedLotsTx, mergeBatches } from '../common/lot-allocation';
+import { SENT_LINE, customerCounts } from '../common/customer-has';
 import { applyLotStockPostingTx } from '../common/lot-stock-posting';
 import { fillBackordersForProductsTx, refreshOrderLineStockTx } from '../common/backorder-fill';
 import { refreshDispatchJobStatusTx } from '../common/order-fulfilment-status';
 import { inventoryTruthByProduct, zeroInventoryTruth } from '../common/inventory-truth';
 import { ulid } from 'ulid';
-import { stockFactor, tileBoxReading } from '../common/stock-units';
+import { isAreaStock, stockFactor, tileBoxReading, toSellingQtyFloor } from '../common/stock-units';
 import { refusesPartBox } from '@marble-park/pricing-contract/box-quantity';
 import { batchWarningsTx } from '../fulfilment/order-changes.service';
 import { sellingText } from '../common/backorder-fill';
 import { addToUnits, unitsText, type UnitQuantity } from '../fulfilment/order-readings';
 import { withSerializableRetry } from '../common/serializable-retry';
+import { SAVE_TRIES } from './save-tries';
 import { CUSTOMER_MOBILE_KEY_SQL, mobileKey } from '../common/phone';
+import { cleanShade, compareShades, shadeText } from '../common/shade';
+import { loadOrderMoney } from '../receivables/order-money';
+import { readReason, saveReasonUse, type Reason } from '../reasons/reasons';
+import { PaymentRequestsService, type DoorMoney } from '../receivables/payment-requests.service';
+import { cancelSlipsTx } from './cancel-slips';
 
 export interface CreateDispatchJobInput {
   quoteId?: string;
@@ -53,6 +60,24 @@ export interface CreateChallanInput {
   transportMode?: string;
   /** Send part of a deliver-complete-only order anyway: owner or admin only, reason required. */
   overrideDeliverComplete?: { reason?: string | null } | null;
+  /** Why two shades of one item may go together (reason list "mixed_shades"). */
+  mixedShadeReason?: string | null;
+}
+
+/** What the dispatch desk has already settled for a slip it makes as part of a load. */
+export interface LoadContext {
+  loadId: string;
+  mixedShadeReason?: string | null;
+  /** The whole load covers everything ordered, or an owner allowed part of it. */
+  partSend?: { reason: Reason; notReady: string } | null;
+}
+
+export interface PartDeliveryLine {
+  dispatchLineId: string;
+  /** Fit to sell, base units. */
+  cameBackGood?: number;
+  /** Broken, base units. */
+  cameBackDamaged?: number;
 }
 
 export interface ChallanTransportInput {
@@ -67,6 +92,9 @@ export interface ChallanTransportInput {
   notes?: string;
   remarks?: string;
 }
+
+/** Money the driver collected, by slip. */
+export type SlipMoney = DoorMoney & { slipId: string };
 
 /** Values the old screen sent before there was a transport form. Shown as "not entered". */
 export const PLACEHOLDER_TRANSPORT = { vehicleNumber: 'PENDING', driverName: 'Dispatch desk', transporterName: 'Store vehicle', contactPhone: '0000000000' };
@@ -90,6 +118,13 @@ export function groupHoldsByPickIdentity<T extends { id: string; salesOrderLineI
   }
   return Array.from(grouped.values());
 }
+
+/** Pick lists still moving through the godown (not sent, not cancelled). */
+export const OPEN_PICK = ['ready', 'picking', 'picked', 'partial_packed', 'packed', 'completed'];
+const DEAD_PICK_LINE = ['dispatched', 'cancelled', 'returned'];
+/** pickList.metadata.source of a pick the dispatch desk made itself. */
+const LOAD_PICK = 'dispatch_load';
+const CONFLICT = 'Someone else changed these goods or slips at the same moment. Check the list and try again.';
 
 export interface CreatePickListInput {
   salesOrderId: string;
@@ -127,7 +162,7 @@ export function registerLineStatus(line: any, order?: any): string {
 
 @Injectable()
 export class DispatchService {
-  constructor(private prisma: PrismaService, private notifications: NotificationsService) {}
+  constructor(private prisma: PrismaService, private notifications: NotificationsService, private requests: PaymentRequestsService) {}
 
   /** Jobs of the orders this person is the salesperson on (an old job without an order follows its quote). */
   private ownJobs(ownerId: string) {
@@ -633,20 +668,20 @@ export class DispatchService {
     return job;
   }
 
-  async createJob(data: CreateDispatchJobInput): Promise<any> {
+  async createJob(data: CreateDispatchJobInput, db: any = this.prisma): Promise<any> {
     let salesOrder: any = null;
-    if (data.salesOrderId) salesOrder = await this.prisma.salesOrder.findUnique({ where: { id: data.salesOrderId } }).catch(() => null);
+    if (data.salesOrderId) salesOrder = await db.salesOrder.findUnique({ where: { id: data.salesOrderId } });
     if (!salesOrder && data.quoteId) {
-      const orders = await this.prisma.salesOrder.findMany({ where: { quoteId: data.quoteId, status: { in: ['open', 'partial'] } }, orderBy: { createdAt: 'desc' } });
+      const orders = await db.salesOrder.findMany({ where: { quoteId: data.quoteId, status: { in: ['open', 'partial'] } }, orderBy: { createdAt: 'desc' } });
       if (orders.length === 1) salesOrder = orders[0];
       if (orders.length > 1) throw new BadRequestException('Choose the sales order to create a dispatch job. This quote has multiple partial orders.');
     }
     if (!salesOrder) throw new BadRequestException('A sales order is required to create a dispatch job');
-    const existingJob = await this.prisma.dispatchJob.findUnique({
+    const existingJob = await db.dispatchJob.findUnique({
       where: { salesOrderId: salesOrder.id }, include: { customer: true },
-    } as any).catch(() => null);
+    } as any);
     if (existingJob) return existingJob;
-    const quote = await this.prisma.quote.findUnique({
+    const quote = await db.quote.findUnique({
       where: { id: salesOrder.quoteId },
       include: { customer: true },
     } as any) as any;
@@ -654,7 +689,7 @@ export class DispatchService {
 
     const dueDate = data.scheduledAt ? new Date(data.scheduledAt) : new Date(Date.now() + 86400000);
 
-    return this.prisma.dispatchJob.create({
+    return db.dispatchJob.create({
       data: {
         id: ulid(),
         quoteId: quote.id,
@@ -707,107 +742,154 @@ export class DispatchService {
   }
 
   async createPickList(input: CreatePickListInput, actorUserId: string) {
+    return this.prisma.$transaction((tx: any) => this.createPickListTx(tx, input, actorUserId), { isolationLevel: 'Serializable', timeout: 30000 });
+  }
+
+  /**
+   * `forLoad`: the dispatch desk's own pick. It is made already packed, because staff load straight
+   * from the screen, and the whole load has checked full boxes across godowns before this.
+   */
+  async createPickListTx(tx: any, input: CreatePickListInput, actorUserId: string, options: { forLoad?: boolean } = {}) {
     const requestedRows = this.normalizeLines(input.lines) || [];
-    return this.prisma.$transaction(async (tx: any) => {
-      const [salesOrder, location] = await Promise.all([
-        tx.salesOrder.findUnique({ where: { id: input.salesOrderId } }),
-        tx.stockLocation.findUnique({ where: { id: input.locationId } }),
-      ]);
-      if (!salesOrder) throw new NotFoundException('Sales order not found');
-      if (!location || location.status !== 'active') throw new BadRequestException('Select an active pick location');
-      const existing = await tx.pickList.findFirst({
-        where: { salesOrderId: salesOrder.id, locationId: location.id, status: { in: ['ready', 'picking', 'picked', 'partial_packed', 'packed', 'completed', 'challan_created'] } },
-        include: { salesOrder: true, location: true, lines: { include: { salesOrderLine: true, product: true, lot: true, location: true } } },
-      });
-      // Two or more batches on one order line: warn on the pick (decision 6), never refuse.
-      if (existing && !requestedRows.length) return { ...existing, batchWarnings: await batchWarningsTx(tx, existing.lines) };
-      const orderLines = await tx.salesOrderLine.findMany({ where: { salesOrderId: salesOrder.id, productId: { not: null } } });
-      const orderLineIds = orderLines.map((line: any) => line.id);
-      const holds = await tx.lotReservation.findMany({
-        where: { salesOrderLineId: { in: orderLineIds }, locationId: location.id, status: 'reserved', quantity: { gt: 0 } },
-        include: { salesOrderLine: true, lot: true, location: true },
-        orderBy: { reservedAt: 'asc' },
-      });
-      // One order line can hold the same lot in several pieces (held 4 at order time, 2 more when another
-      // order let go). A pick line is one per order line + lot + location, so add the pieces up first.
-      const allocations = groupHoldsByPickIdentity(holds);
-      const openPicks = await tx.pickLine.findMany({
-        where: {
-          salesOrderLineId: { in: orderLineIds }, locationId: location.id,
-          // Sent, cancelled or returned pick lines no longer hold any reserved stock.
-          status: { notIn: ['dispatched', 'cancelled', 'returned'] },
-          pickList: { status: { in: ['ready', 'picking', 'picked', 'partial_packed', 'packed', 'completed', 'challan_created'] } },
-        },
-      });
-      const openByIdentity = new Map<string, number>();
-      for (const line of openPicks) {
-        const key = `${line.salesOrderLineId}:${line.lotId}:${line.locationId}`;
-        openByIdentity.set(key, (openByIdentity.get(key) || 0) + Number(line.requestedQuantity || 0));
-      }
-      const requestedByIdentity = new Map<string, number>();
-      for (const row of requestedRows) {
-        const key = `${row.salesOrderLineId || ''}:${row.lotId || ''}:${row.locationId || location.id}`;
-        const quantity = this.wholeQty(row.quantity ?? row.requestedQuantity, 'Pick quantity');
-        if (quantity > 0) requestedByIdentity.set(key, quantity);
-      }
-      const pickProducts = requestedRows.length
-        ? new Map(((await tx.product.findMany({ where: { id: { in: Array.from(new Set(allocations.map((row: any) => row.salesOrderLine?.productId).filter(Boolean))) as string[] } } })) as any[]).map((row) => [row.id, row]))
-        : new Map<string, any>();
-      let selected = allocations.map((allocation: any) => {
-        const key = `${allocation.salesOrderLineId}:${allocation.lotId}:${allocation.locationId}`;
-        const available = Math.max(0, Number(allocation.quantity || 0) - Number(openByIdentity.get(key) || 0));
-        const requested = requestedRows.length ? Number(requestedByIdentity.get(key) || 0) : available;
-        if (requested > available) throw new BadRequestException(`${allocation.lot.lotNumber} has only ${available} unpicked reserved units`);
-        return { allocation, requested, available };
-      });
-      if (requestedRows.length) {
-        this.assertFullBoxesPerOrderLine(selected.map((row: any) => ({
-          salesOrderLineId: row.allocation.salesOrderLineId, product: pickProducts.get(row.allocation.salesOrderLine?.productId),
-          quantity: row.requested, systemQuantity: row.available,
-        })));
-      }
-      selected = selected.filter((row: any) => row.requested > 0);
-      if (!selected.length) {
-        const elsewhere = ((await this.unpickedReservedByLocation(tx, [salesOrder.id])).get(salesOrder.id) || [])
-          .filter((row) => row.locationId !== location.id)
-          .map((row) => row.name || row.code);
-        throw new BadRequestException(elsewhere.length
-          ? `No unpicked reserved stock is available at ${location.name || 'this location'}. This order's reserved stock is at: ${elsewhere.join(', ')}.`
-          : 'No unpicked reserved stock is available at this location. This order has no reserved stock left to pick.');
-      }
-      const pickNumber = await nextDocumentNumber(tx, 'pick_list', 'PK', new Date(), {
-        existingNumbers: async (prefixForYear) => (await tx.pickList.findMany({
-          where: { pickNumber: { startsWith: prefixForYear } }, select: { pickNumber: true },
-        })).map((row: any) => row.pickNumber),
-      });
-      const pick = await tx.pickList.create({
+    const [salesOrder, location] = await Promise.all([
+      tx.salesOrder.findUnique({ where: { id: input.salesOrderId } }),
+      tx.stockLocation.findUnique({ where: { id: input.locationId } }),
+    ]);
+    if (!salesOrder) throw new NotFoundException('Sales order not found');
+    if (!location || location.status !== 'active') throw new BadRequestException('Select an active pick location');
+    const existing = await tx.pickList.findFirst({
+      where: { salesOrderId: salesOrder.id, locationId: location.id, status: { in: ['ready', 'picking', 'picked', 'partial_packed', 'packed', 'completed', 'challan_created'] } },
+      include: { salesOrder: true, location: true, lines: { include: { salesOrderLine: true, product: true, lot: true, location: true } } },
+    });
+    // Two or more batches on one order line: warn on the pick (decision 6), never refuse.
+    if (existing && !requestedRows.length) return { ...existing, batchWarnings: await batchWarningsTx(tx, existing.lines) };
+    const orderLines = await tx.salesOrderLine.findMany({ where: { salesOrderId: salesOrder.id, productId: { not: null } } });
+    const orderLineIds = orderLines.map((line: any) => line.id);
+    const holds = await tx.lotReservation.findMany({
+      where: { salesOrderLineId: { in: orderLineIds }, locationId: location.id, status: 'reserved', quantity: { gt: 0 } },
+      include: { salesOrderLine: true, lot: true, location: true },
+      orderBy: { reservedAt: 'asc' },
+    });
+    // One order line can hold the same lot in several pieces (held 4 at order time, 2 more when another
+    // order let go). A pick line is one per order line + lot + location, so add the pieces up first.
+    const allocations = groupHoldsByPickIdentity(holds);
+    const openPicks = await tx.pickLine.findMany({
+      where: {
+        salesOrderLineId: { in: orderLineIds }, locationId: location.id,
+        // Sent, cancelled or returned pick lines no longer hold any reserved stock.
+        status: { notIn: ['dispatched', 'cancelled', 'returned'] },
+        pickList: { status: { in: ['ready', 'picking', 'picked', 'partial_packed', 'packed', 'completed', 'challan_created'] } },
+      },
+    });
+    // What part of an open pick has already left is no longer held, so it claims nothing.
+    const sentOfPick = new Map<string, number>();
+    for (const row of openPicks.length ? await tx.dispatchLine.findMany({ where: { pickLineId: { in: openPicks.map((line: any) => line.id) }, status: { in: SENT_LINE } }, select: { pickLineId: true, dispatchedQuantity: true } }) : []) {
+      sentOfPick.set(row.pickLineId, (sentOfPick.get(row.pickLineId) || 0) + Number(row.dispatchedQuantity || 0));
+    }
+    const openByIdentity = new Map<string, number>();
+    for (const line of openPicks) {
+      const key = `${line.salesOrderLineId}:${line.lotId}:${line.locationId}`;
+      openByIdentity.set(key, (openByIdentity.get(key) || 0) + Math.max(0, Number(line.requestedQuantity || 0) - (sentOfPick.get(line.id) || 0)));
+    }
+    const requestedByIdentity = new Map<string, number>();
+    for (const row of requestedRows) {
+      const key = `${row.salesOrderLineId || ''}:${row.lotId || ''}:${row.locationId || location.id}`;
+      const quantity = this.wholeQty(row.quantity ?? row.requestedQuantity, 'Pick quantity');
+      if (quantity > 0) requestedByIdentity.set(key, quantity);
+    }
+    const pickProducts = requestedRows.length
+      ? new Map(((await tx.product.findMany({ where: { id: { in: Array.from(new Set(allocations.map((row: any) => row.salesOrderLine?.productId).filter(Boolean))) as string[] } } })) as any[]).map((row) => [row.id, row]))
+      : new Map<string, any>();
+    let selected = allocations.map((allocation: any) => {
+      const key = `${allocation.salesOrderLineId}:${allocation.lotId}:${allocation.locationId}`;
+      const available = Math.max(0, Number(allocation.quantity || 0) - Number(openByIdentity.get(key) || 0));
+      const requested = requestedRows.length ? Number(requestedByIdentity.get(key) || 0) : available;
+      if (requested > available) throw new BadRequestException(`${allocation.lot.lotNumber} has only ${available} unpicked reserved units`);
+      return { allocation, requested, available };
+    });
+    if (requestedRows.length && !options.forLoad) {
+      this.assertFullBoxesPerOrderLine(selected.map((row: any) => ({
+        salesOrderLineId: row.allocation.salesOrderLineId, product: pickProducts.get(row.allocation.salesOrderLine?.productId),
+        quantity: row.requested, systemQuantity: row.available,
+      })));
+    }
+    selected = selected.filter((row: any) => row.requested > 0);
+    if (!selected.length) {
+      const elsewhere = ((await this.unpickedReservedByLocation(tx, [salesOrder.id])).get(salesOrder.id) || [])
+        .filter((row) => row.locationId !== location.id)
+        .map((row) => row.name || row.code);
+      throw new BadRequestException(elsewhere.length
+        ? `No unpicked reserved stock is available at ${location.name || 'this location'}. This order's reserved stock is at: ${elsewhere.join(', ')}.`
+        : 'No unpicked reserved stock is available at this location. This order has no reserved stock left to pick.');
+    }
+    const pickNumber = await nextDocumentNumber(tx, 'pick_list', 'PK', new Date(), {
+      existingNumbers: async (prefixForYear) => (await tx.pickList.findMany({
+        where: { pickNumber: { startsWith: prefixForYear } }, select: { pickNumber: true },
+      })).map((row: any) => row.pickNumber),
+    });
+    const pick = await tx.pickList.create({
+      data: {
+        id: ulid(), pickNumber, salesOrderId: salesOrder.id, locationId: location.id,
+        ...(options.forLoad ? { status: 'completed', startedAt: new Date(), completedAt: new Date() } : { status: 'ready' }),
+        assignedTo: input.assignedTo || null, createdBy: actorUserId,
+        notes: input.notes || '', metadata: options.forLoad ? { source: LOAD_PICK } : {}, updatedAt: new Date(),
+      },
+    });
+    for (const { allocation, requested } of selected) {
+      await tx.pickLine.create({
         data: {
-          id: ulid(), pickNumber, salesOrderId: salesOrder.id, locationId: location.id,
-          status: 'ready', assignedTo: input.assignedTo || null, createdBy: actorUserId,
-          notes: input.notes || '', metadata: {}, updatedAt: new Date(),
+          id: ulid(), pickListId: pick.id, salesOrderLineId: allocation.salesOrderLineId,
+          productId: allocation.salesOrderLine.productId, lotId: allocation.lotId, locationId: allocation.locationId,
+          requestedQuantity: requested,
+          ...(options.forLoad ? { pickedQuantity: requested, packedQuantity: requested, pickedBy: actorUserId, pickedAt: new Date(), status: 'packed' } : { status: 'pending' }),
+          metadata: { lotReservationId: allocation.id, lotReservationIds: allocation.holdIds }, updatedAt: new Date(),
         },
       });
-      for (const { allocation, requested } of selected) {
-        await tx.pickLine.create({
-          data: {
-            id: ulid(), pickListId: pick.id, salesOrderLineId: allocation.salesOrderLineId,
-            productId: allocation.salesOrderLine.productId, lotId: allocation.lotId, locationId: allocation.locationId,
-            requestedQuantity: requested, status: 'pending', metadata: { lotReservationId: allocation.id, lotReservationIds: allocation.holdIds }, updatedAt: new Date(),
-          },
-        });
+    }
+    await tx.auditEvent.create({
+      data: {
+        id: ulid(), actorUserId, action: 'pick_list.create', entityType: 'PickList', entityId: pick.id,
+        summary: `Created ${pickNumber}`, metadata: { salesOrderId: salesOrder.id, locationId: location.id, lineCount: selected.length },
+      },
+    });
+    const createdPick = await tx.pickList.findUnique({
+      where: { id: pick.id },
+      include: { salesOrder: true, location: true, lines: { include: { salesOrderLine: true, product: true, lot: true, location: true } } },
+    });
+    return { ...createdPick, batchWarnings: await batchWarningsTx(tx, createdPick?.lines || []) };
+  }
+
+  /**
+   * Lets go of pick lists still open for an order, so the desk can load exactly what staff chose. The
+   * stock stays held for the order. A pick partly on a slip keeps only what is on the slip.
+   */
+  async freeOpenPicksTx(tx: any, salesOrderId: string, actorUserId: string, reason: string, keepIds: string[] = []) {
+    const picks = await tx.pickList.findMany({ where: { salesOrderId, status: { in: OPEN_PICK }, id: { notIn: keepIds } }, include: { lines: true } }) as any[];
+    for (const pick of picks) {
+      const live = pick.lines.filter((line: any) => !DEAD_PICK_LINE.includes(line.status));
+      const slips = live.length ? await tx.dispatchLine.findMany({
+        where: { pickLineId: { in: live.map((line: any) => line.id) }, status: { notIn: ['cancelled', 'returned'] } },
+        select: { pickLineId: true, packedQuantity: true, status: true },
+      }) as any[] : [];
+      const now = new Date();
+      let left = 0;
+      for (const line of live) {
+        const own = slips.filter((row) => row.pickLineId === line.id);
+        const onSlips = own.reduce((sum, row) => sum + Number(row.packedQuantity || 0), 0);
+        if (!onSlips) {
+          await tx.pickLine.update({ where: { id: line.id }, data: { status: 'cancelled', updatedAt: now } });
+          continue;
+        }
+        const allSent = own.every((row) => row.status !== 'packed');
+        if (!allSent) left += 1;
+        await tx.pickLine.update({ where: { id: line.id }, data: { requestedQuantity: onSlips, pickedQuantity: onSlips, packedQuantity: onSlips, status: allSent ? 'dispatched' : 'packed', updatedAt: now } });
       }
-      await tx.auditEvent.create({
-        data: {
-          id: ulid(), actorUserId, action: 'pick_list.create', entityType: 'PickList', entityId: pick.id,
-          summary: `Created ${pickNumber}`, metadata: { salesOrderId: salesOrder.id, locationId: location.id, lineCount: selected.length },
-        },
-      });
-      const createdPick = await tx.pickList.findUnique({
-        where: { id: pick.id },
-        include: { salesOrder: true, location: true, lines: { include: { salesOrderLine: true, product: true, lot: true, location: true } } },
-      });
-      return { ...createdPick, batchWarnings: await batchWarningsTx(tx, createdPick?.lines || []) };
-    }, { isolationLevel: 'Serializable', timeout: 30000 });
+      const sentBefore = pick.lines.some((line: any) => line.status === 'dispatched');
+      const status = left ? 'challan_created' : slips.length || sentBefore ? 'dispatched' : 'cancelled';
+      await tx.pickList.update({ where: { id: pick.id }, data: { status, updatedAt: now, ...(status === 'cancelled' ? { cancelledAt: now, metadata: { ...(pick.metadata as any), cancelReason: reason } } : {}) } });
+      await tx.auditEvent.create({ data: { id: ulid(), actorUserId, action: 'pick_list.freed', entityType: 'PickList', entityId: pick.id, summary: `${pick.pickNumber} closed: ${reason}`, metadata: { statusWas: pick.status, status } } });
+    }
+    return picks.length;
   }
 
   async transitionPickList(id: string, action: string, input: any, actorUserId: string) {
@@ -823,7 +905,7 @@ export class DispatchService {
         if (!['ready', 'picking', 'picked', 'partial_packed', 'packed', 'completed'].includes(pick.status)) throw new BadRequestException(`${pick.pickNumber} cannot be cancelled from ${pick.status}`);
         // A packed pick can be undone only while none of it is on a live challan; its stock stays reserved for the order.
         const onChallan = await tx.dispatchLine.count({ where: { pickLineId: { in: pick.lines.map((line: any) => line.id) }, status: { notIn: ['cancelled', 'returned'] } } });
-        if (onChallan) throw new BadRequestException(`${pick.pickNumber} is on a challan. Cancel the challan first.`);
+        if (onChallan) throw new BadRequestException(`${pick.pickNumber} is on a slip. Cancel the slip first.`);
         await tx.pickLine.updateMany({ where: { pickListId: id }, data: { status: 'cancelled', updatedAt: new Date() } });
         await tx.pickList.update({ where: { id }, data: { status: 'cancelled', cancelledAt: new Date(), updatedAt: new Date(), metadata: { ...(pick.metadata as any), cancelReason: input?.reason || 'Cancelled' } } });
       } else if (normalizedAction === 'start') {
@@ -903,26 +985,39 @@ export class DispatchService {
   }
 
   async createChallan(data: CreateChallanInput, actorUserId = 'system', actorRole = '') {
+    const { challan, notice } = await withSerializableRetry(
+      () => this.prisma.$transaction((tx: any) => this.createChallanTx(tx, data, actorUserId, actorRole), { isolationLevel: 'Serializable', timeout: 30000 }), 3, CONFLICT,
+    );
+    await this.notifications.create(notice);
+    return challan;
+  }
+
+  /**
+   * One slip from a finished pick and/or received special-order lines, with every check, inside the
+   * caller's transaction. The caller sends `notice` once the transaction is saved.
+   */
+  async createChallanTx(tx: any, data: CreateChallanInput, actorUserId: string, actorRole: string, load?: LoadContext) {
     const dispatchJobId = data.dispatchJobId || data.jobId;
     if (!dispatchJobId) throw new BadRequestException('A dispatch job is required to create a challan');
 
-    const job = await this.prisma.dispatchJob.findUnique({
+    const job = await tx.dispatchJob.findUnique({
       where: { id: dispatchJobId },
       include: { quote: true, customer: true },
     } as any) as any;
     if (!job) throw new NotFoundException('Dispatch job not found');
     const salesOrder = job.salesOrderId
-      ? await this.prisma.salesOrder.findUnique({ where: { id: job.salesOrderId } }).catch(() => null)
-      : await this.prisma.salesOrder.findFirst({ where: { quoteId: job.quoteId } }).catch(() => null);
+      ? await tx.salesOrder.findUnique({ where: { id: job.salesOrderId } })
+      : await tx.salesOrder.findFirst({ where: { quoteId: job.quoteId } });
     if (!salesOrder) throw new BadRequestException('Dispatch requires a linked Sales Order. Convert the quote to a sales order first.');
+    if (['cancelled', 'closed', 'void'].includes(String(salesOrder.status || ''))) throw new BadRequestException(`${salesOrder.orderNumber} is ${salesOrder.status}. Nothing can be sent for it.`);
 
     const transport = this.normalizeTransport(data, job);
     const requestedLines = this.normalizeLines(data.lines) || [];
     // Special-order tile lines have no Product Master item, no lot and no pick list.
     // They go on a challan once their goods have been received against the order.
-    const specialLines = await this.specialOrderChallanLines(salesOrder, requestedLines);
+    const specialLines = await this.specialOrderChallanLines(tx, salesOrder, requestedLines);
     if (!data.pickListId && !specialLines.length) throw new BadRequestException('Complete a pick list before creating a challan');
-    const pickList: any = data.pickListId ? await this.prisma.pickList.findUnique({
+    const pickList: any = data.pickListId ? await tx.pickList.findUnique({
       where: { id: data.pickListId },
       include: { lines: { include: { salesOrderLine: true, product: true, lot: true, location: true } } },
     }) : null;
@@ -931,7 +1026,7 @@ export class DispatchService {
 
     const contactPhone = transport.contactPhone;
 
-    const priorDispatchLines = pickList ? await this.prisma.dispatchLine.findMany({
+    const priorDispatchLines = pickList ? await tx.dispatchLine.findMany({
       where: { pickLineId: { in: pickList.lines.map((line: any) => line.id) }, status: { notIn: ['cancelled', 'returned'] } },
     }) : [];
     const priorByPickLine = new Map<string, number>();
@@ -977,22 +1072,22 @@ export class DispatchService {
       .map(({ availablePacked: _availablePacked, product: _product, ...line }: any) => line);
     const challanLines = [...pickChallanLines, ...specialLines];
     if (!challanLines.length) throw new BadRequestException('Select at least one ready item to create a challan');
-    await this.assertDispatchableLines(challanLines, job);
+    await this.assertDispatchableLines(tx, challanLines, job);
     // Deliver complete only (decision 3): everything goes together. A challan is refused, unless an
     // owner (or admin) overrides it with a reason, when it would leave part of the order behind:
     //  - stock still waiting (not held for the order anywhere), or
     //  - stock held for the order at THIS pick's godown that this challan does not carry.
     // Stock held for the order at ANOTHER godown counts as covered: two godowns are two picks and two
     // challans, so each godown's challan only has to carry everything held at that godown.
-    let deliverCompleteOverride: { reason: string; notReady: string } | null = null;
-    if (salesOrder.deliverComplete) {
-      const orderLines = await this.prisma.salesOrderLine.findMany({ where: { salesOrderId: salesOrder.id }, orderBy: { lineNo: 'asc' } });
+    let deliverCompleteOverride: { reason: Reason; notReady: string } | null = load?.partSend || null;
+    if (salesOrder.deliverComplete && !load) {
+      const orderLines = await tx.salesOrderLine.findMany({ where: { salesOrderId: salesOrder.id }, orderBy: { lineNo: 'asc' } });
       const lineIds = (orderLines as any[]).map((line) => line.id);
       const thisLocationId: string | null = pickList?.locationId || null;
       const [sentRows, heldRows, products] = await Promise.all([
-        lineIds.length ? this.prisma.dispatchLine.findMany({ where: { salesOrderLineId: { in: lineIds }, status: { in: ['dispatched', 'delivered', 'returned'] } }, select: { salesOrderLineId: true, dispatchedQuantity: true } }) : [],
-        lineIds.length ? (this.prisma as any).lotReservation.findMany({ where: { salesOrderLineId: { in: lineIds }, status: 'reserved', quantity: { gt: 0 } }, select: { salesOrderLineId: true, quantity: true, locationId: true } }) : [],
-        this.prisma.product.findMany({ where: { id: { in: Array.from(new Set((orderLines as any[]).map((line) => line.productId).filter(Boolean))) as string[] } } }),
+        lineIds.length ? tx.dispatchLine.findMany({ where: { salesOrderLineId: { in: lineIds }, status: { in: SENT_LINE } }, select: { salesOrderLineId: true, dispatchedQuantity: true } }) : [],
+        lineIds.length ? tx.lotReservation.findMany({ where: { salesOrderLineId: { in: lineIds }, status: 'reserved', quantity: { gt: 0 } }, select: { salesOrderLineId: true, quantity: true, locationId: true } }) : [],
+        tx.product.findMany({ where: { id: { in: Array.from(new Set((orderLines as any[]).map((line) => line.productId).filter(Boolean))) as string[] } } }),
       ]);
       const productById = new Map((products as any[]).map((row) => [row.id, row]));
       const add = (map: Map<string, number>, id: string | null, qty: number) => { if (id) map.set(id, (map.get(id) || 0) + qty); };
@@ -1038,90 +1133,102 @@ export class DispatchService {
           notReady.length ? `Not ready: ${notReady.join(', ')}` : '',
           leftBehind.length ? `Held here but not on this challan: ${leftBehind.join(', ')}` : '',
         ].filter(Boolean).join('. ');
-        const overrideReason = String(data.overrideDeliverComplete?.reason || '').replace(/\s+/g, ' ').trim().slice(0, 500);
         if (!data.overrideDeliverComplete) throw new BadRequestException(`${salesOrder.orderNumber} is set to deliver complete only. ${parts}. An owner can override.`);
         if (!['owner', 'admin'].includes(String(actorRole))) throw new BadRequestException(`${salesOrder.orderNumber} is set to deliver complete only. Only an owner can send part of it.`);
-        if (!overrideReason) throw new BadRequestException('Enter why part of this deliver-complete order is sent now.');
-        deliverCompleteOverride = { reason: overrideReason, notReady: parts };
+        const reason = await readReason(tx, 'part_send', data.overrideDeliverComplete?.reason, { missing: 'Enter why part of this deliver-complete order is sent now.' });
+        deliverCompleteOverride = { reason, notReady: parts };
       }
     }
-    const challan = await this.prisma.$transaction(async (tx: any) => {
-      const created = await tx.dispatchChallan.create({
-        data: {
-          id: ulid(), challanNumber: await this.generateChallanNumber(tx),
-          quoteId: data.quoteId || job.quoteId, salesOrderId: data.salesOrderId || salesOrder.id,
-          dispatchJobId, customerId: data.customerId || job.customerId, status: 'pending',
-          vehicleNumber: transport.vehicleNumber, driverName: transport.driverName,
-          transporterName: transport.transporterName, contactPhone,
-          transportMode: transport.transportMode,
-          siteAddress: data.siteAddress || job.siteAddress, remarks: transport.notes,
-          lines: challanLines, updatedAt: new Date(),
-        },
-        include: { customer: true, quote: true },
+    const shades = await this.checkShadesTx(tx, salesOrder, challanLines, load?.mixedShadeReason ?? data.mixedShadeReason, actorRole);
+    const created = await tx.dispatchChallan.create({
+      data: {
+        id: ulid(), challanNumber: await this.generateChallanNumber(tx),
+        quoteId: data.quoteId || job.quoteId, salesOrderId: data.salesOrderId || salesOrder.id,
+        dispatchJobId, loadId: load?.loadId || null, customerId: data.customerId || job.customerId, status: 'pending',
+        vehicleNumber: transport.vehicleNumber, driverName: transport.driverName,
+        transporterName: transport.transporterName, contactPhone,
+        transportMode: transport.transportMode,
+        siteAddress: data.siteAddress || job.siteAddress, remarks: transport.notes,
+        lines: challanLines, updatedAt: new Date(),
+      },
+      include: { customer: true, quote: true },
+    });
+    await this.createDispatchRecordsForChallanTx(tx, created, job, salesOrder, challanLines, { ...data, transporterName: transport.transporterName || undefined, transporter: transport.transporterName || undefined, vehicleNumber: transport.vehicleNumber || undefined, vehicleNo: transport.vehicleNumber || undefined, driverName: transport.driverName || undefined, contactPhone: transport.contactPhone || undefined, driverPhone: transport.contactPhone || undefined, remarks: transport.notes, notes: transport.notes });
+    await tx.dispatchJob.update({
+      where: { id: dispatchJobId }, data: { status: 'packed', updatedAt: new Date() },
+    });
+    if (pickList) {
+      // Only a pick whose every packed unit is now on a challan is finished; a part
+      // challan leaves the rest of the pick ready for the next challan.
+      const onChallans = await tx.dispatchLine.groupBy({
+        by: ['pickLineId'],
+        where: { pickLineId: { in: pickList.lines.map((line: any) => line.id) }, status: { notIn: ['cancelled', 'returned'] } },
+        _sum: { packedQuantity: true },
       });
-      await this.createDispatchRecordsForChallanTx(tx, created, job, salesOrder, challanLines, { ...data, transporterName: transport.transporterName || undefined, transporter: transport.transporterName || undefined, vehicleNumber: transport.vehicleNumber || undefined, vehicleNo: transport.vehicleNumber || undefined, driverName: transport.driverName || undefined, contactPhone: transport.contactPhone || undefined, driverPhone: transport.contactPhone || undefined, remarks: transport.notes, notes: transport.notes });
-      await tx.dispatchJob.update({
-        where: { id: dispatchJobId }, data: { status: 'packed', updatedAt: new Date() },
-      });
-      if (pickList) {
-        // Only a pick whose every packed unit is now on a challan is finished; a part
-        // challan leaves the rest of the pick ready for the next challan.
-        const onChallans = await tx.dispatchLine.groupBy({
-          by: ['pickLineId'],
-          where: { pickLineId: { in: pickList.lines.map((line: any) => line.id) }, status: { notIn: ['cancelled', 'returned'] } },
-          _sum: { packedQuantity: true },
-        });
-        const coveredByLine = new Map((onChallans as any[]).map((row) => [row.pickLineId, Number(row._sum?.packedQuantity || 0)]));
-        const fullyCovered = pickList.lines.every((line: any) => Number(line.packedQuantity || 0) <= 0 || Number(coveredByLine.get(line.id) || 0) >= Number(line.packedQuantity || 0));
-        if (fullyCovered) await tx.pickList.update({ where: { id: pickList.id }, data: { status: 'challan_created', updatedAt: new Date() } });
-      }
+      const coveredByLine = new Map((onChallans as any[]).map((row) => [row.pickLineId, Number(row._sum?.packedQuantity || 0)]));
+      const fullyCovered = pickList.lines.every((line: any) => Number(line.packedQuantity || 0) <= 0 || Number(coveredByLine.get(line.id) || 0) >= Number(line.packedQuantity || 0));
+      if (fullyCovered) await tx.pickList.update({ where: { id: pickList.id }, data: { status: 'challan_created', updatedAt: new Date() } });
+    }
+    await tx.auditEvent.create({
+      data: {
+        id: ulid(), actorUserId, action: 'dispatch_challan.create', entityType: 'DispatchChallan', entityId: created.id,
+        summary: `Created ${created.challanNumber}`,
+        metadata: { pickListId: pickList?.id || null, lineCount: challanLines.length, transportMode: transport.transportMode, specialOrderLines: specialLines.length },
+      },
+    });
+    if (deliverCompleteOverride) {
       await tx.auditEvent.create({
         data: {
-          id: ulid(), actorUserId, action: 'dispatch_challan.create', entityType: 'DispatchChallan', entityId: created.id,
-          summary: `Created ${created.challanNumber}`,
-          metadata: { pickListId: pickList?.id || null, lineCount: challanLines.length, transportMode: transport.transportMode, specialOrderLines: specialLines.length },
+          id: ulid(), actorUserId, action: 'order.deliver_complete_override', entityType: 'SalesOrder', entityId: salesOrder.id,
+          summary: `Part challan ${created.challanNumber} sent on deliver-complete order ${salesOrder.orderNumber} by owner override. Not sent yet: ${deliverCompleteOverride.notReady}. Reason: ${deliverCompleteOverride.reason.text}.`,
+          metadata: { salesOrderId: salesOrder.id, challanId: created.id, challanNumber: created.challanNumber, reason: deliverCompleteOverride.reason.text, notReady: deliverCompleteOverride.notReady },
         },
       });
-      if (deliverCompleteOverride) {
-        await tx.auditEvent.create({
-          data: {
-            id: ulid(), actorUserId, action: 'order.deliver_complete_override', entityType: 'SalesOrder', entityId: salesOrder.id,
-            summary: `Part challan ${created.challanNumber} sent on deliver-complete order ${salesOrder.orderNumber} by owner override. Not sent yet: ${deliverCompleteOverride.notReady}. Reason: ${deliverCompleteOverride.reason}.`,
-            metadata: { salesOrderId: salesOrder.id, challanId: created.id, challanNumber: created.challanNumber, reason: deliverCompleteOverride.reason, notReady: deliverCompleteOverride.notReady },
-          },
-        });
-      }
-      return created;
-    }, { isolationLevel: 'Serializable', timeout: 30000 });
-    await this.notifications.create({
-      title: 'Partial challan created',
-      message: `${challan.challanNumber} created for ${job.customer?.name || 'customer'}. Dispatch only listed rows.`,
+      await saveReasonUse(tx, deliverCompleteOverride.reason, { entityType: 'DispatchChallan', entityId: created.id, actorUserId });
+    }
+    if (shades.mixed.length && shades.reason) {
+      const text = shades.mixed.map((row) => `${row.name}: ${row.shades.map((shade) => `Shade ${shade}`).join(' and ')}`).join('; ');
+      await tx.auditEvent.create({
+        data: {
+          id: ulid(), actorUserId, action: 'order.mixed_shades_sent', entityType: 'SalesOrder', entityId: salesOrder.id,
+          summary: `Two shades on slip ${created.challanNumber}. ${text}. Reason: ${shades.reason.text}.`,
+          metadata: { salesOrderId: salesOrder.id, challanId: created.id, challanNumber: created.challanNumber, reason: shades.reason.text, items: shades.mixed },
+        },
+      });
+      await saveReasonUse(tx, shades.reason, { entityType: 'DispatchChallan', entityId: created.id, actorUserId });
+    }
+    const notice = {
+      title: 'Dispatch slip made',
+      message: `${created.challanNumber} made for ${job.customer?.name || 'customer'} (${salesOrder.orderNumber}).`,
       type: 'challan_created',
       entityType: 'DispatchChallan',
-      entityId: challan.id,
-      href: '/dashboard/dispatch',
+      entityId: created.id,
+      href: `/dashboard/dispatch?search=${encodeURIComponent(created.challanNumber)}`,
       targetUserId: job.quote?.ownerId || job.ownerId || salesOrder.ownerId,
-      metadata: { dispatchJobId, quoteId: challan.quoteId },
-    });
-    // Two or more batches on one order line: warn on the challan (decision 6), never refuse.
-    return Object.assign(challan, { batchWarnings: await batchWarningsTx(this.prisma, challanLines) });
+      metadata: { dispatchJobId, quoteId: created.quoteId },
+    };
+    // Two or more batches on one order line: warn on the slip (decision 6), never refuse.
+    return { challan: Object.assign(created, { batchWarnings: await batchWarningsTx(tx, challanLines) }), notice, unsureShades: shades.unsure };
   }
 
-  async confirmDelivery(id: string, input: any, actorUserId: string) {
+  /** The proof saved with a delivery. A pickup has no driver, so the customer's signature is enough. */
+  private readProof(input: any, pickup: boolean) {
     const proofType = String(input?.proofType || 'manual').trim().toLowerCase();
     if (!['manual', 'otp', 'photo', 'signature', 'signed_challan'].includes(proofType)) throw new BadRequestException('Delivery proof type must be manual, OTP, photo, signature or signed challan');
     // The dispatch team closes a delivery with the signed challan copies from the party and from the
     // driver or transporter (client brief, 4 Dec 2026). A photo of the signed challan is optional.
     const partyChallanSigned = input?.partyChallanSigned === true;
-    const driverChallanSigned = input?.driverChallanSigned === true;
-    if (proofType === 'signed_challan' && (!partyChallanSigned || !driverChallanSigned)) {
-      throw new BadRequestException('Collect the signed challan from the party and from the driver or transporter before marking it delivered');
+    const driverChallanSigned = !pickup && input?.driverChallanSigned === true;
+    if (proofType === 'signed_challan' && (!partyChallanSigned || (!pickup && !driverChallanSigned))) {
+      throw new BadRequestException(pickup
+        ? 'Collect the slip signed by the customer before marking it handed over'
+        : 'Collect the signed challan from the party and from the driver or transporter before marking it delivered');
     }
-    const receivedByName = String(input?.receivedByName || '').trim() || (proofType === 'signed_challan' ? 'Party (signed challan)' : '');
+    const receivedByName = String(input?.receivedByName || '').trim().slice(0, 120) || (proofType === 'signed_challan' ? (pickup ? 'Customer' : 'Party') : '');
     if (!receivedByName) throw new BadRequestException('Recipient name is required to confirm delivery');
     const proofUrl = String(input?.proofUrl || '').trim() || null;
     if (['photo', 'signature'].includes(proofType) && !proofUrl) throw new BadRequestException(`${proofType} delivery proof requires an uploaded proof file`);
-    return this.updateChallanStatus(id, 'delivered', actorUserId, {
+    return {
       partyChallanSigned,
       driverChallanSigned,
       receivedByName,
@@ -1132,68 +1239,170 @@ export class DispatchService {
       longitude: input?.longitude == null ? null : Number(input.longitude),
       notes: String(input?.notes || '').trim(),
       capturedAt: new Date().toISOString(),
+    };
+  }
+
+  private saved<T>(work: (tx: any) => Promise<T>): Promise<T> {
+    return withSerializableRetry(() => this.prisma.$transaction(work, { isolationLevel: 'Serializable', timeout: 60000, maxWait: 10000 }), SAVE_TRIES, CONFLICT);
+  }
+
+  confirmDelivery(id: string, input: any, actorUserId: string, money: SlipMoney[] = []) {
+    return this.saved(async (tx) => {
+      const together = await this.loadedSlipsTx(tx, [id]);
+      const slip = await this.deliverTx(tx, id, input, actorUserId, this.moneyFor(money, [id]).get(id));
+      await this.assertLeftCompleteTx(tx, together);
+      return slip;
     });
   }
 
+  /** Slips of a load still in the godown, read before they are marked left. */
+  private loadedSlipsTx(tx: any, ids: string[]): Promise<any[]> {
+    return tx.dispatchChallan.findMany({ where: { id: { in: ids }, status: 'pending', loadId: { not: null } }, select: { salesOrderId: true, loadId: true } });
+  }
+
   /**
-   * Cancels a challan. Before it leaves: its lines go back to the pick so a new
-   * challan can be made; stock was never taken out. After a failed delivery: the
-   * goods are back, so stock is posted back in (re-reserved for the same order
-   * line) with a movement record, and the order line is no longer counted as sent.
+   * "Deliver complete only", checked again as goods leave: a load over two godowns has a slip for each,
+   * and one could go alone or after the other was cancelled. Everything ordered must have left with these
+   * slips, unless an owner gave a reason for that load.
    */
-  async cancelChallan(id: string, reasonInput: string, actorUserId: string) {
-    const reason = String(reasonInput || '').replace(/\s+/g, ' ').trim().slice(0, 500);
-    if (reason.length < 5) throw new BadRequestException('Say why this challan is being cancelled');
-    return this.prisma.$transaction(async (tx: any) => {
+  private async assertLeftCompleteTx(tx: any, slips: any[]) {
+    for (const { salesOrderId, loadId } of slips) {
+      const order = salesOrderId ? await tx.salesOrder.findUnique({ where: { id: salesOrderId }, select: { id: true, orderNumber: true, deliverComplete: true } }) : null;
+      if (!order?.deliverComplete) continue;
+      const load = await tx.dispatchLoad.findUnique({ where: { id: loadId }, select: { metadata: true } });
+      if (((load?.metadata as any)?.partSendOrders || []).includes(order.id)) continue;
+      const [lines, slipLines] = await Promise.all([
+        tx.salesOrderLine.findMany({ where: { salesOrderId: order.id, status: { not: 'cancelled' }, orderedQuantity: { gt: 0 } }, orderBy: { lineNo: 'asc' } }),
+        tx.dispatchLine.findMany({ where: { salesOrderId: order.id }, select: { salesOrderLineId: true, status: true, dispatchedQuantity: true, returnedQuantity: true } }),
+      ]) as [any[], any[]];
+      const products = new Map(((await tx.product.findMany({ where: { id: { in: lines.map((line) => line.productId).filter(Boolean) } } })) as any[]).map((row) => [row.id, row]));
+      const missing = lines.flatMap((line) => {
+        const product = line.productId ? products.get(line.productId) : null;
+        const left = Math.round(Number(line.orderedQuantity) * stockFactor(product) - customerCounts(line, slipLines.filter((row) => row.salesOrderLineId === line.id), product).sent);
+        return left > 0 ? [`${line.name} ${product ? sellingText(product, left) : left}`] : [];
+      });
+      if (missing.length) throw new BadRequestException(`${order.orderNumber} is set to deliver complete only. Still in the godown or to come: ${missing.join(', ')}. Mark all its slips together. If a slip was cancelled, cancel the others and make the load again.`);
+    }
+  }
+
+  /** Several slips delivered with one set of signatures: all of them, or none. */
+  confirmDeliveries(ids: string[], input: any, actorUserId: string, money: SlipMoney[] = []) {
+    const wanted = this.slipIds(ids);
+    const bySlip = this.moneyFor(money, wanted);
+    return this.saved(async (tx) => {
+      const rows: any[] = [];
+      const together = await this.loadedSlipsTx(tx, wanted);
+      for (const id of wanted) rows.push(await this.deliverTx(tx, id, input, actorUserId, bySlip.get(id)));
+      await this.assertLeftCompleteTx(tx, together);
+      return rows.map((row) => ({ id: row.id, challanNumber: row.challanNumber, status: row.status, money: row.money || null }));
+    });
+  }
+
+  /** Money given with some slips, one entry a slip. Rows with nothing typed are left out. */
+  private moneyFor(money: SlipMoney[] | undefined, slipIds: string[]): Map<string, SlipMoney> {
+    const out = new Map<string, SlipMoney>();
+    for (const row of money || []) {
+      if (!row || !(Number(row.amount) > 0)) continue;
+      if (!slipIds.includes(row.slipId)) throw new BadRequestException('Money was entered for a slip that is not being closed. Refresh and try again.');
+      if (out.has(row.slipId)) throw new BadRequestException('Enter the money for a slip once.');
+      out.set(row.slipId, row);
+    }
+    return out;
+  }
+
+  /** Money in the same save as the delivery. A slip closed before takes no more here: only the same press again is let through. */
+  private async takeMoneyTx(tx: any, slip: any, money: SlipMoney | undefined, closedBefore: boolean, actorUserId: string) {
+    if (!money) return slip;
+    if (closedBefore) {
+      const taken = await this.requests.takenAtDoorTx(tx, slip.id);
+      if (taken !== Math.round(Number(money.amount) * 100)) throw new BadRequestException(`${slip.challanNumber} is already closed${taken ? ` with ₹${(taken / 100).toLocaleString('en-IN')} entered` : ''}. Enter other money on the order.`);
+      return slip;
+    }
+    return Object.assign(slip, { money: await this.requests.takeAtDoorTx(tx, slip, money, actorUserId) });
+  }
+
+  /** The vehicle has left (or goes again after a failed delivery) for every slip given: all, or none. */
+  markSlipsLeft(ids: string[], actorUserId: string) {
+    const wanted = this.slipIds(ids);
+    return this.saved(async (tx) => {
+      const rows: any[] = [];
+      const together = await this.loadedSlipsTx(tx, wanted);
+      for (const id of wanted) rows.push(await this.markLeftTx(tx, id, actorUserId));
+      await this.assertLeftCompleteTx(tx, together);
+      return rows.map((row) => ({ id: row.id, challanNumber: row.challanNumber, status: row.status }));
+    });
+  }
+
+  private slipIds(ids: string[]) {
+    const wanted = Array.from(new Set((ids || []).map((id) => String(id || '').trim()).filter(Boolean)));
+    if (!wanted.length) throw new BadRequestException('Tick at least one slip.');
+    if (wanted.length > 60) throw new BadRequestException('Tick up to 60 slips at a time.');
+    return wanted;
+  }
+
+  /**
+   * Cancels a slip. Before it leaves: stock was never taken out, so its lines go back to the pick and a
+   * new slip can be made. After a failed delivery: the goods are back, so stock is posted back in
+   * (held again for the same order line) with a movement record, and the order line is no longer
+   * counted as sent. `releasePick` (the dispatch desk): the pick is closed too, because nobody works
+   * with pick lists there; the goods stay held and show under Ready to send.
+   */
+  cancelChallan(id: string, reasonInput: string, actorUserId: string, options: { releasePick?: boolean } = {}) {
+    return this.saved(async (tx: any) => {
       const challan = await tx.dispatchChallan.findUnique({ where: { id } });
-      if (!challan) throw new NotFoundException('Challan not found');
+      if (!challan) throw new NotFoundException('Slip not found');
       if (challan.status === 'cancelled') return challan;
+      const picked = await readReason(tx, 'slip_cancel', reasonInput, { min: 5, missing: 'Say why this slip is being cancelled' });
+      const reason = picked.text;
       if (challan.status === 'dispatched') throw new BadRequestException(`${challan.challanNumber} is out for delivery. Mark the delivery as failed first, then cancel it when the goods are back.`);
       if (!['pending', 'failed_delivery'].includes(challan.status)) throw new BadRequestException(`${challan.challanNumber} is ${challan.status} and cannot be cancelled`);
       const lines = await tx.dispatchLine.findMany({ where: { challanId: id } });
       // Goods already billed: cancelling would let them be sent and billed again.
-      const billed = lines.length ? await tx.salesInvoiceLine.findFirst({
-        where: { dispatchLineId: { in: lines.map((line: any) => line.id) }, salesInvoice: { status: { not: 'void' } } },
-        select: { salesInvoice: { select: { invoiceNumber: true } } },
-      }) : null;
-      if (billed) throw new BadRequestException(`${challan.challanNumber} is already billed on invoice ${billed.salesInvoice?.invoiceNumber || ''}. Void that invoice first, then cancel the challan.`);
+      await this.refuseIfBilledTx(tx, challan, lines, 'cancel the slip');
       const wasOut = challan.status === 'failed_delivery';
       if (wasOut) {
         await this.returnFailedDeliveryStockTx(tx, challan, lines, actorUserId, reason);
       } else {
         await tx.dispatchLine.updateMany({ where: { challanId: id }, data: { status: 'cancelled', updatedAt: new Date() } });
       }
-      // The pick is open again: a finished pick goes back to "completed" so a new challan can be made.
+      // The pick is open again: a finished pick goes back to "completed" so a new slip can be made.
       const pickLineIds = lines.map((line: any) => line.pickLineId).filter(Boolean);
-      if (pickLineIds.length) {
+      if (pickLineIds.length && !wasOut) {
         const pickLines = await tx.pickLine.findMany({ where: { id: { in: pickLineIds } }, select: { pickListId: true } });
         const pickIds = Array.from(new Set(pickLines.map((row: any) => row.pickListId)));
-        if (!wasOut) await tx.pickList.updateMany({ where: { id: { in: pickIds }, status: 'challan_created' }, data: { status: 'completed', updatedAt: new Date() } });
+        await tx.pickList.updateMany({ where: { id: { in: pickIds }, status: 'challan_created' }, data: { status: 'completed', updatedAt: new Date() } });
+        if (options.releasePick && challan.salesOrderId) await this.freeOpenPicksTx(tx, challan.salesOrderId, actorUserId, `slip ${challan.challanNumber} cancelled`);
       }
       await tx.shipment.updateMany({ where: { challanId: id }, data: { status: 'cancelled', updatedAt: new Date() } });
-      const updated = await tx.dispatchChallan.update({
-        where: { id },
-        data: { status: 'cancelled', remarks: [String(challan.remarks || '').trim(), `Cancelled: ${reason}`].filter(Boolean).join('\n'), updatedAt: new Date() },
-      });
+      const [updated] = await cancelSlipsTx(tx, [challan], actorUserId, `Cancelled: ${reason}`);
       await this.refreshJobStatusTx(tx, challan.dispatchJobId);
       await tx.auditEvent.create({ data: {
         id: ulid(), actorUserId, action: 'dispatch_challan.cancel', entityType: 'DispatchChallan', entityId: id,
         summary: `Cancelled ${challan.challanNumber}${wasOut ? ' after a failed delivery; stock taken back' : ''}`,
         metadata: { reason, statusWas: challan.status, stockReturned: wasOut, lineCount: lines.length },
       } });
+      await saveReasonUse(tx, picked, { entityType: 'DispatchChallan', entityId: id, actorUserId });
       return updated;
-    }, { isolationLevel: 'Serializable', timeout: 60000 });
+    });
   }
 
-  /** The delivery did not happen. Goods are still on the books as sent until the challan is cancelled or sent again. */
-  async reportFailedDelivery(id: string, reasonInput: string, actorUserId: string) {
-    const reason = String(reasonInput || '').replace(/\s+/g, ' ').trim().slice(0, 500);
-    if (reason.length < 5) throw new BadRequestException('Say why the delivery failed');
-    return this.prisma.$transaction(async (tx: any) => {
+  private async refuseIfBilledTx(tx: any, challan: any, lines: any[], action: string) {
+    const billed = lines.length ? await tx.salesInvoiceLine.findFirst({
+      where: { dispatchLineId: { in: lines.map((line: any) => line.id) }, salesInvoice: { status: { not: 'void' } } },
+      select: { salesInvoice: { select: { invoiceNumber: true } } },
+    }) : null;
+    if (billed) throw new BadRequestException(`${challan.challanNumber} is already billed on invoice ${billed.salesInvoice?.invoiceNumber || ''}. Cancel that invoice first, then ${action}.`);
+  }
+
+  /** The delivery did not happen. Goods are still on the books as sent until the slip is cancelled or sent again. */
+  reportFailedDelivery(id: string, reasonInput: string, actorUserId: string) {
+    return this.saved(async (tx: any) => {
       const challan = await tx.dispatchChallan.findUnique({ where: { id } });
-      if (!challan) throw new NotFoundException('Challan not found');
+      if (!challan) throw new NotFoundException('Slip not found');
       if (challan.status === 'failed_delivery') return challan;
-      if (challan.status !== 'dispatched') throw new BadRequestException(`${challan.challanNumber} is ${challan.status}; only a challan out for delivery can fail`);
+      const picked = await readReason(tx, 'delivery_failed', reasonInput, { min: 5, missing: 'Say why the delivery failed' });
+      const reason = picked.text;
+      if (challan.status !== 'dispatched') throw new BadRequestException(`${challan.challanNumber} is ${challan.status}; only a slip out for delivery can fail`);
       await tx.dispatchLine.updateMany({ where: { challanId: id, status: 'dispatched' }, data: { status: 'failed_delivery', updatedAt: new Date() } });
       await tx.shipment.updateMany({ where: { challanId: id }, data: { status: 'failed_delivery', updatedAt: new Date() } });
       const updated = await tx.dispatchChallan.update({
@@ -1205,13 +1414,254 @@ export class DispatchService {
         id: ulid(), actorUserId, action: 'dispatch_challan.failed_delivery', entityType: 'DispatchChallan', entityId: id,
         summary: `Delivery failed for ${challan.challanNumber}`, metadata: { reason },
       } });
+      await saveReasonUse(tx, picked, { entityType: 'DispatchChallan', entityId: id, actorUserId });
       return updated;
-    }, { isolationLevel: 'Serializable', timeout: 30000 });
+    });
+  }
+
+  /**
+   * "Not all delivered": the customer kept part of a slip and the rest came back. Good pieces go into
+   * stock, held for the same order line. Broken pieces are set aside as damaged and the order waits for
+   * new ones (first in line). The slip line is split: one row for what the customer kept, delivered, and
+   * one `returned` row for what came back. Invoices, dues, returns and counts already leave returned
+   * rows out, so they all read what the customer really has. The order's total does not change: they
+   * still owe for what they ordered.
+   */
+  confirmPartDelivery(id: string, rows: PartDeliveryLine[], reasonInput: string, proofInput: any, actorUserId: string, money: SlipMoney[] = []) {
+    const collected = this.moneyFor(money, [id]).get(id);
+    return this.saved(async (tx: any) => {
+      const challan = await tx.dispatchChallan.findUnique({ where: { id }, include: { customer: true } });
+      if (!challan) throw new NotFoundException('Slip not found');
+      const lines = await tx.dispatchLine.findMany({ where: { challanId: id }, orderBy: { createdAt: 'asc' } }) as any[];
+      // Pressed twice: the first save stands.
+      if (challan.status === 'delivered' && lines.some((line) => line.cameBackGood || line.cameBackDamaged)) return this.takeMoneyTx(tx, challan, collected, true, actorUserId);
+      if (challan.status !== 'dispatched') throw new BadRequestException(`${challan.challanNumber} is not out for delivery any more. Refresh the list.`);
+      const proof = this.readProof(proofInput, challan.transportMode === 'self_pickup');
+      const back = new Map<string, { good: number; damaged: number }>();
+      for (const row of rows || []) {
+        const line = lines.find((item) => item.id === String(row.dispatchLineId || ''));
+        if (!line) throw new BadRequestException(`An item given is not on ${challan.challanNumber}.`);
+        const good = this.wholeQty(row.cameBackGood, `${line.name}, came back`);
+        const damaged = this.wholeQty(row.cameBackDamaged, `${line.name}, broken`);
+        if (good + damaged > Number(line.dispatchedQuantity || 0)) {
+          const product = line.productId ? await tx.product.findUnique({ where: { id: line.productId } }) : null;
+          throw new BadRequestException(`${line.name}: only ${isAreaStock(product) ? sellingText(product, line.dispatchedQuantity) : line.dispatchedQuantity} went out on this slip.`);
+        }
+        if (good + damaged > 0) back.set(line.id, { good, damaged });
+      }
+      if (!back.size) throw new BadRequestException('Enter what came back, or mark the slip delivered.');
+      if (lines.every((line) => { const row = back.get(line.id); return row && row.good + row.damaged === Number(line.dispatchedQuantity || 0); })) {
+        throw new BadRequestException('Everything came back. Use "Delivery failed" for this slip.');
+      }
+      const picked = await readReason(tx, 'delivery_short', reasonInput, { min: 5, missing: 'Choose why it was not all delivered' });
+      await this.refuseIfBilledTx(tx, challan, lines.filter((line) => back.has(line.id)), 'record what came back');
+
+      const order = challan.salesOrderId ? await tx.salesOrder.findUnique({ where: { id: challan.salesOrderId } }) : null;
+      const orderLive = Boolean(order) && !['cancelled', 'closed'].includes(String(order.status || ''));
+      const freed: string[] = [];
+      const waiting: string[] = [];
+      const summary: string[] = [];
+      const units = new Set<string>();
+      let total = 0;
+      for (const line of lines) {
+        const row = back.get(line.id);
+        if (!row) continue;
+        const count = row.good + row.damaged;
+        const kept = Number(line.dispatchedQuantity || 0) - count;
+        const product = line.productId ? await tx.product.findUnique({ where: { id: line.productId } }) : null;
+        const words = (quantity: number) => (product ? sellingText(product, quantity) : `${quantity}`);
+        summary.push(`${line.name}: ${[row.good ? `${words(row.good)} back in stock` : '', row.damaged ? `${words(row.damaged)} broken` : ''].filter(Boolean).join(', ')}`);
+        units.add(product ? String(product.baseUom || 'PC').toUpperCase() : 'special');
+        total += count;
+        let metadata = line.metadata && typeof line.metadata === 'object' ? { ...(line.metadata as any) } : {};
+        let cameBackMetadata: any = { ...metadata, splitFrom: line.id };
+        if (line.productId) {
+          const result = await this.takeBackStockTx(tx, { challan, line, good: row.good, damaged: row.damaged, holdForOrder: orderLive, actorUserId, reason: picked.text });
+          metadata = { ...metadata, lotAllocations: result.kept };
+          cameBackMetadata = { ...cameBackMetadata, lotAllocations: result.back };
+          freed.push(...result.freed);
+          if (row.damaged && orderLive && line.salesOrderLineId) {
+            await this.waitForReplacementTx(tx, { order, product, challan, salesOrderLineId: line.salesOrderLineId, dispatchLineId: line.id, quantity: row.damaged });
+            waiting.push(line.productId);
+          }
+        } else if (line.salesOrderLineId) {
+          await this.takeBackSpecialTx(tx, { order: orderLive ? order : null, challan, line, good: row.good, damaged: row.damaged, actorUserId, reason: picked.text });
+        }
+        const cameBack = { orderedQuantity: count, packedQuantity: count, dispatchedQuantity: count, cameBackGood: row.good, cameBackDamaged: row.damaged, status: 'returned', metadata: cameBackMetadata, updatedAt: new Date() };
+        if (kept) {
+          await tx.dispatchLine.update({ where: { id: line.id }, data: { orderedQuantity: kept, packedQuantity: kept, dispatchedQuantity: kept, metadata, updatedAt: new Date() } });
+          const { id: _id, createdAt, updatedAt: _updatedAt, ...same } = line;
+          await tx.dispatchLine.create({ data: { ...same, ...cameBack, id: ulid(), createdAt } });
+        } else {
+          await tx.dispatchLine.update({ where: { id: line.id }, data: cameBack });
+        }
+        // A pick line still open for a later slip no longer covers what came back.
+        if (line.pickLineId) {
+          const pickLine = await tx.pickLine.findUnique({ where: { id: line.pickLineId } });
+          if (pickLine && !DEAD_PICK_LINE.includes(pickLine.status) && Number(pickLine.requestedQuantity) > count) {
+            const less = (value: unknown) => Math.max(0, Number(value || 0) - count);
+            await tx.pickLine.update({ where: { id: pickLine.id }, data: { requestedQuantity: less(pickLine.requestedQuantity), pickedQuantity: less(pickLine.pickedQuantity), packedQuantity: less(pickLine.packedQuantity), updatedAt: new Date() } });
+          }
+        }
+      }
+
+      const slipLines = (Array.isArray(challan.lines) ? challan.lines : []).map((entry: any) => {
+        const line = lines.find((item) => (entry.pickLineId ? item.pickLineId === entry.pickLineId : !item.pickLineId && item.salesOrderLineId === entry.salesOrderLineId));
+        const row = line ? back.get(line.id) : null;
+        return row ? { ...entry, cameBackGood: row.good, cameBackDamaged: row.damaged } : entry;
+      });
+      await tx.dispatchChallan.update({
+        where: { id },
+        data: { lines: slipLines, remarks: [String(challan.remarks || '').trim(), `Not all delivered: ${picked.text}`].filter(Boolean).join('\n'), updatedAt: new Date() },
+      });
+      // The sent counts come down first: closing the slip reads them for the order's status.
+      await this.recountOrderLinesTx(tx, challan, lines.filter((line) => back.has(line.id)));
+      const updated = await this.closeDeliveryTx(tx, id, { ...proof, notes: [proof.notes, `Not all delivered: ${picked.text}`].filter(Boolean).join('. ') }, actorUserId);
+      await fillBackordersForProductsTx(tx, [...freed, ...waiting], { actorUserId, source: 'failed_delivery', sourceDocumentNo: challan.challanNumber });
+      await this.refreshJobStatusTx(tx, challan.dispatchJobId);
+      const text = `${challan.challanNumber} was not all delivered. ${summary.join('; ')}. Reason: ${picked.text}.`;
+      await tx.auditEvent.create({ data: {
+        id: ulid(), actorUserId, action: 'dispatch_challan.part_delivered', entityType: 'DispatchChallan', entityId: id, summary: text.slice(0, 1000),
+        metadata: { reason: picked.text, salesOrderId: challan.salesOrderId, lines: Array.from(back, ([dispatchLineId, row]) => ({ dispatchLineId, ...row })) },
+      } });
+      await saveReasonUse(tx, picked, { entityType: 'DispatchChallan', entityId: id, actorUserId, ...(units.size === 1 && !units.has('special') ? { quantity: total, unit: Array.from(units)[0] } : {}) });
+      const about = { title: 'Not all delivered', message: `${text} The rest is still owed on ${order?.orderNumber || 'the order'}.`.slice(0, 1000), type: 'dispatch_part_delivered', entityType: 'DispatchChallan', entityId: id, href: challan.salesOrderId ? `/dashboard/orders/${challan.salesOrderId}` : '/dashboard/dispatch', metadata: { salesOrderId: challan.salesOrderId } };
+      await tx.notification.createMany({ data: [
+        ...(order?.ownerId ? [{ id: ulid(), ...about, targetUserId: order.ownerId }] : []),
+        { id: ulid(), ...about, targetRole: 'owner' },
+      ] });
+      await this.takeMoneyTx(tx, updated, collected, false, actorUserId);
+      return updated;
+    });
+  }
+
+  /** Puts goods of one sent line back: good pieces held again for the order when it is live, broken ones as damaged. */
+  private async takeBackStockTx(tx: any, args: { challan: any; line: any; good: number; damaged: number; holdForOrder: boolean; actorUserId: string; reason: string }) {
+    const { challan, line, actorUserId } = args;
+    const sent: any[] = Array.isArray(line.metadata?.lotAllocations) && line.metadata.lotAllocations.length
+      ? line.metadata.lotAllocations
+      : line.lotId && line.locationId ? [{ lotId: line.lotId, locationId: line.locationId, quantity: Number(line.dispatchedQuantity || 0) }] : [];
+    const kept: any[] = [];
+    const back: any[] = [];
+    const freed: string[] = [];
+    let good = args.good;
+    let damaged = args.damaged;
+    for (const allocation of mergeBatches(sent)) {
+      let left = Number(allocation.quantity || 0);
+      for (const kind of ['good', 'damaged'] as const) {
+        const quantity = Math.min(left, kind === 'good' ? good : damaged);
+        if (quantity <= 0 || !allocation.lotId || !allocation.locationId) continue;
+        left -= quantity;
+        if (kind === 'good') good -= quantity; else damaged -= quantity;
+        back.push({ lotId: allocation.lotId, locationId: allocation.locationId, quantity });
+        const hold = kind === 'good' && args.holdForOrder && line.salesOrderLineId ? await this.lastHoldTx(tx, line.salesOrderLineId, allocation) : null;
+        await applyLotStockPostingTx(tx, {
+          productId: line.productId, lotId: String(allocation.lotId), locationId: String(allocation.locationId),
+          idempotencyKey: `part-delivery:${challan.id}:${line.id}:${allocation.lotId}:${allocation.locationId}:${kind}`,
+          type: kind === 'good' ? 'part_delivery_return' : 'part_delivery_damaged', direction: 'in', quantity,
+          onHandDelta: quantity, reservedDelta: hold ? quantity : 0, damagedDelta: kind === 'damaged' ? quantity : 0,
+          reason: `${kind === 'good' ? 'Came back' : 'Came back broken'} from ${challan.challanNumber}: ${args.reason}`, createdBy: actorUserId,
+          relatedQuoteId: challan.quoteId, relatedChallanId: challan.id,
+          referenceType: 'DispatchChallan', referenceId: challan.id, sourceDocumentNo: challan.challanNumber,
+          metadata: { dispatchLineId: line.id, salesOrderLineId: line.salesOrderLineId, reReserved: Boolean(hold) },
+        });
+        if (hold) await this.holdAgainTx(tx, hold, quantity);
+        else if (kind === 'good') freed.push(line.productId);
+      }
+      if (left > 0) kept.push({ ...allocation, quantity: left });
+    }
+    if (good > 0 || damaged > 0) throw new BadRequestException(`${line.sku}: could not find the batches it was sent from, so its stock cannot be taken back automatically`);
+    return { kept, back, freed };
+  }
+
+  /** The order line's latest hold on a batch it was sent from: what comes back is held there again. */
+  private lastHoldTx(tx: any, salesOrderLineId: string, allocation: any) {
+    return tx.lotReservation.findFirst({
+      where: { salesOrderLineId, lotId: String(allocation.lotId), locationId: String(allocation.locationId) },
+      orderBy: { updatedAt: 'desc' },
+    });
+  }
+
+  private async holdAgainTx(tx: any, lotReservation: any, quantity: number) {
+    const heldNow = lotReservation.status === 'reserved' ? Number(lotReservation.quantity || 0) : 0;
+    await tx.lotReservation.update({ where: { id: lotReservation.id }, data: { quantity: heldNow + quantity, status: 'reserved', releasedAt: null, updatedAt: new Date() } });
+    const reservation = await tx.reservation.findUnique({ where: { id: lotReservation.reservationId } });
+    const reservationNow = reservation && reservation.status === 'reserved' ? Number(reservation.quantity || 0) : 0;
+    await tx.reservation.update({ where: { id: lotReservation.reservationId }, data: { quantity: reservationNow + quantity, status: 'reserved', updatedAt: new Date() } });
+  }
+
+  /**
+   * Broken pieces: the order waits for the same quantity again, before newer orders, and it shows as to be
+   * bought. A box-only tile is bought and received in full boxes, so its need is a full box; the order
+   * takes only what it waits for and the rest of the box comes in as free stock.
+   */
+  private async waitForReplacementTx(tx: any, args: { order: any; product: any; challan: any; salesOrderLineId: string; dispatchLineId: string; quantity: number }) {
+    const { order, product, challan } = args;
+    const pack = product.allowLoose ? 1 : stockFactor(product);
+    const reservation = await tx.reservation.create({
+      data: {
+        id: ulid(), quoteId: order.quoteId || null, salesOrderId: order.id, salesOrderLineId: args.salesOrderLineId, productId: product.id,
+        quantity: args.quantity, status: 'backordered', owed: true, metadata: { brokenOnDelivery: { challanId: challan.id, challanNumber: challan.challanNumber } }, updatedAt: new Date(),
+      },
+    });
+    await tx.purchaseDemand.create({
+      data: {
+        id: ulid(), sourceType: 'backorder_reservation', sourceLineKey: `reservation:${reservation.id}`,
+        sourceOrderId: order.id, sourceQuoteId: order.quoteId || null, sourceReservationId: reservation.id,
+        customerId: order.customerId, ownerId: order.ownerId, productId: product.id, sku: product.sku, name: product.name,
+        category: product.category, brand: product.brand, finish: product.finish, unit: String(product.baseUom || 'PC').toUpperCase(),
+        quantity: Math.ceil(args.quantity / pack) * pack, status: 'open', vendorName: product.brand || null,
+        notes: `${order.orderNumber}: replaces pieces that came back broken from ${challan.challanNumber}`,
+        metadata: { orderNumber: order.orderNumber, salesOrderLineId: args.salesOrderLineId, challanId: challan.id, ...(pack > 1 ? { buyInPacksOf: pack } : {}) }, updatedAt: new Date(),
+      },
+    });
+  }
+
+  /** The same for goods bought only for this order, which have no stock record. */
+  private async takeBackSpecialTx(tx: any, args: { order: any; challan: any; line: any; good: number; damaged: number; actorUserId: string; reason: string }) {
+    const { challan, line, order } = args;
+    const orderLine = await tx.salesOrderLine.findUnique({ where: { id: line.salesOrderLineId } });
+    if (!orderLine) return;
+    await tx.salesOrderLine.update({ where: { id: orderLine.id }, data: {
+      dispatchedQuantity: Math.max(0, Number(orderLine.dispatchedQuantity || 0) - args.good - args.damaged),
+      allocatedQuantity: Number(orderLine.allocatedQuantity || 0) + args.good,
+      backorderedQuantity: Number(orderLine.backorderedQuantity || 0) + args.damaged,
+      status: 'partial_dispatched', updatedAt: new Date(),
+    } });
+    await tx.stockLedgerEntry.create({ data: {
+      id: ulid(), productId: null, locationId: null, type: 'special_order_return', quantity: args.good + args.damaged, direction: 'in',
+      referenceType: 'DispatchChallan', referenceId: challan.id, sourceDocumentNo: challan.challanNumber,
+      reason: `Special-order goods back from ${challan.challanNumber}: ${args.reason}`, createdBy: args.actorUserId,
+      metadata: { dispatchLineId: line.id, salesOrderLineId: orderLine.id, sku: line.sku, good: args.good, damaged: args.damaged },
+    } });
+    if (!args.damaged || !order) return;
+    const first = await tx.purchaseDemand.findFirst({ where: { sourceOrderId: order.id, sourceType: 'tile_special_order', sku: orderLine.sku }, orderBy: { createdAt: 'asc' } });
+    if (!first) return;
+    await tx.purchaseDemand.create({ data: {
+      id: ulid(), sourceType: 'tile_special_order', sourceLineKey: `replace:${line.id}`, sourceOrderId: order.id, sourceQuoteId: order.quoteId || null,
+      customerId: order.customerId, ownerId: order.ownerId, sku: first.sku, name: first.name, category: first.category, brand: first.brand, finish: first.finish, unit: first.unit,
+      quantity: args.damaged, status: 'open', vendorName: first.vendorName, preferredVendorId: first.preferredVendorId,
+      notes: `${order.orderNumber}: replaces pieces that came back broken from ${challan.challanNumber}`,
+      metadata: { orderNumber: order.orderNumber, salesOrderLineId: orderLine.id, challanId: challan.id }, updatedAt: new Date(),
+    } });
+  }
+
+  /** Sent, held and waiting counts of the order lines, from their slips and holds (stock items only). */
+  private async recountOrderLinesTx(tx: any, challan: any, lines: any[]) {
+    for (const orderLineId of new Set(lines.filter((line) => line.productId && line.salesOrderLineId).map((line) => String(line.salesOrderLineId)))) {
+      const orderLine = await tx.salesOrderLine.findUnique({ where: { id: orderLineId } });
+      if (!orderLine) continue;
+      const product = orderLine.productId ? await tx.product.findUnique({ where: { id: orderLine.productId } }) : null;
+      const sent = await tx.dispatchLine.aggregate({ where: { salesOrderLineId: orderLineId, status: { in: SENT_LINE } }, _sum: { dispatchedQuantity: true } });
+      const dispatchedQuantity = Math.min(Number(orderLine.orderedQuantity || 0), toSellingQtyFloor(product, sent._sum?.dispatchedQuantity));
+      await tx.salesOrderLine.update({ where: { id: orderLineId }, data: { dispatchedQuantity, updatedAt: new Date() } });
+      if (!challan.quoteId) await refreshOrderLineStockTx(tx, orderLineId, product);
+    }
+    if (challan.quoteId) await syncSalesOrderLinesForQuoteTx(tx, challan.quoteId);
   }
 
   /** Posts the goods of a failed delivery back into stock, held again for the same order line. */
   private async returnFailedDeliveryStockTx(tx: any, challan: any, lines: any[], actorUserId: string, reason: string) {
-    const touchedOrderLines = new Set<string>();
     const order = challan.salesOrderId ? await tx.salesOrder.findUnique({ where: { id: challan.salesOrderId } }) : null;
     // A cancelled order gets nothing held back: its goods come back as free stock.
     const orderLive = !order || !['cancelled', 'closed'].includes(String(order.status || ''));
@@ -1225,15 +1675,11 @@ export class DispatchService {
           ? line.metadata.lotAllocations
           : line.lotId && line.locationId ? [{ lotId: line.lotId, locationId: line.locationId, quantity }] : [];
         let left = quantity;
-        for (const allocation of allocations) {
+        for (const allocation of mergeBatches(allocations)) {
           const back = Math.min(left, Number(allocation.quantity || 0));
           if (back <= 0 || !allocation.lotId || !allocation.locationId) continue;
           left -= back;
-          const lotReservation = line.salesOrderLineId && orderLive ? await tx.lotReservation.findFirst({
-            where: { salesOrderLineId: line.salesOrderLineId, lotId: String(allocation.lotId), locationId: String(allocation.locationId) },
-            include: { reservation: true },
-            orderBy: { updatedAt: 'desc' },
-          }) : null;
+          const lotReservation = line.salesOrderLineId && orderLive ? await this.lastHoldTx(tx, line.salesOrderLineId, allocation) : null;
           await applyLotStockPostingTx(tx, {
             productId: line.productId, lotId: String(allocation.lotId), locationId: String(allocation.locationId),
             idempotencyKey: `failed-delivery-return:${challan.id}:${line.id}:${allocation.lotId}:${allocation.locationId}`,
@@ -1245,11 +1691,7 @@ export class DispatchService {
             metadata: { dispatchLineId: line.id, salesOrderLineId: line.salesOrderLineId, reReserved: Boolean(lotReservation) },
           });
           if (lotReservation) {
-            const heldNow = lotReservation.status === 'reserved' ? Number(lotReservation.quantity || 0) : 0;
-            await tx.lotReservation.update({ where: { id: lotReservation.id }, data: { quantity: heldNow + back, status: 'reserved', releasedAt: null, updatedAt: new Date() } });
-            const reservation = await tx.reservation.findUnique({ where: { id: lotReservation.reservationId } });
-            const reservationNow = reservation && reservation.status === 'reserved' ? Number(reservation.quantity || 0) : 0;
-            await tx.reservation.update({ where: { id: lotReservation.reservationId }, data: { quantity: reservationNow + back, status: 'reserved', updatedAt: new Date() } });
+            await this.holdAgainTx(tx, lotReservation, back);
           } else {
             freedProducts.push(line.productId);
           }
@@ -1279,131 +1721,91 @@ export class DispatchService {
         });
       }
       await tx.dispatchLine.update({ where: { id: line.id }, data: { status: 'returned', returnedQuantity: quantity, updatedAt: new Date() } });
-      if (line.salesOrderLineId && line.productId) touchedOrderLines.add(line.salesOrderLineId);
     }
     // Sent counts on the order lines no longer include the goods that came back.
-    for (const orderLineId of touchedOrderLines) {
-      const orderLine = await tx.salesOrderLine.findUnique({ where: { id: orderLineId } });
-      if (!orderLine) continue;
-      const product = orderLine.productId ? await tx.product.findUnique({ where: { id: orderLine.productId } }) : null;
-      const sent = await tx.dispatchLine.aggregate({ where: { salesOrderLineId: orderLineId, status: { in: ['dispatched', 'delivered', 'failed_delivery'] } }, _sum: { dispatchedQuantity: true } });
-      const dispatchedQuantity = Math.min(Number(orderLine.orderedQuantity || 0), Math.floor(Number(sent._sum?.dispatchedQuantity || 0) / stockFactor(product) + 1e-9));
-      await tx.salesOrderLine.update({ where: { id: orderLineId }, data: { dispatchedQuantity, updatedAt: new Date() } });
-      if (!challan.quoteId) await refreshOrderLineStockTx(tx, orderLineId, product);
-    }
-    if (challan.quoteId) await syncSalesOrderLinesForQuoteTx(tx, challan.quoteId);
+    await this.recountOrderLinesTx(tx, challan, lines);
     // Goods that came back free (no live hold to return to) go to waiting orders first.
     await fillBackordersForProductsTx(tx, freedProducts, { actorUserId, source: 'failed_delivery' });
   }
 
-  async updateChallanStatus(id: string, status: string, actorUserId = 'system', deliveryProof?: any) {
-    const challan = await this.prisma.dispatchChallan.findUnique({ where: { id } });
-    if (!challan) throw new NotFoundException('Challan not found');
-    if (challan.status === status) return challan as any;
+  async updateChallanStatus(id: string, status: string, actorUserId = 'system'): Promise<any> {
     // Cancelling and failed delivery move stock and pick lists, and need a reason.
     if (status === 'cancelled') return this.cancelChallan(id, 'Cancelled from the challan status', actorUserId);
     if (status === 'failed_delivery') return this.reportFailedDelivery(id, 'Delivery reported as failed', actorUserId);
-
-    const allowedTransitions: Record<string, string[]> = {
-      pending: ['dispatched', 'cancelled'],
-      dispatched: ['delivered', 'failed_delivery'],
-      failed_delivery: ['dispatched', 'cancelled'],
-    };
-    if (!(allowedTransitions[challan.status] || []).includes(status)) {
-      throw new BadRequestException(`Challan cannot move from ${challan.status} to ${status}`);
-    }
-    if (status === 'delivered' && !deliveryProof) throw new BadRequestException('Use delivery confirmation with recipient proof to mark a challan delivered');
-
-    if (status === 'dispatched' && challan.status === 'pending') {
-      const job = await this.prisma.dispatchJob.findUnique({ where: { id: challan.dispatchJobId } }).catch(() => null);
-      if (job) await this.assertDispatchableLines(this.normalizeLines((challan as any).lines) || [], job, { excludeChallanId: challan.id });
-    }
-    
-    const data: any = { status };
     if (status === 'dispatched') {
-      data.dispatchedAt = new Date();
-    } else if (status === 'delivered') {
-      data.deliveredAt = new Date();
-      data.proof = deliveryProof;
-    }
-    
-    return this.prisma.$transaction(async (tx) => {
-      const current = await tx.dispatchChallan.findUnique({ where: { id } });
-      if (!current) throw new NotFoundException('Challan not found');
-      if (current.status === status) return current;
-
-      let updated: any = current;
-      if (status === 'dispatched') {
-        if (current.status === 'failed_delivery') {
-          updated = await tx.dispatchChallan.update({ where: { id }, data });
-          // Sent again after a failed attempt: the lines are on the road again.
-          await tx.dispatchLine.updateMany({ where: { challanId: id, status: 'failed_delivery' }, data: { status: 'dispatched', updatedAt: new Date() } });
-          await tx.shipment.updateMany({ where: { challanId: id }, data: { status: 'dispatched', updatedAt: new Date() } });
-          await this.refreshJobStatusTx(tx, updated.dispatchJobId);
-        } else {
-        const claimed = await tx.dispatchChallan.updateMany({ where: { id, status: 'pending' }, data });
-        updated = await tx.dispatchChallan.findUnique({ where: { id } });
-        if (claimed.count !== 1) return updated;
-        await this.consumeInventoryForChallan(tx, updated as any);
-        await tx.shipment.updateMany({
-          where: { challanId: updated.id },
-          data: { status: 'dispatched', dispatchedAt: new Date(), updatedAt: new Date() },
-        }).catch(() => null);
-        await tx.dispatchLine.updateMany({
-          where: { challanId: updated.id, status: 'packed' },
-          data: { status: 'dispatched', updatedAt: new Date() },
-        }).catch(() => null);
-        await this.refreshJobStatusTx(tx, updated.dispatchJobId);
-        const job = await tx.dispatchJob.findUnique({ where: { id: updated.dispatchJobId }, include: { quote: true, customer: true, salesOrder: true } as any } as any).catch(() => null) as any;
-        if (job?.quote?.ownerId || job?.ownerId) {
-          await tx.notification.create({
-            data: {
-              id: ulid(),
-              title: 'Items dispatched',
-              message: `${updated.challanNumber} has been dispatched for ${job.customer?.name || 'customer'}.`,
-              type: 'dispatch_dispatched',
-              entityType: 'DispatchChallan',
-              entityId: updated.id,
-              href: `/dashboard/dispatch?search=${encodeURIComponent(job.salesOrder?.orderNumber || job.customer?.name || "")}`,
-              targetUserId: job.quote?.ownerId || job.ownerId,
-              metadata: { quoteId: updated.quoteId },
-            },
-          }).catch(() => null);
-        }
-        }
-      } else if (status === 'delivered') {
-        updated = await tx.dispatchChallan.update({ where: { id }, data });
-        await this.markChallanDeliveredTx(tx, updated as any, actorUserId);
-        await this.refreshJobStatusTx(tx, updated.dispatchJobId);
-        const job = await tx.dispatchJob.findUnique({ where: { id: updated.dispatchJobId }, include: { quote: true, customer: true, salesOrder: true } as any } as any).catch(() => null) as any;
-        if (job?.quote?.ownerId || job?.ownerId) {
-          await tx.notification.create({
-            data: {
-              id: ulid(),
-              title: 'Delivery completed',
-              message: `${updated.challanNumber} has been marked delivered for ${job.customer?.name || 'customer'}.`,
-              type: 'dispatch_delivered',
-              entityType: 'DispatchChallan',
-              entityId: updated.id,
-              href: `/dashboard/dispatch?search=${encodeURIComponent(job.salesOrder?.orderNumber || job.customer?.name || "")}`,
-              targetUserId: job.quote?.ownerId || job.ownerId,
-              metadata: { quoteId: updated.quoteId },
-            },
-          }).catch(() => null);
-        }
-      } else {
-        updated = await tx.dispatchChallan.update({ where: { id }, data });
-      }
-
-      await tx.auditEvent.create({
-        data: {
-          id: ulid(), actorUserId, action: `dispatch_challan.${status}`, entityType: 'DispatchChallan', entityId: id,
-          summary: `${updated.challanNumber} marked ${status}`, metadata: status === 'delivered' ? { proofType: deliveryProof?.proofType, receivedByName: deliveryProof?.receivedByName } : {},
-        },
+      return this.saved(async (tx) => {
+        const together = await this.loadedSlipsTx(tx, [id]);
+        const slip = await this.markLeftTx(tx, id, actorUserId);
+        await this.assertLeftCompleteTx(tx, together);
+        return slip;
       });
+    }
+    const challan = await this.prisma.dispatchChallan.findUnique({ where: { id } });
+    if (!challan) throw new NotFoundException('Slip not found');
+    if (challan.status === status) return challan;
+    if (status === 'delivered') throw new BadRequestException('Use delivery confirmation with recipient proof to mark a challan delivered');
+    throw new BadRequestException(`Challan cannot move from ${challan.status} to ${status}`);
+  }
 
-      return updated;
-    }, { isolationLevel: 'Serializable', timeout: 30000 });
+  /** The slip's vehicle has left. First time: stock goes out. After a failed delivery: the goods go again, no stock moves. */
+  async markLeftTx(tx: any, id: string, actorUserId: string) {
+    const challan = await tx.dispatchChallan.findUnique({ where: { id } });
+    if (!challan) throw new NotFoundException('Slip not found');
+    if (challan.status === 'dispatched') return challan;
+    if (!['pending', 'failed_delivery'].includes(challan.status)) throw new BadRequestException(`${challan.challanNumber} is ${challan.status}. Refresh the list.`);
+    const now = new Date();
+    const updated = await tx.dispatchChallan.update({ where: { id }, data: { status: 'dispatched', dispatchedAt: now, updatedAt: now } });
+    if (challan.status === 'failed_delivery') {
+      // Sent again after a failed attempt: the lines are on the road again.
+      await tx.dispatchLine.updateMany({ where: { challanId: id, status: 'failed_delivery' }, data: { status: 'dispatched', updatedAt: now } });
+      await tx.shipment.updateMany({ where: { challanId: id }, data: { status: 'dispatched', updatedAt: now } });
+      await this.refreshJobStatusTx(tx, challan.dispatchJobId);
+    } else {
+      const job = await tx.dispatchJob.findUnique({ where: { id: challan.dispatchJobId }, include: { quote: true, customer: true, salesOrder: true } });
+      if (job) await this.assertDispatchableLines(tx, this.normalizeLines(challan.lines) || [], job, { excludeChallanId: id });
+      await this.consumeInventoryForChallan(tx, updated);
+      await tx.shipment.updateMany({ where: { challanId: id }, data: { status: 'dispatched', dispatchedAt: now, updatedAt: now } });
+      await tx.dispatchLine.updateMany({ where: { challanId: id, status: 'packed' }, data: { status: 'dispatched', updatedAt: now } });
+      await this.refreshJobStatusTx(tx, challan.dispatchJobId);
+      await this.tellSalespersonTx(tx, job, updated, 'dispatch_dispatched', 'Items dispatched', `${updated.challanNumber} has left for ${job?.customer?.name || 'the customer'}.`);
+    }
+    if (challan.loadId) await tx.dispatchLoad.updateMany({ where: { id: challan.loadId, leftAt: null }, data: { leftAt: now, updatedAt: now } });
+    await tx.auditEvent.create({ data: { id: ulid(), actorUserId, action: 'dispatch_challan.dispatched', entityType: 'DispatchChallan', entityId: id, summary: `${updated.challanNumber} marked dispatched`, metadata: {} } });
+    return updated;
+  }
+
+  /** Everything on the slip was delivered. A pickup still at the godown is handed over in the same step. */
+  async deliverTx(tx: any, id: string, proofInput: any, actorUserId: string, money?: SlipMoney) {
+    const challan = await tx.dispatchChallan.findUnique({ where: { id } });
+    if (!challan) throw new NotFoundException('Slip not found');
+    const pickup = challan.transportMode === 'self_pickup';
+    const proof = this.readProof(proofInput, pickup);
+    if (challan.status === 'delivered') return this.takeMoneyTx(tx, challan, money, true, actorUserId);
+    if (pickup && challan.status === 'pending') await this.markLeftTx(tx, id, actorUserId);
+    else if (challan.status !== 'dispatched') throw new BadRequestException(challan.status === 'pending' ? `${challan.challanNumber} has not left the godown yet.` : `${challan.challanNumber} is ${String(challan.status).replace(/_/g, ' ')}. Refresh the list.`);
+    return this.takeMoneyTx(tx, await this.closeDeliveryTx(tx, id, proof, actorUserId), money, false, actorUserId);
+  }
+
+  private async closeDeliveryTx(tx: any, id: string, proof: any, actorUserId: string) {
+    const updated = await tx.dispatchChallan.update({ where: { id }, data: { status: 'delivered', deliveredAt: new Date(), proof, updatedAt: new Date() } });
+    await this.markChallanDeliveredTx(tx, updated, actorUserId);
+    await this.refreshJobStatusTx(tx, updated.dispatchJobId);
+    const job = await tx.dispatchJob.findUnique({ where: { id: updated.dispatchJobId }, include: { quote: true, customer: true, salesOrder: true } });
+    await this.tellSalespersonTx(tx, job, updated, 'dispatch_delivered', 'Delivery completed', `${updated.challanNumber} has been marked delivered for ${job?.customer?.name || 'customer'}.`);
+    await tx.auditEvent.create({ data: {
+      id: ulid(), actorUserId, action: 'dispatch_challan.delivered', entityType: 'DispatchChallan', entityId: id,
+      summary: `${updated.challanNumber} marked delivered`, metadata: { proofType: proof?.proofType, receivedByName: proof?.receivedByName },
+    } });
+    return updated;
+  }
+
+  private async tellSalespersonTx(tx: any, job: any, challan: any, type: string, title: string, message: string) {
+    const targetUserId = job?.quote?.ownerId || job?.ownerId;
+    if (!targetUserId) return;
+    await tx.notification.create({ data: {
+      id: ulid(), title, message, type, entityType: 'DispatchChallan', entityId: challan.id,
+      href: `/dashboard/dispatch?search=${encodeURIComponent(challan.challanNumber)}`, targetUserId, metadata: { quoteId: challan.quoteId },
+    } });
   }
 
   async findAllChallans(args?: { status?: string; dispatchJobId?: string }) {
@@ -1427,7 +1829,28 @@ export class DispatchService {
     const salesOrder = challan.salesOrderId
       ? await this.prisma.salesOrder.findUnique({ where: { id: challan.salesOrderId } }).catch(() => null)
       : null;
-    return { ...challan, lines: await this.withPiecesPerUnit(challan.lines), salesOrder };
+    return { ...challan, lines: await this.withShades(await this.withPiecesPerUnit(challan.lines)), salesOrder, stillToPay: await this.stillToPay(challan.salesOrderId) };
+  }
+
+  /** What the slip prints as "still to pay", read now: null when the owner switched it off in Settings. */
+  private async stillToPay(salesOrderId: string | null): Promise<number | null> {
+    if (!salesOrderId) return null;
+    const settings = await this.prisma.appSetting.findFirst({ orderBy: { updatedAt: 'desc' }, select: { showBalanceOnSlip: true } });
+    if (settings && !settings.showBalanceOnSlip) return null;
+    return Number((await loadOrderMoney(this.prisma, [salesOrderId])).get(salesOrderId)?.balance || 0);
+  }
+
+  /** The shade of each line's batch as it is written now (it may be filled in after the slip was made). */
+  private async withShades(rawLines: any) {
+    const lines = Array.isArray(rawLines) ? rawLines : [];
+    const lotIds = Array.from(new Set(lines.map((line: any) => line?.lotId).filter(Boolean))) as string[];
+    if (!lotIds.length) return rawLines;
+    const lots = new Map((await this.prisma.inventoryLot.findMany({ where: { id: { in: lotIds } }, select: { id: true, shade: true, shadeNotMarked: true } })).map((lot) => [lot.id, lot]));
+    return lines.map((line: any) => {
+      const lot = lots.get(line?.lotId);
+      const tile = String(line?.category || '').trim().toLowerCase() === 'tiles';
+      return lot && (tile || lot.shade) ? { ...line, shade: cleanShade(lot.shade), shadeText: shadeText(lot) } : line;
+    });
   }
 
   /**
@@ -1583,44 +2006,84 @@ export class DispatchService {
     return { transportMode, vehicleNumber, driverName: driverName || null, transporterName, contactPhone, notes };
   }
 
+  /**
+   * Two shades of one item in one order: what goes now beside what already went. Written shades that
+   * differ need a reason (or an owner, by the setting); a shade nobody wrote is only noted. A shade
+   * the customer already has beside the other one is not asked about again.
+   */
+  private async checkShadesTx(tx: any, order: any, lines: any[], reasonText: unknown, actorRole: string) {
+    const going = (lines || []).filter((line) => line.productId && line.lotId);
+    const mixed: Array<{ productId: string; name: string; shades: string[] }> = [];
+    const unsure: string[] = [];
+    if (!going.length) return { mixed, unsure, reason: null as Reason | null };
+    const productIds = Array.from(new Set(going.map((line) => String(line.productId))));
+    const [lots, sent] = await Promise.all([
+      tx.inventoryLot.findMany({ where: { id: { in: Array.from(new Set(going.map((line) => String(line.lotId)))) } }, select: { id: true, shade: true, shadeNotMarked: true } }),
+      tx.dispatchLine.findMany({
+        where: { salesOrderId: order.id, productId: { in: productIds }, lotId: { not: null }, status: { notIn: ['cancelled', 'returned'] } },
+        select: { productId: true, lot: { select: { shade: true, shadeNotMarked: true } } },
+      }),
+    ]) as [any[], any[]];
+    const lotById = new Map(lots.map((lot) => [lot.id, lot]));
+    for (const productId of productIds) {
+      const own = going.filter((line) => line.productId === productId);
+      const now = own.map((line) => lotById.get(line.lotId) || {});
+      const before = sent.filter((row) => row.productId === productId).map((row) => row.lot || {});
+      const all = compareShades([...now, ...before]);
+      const has = new Set(before.map((lot) => cleanShade(lot.shade)));
+      if (all.mixed && now.some((lot) => cleanShade(lot.shade) && !has.has(cleanShade(lot.shade)))) mixed.push({ productId, name: own[0].name, shades: all.shades });
+      else if (all.unsure) unsure.push(own[0].name);
+    }
+    if (!mixed.length) return { mixed, unsure, reason: null };
+    const said = mixed.map((row) => `${row.name} (${row.shades.map((shade) => `Shade ${shade}`).join(' and ')})`).join(', ');
+    const settings = await tx.appSetting.findFirst({ orderBy: { updatedAt: 'desc' }, select: { mixedShadeOwnerOnly: true } });
+    if (settings?.mixedShadeOwnerOnly && !['owner', 'admin'].includes(actorRole)) {
+      throw new BadRequestException(`${order.orderNumber}: two shades would go for ${said}. Only an owner can allow it. Send one shade, or ask the owner.`);
+    }
+    const reason = await readReason(tx, 'mixed_shades', reasonText, { missing: `${order.orderNumber}: two shades would go for ${said}. Send one shade, or choose why both may go.` });
+    return { mixed, unsure, reason };
+  }
+
   /** Checks transport details without saving anything (the one-step dispatch slip checks before it picks). */
   validateTransport(data: ChallanTransportInput) {
     return this.normalizeTransport(data);
   }
 
   /** Transport details can be corrected until the challan leaves. */
-  async updateChallanTransport(id: string, input: ChallanTransportInput, actorUserId: string) {
-    return this.prisma.$transaction(async (tx: any) => {
-      const challan = await tx.dispatchChallan.findUnique({ where: { id }, include: { customer: true } });
-      if (!challan) throw new NotFoundException('Challan not found');
-      if (challan.status !== 'pending') throw new BadRequestException(`${challan.challanNumber} has already left; its transport details are final`);
-      const transport = this.normalizeTransport(input, { customer: challan.customer });
-      const before = { transportMode: challan.transportMode, vehicleNumber: challan.vehicleNumber, driverName: challan.driverName, transporterName: challan.transporterName, contactPhone: challan.contactPhone, remarks: challan.remarks };
-      const updated = await tx.dispatchChallan.update({
-        where: { id },
-        data: {
-          transportMode: transport.transportMode, vehicleNumber: transport.vehicleNumber, driverName: transport.driverName,
-          transporterName: transport.transporterName, contactPhone: transport.contactPhone, remarks: transport.notes, updatedAt: new Date(),
-        },
-      });
-      await tx.shipment.updateMany({
-        where: { challanId: id },
-        data: { transporterName: transport.transporterName, vehicleNumber: transport.vehicleNumber, driverName: transport.driverName, contactPhone: transport.contactPhone || null, updatedAt: new Date() },
-      });
-      await tx.auditEvent.create({ data: {
-        id: ulid(), actorUserId, action: 'dispatch_challan.transport', entityType: 'DispatchChallan', entityId: id,
-        summary: `Updated transport for ${challan.challanNumber}`, metadata: { before, after: transport },
-      } });
-      return updated;
-    }, { isolationLevel: 'Serializable', timeout: 20000 });
+  updateChallanTransport(id: string, input: ChallanTransportInput, actorUserId: string) {
+    return this.saved((tx) => this.updateTransportTx(tx, id, input, actorUserId));
+  }
+
+  async updateTransportTx(tx: any, id: string, input: ChallanTransportInput, actorUserId: string) {
+    const challan = await tx.dispatchChallan.findUnique({ where: { id }, include: { customer: true } });
+    if (!challan) throw new NotFoundException('Challan not found');
+    if (challan.status !== 'pending') throw new BadRequestException(`${challan.challanNumber} has already left; its transport details are final`);
+    const transport = this.normalizeTransport(input, { customer: challan.customer });
+    const before = { transportMode: challan.transportMode, vehicleNumber: challan.vehicleNumber, driverName: challan.driverName, transporterName: challan.transporterName, contactPhone: challan.contactPhone, remarks: challan.remarks };
+    const updated = await tx.dispatchChallan.update({
+      where: { id },
+      data: {
+        transportMode: transport.transportMode, vehicleNumber: transport.vehicleNumber, driverName: transport.driverName,
+        transporterName: transport.transporterName, contactPhone: transport.contactPhone, remarks: transport.notes, updatedAt: new Date(),
+      },
+    });
+    await tx.shipment.updateMany({
+      where: { challanId: id },
+      data: { transporterName: transport.transporterName, vehicleNumber: transport.vehicleNumber, driverName: transport.driverName, contactPhone: transport.contactPhone || null, updatedAt: new Date() },
+    });
+    await tx.auditEvent.create({ data: {
+      id: ulid(), actorUserId, action: 'dispatch_challan.transport', entityType: 'DispatchChallan', entityId: id,
+      summary: `Updated transport for ${challan.challanNumber}`, metadata: { before, after: transport },
+    } });
+    return updated;
   }
 
   /** Challan lines for special-order tile lines (no Product Master item) that have been received. */
-  private async specialOrderChallanLines(salesOrder: any, requested: any[]) {
+  private async specialOrderChallanLines(db: any, salesOrder: any, requested: any[]) {
     const rows = (requested || []).filter((line: any) => !line.pickLineId && line.salesOrderLineId && Number(line.dispatchQty ?? line.quantity ?? 0) > 0);
     if (!rows.length) return [];
-    const orderLines = await this.prisma.salesOrderLine.findMany({ where: { id: { in: rows.map((row: any) => String(row.salesOrderLineId)) }, salesOrderId: salesOrder.id } });
-    const demands = await (this.prisma as any).purchaseDemand.findMany({ where: { sourceOrderId: salesOrder.id, sourceType: 'tile_special_order' } }).catch(() => []);
+    const orderLines = await db.salesOrderLine.findMany({ where: { id: { in: rows.map((row: any) => String(row.salesOrderLineId)) }, salesOrderId: salesOrder.id } });
+    const demands = await db.purchaseDemand.findMany({ where: { sourceOrderId: salesOrder.id, sourceType: 'tile_special_order' }, orderBy: { createdAt: 'asc' } });
     return rows.map((row: any) => {
       const orderLine: any = orderLines.find((line: any) => line.id === String(row.salesOrderLineId));
       if (!orderLine) throw new BadRequestException('A special-order line does not belong to this sales order');
@@ -1710,8 +2173,8 @@ export class DispatchService {
       }
 
       const salesOrder = challan.salesOrderId
-        ? await tx.salesOrder.findUnique({ where: { id: challan.salesOrderId } }).catch(() => null)
-        : await tx.salesOrder.findFirst({ where: { quoteId: challan.quoteId } }).catch(() => null);
+        ? await tx.salesOrder.findUnique({ where: { id: challan.salesOrderId } })
+        : await tx.salesOrder.findFirst({ where: { quoteId: challan.quoteId } });
       let orderLine: any = null;
       if (salesOrder) {
         // The same item in two rooms is two order lines: match the exact line the pick carried.
@@ -1726,13 +2189,13 @@ export class DispatchService {
         });
         if (orderLine) {
           // The challan counts base units; the order line counts selling units (whole boxes sent).
-          const product = await tx.product.findUnique({ where: { id: productId } }).catch(() => null);
+          const product = await tx.product.findUnique({ where: { id: productId } });
           const factor = stockFactor(product);
           let nextDispatched = Number(orderLine.dispatchedQuantity || 0) + quantity;
           if (factor > 1) {
             // A failed delivery still counts: its goods have left and are either on the way back or go out again.
             const sent = await tx.dispatchLine.aggregate({ where: { salesOrderLineId: orderLine.id, status: { in: ['dispatched', 'delivered', 'failed_delivery'] } }, _sum: { dispatchedQuantity: true } });
-            nextDispatched = Math.floor(Number(sent._sum?.dispatchedQuantity || 0) / factor + 1e-9);
+            nextDispatched = toSellingQtyFloor(product, sent._sum?.dispatchedQuantity);
           }
           nextDispatched = Math.min(Number(orderLine.orderedQuantity || 0), nextDispatched);
           sentOrderLines.add(orderLine.id);
@@ -1754,7 +2217,7 @@ export class DispatchService {
         });
         await tx.dispatchLine.updateMany({
           where: { challanId: challan.id, pickLineId: String(line.pickLineId) },
-          data: { metadata: { quoteId: challan.quoteId, lotAllocations: consumedLots, pickControlled: true }, updatedAt: new Date() },
+          data: { metadata: { quoteId: challan.quoteId, lotAllocations: mergeBatches(consumedLots), pickControlled: true }, updatedAt: new Date() },
         });
         // A pick line sent in parts stays open until every packed unit has gone.
         const pickLineRow = await tx.pickLine.findUnique({ where: { id: String(line.pickLineId) } });
@@ -1808,7 +2271,7 @@ export class DispatchService {
       for (const dispatchLine of dispatchLines) {
         await tx.dispatchLine.update({
           where: { id: dispatchLine.id },
-          data: { metadata: { ...(dispatchLine.metadata || {}), quoteId: challan.quoteId, lotAllocations: consumedLots }, updatedAt: new Date() },
+          data: { metadata: { ...(dispatchLine.metadata || {}), quoteId: challan.quoteId, lotAllocations: mergeBatches(consumedLots) }, updatedAt: new Date() },
         });
       }
     }
@@ -1820,8 +2283,8 @@ export class DispatchService {
 
   private async consumeSpecialOrderLineTx(tx: any, challan: any, line: any, quantity: number) {
     const salesOrder = challan.salesOrderId
-      ? await tx.salesOrder.findUnique({ where: { id: challan.salesOrderId } }).catch(() => null)
-      : await tx.salesOrder.findFirst({ where: { quoteId: challan.quoteId } }).catch(() => null);
+      ? await tx.salesOrder.findUnique({ where: { id: challan.salesOrderId } })
+      : await tx.salesOrder.findFirst({ where: { quoteId: challan.quoteId } });
     if (!salesOrder) return;
     const dispatchKey = String(line.dispatchKey || line.sourceLineKey || line.tileCode || line.sku || '').trim();
     const exactLine = line.salesOrderLineId
@@ -1836,7 +2299,7 @@ export class DispatchService {
         ].filter(Boolean),
       },
       orderBy: { lineNo: 'asc' },
-    }).catch(() => null);
+    });
     if (!orderLine) return;
 
     const nextDispatched = Math.min(Number(orderLine.orderedQuantity || 0), Number(orderLine.dispatchedQuantity || 0) + quantity);
@@ -1849,7 +2312,7 @@ export class DispatchService {
         status: nextDispatched >= Number(orderLine.orderedQuantity || 0) ? 'dispatched' : 'partial_dispatched',
         updatedAt: new Date(),
       },
-    }).catch(() => null);
+    });
     await tx.dispatchLine.updateMany({
       where: { challanId: challan.id, OR: [{ salesOrderLineId: orderLine.id }, { dispatchKey: dispatchKey || orderLine.lineKey }] },
       data: { dispatchedQuantity: quantity, status: 'dispatched', updatedAt: new Date() },
@@ -1869,7 +2332,7 @@ export class DispatchService {
         createdBy: 'dispatch',
         metadata: { quoteId: challan.quoteId, salesOrderId: salesOrder.id, lineKey: orderLine.lineKey, sku: orderLine.sku },
       },
-    }).catch(() => null);
+    });
   }
 
   private async markChallanDeliveredTx(tx: any, challan: any, actorUserId: string) {
@@ -1898,6 +2361,8 @@ export class DispatchService {
     }
     const lines = await tx.dispatchLine.findMany({ where: { challanId: challan.id } });
     for (const line of lines) {
+      // Not taken at the door (confirmPartDelivery): back in the godown, never delivered.
+      if (['cancelled', 'returned'].includes(line.status)) continue;
       const delivered = Number(line.packedQuantity || line.dispatchedQuantity || line.orderedQuantity || 0);
       await tx.dispatchLine.update({
         where: { id: line.id },
@@ -1907,11 +2372,12 @@ export class DispatchService {
         const orderLine = await tx.salesOrderLine.findUnique({ where: { id: line.salesOrderLineId } });
         if (orderLine) {
           // Dispatch lines count base units; the order line counts whole selling units delivered.
-          const factor = stockFactor(line.productId ? await tx.product.findUnique({ where: { id: line.productId } }).catch(() => null) : null);
+          const product = line.productId ? await tx.product.findUnique({ where: { id: line.productId } }) : null;
+          const factor = stockFactor(product);
           let deliveredSelling = Number(orderLine.deliveredQuantity || 0) + delivered;
           if (factor > 1) {
             const done = await tx.dispatchLine.aggregate({ where: { salesOrderLineId: line.salesOrderLineId, status: 'delivered' }, _sum: { deliveredQuantity: true } });
-            deliveredSelling = Math.floor(Number(done._sum?.deliveredQuantity || 0) / factor + 1e-9);
+            deliveredSelling = toSellingQtyFloor(product, done._sum?.deliveredQuantity);
           }
           const nextDelivered = Math.min(Number(orderLine.orderedQuantity || 0), deliveredSelling);
           await tx.salesOrderLine.update({
@@ -1931,23 +2397,24 @@ export class DispatchService {
     }
   }
 
-  private async assertDispatchableLines(lines: any[], job: any, options?: { excludeChallanId?: string }) {
+  private async assertDispatchableLines(db: any, lines: any[], job: any, options?: { excludeChallanId?: string }) {
     const quoteId = job.quoteId;
-    const quote = quoteId ? await this.prisma.quote.findUnique({ where: { id: quoteId } }) : null;
+    const quote = quoteId ? await db.quote.findUnique({ where: { id: quoteId } }) : null;
     const salesOrder = job.salesOrderId
-      ? await this.prisma.salesOrder.findUnique({ where: { id: job.salesOrderId } }).catch(() => null)
-      : await this.prisma.salesOrder.findFirst({ where: { quoteId } }).catch(() => null);
+      ? await db.salesOrder.findUnique({ where: { id: job.salesOrderId } })
+      : await db.salesOrder.findFirst({ where: { quoteId } });
     if (!salesOrder) throw new BadRequestException('Dispatch requires a linked Sales Order. Convert the quote first.');
     if (quoteId && !quote) throw new BadRequestException('Dispatch quote not found');
     const quoteLines = this.normalizeLines(salesOrder.lines) || [];
     const quoteQtyByProduct = new Map<string, number>();
     const tileQtyByKey = new Map<string, number>();
     // Challans, reservations and stock count base units, so the ordered boxes are counted as pieces here.
-    const orderFactors = await this.unitFactors(quoteLines.map((line: any) => line.productId));
+    const orderFactors = await this.unitFactors(quoteLines.map((line: any) => line.productId), db);
     for (const line of quoteLines) {
       const productId = String(line.productId || '').trim();
       if (productId) {
-        quoteQtyByProduct.set(productId, (quoteQtyByProduct.get(productId) || 0) + Number(line.qty || line.quantity || 0) * (orderFactors.get(productId) || 1));
+        // Whole base units: 64.1 sq ft x 100 is 6409.999... to a computer.
+        quoteQtyByProduct.set(productId, (quoteQtyByProduct.get(productId) || 0) + Math.round(Number(line.qty || line.quantity || 0) * (orderFactors.get(productId) || 1)));
       }
     }
     quoteLines.forEach((line: any, index: number) => {
@@ -1955,9 +2422,10 @@ export class DispatchService {
       const key = this.tileDemandKey(salesOrder.id, line, index);
       tileQtyByKey.set(key, Number(line.qty || line.quantity || 0));
     });
-    const demands = await (this.prisma as any).purchaseDemand.findMany({
+    const demands = await db.purchaseDemand.findMany({
       where: { sourceOrderId: salesOrder.id, sourceType: 'tile_special_order' },
-    }).catch(() => []);
+      orderBy: { createdAt: 'desc' },
+    });
     const demandByKey = new Map((demands as any[]).map((demand) => [demand.sourceLineKey, demand]));
     const demandBySku = new Map((demands as any[]).map((demand) => [demand.sku, demand]));
 
@@ -1977,14 +2445,14 @@ export class DispatchService {
     }
 
     const [challans, reservations] = await Promise.all([
-      this.prisma.dispatchChallan.findMany({
+      db.dispatchChallan.findMany({
         where: {
           ...(salesOrder ? { salesOrderId: salesOrder.id } : { quoteId }),
           status: { in: ['pending', 'dispatched', 'delivered'] },
           ...(options?.excludeChallanId ? { id: { not: options.excludeChallanId } } : {}),
         },
       } as any),
-      this.prisma.reservation.findMany({ where: salesOrder ? { salesOrderId: salesOrder.id, status: 'reserved' } : { quoteId, salesOrderId: null, status: 'reserved' } }),
+      db.reservation.findMany({ where: salesOrder ? { salesOrderId: salesOrder.id, status: 'reserved' } : { quoteId, salesOrderId: null, status: 'reserved' } }),
     ]);
     const committedByProduct = this.groupChallanQty(challans as any[], 'quote');
     const reservedByProduct = new Map<string, number>();
@@ -1997,6 +2465,14 @@ export class DispatchService {
       if (quantity <= 0) continue;
       const productId = String(line.productId || '').trim();
       if (!productId) {
+        // Received and not sent yet, as the order line itself counts it (what came back broken is out of it).
+        const own = line.salesOrderLineId ? await db.salesOrderLine.findUnique({ where: { id: String(line.salesOrderLineId) } }) : null;
+        if (own && own.salesOrderId === salesOrder.id && !own.productId) {
+          const waiting = await db.dispatchLine.aggregate({ where: { salesOrderLineId: own.id, status: 'packed', ...(options?.excludeChallanId ? { challanId: { not: options.excludeChallanId } } : {}) }, _sum: { packedQuantity: true } });
+          const ready = Math.max(0, Number(own.allocatedQuantity || 0) - Number(waiting._sum?.packedQuantity || 0));
+          if (quantity > ready) throw new BadRequestException(`${own.name}: only ${ready} of ${quantity} is ready to send.`);
+          continue;
+        }
         const dispatchKey = String(line.dispatchKey || '');
         const demand = (dispatchKey ? demandByKey.get(dispatchKey) : null) as any || (demandBySku.get(line.tileCode || line.sku) as any);
         const ordered = Number(tileQtyByKey.get(dispatchKey) || demand?.quantity || 0);
@@ -2048,11 +2524,11 @@ export class DispatchService {
   }
 
   /** Base units per selling unit for each product (pieces per box for boxed tiles, else 1). */
-  private async unitFactors(ids: any[]) {
+  private async unitFactors(ids: any[], db: any = this.prisma) {
     const productIds = Array.from(new Set((ids || []).map((id) => String(id || '').trim()).filter(Boolean)));
     if (!productIds.length) return new Map<string, number>();
-    const products = await this.prisma.product.findMany({ where: { id: { in: productIds } } });
-    return new Map(products.map((product: any) => [product.id, stockFactor(product)]));
+    const products = await db.product.findMany({ where: { id: { in: productIds } } });
+    return new Map<string, number>(products.map((product: any) => [product.id, stockFactor(product)]));
   }
 
   // Reserved stock not yet on an open pick list, per order and location (base units), most first.
@@ -2118,7 +2594,9 @@ export class DispatchService {
         if (!keyBase) return;
         const prefix = scope === 'quote' ? '' : `${challan.dispatchJobId}:`;
         const key = `${prefix}${keyBase}`;
-        grouped.set(key, (grouped.get(key) || 0) + Number(line.dispatchQty || line.qty || line.quantity || 0));
+        // What came back at the door is owed again, so it is not committed any more.
+        const cameBack = Number(line.cameBackGood || 0) + Number(line.cameBackDamaged || 0);
+        grouped.set(key, (grouped.get(key) || 0) + Number(line.dispatchQty || line.qty || line.quantity || 0) - cameBack);
       });
     }
     return grouped;

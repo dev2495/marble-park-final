@@ -1,8 +1,11 @@
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { ulid } from 'ulid';
 import { PrismaService } from '../prisma/prisma.service';
+import { isAreaStock } from '../common/stock-units';
+import { sellingQuantityOf } from '../common/whole-quantity';
 import { AuditService } from '../audit/audit.service';
 import { NotificationsService } from '../notifications/notifications.service';
+import { readOptionalReason, saveReasonUse } from '../reasons/reasons';
 
 // Intent states — single source of truth.
 // draft           -> sales is still building the selection
@@ -286,16 +289,22 @@ export class IntentsService {
     return { success: true };
   }
 
-  async cancel(id: string, actor: { id: string; role: string }, reason?: string) {
+  async cancel(id: string, actor: { id: string; role: string }, reasonInput?: string) {
     const intent = await this.maybeAutoRelease(await this.getRaw(id));
     if (intent.status === 'converted' || intent.status === 'quoted') {
       throw new BadRequestException('Converted intents cannot be cancelled. Cancel the resulting quote instead.');
     }
     if (intent.status === 'cancelled') return this.attachRelations([intent]).then((r) => r[0]);
     this.assertEditable(intent, actor, { allowInQuoteForManagers: true });
-    const updated = await this.prisma.leadIntent.update({
-      where: { id },
-      data: { status: 'cancelled', lockedBy: null, lockedAt: null, updatedAt: new Date() },
+    const given = await readOptionalReason(this.prisma, 'request_cancel', reasonInput);
+    const reason = given?.text;
+    const updated = await this.prisma.$transaction(async (tx) => {
+      const cancelled = await tx.leadIntent.update({
+        where: { id },
+        data: { status: 'cancelled', lockedBy: null, lockedAt: null, updatedAt: new Date() },
+      });
+      await saveReasonUse(tx, given, { entityType: 'LeadIntent', entityId: id, actorUserId: actor.id });
+      return cancelled;
     });
     await this.recordActivity(intent.leadId, actor.id, 'intent.cancelled', reason ? `Cancelled: ${reason}` : 'Intent cancelled.');
     await this.audit.record({
@@ -459,13 +468,14 @@ export class IntentsService {
       brand: string;
       finish: string | null;
       unit: string;
+      baseUom: string | null;
       defaultNrpInclusive: any;
       media: any;
     };
     const products: IntentProductRow[] = productIds.length
       ? await this.prisma.product.findMany({
           where: { id: { in: productIds }, status: 'active' },
-          select: { id: true, sku: true, name: true, category: true, brand: true, finish: true, unit: true, defaultNrpInclusive: true, media: true },
+          select: { id: true, sku: true, name: true, category: true, brand: true, finish: true, unit: true, baseUom: true, defaultNrpInclusive: true, media: true },
         }) as IntentProductRow[]
       : [];
     const productMap = new Map(products.map((product) => [product.id, product]));
@@ -489,6 +499,7 @@ export class IntentsService {
       });
       const price = Number(row.price || row.sellPrice || product.defaultNrpInclusive || 0);
       if (!Number.isFinite(price) || price < 0) throw new BadRequestException(`${product.sku} has an invalid price`);
+      const qty = isAreaStock(product) ? sellingQuantityOf(row.qty, product, 'SQFT', product.sku) : Math.trunc(row.qty);
       return {
         ...row,
         productId: product.id,
@@ -497,9 +508,10 @@ export class IntentsService {
         category: product.category,
         brand: product.brand,
         finish: product.finish || row.finish || '',
-        unit: row.unit || product.unit || 'PC',
-        qty: Math.trunc(row.qty),
-        quantity: Math.trunc(row.qty),
+        // Stone is asked for in sq ft with two decimals; everything else in whole units.
+        ...(isAreaStock(product) ? { unit: 'SQFT', baseUom: product.baseUom } : { unit: row.unit || product.unit || 'PC' }),
+        qty,
+        quantity: qty,
         price,
         indicativeNrpInclusive: price,
         media: product.media || (row as any).media || {},

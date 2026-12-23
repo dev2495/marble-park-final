@@ -15,21 +15,21 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const output = path.join(root, 'tmp/pdfs/label-v4-verification');
 mkdirSync(output, { recursive: true });
 
-const fixture = async (id, product, finish, brand, rate, uom, category = 'Sanitaryware', dimensions = 'DO NOT PRINT GENERIC SIZE') => {
+const fixture = async (id, product, finish, brand, rate, uom, category = 'Sanitaryware', dimensions = 'DO NOT PRINT GENERIC SIZE', shade = null) => {
   const labelCode = `LBL/2026/${id}`;
   return {
     id, labelCode, qrDataUrl: await brandedLabelQrDataUrl(`MP-LABEL:${labelCode}`),
     payload: {
       compactProductValue: product, governedBrandCode: brand, finish, mrpInclusive: rate, priceUom: uom,
-      category, dimensions,
+      category, dimensions, shade,
       brandName: 'MUST NOT PRINT BRAND NAME', productName: 'MUST NOT PRINT LONG DESCRIPTION', lotNumber: 'GRN/MUST-NOT-PRINT',
     },
   };
 };
 const labels = [
-  await fixture('00001', 'ARORA ARAMANI COCO', 'Glossy', '1047', 65, 'SQFT', 'Tiles', '1200 x 600 mm (3 PC)'),
+  await fixture('00001', 'ARORA ARAMANI COCO', 'Glossy', '1047', 65, 'SQFT', 'Tiles', '1200 x 600 mm (3 PC)', '12A'),
   await fixture('00002', 'ALD-CHR-079N', 'Chrome', 'JQ', 4010, 'PC'),
-  await fixture('00003', 'LONG-COMPACT-PRODUCT-CODE-FOR-STICKER', 'BRUSH HARD GRAPHITE', '1065', 129999.5, 'SQFT', 'Tiles', '1200X2400 MM'),
+  await fixture('00003', 'LONG-COMPACT-PRODUCT-CODE-FOR-STICKER', 'BRUSH HARD GRAPHITE', '1065', 129999.5, 'SQFT', 'Tiles', '1200X2400 MM', 'WARM GREY LIGHT TONE BATCH 0042'),
   await fixture('00004', 'BRONZE MARBLE SQM', 'Matt', '2001', 185.5, 'SQM', 'Tiles', '600 x 600 mm'),
 ].flatMap((label) => [0, 1].map((copyIndex) => ({ ...label, copyIndex })));
 // Production incident LPR/2026/0161: browser print rejected this tile even

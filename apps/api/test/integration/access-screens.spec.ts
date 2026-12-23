@@ -28,10 +28,11 @@ const DASHBOARD_BY_ROLE: Record<string, string> = {
  * the owner decides (narrow the menu, or let the role run the query). Format: "Screen | role | query".
  * The test fails on any NEW mismatch, and also when one listed here disappears (then delete its line).
  */
+// Queries of a part of the screen that only people with this right are shown (dispatch/desk-view.tsx: `canAct`).
+// Without the right they are never sent; with it they must work like every other query.
+const SHOWN_WITH_RIGHT: Record<string, string> = { TransportChoices: 'dispatch.manage', DispatchLoadPreview: 'dispatch.manage', DispatchBatchChoices: 'dispatch.manage' };
+
 const KNOWN_MISMATCHES_WAITING_FOR_OWNER = [
-  // Dispatch: the register's query asks for pickLists, which needs dispatch.manage (these roles lack it by default).
-  'Dispatch | sales_manager | DispatchWorkbench',
-  'Dispatch | office_staff | DispatchWorkbench',
   // customerDuplicateCandidates is a side check (lazy, its error is ignored, no banner): on Customers it
   // only powers the "possible duplicate" hint in the add form; on Follow-ups it sits in the customer
   // picker of quick-add, which that page does not even show. The screens work without it.
@@ -145,6 +146,8 @@ describe('access: every screen query works for the roles that see the screen', (
     const refusedKeys = new Set<string>();
     const unchecked: string[] = [];
     let checked = 0;
+    const rights: Record<string, string[]> = {};
+    for (const role of ROLES) rights[role] = (await sessions[role].gql(`query { me { effectivePermissions } }`)).me.effectivePermissions;
     for (const item of menu()) {
       for (const role of ROLES) {
         if (!sees(item, role)) continue;
@@ -153,6 +156,7 @@ describe('access: every screen query works for the roles that see the screen', (
           : routeFiles(item.href);
         const queries = queriesIn(screenFiles(entry));
         for (const [name, q] of queries) {
+          if (SHOWN_WITH_RIGHT[name] && !rights[role].includes(SHOWN_WITH_RIGHT[name])) continue;
           const r = await sessions[role].gqlRaw(q.doc, variablesFor(q.doc));
           checked += 1;
           if (isRefused(r.errors)) refusedKeys.add(`${item.name} | ${role} | ${name}`);

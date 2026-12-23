@@ -4,6 +4,7 @@
 // follow-up, and keep working. Everything else is completed later from the
 // Follow-up queue.
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { looksLikeStone } from '@/lib/stone';
 import { gql, useLazyQuery, useMutation, useQuery } from '@apollo/client';
 import { Loader2, Plus, Search, X } from 'lucide-react';
 import { describeApolloError } from '@/lib/apollo-errors';
@@ -237,6 +238,8 @@ export function QuickSkuDialog({ open, onClose, initialName, family, onCreated }
   const categories = useMemo(() => (data?.masterProductCategories || [])
     .map((row: any) => String(row.name))
     .filter((value: string) => oneOff || value.toLowerCase() !== 'tiles')
+    // Stone sold by the sq ft has its own page, with no units to choose.
+    .filter((value: string) => oneOff || !looksLikeStone(value))
     .filter((value: string) => !family || (family === 'tile' ? ['chemicals', 'tiles'].includes(value.toLowerCase()) : !['chemicals', 'tiles'].includes(value.toLowerCase()))), [data, family, oneOff]);
   useEffect(() => { if (open && categories.length && !categories.includes(category)) setCategory(categories[0]); }, [open, category, categories]);
   const sizes: any[] = useMemo(() => data?.tileSizes || [], [data]);
@@ -296,6 +299,7 @@ export function QuickSkuDialog({ open, onClose, initialName, family, onCreated }
             A clearance piece or a single lot. It gets an OO- code, is never reordered, is not shown on the website, and leaves search once sold.
           </span>
         </label>
+        {!oneOff ? <p className="text-[13px] text-[var(--ink-4)]">Granite or other stone by the sq ft? Add it under Master Data, <a href="/dashboard/master-data/stone?new=1" className="font-semibold text-[var(--brand-700)] underline underline-offset-2">Stone</a>.</p> : null}
         <Field label="Item name"><input required minLength={2} value={name} onChange={(event) => setName(event.target.value)} className={inputClass} /></Field>
         <div className="grid gap-3 sm:grid-cols-2">
           <Field label="Category">

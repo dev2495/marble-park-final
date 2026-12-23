@@ -51,7 +51,7 @@ describe('order page: detail, next steps, units and part ready', () => {
 
     // Next step 1: pick what is held. Waiting text rides along; admin can buy but there is stock to pick first.
     let next = await step(admin, order.id);
-    expect(next).toMatchObject({ salesOrderId: order.id, action: 'pick', label: 'Pick 63 Box', tone: 'primary' });
+    expect(next).toMatchObject({ salesOrderId: order.id, action: 'pick', label: 'Send 63 Box', tone: 'primary' });
     expect(next.href).toBe(`/dashboard/dispatch?order=${order.id}&action=pick`);
     expect(next.waitingText).toBe('Waiting: no purchase order yet');
 
@@ -82,7 +82,7 @@ describe('order page: detail, next steps, units and part ready', () => {
     // Picked and packed, not on a challan: make challan.
     const pick = await w.pick(order.id);
     next = await step(admin, order.id);
-    expect(next).toMatchObject({ action: 'challan', label: 'Make challan', href: `/dashboard/dispatch?order=${order.id}&action=challan` });
+    expect(next).toMatchObject({ action: 'challan', label: 'Make slip', href: `/dashboard/dispatch?order=${order.id}&action=challan` });
     d = await detail(admin, order.id);
     expect(d.lines[0]).toMatchObject({ ready: 0, picked: 63, toChallan: 63 });
     expect(d.dispatch.picks[0]).toMatchObject({ id: pick.id, status: 'completed' });
@@ -91,7 +91,7 @@ describe('order page: detail, next steps, units and part ready', () => {
     // On a challan that has not left.
     const challan = await w.challan(order.id, pick.id);
     next = await step(admin, order.id);
-    expect(next).toMatchObject({ action: 'send_challan', label: 'Send challan' });
+    expect(next).toMatchObject({ action: 'send_challan', label: 'Vehicle leaves' });
 
     // Out for delivery: confirm delivery.
     await w.dispatch(challan.id);
@@ -103,7 +103,7 @@ describe('order page: detail, next steps, units and part ready', () => {
     expect(d.dispatch.challans[0]).toMatchObject({ id: challan.id, status: 'dispatched', pdfUrl: `/api/pdf/dispatch/${challan.id}` });
     expect(d.dispatch.challans[0].lines[0]).toMatchObject({ sku: tile.sku, sent: 63, unitLabel: 'Box', lotNumber: line.holds[0].lotNumber });
     expect(d.timeline.some((entry: any) => entry.group === 'stock' && entry.title === 'Sent' && entry.summary.includes('63 Box'))).toBe(true);
-    expect(d.timeline.some((entry: any) => entry.group === 'dispatch' && /Pick list created|Challan created/.test(entry.title))).toBe(true);
+    expect(d.timeline.some((entry: any) => entry.group === 'dispatch' && /Pick list created|Slip made/.test(entry.title))).toBe(true);
 
     // Delivered, 37 Box still waiting and no PO: a buyer is told to raise one, anyone else just sees the wait.
     await w.deliver(challan.id);

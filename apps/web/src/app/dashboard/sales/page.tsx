@@ -94,10 +94,10 @@ export default function SalesDeskPage() {
         ))}
       </section>
 
-      <section className="grid gap-5 xl:grid-cols-[1fr_0.72fr]">
+      <section className="grid grid-cols-1 gap-5 xl:grid-cols-[minmax(0,1fr)_minmax(0,0.72fr)]">
         <div className="mp-card rounded-r5 p-5">
           <div className="flex items-center justify-between gap-4"><div><h2 className="text-2xl font-black tracking-tight">Lead pipeline</h2><p className="mt-1 text-sm font-semibold text-[#52525b]">Move your own leads through sales stages.</p></div><Button asChild><Link href="/dashboard/leads/new">Add lead</Link></Button></div>
-          <div className="mt-5 grid gap-4 lg:grid-cols-5">
+          <div className="mt-5 grid grid-cols-1 gap-4 lg:grid-cols-5">
             {stages.map((stage) => {
               const rows = leads.filter((lead: any) => lead.stage === stage || (stage === 'proposal' && lead.stage === 'quoted'));
               return (

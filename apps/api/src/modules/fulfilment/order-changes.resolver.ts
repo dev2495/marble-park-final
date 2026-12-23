@@ -122,6 +122,17 @@ export class OrderChangesResolver {
     return this.changes.increaseOrderLine(input, user.id);
   }
 
+  @Mutation(() => GraphQLJSON, { description: 'Set the freight, loading and unloading the customer pays on an order. Part of the order total. Refused on a cancelled order.' })
+  async setOrderCharges(
+    @Args('salesOrderId', { type: () => ID }) salesOrderId: string,
+    @Args('charges', { type: () => String, description: 'JSON [{ kind: freight | loading | unloading | other, label, amount }], GST already in. Replaces what is there.' }) charges: string,
+    @Context() ctx: GraphqlRequestContext,
+    @Args('reason', { type: () => String, nullable: true }) reason?: string,
+  ) {
+    const user = await requirePermission(this.prisma, ctx, 'orders.amend');
+    return this.changes.setOrderCharges(salesOrderId, charges, reason, user.id);
+  }
+
   @Mutation(() => GraphQLJSON, { description: 'Deliver complete only: part challans are refused unless an owner overrides on the challan.' })
   async setOrderDeliverComplete(
     @Args('salesOrderId', { type: () => ID }) salesOrderId: string,

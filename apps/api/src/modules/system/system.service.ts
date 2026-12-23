@@ -128,11 +128,22 @@ export class SystemService {
         documentNumberingPeriod,
         invoiceGstSplitEnabled: input.invoiceGstSplitEnabled ?? (current as any).invoiceGstSplitEnabled ?? false,
         quoteExpiryEnabled: input.quoteExpiryEnabled ?? (current as any).quoteExpiryEnabled ?? false,
+        confirmSalesNonCash: input.confirmSalesNonCash ?? current.confirmSalesNonCash,
+        mixedShadeOwnerOnly: input.mixedShadeOwnerOnly ?? current.mixedShadeOwnerOnly,
+        showBalanceOnSlip: input.showBalanceOnSlip ?? current.showBalanceOnSlip,
+        ewayReminderValue: input.ewayReminderValue == null ? current.ewayReminderValue : this.settingNumber(input.ewayReminderValue, 0, 100000000, 'The e-way bill value'),
+        stoneWastageLimit: input.stoneWastageLimit == null ? current.stoneWastageLimit : this.settingNumber(input.stoneWastageLimit, 0, 100, 'The wastage limit'),
         updatedAt: new Date(),
       },
     });
     await this.audit(actorUserId, 'settings.update', 'AppSetting', settings.id, 'Updated system settings', input);
     return settings;
+  }
+
+  private settingNumber(value: unknown, min: number, max: number, label: string) {
+    const number = Number(value);
+    if (!Number.isFinite(number) || number < min || number > max) throw new BadRequestException(`${label} must be between ${min.toLocaleString('en-IN')} and ${max.toLocaleString('en-IN')}.`);
+    return max === 100 ? Math.round(number * 100) / 100 : Math.round(number);
   }
 
   async resetClientWorkspace(confirm: string, _actorUserId: string) {
@@ -146,6 +157,10 @@ export class SystemService {
     await (this.prisma as any).customerAllocation.deleteMany().catch((error: Error) => this.logger.warn(`Workspace reset step failed: ${error.message}`));
     await (this.prisma as any).salesInvoiceLine.deleteMany().catch((error: Error) => this.logger.warn(`Workspace reset step failed: ${error.message}`));
     await (this.prisma as any).customerLedgerEntry.deleteMany().catch((error: Error) => this.logger.warn(`Workspace reset step failed: ${error.message}`));
+    // The Reasons master stays; the record of who used which reason goes with the records it explains.
+    for (const table of ['reasonUse', 'paymentRequest', 'customerPaymentChange', 'freightPaymentLine', 'freightPayment', 'supplierReturnLine', 'supplierReturn']) {
+      await (this.prisma as any)[table].deleteMany().catch((error: Error) => this.logger.warn(`Workspace reset step failed: ${error.message}`));
+    }
     await (this.prisma as any).customerPayment.deleteMany().catch((error: Error) => this.logger.warn(`Workspace reset step failed: ${error.message}`));
     await (this.prisma as any).collectionTask.deleteMany().catch((error: Error) => this.logger.warn(`Workspace reset step failed: ${error.message}`));
     await (this.prisma as any).salesInvoice.deleteMany().catch((error: Error) => this.logger.warn(`Workspace reset step failed: ${error.message}`));
@@ -175,6 +190,10 @@ export class SystemService {
     await (this.prisma as any).purchaseDemand.deleteMany().catch((error: Error) => this.logger.warn(`Workspace reset step failed: ${error.message}`));
     await (this.prisma as any).sequenceCounter.deleteMany().catch((error: Error) => this.logger.warn(`Workspace reset step failed: ${error.message}`));
     await this.prisma.dispatchChallan.deleteMany();
+    await this.prisma.dispatchLoad.deleteMany();
+    await this.prisma.vehicle.deleteMany();
+    await this.prisma.transporter.deleteMany();
+    await this.prisma.freightRate.deleteMany();
     await this.prisma.dispatchJob.deleteMany();
     await this.prisma.reservation.deleteMany();
     await this.prisma.salesOrder.deleteMany();

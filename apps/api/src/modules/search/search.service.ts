@@ -5,6 +5,7 @@ import { customersByMobileKey, maskedMobile, mobileKey } from '../common/phone';
 import { matchRank, numberVariants, phoneDigits, phoneToken, searchTokens } from './search-match';
 import { ONE_OFF, oneOffStockReadings } from '../common/one-off';
 import { documentParty } from '@marble-park/pricing-contract/document-party';
+import { vehicleKey } from '../transport/freight-rules';
 
 export type SearchItem = { id: string; kind: string; title: string; subtitle?: string; meta?: string; href: string; rank: number; when?: string | null };
 export type SearchGroup = { key: string; label: string; items: SearchItem[]; moreHref?: string };
@@ -82,6 +83,7 @@ export class SearchService {
       [can(user, ['admin', 'owner', 'sales_manager', 'sales', 'office_staff']), () => this.leads(ctx)],
       [canRead(user, ['admin', 'owner', 'sales_manager', 'sales', 'inventory_manager', 'office_staff'], ['products.manage']), () => this.catalogue(ctx)],
       [can(user, ['admin', 'owner', 'dispatch_ops', 'sales_manager', 'office_staff'], ['dispatch.manage']), () => this.dispatch(ctx)],
+      [can(user, [], ['transport.manage']), () => this.transport(ctx)],
       [can(user, ['admin', 'owner'], ['payments.manage']), () => this.money(ctx)],
       [can(user, ['admin', 'owner', 'inventory_manager', 'office_staff'], ['procurement.manage']), () => this.purchasing(ctx)],
       [canRead(user, ['admin', 'owner', 'sales_manager', 'sales', 'inventory_manager', 'office_staff'], ['master_data.manage', 'quotes.manage']), () => this.architects(ctx)],
@@ -158,7 +160,7 @@ export class SearchService {
     const extra: any[] = [];
     if (ctx.phoneCustomerIds.length) extra.push({ id: { in: ctx.phoneCustomerIds } });
     else if (ctx.digits) extra.push({ mobile: { contains: ctx.digits } });
-    const rows: any[] = await this.prefixFirst(ctx, ['name', 'gstNo'], {}, (where) => this.prisma.customer.findMany({
+    const rows: any[] = await this.prefixFirst(ctx, ['name', 'gstNo'], { isWalkIn: false }, (where) => this.prisma.customer.findMany({
       where,
       select: { id: true, name: true, mobile: true, city: true, gstNo: true, updatedAt: true, billingProfiles: { select: { name: true, gstin: true } } }, take: FETCH, orderBy: [{ updatedAt: 'desc' }, { id: 'desc' }],
     }) as any,
@@ -169,10 +171,26 @@ export class SearchService {
       const billedAs = row.billingProfiles.find((profile: any) => matchRank(ctx.query, [profile.name, profile.gstin]) > 0 || ctx.tokens.every((t: string) => `${profile.name} ${profile.gstin || ''}`.toLowerCase().includes(t.toLowerCase())));
       return {
         id: row.id, kind: 'customer', title: row.name, subtitle: join(maskedMobile(row.mobile), row.city, row.gstNo ? `GST ${row.gstNo}` : '', billedAs ? `Bills as ${billedAs.name}` : ''),
-        href: `/dashboard/customers?search=${encodeURIComponent(mobileKey(row.mobile) || row.name)}`,
+        href: `/dashboard/customers/${row.id}`,
         rank: Math.max(matchRank(ctx.query, [row.name, row.gstNo, ...row.billingProfiles.flatMap((profile: any) => [profile.name, profile.gstin])]), ctx.phoneCustomerIds.includes(row.id) ? 100 : 0), when: row.updatedAt.toISOString(),
       };
     }), `/dashboard/customers?search=${encodeURIComponent(ctx.query)}`);
+  }
+
+  /** Trips, vehicles and transporters. A vehicle is found however its number is typed. */
+  private async transport(ctx: any) {
+    const key = vehicleKey(ctx.query);
+    const [loads, vehicles, transporters]: any[][] = await Promise.all([
+      this.prisma.dispatchLoad.findMany({ where: { transportMode: { not: 'self_pickup' }, OR: [...ctx.numbers.map((n: string) => ({ loadNumber: ci(n) })), { loadNumber: ci(ctx.query) }] }, take: FETCH, orderBy: { createdAt: 'desc' }, select: { id: true, loadNumber: true, vehicleNumber: true, driverName: true, transporterName: true, createdAt: true } }),
+      this.prisma.vehicle.findMany({ where: { OR: [...(key.length >= 3 ? [{ number: { contains: key } }] : []), { driverName: ci(ctx.query) }] }, take: FETCH, include: { transporter: { select: { name: true } } }, orderBy: { displayNumber: 'asc' } }),
+      this.prisma.transporter.findMany({ where: this.tokenWhere(ctx.tokens, (t) => [{ name: ci(t) }, { contactPerson: ci(t) }, { city: ci(t) }]), take: FETCH, orderBy: { name: 'asc' } }),
+    ]);
+    const open = (search: string) => `/dashboard/transport?tab=fleet&search=${encodeURIComponent(search)}`;
+    return this.finish('transport', 'Transport', [
+      ...loads.map((row) => ({ id: row.id, kind: 'trip', title: row.loadNumber, subtitle: join('Trip', row.vehicleNumber, row.driverName, row.transporterName), meta: day(row.createdAt), href: `/dashboard/transport/trip/${row.id}`, rank: matchRank(ctx.query, [row.loadNumber]), when: row.createdAt.toISOString() })),
+      ...vehicles.map((row) => ({ id: row.id, kind: 'vehicle', title: row.displayNumber, subtitle: join(row.vehicleType, row.own ? 'Our vehicle' : row.transporter?.name, row.driverName), meta: row.status === 'active' ? '' : 'switched off', href: open(row.displayNumber), rank: key && row.number.startsWith(key) ? 90 : matchRank(ctx.query, [row.displayNumber, row.driverName]), when: null })),
+      ...transporters.map((row) => ({ id: row.id, kind: 'transporter', title: row.name, subtitle: join('Transporter', row.city, row.phone), meta: row.status === 'active' ? '' : 'switched off', href: open(row.name), rank: matchRank(ctx.query, [row.name]), when: null })),
+    ], `/dashboard/transport?tab=trips&view=all&search=${encodeURIComponent(ctx.query)}`);
   }
 
   /** Billing names (company name or GSTIN) saved on a customer. */
@@ -210,7 +228,7 @@ export class SearchService {
   private async leads(ctx: any) {
     const user: SessionUser = ctx.user;
     const seeAll = privileged(user) || user.role === 'office_staff';
-    const rows: any[] = await this.prefixFirst(ctx, ['title'], seeAll ? {} : { ownerId: user.id }, (where) => this.prisma.lead.findMany({
+    const rows: any[] = await this.prefixFirst(ctx, ['title'], { customer: { isWalkIn: false }, ...(seeAll ? {} : { ownerId: user.id }) }, (where) => this.prisma.lead.findMany({
       where, take: FETCH, orderBy: [{ updatedAt: 'desc' }, { id: 'desc' }],
       select: { id: true, title: true, stage: true, updatedAt: true, customer: { select: { name: true, mobile: true } } },
     }) as any, this.tokenWhere(ctx.tokens, (t) => [{ title: ci(t) }, { source: ci(t) }, { customer: { name: ci(t) } }, ...this.phoneField(t, 'customer')], this.customerFilter(ctx)));

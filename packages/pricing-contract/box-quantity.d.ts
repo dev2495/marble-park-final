@@ -4,9 +4,17 @@ export type BoxUnitInfo = number | null | undefined | {
 };
 export type TileSoldBy = 'BOX' | 'PIECE' | null;
 export type BoxQuantity = {
+  /** Stone, read in sq ft with two decimals. */
+  isArea?: boolean;
   isBoxed: boolean; soldBy: TileSoldBy; boxes: number; loosePieces: number; partBox: boolean; pieces: number; piecesPerBox: number;
   label: string; unitLabel: string; piecesLabel: string; fullLabel: string;
 };
+/** Base unit of stone stock: a hundredth of a sq ft. */
+export const AREA_BASE: 'SQFT100';
+export const AREA_PARTS: 100;
+export function isAreaStock(info: Record<string, any> | null | undefined | number): boolean;
+/** "210.50": two decimals, Indian grouping. */
+export function areaText(sqft: unknown): string;
 export function boxFactor(product: Record<string, any> | null | undefined): number;
 export function tileSoldBy(product: Record<string, any> | null | undefined): TileSoldBy;
 export function boxReading(product: Record<string, any> | null | undefined): { piecesPerBox: number; soldBy: TileSoldBy };

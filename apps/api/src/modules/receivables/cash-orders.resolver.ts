@@ -14,8 +14,8 @@ class OrderPaymentInput {
   @MoneyAmount() @Field() amount!: number;
   @Field() paymentMode!: string;
   @TextLimit(120) @Field({ nullable: true }) reference?: string;
-  @Field({ nullable: true }) receivedAt?: string;
-  @TextLimit(300) @Field({ nullable: true, description: 'Required when receivedAt is before today.' }) backdateReason?: string;
+  @Field({ nullable: true, description: 'The day the money came (yyyy-mm-dd), up to today. Cash is always today.' }) receivedAt?: string;
+  @TextLimit(300) @Field({ nullable: true, description: 'No longer needed and not used. Kept so a form opened before the 23 December 2026 release still saves.' }) backdateReason?: string;
   @TextLimit(2000) @Field({ nullable: true }) notes?: string;
   @TextLimit(120) @Field() idempotencyKey!: string;
 }
@@ -68,10 +68,10 @@ export class CashOrdersResolver {
     return this.cash.cashOrdersDue({ stage, ownerId, minDays, search, take }, user);
   }
 
-  /** A payment against a cash order: the same right as any receipt. */
+  /** A payment against an order this person can see. It may wait for the office: see `request` in the reply. */
   @Mutation(() => GraphQLJSON)
   async recordOrderPayment(@Args('input') input: OrderPaymentInput, @Context() ctx: GraphqlRequestContext) {
-    const user = await requirePermission(this.prisma, ctx, 'payments.manage');
+    const user = await requirePermission(this.prisma, ctx, 'payments.record');
     return this.cash.recordOrderPayment(input, user);
   }
 

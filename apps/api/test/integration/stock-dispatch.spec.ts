@@ -200,7 +200,7 @@ describe('stock: pick, challan, dispatch and delivery', () => {
     const grn = (lines: any[]) => admin.gql(`mutation($input: ManualGoodsReceiptInput!) { createManualGoodsReceipt(input: $input) }`, {
       input: { vendorName: 'Harness tiles', locationId: w.location.id, reason: 'Tile inward test', idempotencyKey: `HT-TG-${Date.now()}-${Math.random()}`, lines: JSON.stringify(lines) },
     });
-    await grn([{ productId: tile.id, boxes: 3, loosePieces: 2, enteredUnitCost: 400, rateUom: 'PC' }]);
+    await grn([{ productId: tile.id, boxes: 3, loosePieces: 2, enteredUnitCost: 400, rateUom: 'PC', shadeNotMarked: true }]);
     expect(await expectStockBooksAgree(h, tile.id)).toMatchObject({ onHand: 14, available: 14 }); // 3 boxes of 4 + 2 loose
 
     const first = await w.directOrder({ lines: [tileLine(w, tile, 3)] });
@@ -222,7 +222,7 @@ describe('stock: pick, challan, dispatch and delivery', () => {
     expect((await w.order(first.id))!.status).toBe('delivered');
     expect(await expectStockBooksAgree(h, tile.id)).toMatchObject({ onHand: 2 });
 
-    await grn([{ productId: tile.id, boxes: 5, enteredUnitCost: 400, rateUom: 'PC' }]);
+    await grn([{ productId: tile.id, boxes: 5, enteredUnitCost: 400, rateUom: 'PC', shadeNotMarked: true }]);
     expect((await orderLines(h, second.id))[0]).toMatchObject({ reservedQuantity: 5, backorderedQuantity: 0 });
     expect(await expectStockBooksAgree(h, tile.id)).toMatchObject({ onHand: 22, reserved: 20, available: 2 });
   });

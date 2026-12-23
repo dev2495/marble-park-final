@@ -47,8 +47,8 @@ describe('money: refund, move and void of an advance cannot double count', () =>
     const { adv } = await advanceOnCancelledOrder(w);
     expect((await voidReceipt(adv.id)).errors).toBeUndefined();
     const before = await ledgerRows(w.customer.id);
-    expect((await refund(adv.id)).errors?.[0]?.message).toMatch(/is void/);
-    expect((await move(adv.id)).errors?.[0]?.message).toMatch(/is void/);
+    expect((await refund(adv.id)).errors?.[0]?.message).toMatch(/is cancelled/);
+    expect((await move(adv.id)).errors?.[0]?.message).toMatch(/is cancelled/);
     expect((await voidReceipt(adv.id)).errors).toBeUndefined();
     expect(await ledgerRows(w.customer.id)).toEqual(before);
     expect(await h.prisma.customerLedgerEntry.count({ where: { sourceId: adv.id, sourceType: 'AdvanceRefund' } })).toBe(0);

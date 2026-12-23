@@ -26,7 +26,7 @@ export function dateTimeText(value: unknown) {
 
 /** What an order line needs to read in its own unit: pieces per box, how it is sold, the unit. */
 export function lineUnits(line: any) {
-  return { piecesPerUnit: Number(line?.piecesPerUnit || 1), orderUnit: line?.unit, unit: line?.unit || 'PC', piecesPerBox: line?.piecesPerBox, soldBy: line?.soldBy };
+  return { piecesPerUnit: Number(line?.piecesPerUnit || 1), orderUnit: line?.unit, unit: line?.unit || 'PC', piecesPerBox: line?.piecesPerBox, soldBy: line?.soldBy, baseUom: line?.baseUom };
 }
 
 /** "unit" word for a plain quantity: Box for a pack unit, otherwise lower case ("pc", "set"). */
@@ -42,6 +42,7 @@ export function unitWord(unit: unknown) {
 export function qtyText(value: unknown, line: any) {
   const quantity = Number(value || 0);
   const reading = formatSellingQuantity(quantity, lineUnits(line));
+  if (reading.isArea) return reading.label;
   if (reading.isBoxed) return reading.partBox ? reading.fullLabel : reading.label;
   return `${Number(quantity.toFixed(2)).toLocaleString('en-IN')} ${line?.unitLabel || unitWord(line?.unit)}`;
 }

@@ -9,8 +9,12 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { StatusPill } from '@/components/ui/status-pill';
 import { QueryErrorBanner } from '@/components/query-state';
 import { PromiseDialog, RecordPaymentDialog, ReminderDialog, type CashTarget } from '@/components/cash-orders/cash-money-dialogs';
-import { STAGE_LABEL, dayLabel, daysAgo, indiaToday, modeLabel, receiptMessage, rupees, whatsappHref } from '@/lib/payment-reminder';
+import { CashWaitingBlock } from '@/components/cash-orders/cash-waiting';
+import { CorrectPaymentDialog, PaymentHistory } from '@/components/cash-orders/correct-payment';
+import { STAGE_LABEL, dayLabel, daysAgo, exactRupees, indiaToday, momentLabel, modeLabel, receiptMessage, rupees, whatsappHref } from '@/lib/payment-reminder';
 import { Block, Empty, Fact, Pill } from './tab-parts';
+import { OrderCharges } from './order-charges';
+import { OrderMargin } from './order-margin';
 import { dateText, money, statusLabel } from './order-format';
 
 const ORDER_MONEY = gql`query OrderMoneyTab($id: ID!) { orderMoney(salesOrderId: $id) }`;
@@ -25,32 +29,22 @@ const KIND_TONE: Record<string, string> = {
   note: 'text-[var(--ink-4)]',
 };
 
-/** Advance, receipts, invoices, credit notes and what is still due. Cash orders get a ledger and the collect actions. */
+/** Charges, payments, what waits for the office, invoices, credit notes and what is still to pay. */
 export function MoneyTab({ detail, onChanged }: { detail: any; onChanged?: () => void | Promise<unknown> }) {
   const m = detail.money || {};
   const isCash = String(detail.order?.paymentMode || m.paymentMode) === 'cash';
   return (
     <div className="space-y-8">
-      {isCash ? <CashLedger orderId={detail.order.id} onChanged={onChanged} /> : (
+      <OrderCharges detail={detail} onChanged={onChanged} />
+      <OrderPayments orderId={detail.order.id} isCash={isCash} canOpenAccounts={Boolean(detail.canOpenAccounts)} onChanged={onChanged} />
+      {isCash ? null : (
         <>
-          <div className="grid grid-cols-2 gap-4 rounded-xl border border-[var(--line)] bg-[var(--surface)] p-4 sm:grid-cols-3 lg:grid-cols-6">
-            <Fact label="Order value" value={money(m.orderTotal)} />
-            <Fact label="Received" value={money(m.received)} tone="success" />
+          <div className="grid grid-cols-2 gap-4 rounded-xl border border-[var(--line)] bg-[var(--surface)] p-4 sm:grid-cols-3">
             <Fact label="Invoiced" value={money(m.invoicedTotal)} />
             <Fact label="Open on invoices" value={money(m.openOnInvoices)} />
             <Fact label="Credit notes" value={money(m.creditNoteTotal)} />
-            <Fact label="Balance due" value={money(m.due)} tone={Number(m.due) > 0 ? 'danger' : 'success'} />
           </div>
-          {Number(m.extraPaid) > 0 ? <p className="rounded-lg border border-[var(--line)] bg-[var(--bg-soft)] px-4 py-3 text-sm font-semibold text-[var(--ink-2)]">The customer has paid {money(m.extraPaid)} more than this order's bill. It can be refunded or used on another order from the customer account.</p> : null}
-          <p className="text-xs font-semibold text-[var(--ink-4)]">{statusLabel(m.paymentMode)} order · {statusLabel(m.paymentStatus)}{m.paymentTerms ? ` · ${m.paymentTerms}` : ''}. Credit orders are billed by invoice and collected on the customer account. {detail.customer?.id && detail.canOpenAccounts ? <Link href={`/dashboard/payments?customerId=${encodeURIComponent(detail.customer.id)}`} className="font-black text-[var(--brand-700)] underline">Open customer account</Link> : null}</p>
-          <Block title="Receipts" hint="Payments received for this order.">
-            {m.receipts?.length ? <div className="divide-y divide-[var(--line)] rounded-xl border border-[var(--line)] bg-[var(--surface)]">{m.receipts.map((row: any) => (
-              <div key={row.id} className="grid gap-1 px-4 py-3 text-sm sm:grid-cols-[1fr_auto] sm:items-center">
-                <div className="min-w-0"><p className="font-black text-[var(--ink)]">{row.receiptNumber}</p><p className="text-xs font-semibold text-[var(--ink-4)]">{[dateText(row.receivedAt), statusLabel(row.paymentMode), row.reference, row.backdated ? `Backdated, entered ${dateText(row.backdated.enteredAt)}: ${row.backdated.reason}` : null].filter(Boolean).join(' · ')}</p></div>
-                <div className="flex items-center gap-2"><Pill status={row.status} /><p className="font-black tabular-nums text-[var(--ink)]">{money(row.amount)}</p></div>
-              </div>
-            ))}</div> : <Empty>No money has been received for this order.</Empty>}
-          </Block>
+          <p className="text-sm text-[var(--ink-4)]">{m.paymentTerms ? `Terms: ${m.paymentTerms}. ` : ''}Payments for this order can be entered here or on the customer account. {detail.customer?.id && detail.canOpenAccounts ? <Link href={`/dashboard/payments?customerId=${encodeURIComponent(detail.customer.id)}`} className="font-black text-[var(--brand-700)] underline">Open customer account</Link> : null}</p>
         </>
       )}
 
@@ -64,6 +58,8 @@ export function MoneyTab({ detail, onChanged }: { detail: any; onChanged?: () =>
         ))}</div> : <Empty>No invoice yet. An invoice is made from goods that have been dispatched.</Empty>}
       </Block>
 
+      {m.seesMargin ? <OrderMargin margin={m.margin} /> : null}
+
       <Block title="Credit notes">
         {m.creditNotes?.length ? <div className="divide-y divide-[var(--line)] rounded-xl border border-[var(--line)] bg-[var(--surface)]">{m.creditNotes.map((row: any) => (
           <div key={row.id} className="grid gap-1 px-4 py-3 text-sm sm:grid-cols-[1fr_auto] sm:items-center">
@@ -76,8 +72,23 @@ export function MoneyTab({ detail, onChanged }: { detail: any; onChanged?: () =>
   );
 }
 
-/** A cash order's money: the big balance, the actions, and a ledger that adds up to it. */
-function CashLedger({ orderId, onChanged }: { orderId: string; onChanged?: () => void | Promise<unknown> }) {
+/** What waits for the office on this order: shown on its own, because it is not counted yet. */
+function WaitingMoney({ money: om, onChanged }: { money: any; onChanged: () => Promise<void> }) {
+  const rows: any[] = om.cashWaiting || [];
+  const refused: any[] = om.cashNotReceived || [];
+  return (
+    <>
+      <CashWaitingBlock rows={rows} showOrder={false} onChanged={onChanged} note={`${om.status === 'cancelled' ? 'This order is cancelled, but this money was entered for it. ' : ''}Not counted yet: it is not in what was received or in the balance.`} />
+      {refused.length ? <ul className="rounded-xl border border-[var(--line)] bg-[var(--surface)] px-4 py-2" aria-label="Money the office did not receive">
+        {refused.map((row) => <li key={row.id} className="py-1.5 text-sm text-[var(--ink-3)]"><b className="font-semibold text-[var(--danger-fg)]">{exactRupees(row.amount)} was not received.</b> Entered by {row.requestedBy?.name || 'a colleague'} {momentLabel(row.requestedAt)}. {row.reason}{row.decidedBy?.name ? ` (${row.decidedBy.name})` : ''}</li>)}
+      </ul> : null}
+    </>
+  );
+}
+
+/** The order's money: the big balance, the actions, what waits, and a ledger that adds up to the balance. */
+function OrderPayments({ orderId, isCash, canOpenAccounts, onChanged }: { orderId: string; isCash: boolean; canOpenAccounts: boolean; onChanged?: () => void | Promise<unknown> }) {
+  const [correcting, setCorrecting] = useState<any>(null);
   const { data, loading, error, refetch } = useQuery(ORDER_MONEY, { variables: { id: orderId }, fetchPolicy: 'cache-and-network' });
   const [paying, setPaying] = useState<CashTarget | null>(null);
   const [reminding, setReminding] = useState<CashTarget | null>(null);
@@ -92,7 +103,7 @@ function CashLedger({ orderId, onChanged }: { orderId: string; onChanged?: () =>
     </div>;
   }
 
-  const target: CashTarget = { salesOrderId: om.salesOrderId, orderNumber: om.orderNumber, customer: om.customer, billToLabel: om.billToLabel, whatsappNumber: om.whatsappNumber, bill: om.bill, received: om.received, credits: om.credits, balance: om.balance };
+  const target: CashTarget = { salesOrderId: om.salesOrderId, orderNumber: om.orderNumber, customer: om.customer, billToLabel: om.billToLabel, whatsappNumber: om.whatsappNumber, bill: om.bill, received: om.received, credits: om.credits, balance: om.balance, chargesTotal: om.chargesTotal, cashWaiting: (om.cashWaiting || []).reduce((sum: number, row: any) => sum + Number(row.amount || 0), 0) };
   const due = Number(om.balance) > 0;
   const cancelled = om.status === 'cancelled';
   const refresh = async () => { await Promise.all([refetch(), onChanged?.()]); };
@@ -109,41 +120,43 @@ function CashLedger({ orderId, onChanged }: { orderId: string; onChanged?: () =>
         <div className="grid gap-5 p-5 lg:grid-cols-[1fr_auto] lg:items-center">
           <div>
             <div className="flex flex-wrap items-center gap-2">
-              <p className="text-xs font-black uppercase tracking-[0.12em] text-[var(--ink-4)]">Cash order · balance due</p>
+              <p className="text-sm font-medium text-[var(--ink-3)]">{isCash ? 'Cash order' : 'Credit order'}, still to pay</p>
               <StatusPill tone={cancelled ? 'neutral' : due ? (Number(om.received) > 0 ? 'warning' : 'danger') : 'success'}>{statusWord}</StatusPill>
               {om.stage && om.stage !== 'not_dispatched' ? <StatusPill tone="info">{STAGE_LABEL[om.stage]}{om.firstDispatchedAt ? ` ${daysAgo(om.firstDispatchedAt)}` : ''}</StatusPill> : null}
             </div>
             <p className={`mt-1 text-4xl font-black tabular-nums sm:text-5xl ${due ? 'text-[var(--danger-fg)]' : 'text-[var(--success-fg)]'}`}>{rupees(om.balance)}</p>
             <div className="mt-3 flex flex-wrap gap-x-6 gap-y-1 text-sm font-semibold text-[var(--ink-3)]">
-              <span>Bill <b className="tabular-nums text-[var(--ink)]">{rupees(om.bill)}</b></span>
+              <span>Bill <b className="tabular-nums text-[var(--ink)]">{rupees(om.bill)}</b>{Number(om.chargesTotal) > 0 ? ` with ${rupees(om.chargesTotal)} freight and loading` : ''}</span>
               <span>Received <b className="tabular-nums text-[var(--success-fg)]">{rupees(om.received)}</b></span>
               {Number(om.returnedBeforeInvoice) > 0 ? <span>Returned before invoice <b className="tabular-nums text-[var(--ink)]">{rupees(om.returnedBeforeInvoice)}</b> (order {rupees(om.orderTotal)})</span> : null}
               {Number(om.credits) ? <span>Returns / credit <b className="tabular-nums text-[var(--ink)]">{rupees(om.credits)}</b></span> : null}
-              {Number(om.extraPaid) > 0 ? <span>Extra paid <b className="tabular-nums text-[var(--ink)]">{rupees(om.extraPaid)}</b> {om.canRecordPayment && om.customer?.id ? <Link href={`/dashboard/payments?customerId=${encodeURIComponent(om.customer.id)}`} className="font-black text-[var(--brand-700)] underline">Refund or use on another order</Link> : '(ask a manager to refund it or use it on another order)'}</span> : null}
+              {Number(om.extraPaid) > 0 ? <span>Extra paid <b className="tabular-nums text-[var(--ink)]">{rupees(om.extraPaid)}</b> {canOpenAccounts && om.customer?.id ? <Link href={`/dashboard/payments?customerId=${encodeURIComponent(om.customer.id)}`} className="font-black text-[var(--brand-700)] underline">Refund or use on another order</Link> : '(ask a manager to refund it or use it on another order)'}</span> : null}
             </div>
-            {due ? <div className="mt-3 space-y-1 text-xs font-semibold">
+            {due && isCash ? <div className="mt-3 space-y-1 text-[13px] font-medium">
               <p className="text-[var(--ink-4)]"><MessageCircle className="mr-1 inline h-3.5 w-3.5" aria-hidden="true" />{om.lastReminder ? `Last reminded ${daysAgo(om.lastReminder.at)}${om.lastReminder.by ? ` by ${om.lastReminder.by}` : ''}${om.reminderCount > 1 ? ` · ${om.reminderCount} reminders` : ''}${om.lastReminder.payBy ? ` · asked to pay by ${dayLabel(om.lastReminder.payBy)}` : ''}` : 'No reminder sent yet'}</p>
               {om.promise?.promisedOn ? <p className={promiseLate ? 'font-bold text-[var(--danger-fg)]' : 'text-[var(--success-fg)]'}><CalendarCheck className="mr-1 inline h-3.5 w-3.5" aria-hidden="true" />{promiseLate ? 'Promise missed: ' : 'Customer promised to pay on '}{dayLabel(om.promise.promisedOn)}{om.promise.note ? ` · ${om.promise.note}` : ''}{om.promise.by ? ` (noted by ${om.promise.by})` : ''}</p> : null}
             </div> : null}
           </div>
           {due && !cancelled ? (
             <div className="flex flex-col gap-2 sm:flex-row lg:flex-col lg:items-stretch">
-              {om.canRecordPayment ? <Button size="lg" onClick={() => setPaying(target)}><Receipt className="mr-2 h-5 w-5" aria-hidden="true" />Record payment</Button> : <p className="max-w-xs text-xs font-semibold text-[var(--ink-4)]">Ask the cashier or a manager to record payments. You can still send a reminder.</p>}
-              {om.canRemind ? <Button size="lg" variant="outline" onClick={() => setReminding(target)} className="text-[#1f8f4e]"><MessageCircle className="mr-2 h-5 w-5" aria-hidden="true" />Send reminder</Button> : null}
+              {om.canRecordPayment ? <Button size="lg" onClick={() => setPaying(target)}><Receipt className="mr-2 h-5 w-5" aria-hidden="true" />Record payment</Button> : <p className="max-w-xs text-sm text-[var(--ink-4)]">You cannot record payments. Ask the office.</p>}
+              {isCash && om.canRemind ? <Button size="lg" variant="outline" onClick={() => setReminding(target)} className="text-[#1f8f4e]"><MessageCircle className="mr-2 h-5 w-5" aria-hidden="true" />Send reminder</Button> : null}
               <div className="flex gap-2">
                 {om.customer?.mobile ? <Button variant="outline" asChild className="flex-1"><a href={`tel:${om.customer.mobile}`}><Phone className="mr-2 h-4 w-4" aria-hidden="true" />Call</a></Button> : null}
-                {om.canRemind ? <Button variant="outline" onClick={() => setPromising(target)} className="flex-1"><CalendarClock className="mr-2 h-4 w-4" aria-hidden="true" />Promise</Button> : null}
+                {isCash && om.canRemind ? <Button variant="outline" onClick={() => setPromising(target)} className="flex-1"><CalendarClock className="mr-2 h-4 w-4" aria-hidden="true" />Promise</Button> : null}
               </div>
             </div>
           ) : null}
         </div>
       </section>
 
-      <Block title="Ledger" hint="Every rupee for this order, oldest first. The last balance is what is due.">
+      <WaitingMoney money={om} onChanged={refresh} />
+
+      <Block title="Ledger" hint="Every rupee for this order, oldest first. The last balance is what is still to pay.">
         {ledger.length ? (
           <div className="overflow-hidden rounded-xl border border-[var(--line)] bg-[var(--surface)]">
-            <div className="hidden grid-cols-[7rem_1fr_8rem_8rem_auto] gap-3 border-b border-[var(--line)] bg-[var(--muted)] px-4 py-2.5 text-[11px] font-black uppercase tracking-[0.12em] text-[var(--ink-4)] md:grid">
-              <span>Date</span><span>Details</span><span className="text-right">Amount</span><span className="text-right">Balance</span><span className="w-20" />
+            <div className="hidden grid-cols-[7rem_1fr_8rem_8rem_auto] gap-3 border-b border-[var(--line)] bg-[var(--muted)] px-4 py-2.5 text-[13px] font-medium text-[var(--ink-4)] md:grid">
+              <span>Date</span><span>Details</span><span className="text-right">Amount</span><span className="text-right">Balance</span><span className="w-24" />
             </div>
             <ul className="divide-y divide-[var(--line)]">
               {ledger.map((row: any) => {
@@ -151,33 +164,36 @@ function CashLedger({ orderId, onChanged }: { orderId: string; onChanged?: () =>
                 const shareText = row.receiptNumber && row.kind !== 'void' ? receiptMessage({ customerName: om.customer?.name, orderNumber: om.orderNumber, receiptNumber: row.receiptNumber, amount: row.amount, mode: row.paymentMode, reference: row.reference, receivedAt: row.at, balance: Number(om.balance) }) : '';
                 return (
                   <li key={row.id} className="grid grid-cols-[1fr_auto] gap-x-3 gap-y-1 px-4 py-3 text-sm md:grid-cols-[7rem_1fr_8rem_8rem_auto] md:items-center">
-                    <span className="order-2 text-xs font-semibold text-[var(--ink-4)] md:order-none">{dayLabel(row.at)}</span>
+                    <span className="order-2 text-[13px] font-medium text-[var(--ink-4)] md:order-none">{dayLabel(row.at)}</span>
                     <div className="order-1 col-span-2 min-w-0 md:order-none md:col-span-1">
                       <p className={`font-black ${row.kind === 'void' ? 'text-[var(--ink-4)]' : 'text-[var(--ink)]'}`}>{row.title}</p>
-                      <p className="break-words text-xs font-semibold text-[var(--ink-4)]">{[row.detail, row.paymentMode ? modeLabel(row.paymentMode) : null, row.reference ? `Ref ${row.reference}` : null, row.by ? `by ${row.by}` : null].filter(Boolean).join(' · ')}</p>
+                      <p className="break-words text-[13px] text-[var(--ink-4)]">{[row.detail, row.paymentMode ? modeLabel(row.paymentMode) : null, row.reference ? `Ref ${row.reference}` : null, row.by ? `by ${row.by}` : null].filter(Boolean).join(' · ')}</p>
+                      {row.changes?.length ? <div className="mt-2"><PaymentHistory changes={row.changes} /></div> : null}
                     </div>
                     <span className={`order-3 text-right font-black tabular-nums md:order-none ${KIND_TONE[row.kind] || ''}`}>{row.kind === 'bill' ? rupees(row.amount) : row.kind === 'note' ? '' : `${sign}${rupees(row.amount)}`}</span>
                     <span className="order-4 hidden text-right font-bold tabular-nums text-[var(--ink-3)] md:block">{rupees(row.balance)}</span>
-                    <span className="order-5 col-span-2 flex justify-end gap-1 md:col-span-1 md:w-20">
-                      {row.paymentId ? <a href={`/api/pdf/receipt/${row.paymentId}`} target="_blank" rel="noreferrer" title="Receipt PDF" aria-label={`Receipt PDF ${row.receiptNumber}`} className="grid h-9 w-9 place-items-center rounded-lg border border-[var(--line)] text-[var(--ink-3)] hover:bg-[var(--bg-soft)]"><FileText className="h-4 w-4" aria-hidden="true" /></a> : null}
-                      {shareText ? <a href={whatsappHref(om.whatsappNumber, shareText)} target="_blank" rel="noreferrer" title="Share receipt on WhatsApp" aria-label={`Share receipt ${row.receiptNumber} on WhatsApp`} className="grid h-9 w-9 place-items-center rounded-lg border border-[var(--line)] text-[#1f8f4e] hover:bg-[var(--bg-soft)]"><Share2 className="h-4 w-4" aria-hidden="true" /></a> : null}
+                    <span className="order-5 col-span-2 flex flex-wrap justify-end gap-1 md:col-span-1 md:w-24">
+                      {row.correctable ? <button type="button" onClick={() => setCorrecting(row)} className="min-h-11 w-full rounded-lg border border-[var(--line)] px-2 text-[13px] font-semibold text-[var(--ink-2)] hover:bg-[var(--bg-soft)]" aria-label={`Correct payment ${row.receiptNumber}`}>Correct</button> : null}
+                      {row.paymentId ? <a href={`/api/pdf/receipt/${row.paymentId}`} target="_blank" rel="noreferrer" title="Receipt PDF" aria-label={`Receipt PDF ${row.receiptNumber}`} className="grid h-11 w-11 place-items-center rounded-lg border border-[var(--line)] text-[var(--ink-3)] hover:bg-[var(--bg-soft)]"><FileText className="h-4 w-4" aria-hidden="true" /></a> : null}
+                      {shareText ? <a href={whatsappHref(om.whatsappNumber, shareText)} target="_blank" rel="noreferrer" title="Share receipt on WhatsApp" aria-label={`Share receipt ${row.receiptNumber} on WhatsApp`} className="grid h-11 w-11 place-items-center rounded-lg border border-[var(--line)] text-[#1f8f4e] hover:bg-[var(--bg-soft)]"><Share2 className="h-4 w-4" aria-hidden="true" /></a> : null}
                     </span>
                   </li>
                 );
               })}
               <li className="grid grid-cols-[1fr_auto] gap-3 bg-[var(--bg-soft)] px-4 py-3 md:grid-cols-[7rem_1fr_8rem_8rem_auto]">
                 <span className="hidden md:block" />
-                <span className="font-black uppercase tracking-[0.08em] text-[var(--ink-3)]"><Wallet className="mr-1.5 inline h-4 w-4" aria-hidden="true" />{due ? 'Balance due' : 'Balance'}</span>
+                <span className="font-semibold text-[var(--ink-2)]"><Wallet className="mr-1.5 inline h-4 w-4" aria-hidden="true" />{due ? 'Still to pay' : 'Balance'}</span>
                 <span className="hidden md:block" />
                 <span className={`text-right text-lg font-black tabular-nums ${due ? 'text-[var(--danger-fg)]' : 'text-[var(--success-fg)]'}`}>{rupees(om.balance)}</span>
-                <span className="hidden md:block md:w-20" />
+                <span className="hidden md:block md:w-24" />
               </li>
             </ul>
           </div>
         ) : <Empty>Nothing recorded yet.</Empty>}
       </Block>
 
-      <RecordPaymentDialog target={paying} onClose={() => setPaying(null)} onDone={async (result) => { setNotice(`Receipt ${result?.payment?.receiptNumber} saved. ${Number(result?.order?.balance || 0) > 0 ? `${rupees(result.order.balance)} still due.` : 'The order is fully paid.'}`); await refresh(); }} />
+      <RecordPaymentDialog target={paying} onClose={() => setPaying(null)} onDone={async (result) => { setNotice(!result?.payment ? `${exactRupees(result?.request?.amount)} was sent to the office to confirm.` : `Receipt ${result.payment.receiptNumber} saved. ${Number(result?.order?.balance || 0) > 0 ? `${rupees(result.order.balance)} still due.` : 'The order is fully paid.'}`); await refresh(); }} />
+      <CorrectPaymentDialog payment={correcting?.correctable || null} changes={correcting?.changes} onClose={() => setCorrecting(null)} onDone={async () => { setNotice('Payment corrected. The balance follows.'); await refresh(); }} />
       <ReminderDialog target={reminding} onClose={() => setReminding(null)} onDone={async () => { setNotice('Reminder logged on this order.'); await refresh(); }} />
       <PromiseDialog target={promising} onClose={() => setPromising(null)} onDone={async () => { setNotice('Promise to pay saved.'); await refresh(); }} />
     </div>

@@ -51,7 +51,7 @@ assert.equal(poLine.orderedQuantity, shortPcs); assert.equal(poLine.unit, 'PC');
 // 3. Receive the short boxes (this is the receipt that used to fail).
 await gql('mutation($input: ReceivePurchaseOrderInput!) { receivePurchaseOrder(input: $input) }', { input: {
   purchaseOrderId: po.id, locationId: location.id, idempotencyKey: `tile-pcs-grn-${tag}`,
-  lines: JSON.stringify([{ purchaseOrderLineId: poLine.id, boxes: shortPcs / perBox, loosePieces: 0 }]),
+  lines: JSON.stringify([{ purchaseOrderLineId: poLine.id, shadeNotMarked: true, boxes: shortPcs / perBox, loosePieces: 0 }]),
 } });
 reservations = await prisma.reservation.findMany({ where: { salesOrderId: order.id } });
 const lineAfter = await prisma.salesOrderLine.findUnique({ where: { id: orderLine.id } });

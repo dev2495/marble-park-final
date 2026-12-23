@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
+import { isStone, sqftText } from '@/lib/stone';
 import Link from 'next/link';
 import { gql, useMutation, useQuery } from '@apollo/client';
 import { Filter, Hammer, Lock, RefreshCw, Search, Sparkles, Unlock } from 'lucide-react';
@@ -236,7 +237,7 @@ export default function IntentDeskPage() {
                       <p className="text-xs font-bold uppercase tracking-widest text-[var(--brand-700)]">{row.area || 'General Selection'}</p>
                       <p className="mt-1 truncate text-sm font-bold text-[var(--ink)]">{row.name || row.sku || 'Item'}</p>
                       <p className="text-xs font-mono text-[var(--ink-4)]">{row.sku || ''} {row.brand ? `· ${row.brand}` : ''}</p>
-                      <p className="mt-1 text-xs font-semibold text-[var(--ink-2)]">{row.qty || row.quantity || 0} {row.unit || row.uom || 'PC'} × {money(row.price || row.sellPrice || 0)}</p>
+                      <p className="mt-1 text-xs font-semibold text-[var(--ink-2)]">{isStone(row) ? sqftText(row.qty || row.quantity) : `${row.qty || row.quantity || 0} ${row.unit || row.uom || 'PC'}`} × {money(row.price || row.sellPrice || 0)}</p>
                     </div>
                   ))}
                 </div>

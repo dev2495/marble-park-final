@@ -1,7 +1,7 @@
 'use client';
 
 import { use, useEffect, useMemo, useRef, useState } from 'react';
-import { useRouter } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { gql, useQuery } from '@apollo/client';
 import { RefreshCw, Search } from 'lucide-react';
 import { Banner, ChartCard, Chip, DataTable, EmptyState, KpiGrid, PeriodSwitch } from '@/components/owner/kit';
@@ -15,14 +15,16 @@ const select = 'min-h-11 min-w-0 flex-1 rounded-[10px] border border-[var(--line
 export default function ReportPage({ params }: { params: Promise<{ slug: string }> }) {
   const { slug } = use(params);
   const router = useRouter();
+  const address = useSearchParams().toString();
   const config = REPORTS.find((report) => report.slug === slug);
   const [filters, setFilters] = useState<Record<string, string | undefined>>({});
   const [ready, setReady] = useState(false);
   useEffect(() => {
-    const query = new URLSearchParams(window.location.search);
-    setFilters(Object.fromEntries(['preset', 'from', 'to', 'brand', 'category', 'ownerId', 'locationId', 'tab', 'days', 'search', 'status', 'due'].map((key) => [key, query.get(key) || undefined])));
+    const query = new URLSearchParams(address);
+    setFilters(Object.fromEntries(['preset', 'from', 'to', 'brand', 'category', 'ownerId', 'locationId', 'tab', 'days', 'search', 'status', 'due', 'use', 'reason'].map((key) => [key, query.get(key) || undefined])));
     setReady(true);
-  }, [slug]);
+    // A row can open this same report with other filters, so follow the address, not only the page.
+  }, [slug, address]);
   const clean = useMemo(() => Object.fromEntries(Object.entries(filters).filter(([, value]) => value)), [filters]);
   const customPending = clean.preset === 'custom' && !(clean.from && clean.to);
   const { data: optionData } = useQuery(OPTIONS, { fetchPolicy: 'cache-first' });
@@ -51,7 +53,7 @@ export default function ReportPage({ params }: { params: Promise<{ slug: string 
           <button type="button" onClick={() => refetch()} aria-label="Refresh report" className="grid h-11 w-11 shrink-0 place-items-center rounded-[10px] border border-[var(--line)] bg-[var(--surface)] text-[var(--ink-3)]"><RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} aria-hidden="true" /></button>
         </div>
         <p className="mt-1.5 max-w-[70ch] text-sm text-[var(--ink-3)]">{config.why}</p>
-        {config.period || config.brand || config.category || config.owner || config.location || config.days || config.search ? (
+        {config.period || config.brand || config.category || config.owner || config.location || config.days || config.search || config.reasons ? (
           <div className="mt-4 flex flex-wrap items-center gap-2">
             {config.days ? <DaysPicker value={filters.days || '30'} onChange={(days) => update({ days: days === '30' ? undefined : days })} /> : null}
             {config.period ? <PeriodSwitch value={filters.preset || 'month'} allTime={config.allTime} onChange={(preset) => update({ preset })} /> : null}
@@ -61,6 +63,8 @@ export default function ReportPage({ params }: { params: Promise<{ slug: string 
             {config.owner && options?.owners?.length ? <select aria-label="Salesperson" value={filters.ownerId || ''} onChange={(event) => update({ ownerId: event.target.value || undefined })} className={select}><option value="">All salespeople</option>{options.owners.map((row: any) => <option key={row.id} value={row.id}>{row.name}</option>)}</select> : null}
             {config.orderStatus ? <select aria-label="Order status" value={filters.status || ''} onChange={(event) => update({ status: event.target.value || undefined })} className={select}><option value="">All but cancelled</option>{ORDER_STATUSES.map(([id, label]) => <option key={id} value={id}>{label}</option>)}<option value="all">All, cancelled too</option></select> : null}
             {config.due ? <select aria-label="Money due" value={filters.due || ''} onChange={(event) => update({ due: event.target.value || undefined })} className={select}><option value="">Paid and unpaid</option><option value="sent">Due on goods sent</option><option value="outstanding">Outstanding invoices only</option><option value="overdue">Overdue only</option></select> : null}
+            {config.reasons ? <select aria-label="Used for" value={filters.use || ''} onChange={(event) => update({ use: event.target.value || undefined, reason: undefined })} className={select}><option value="">All lists</option>{(live?.choices?.uses || []).map((group: any) => <optgroup key={group.group} label={group.group}>{group.uses.map((row: any) => <option key={row.key} value={row.key}>{row.label}</option>)}</optgroup>)}</select> : null}
+            {config.reasons && filters.use ? <select aria-label="Reason" value={filters.reason || ''} onChange={(event) => update({ reason: event.target.value || undefined })} className={select}><option value="">All reasons</option>{(live?.choices?.reasons || []).map((row: any) => <option key={row.id} value={row.id}>{row.label}</option>)}</select> : null}
             {config.search ? <SearchBox value={filters.search || ''} onChange={(search) => update({ search: search || undefined })} /> : null}
             {config.location && (options?.locations?.length || 0) > 1 ? <select aria-label="Location" value={filters.locationId || ''} onChange={(event) => update({ locationId: event.target.value || undefined })} className={select}><option value="">All locations</option>{options.locations.map((row: any) => <option key={row.id} value={row.id}>{row.code} · {row.name}</option>)}</select> : null}
           </div>

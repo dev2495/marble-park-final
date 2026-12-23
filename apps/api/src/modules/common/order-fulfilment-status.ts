@@ -14,7 +14,7 @@ export async function refreshDispatchJobStatusTx(tx: any, dispatchJobId: string)
   const job = await tx.dispatchJob.findUnique({ where: { id: dispatchJobId } });
   if (!job) return;
   const order = job.salesOrderId
-    ? await tx.salesOrder.findUnique({ where: { id: job.salesOrderId } }).catch(() => null)
+    ? await tx.salesOrder.findUnique({ where: { id: job.salesOrderId } })
     : job.quoteId ? await tx.salesOrder.findFirst({ where: { quoteId: job.quoteId } }) : null;
   const challans = await tx.dispatchChallan.findMany({ where: { dispatchJobId, status: { in: ['pending', 'dispatched', 'delivered', 'failed_delivery'] } } });
   const orderLines = order ? await tx.salesOrderLine.findMany({ where: { salesOrderId: order.id, orderedQuantity: { gt: 0 } } }) : [];
@@ -29,7 +29,7 @@ export async function refreshDispatchJobStatusTx(tx: any, dispatchJobId: string)
       : hasPending
         ? 'packed'
         : 'pending';
-  await tx.dispatchJob.update({ where: { id: dispatchJobId }, data: { status: nextStatus, updatedAt: new Date() } }).catch(() => null);
+  await tx.dispatchJob.update({ where: { id: dispatchJobId }, data: { status: nextStatus, updatedAt: new Date() } });
   // The order itself moves too: delivered when every line is delivered, dispatched
   // when every line has left, and back to open if goods came back.
   if (order && !['cancelled', 'closed'].includes(String(order.status || ''))) {
@@ -61,7 +61,7 @@ export async function finishDeliveredOrderTx(tx: any, salesOrderId: string, disp
 export async function refreshOrderFulfilmentStatusTx(tx: any, salesOrderId: string) {
   const order = await tx.salesOrder.findUnique({ where: { id: salesOrderId }, select: { id: true, quoteId: true } });
   if (!order) return;
-  const job = (await tx.dispatchJob.findUnique({ where: { salesOrderId: order.id } }).catch(() => null))
+  const job = (await tx.dispatchJob.findUnique({ where: { salesOrderId: order.id } }))
     || (order.quoteId ? await tx.dispatchJob.findFirst({ where: { quoteId: order.quoteId, salesOrderId: null } }) : null);
   if (job) await refreshDispatchJobStatusTx(tx, job.id);
 }

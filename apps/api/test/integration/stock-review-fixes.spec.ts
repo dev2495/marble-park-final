@@ -63,7 +63,7 @@ describe('stock: review fixes', () => {
     const lateLot = await h.prisma.inventoryLot.findFirst({ where: { productId: w.product.id, sourceType: 'manual_grn' }, orderBy: { createdAt: 'desc' } });
     // A count correction dated inside the month, entered today: +1 on the original lot.
     const correction = (await admin.gql(`mutation($input: StockCountInput!) { createStockCountSession(input: $input) }`, {
-      input: { locationId: w.location.id, submit: true, effectiveAt: `${last}-25T06:00:00.000Z`, lines: JSON.stringify([{ productId: w.product.id, lotId: lot.lotId, countedQuantity: 6 }]) },
+      input: { locationId: w.location.id, submit: true, effectiveAt: `${last}-25T06:00:00.000Z`, lines: JSON.stringify([{ productId: w.product.id, lotId: lot.lotId, countedQuantity: 6, reason: 'Counted wrong earlier' }]) },
     })).createStockCountSession;
     expect((await approveCount(admin, correction.id)).errors).toBeUndefined();
     const again = await close();

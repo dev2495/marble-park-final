@@ -5,10 +5,11 @@ import { gql, useMutation, useQuery } from '@apollo/client';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { Field } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
-import { Textarea } from '@/components/ui/textarea';
+import { ReasonPicker } from '@/components/reasons/reason-picker';
 import { useBusyAction } from '@/hooks/use-busy-action';
 import { describeApolloError } from '@/lib/apollo-errors';
 import { money, qtyText } from './order-format';
+import { isStone, tooPrecise } from '@/lib/stone';
 
 // Order changes from the order page: move held stock, release it, reduce or cancel a line,
 // deliver-complete-only. Each asks for a reason, shows the server's words on a refusal and,
@@ -27,22 +28,19 @@ function newKey() {
   return globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random()}`;
 }
 
-function ReasonBox({ id, value, onChange, placeholder }: { id: string; value: string; onChange: (value: string) => void; placeholder: string }) {
-  return (
-    <Field label="Reason (required)" htmlFor={id} required>
-      <Textarea id={id} value={value} onChange={(event) => onChange(event.target.value)} rows={2} placeholder={placeholder} />
-    </Field>
-  );
-}
-
 function ErrorText({ text }: { text: string }) {
   return text ? <p role="alert" className="mt-2 text-sm font-semibold text-[var(--danger)]">{text}</p> : null;
 }
 
-function wholeNumber(value: string) {
+/** What was typed, or NaN: whole units, or sq ft with at most two decimals for stone. */
+function typedQuantity(value: string, line: any) {
   const number = Number(value);
-  return value.trim() !== '' && Number.isInteger(number) ? number : NaN;
+  return value.trim() !== '' && Number.isFinite(number) && (isStone(line) ? !tooPrecise(number) : Number.isInteger(number)) ? number : NaN;
 }
+/** What can be typed at most: whole units, or everything there is for stone. */
+const mostOf = (value: unknown, line: any) => (isStone(line) ? Number(value || 0) : Math.floor(Number(value || 0)));
+const boxProps = (line: any) => ({ step: isStone(line) ? 0.01 : 1, inputMode: isStone(line) ? 'decimal' as const : 'numeric' as const });
+const smallest = (line: any) => (isStone(line) ? 0.01 : 1);
 
 /** Move held stock (not on a pick list) to another order waiting for the same item. */
 export function MoveStockDialog({ open, line, order, onChanged, notify, onClose }: Done & { open: boolean; line: any; order: any }) {
@@ -64,16 +62,16 @@ export function MoveStockDialog({ open, line, order, onChanged, notify, onClose 
   useEffect(() => {
     if (!open) return;
     setSearch(''); setTargetId(''); setReason(''); setError(''); setKey(newKey());
-    setQuantity(String(Math.floor(Number(line?.ready || 0))));
+    setQuantity(String(mostOf(line?.ready, line)));
   }, [open, line?.id, line?.ready]);
-  const qty = wholeNumber(quantity);
-  const max = Math.min(Math.floor(Number(line?.ready || 0)), target ? Number(target.waitingQuantity || 0) : Infinity);
-  const valid = Boolean(target) && qty > 0 && qty <= max && reason.trim().length > 0;
+  const qty = typedQuantity(quantity, line);
+  const max = Math.min(mostOf(line?.ready, line), target ? Number(target.waitingQuantity || 0) : Infinity);
+  const valid = Boolean(target) && qty > 0 && qty <= max && Boolean(reason);
 
   const confirm = () => busy.run('move', async () => {
     setError('');
     try {
-      const result = (await move({ variables: { input: { fromSalesOrderLineId: line.id, toSalesOrderLineId: target.salesOrderLineId, quantity: qty, reason: reason.trim(), idempotencyKey: key } } })).data?.moveOrderStock;
+      const result = (await move({ variables: { input: { fromSalesOrderLineId: line.id, toSalesOrderLineId: target.salesOrderLineId, quantity: qty, reason, idempotencyKey: key } } })).data?.moveOrderStock;
       await onChanged();
       notify(result?.message || `Stock moved to ${target.orderNumber}.`);
       onClose();
@@ -111,9 +109,9 @@ export function MoveStockDialog({ open, line, order, onChanged, notify, onClose 
           {!loading && !targets.length ? <li className="px-1 text-xs text-[var(--ink-4)]">No other order is waiting for {line?.sku}.</li> : null}
         </ul>
         <Field label={`Quantity (${line?.unitLabel || 'units'})`} htmlFor="move-qty" hint={target ? `Up to ${max} ${line?.unitLabel || ''}` : undefined}>
-          <Input id="move-qty" type="number" min={1} step={1} inputMode="numeric" value={quantity} onChange={(event) => setQuantity(event.target.value)} />
+          <Input id="move-qty" type="number" min={smallest(line)} {...boxProps(line)} value={quantity} onChange={(event) => setQuantity(event.target.value)} />
         </Field>
-        <ReasonBox id="move-reason" value={reason} onChange={setReason} placeholder="For example: counter sale for a site starting today" />
+        <ReasonPicker use="stock_move" label="Why is this stock moved?" onChange={setReason} />
         <ErrorText text={error} />
       </div>
     </ConfirmDialog>
@@ -130,14 +128,14 @@ export function ReleaseStockDialog({ open, line, order, onChanged, notify, onClo
   const [key, setKey] = useState(newKey);
   useEffect(() => {
     if (!open) return;
-    setReason(''); setError(''); setKey(newKey()); setQuantity(String(Math.floor(Number(line?.ready || 0))));
+    setReason(''); setError(''); setKey(newKey()); setQuantity(String(mostOf(line?.ready, line)));
   }, [open, line?.id, line?.ready]);
-  const qty = wholeNumber(quantity);
-  const valid = qty > 0 && qty <= Math.floor(Number(line?.ready || 0)) && reason.trim().length > 0;
+  const qty = typedQuantity(quantity, line);
+  const valid = qty > 0 && qty <= mostOf(line?.ready, line) && Boolean(reason);
   const confirm = () => busy.run('release', async () => {
     setError('');
     try {
-      const result = (await release({ variables: { input: { salesOrderLineId: line.id, quantity: qty, reason: reason.trim(), idempotencyKey: key } } })).data?.releaseOrderStock;
+      const result = (await release({ variables: { input: { salesOrderLineId: line.id, quantity: qty, reason, idempotencyKey: key } } })).data?.releaseOrderStock;
       await onChanged();
       notify(result?.message || 'Stock released.');
       onClose();
@@ -158,10 +156,10 @@ export function ReleaseStockDialog({ open, line, order, onChanged, notify, onClo
       onConfirm={confirm}
     >
       <div className="space-y-3">
-        <Field label={`Quantity (${line?.unitLabel || 'units'})`} htmlFor="release-qty" hint={`Up to ${Math.floor(Number(line?.ready || 0))} ${line?.unitLabel || ''} not on a pick list`}>
-          <Input id="release-qty" type="number" min={1} step={1} inputMode="numeric" value={quantity} onChange={(event) => setQuantity(event.target.value)} />
+        <Field label={`Quantity (${line?.unitLabel || 'units'})`} htmlFor="release-qty" hint={`Up to ${mostOf(line?.ready, line)} ${line?.unitLabel || ''} not on a pick list`}>
+          <Input id="release-qty" type="number" min={smallest(line)} {...boxProps(line)} value={quantity} onChange={(event) => setQuantity(event.target.value)} />
         </Field>
-        <ReasonBox id="release-reason" value={reason} onChange={setReason} placeholder="For example: customer's site is not ready for a month" />
+        <ReasonPicker use="stock_move" label="Why is this stock released?" onChange={setReason} />
         <ErrorText text={error} />
       </div>
     </ConfirmDialog>
@@ -181,9 +179,10 @@ export function ReduceLineDialog({ open, line, order, onChanged, notify, onClose
     setReason(''); setError(''); setKey(newKey()); setQuantity(String(Number(line?.ordered || 0)));
   }, [open, line?.id, line?.ordered]);
   const ordered = Number(line?.ordered || 0);
-  const sent = Number(line?.sent || 0);
-  const qty = wholeNumber(quantity);
-  const valid = qty >= sent && qty < ordered && reason.trim().length > 0;
+  // From the server, in pieces and rounded up: a part box the customer kept still needs its full box here.
+  const lowest = Number(line?.lowestQuantity ?? line?.sent ?? 0);
+  const qty = typedQuantity(quantity, line);
+  const valid = qty >= lowest && qty < ordered && Boolean(reason);
   const lineTotal = Number(line?.lineTotal || 0);
   const newLineTotal = Number.isFinite(qty) && ordered > 0 ? (lineTotal * qty) / ordered : lineTotal;
   const orderTotal = Number(order?.totalAmount || 0);
@@ -194,7 +193,7 @@ export function ReduceLineDialog({ open, line, order, onChanged, notify, onClose
   const confirm = () => busy.run('reduce', async () => {
     setError('');
     try {
-      const result = (await reduce({ variables: { input: { salesOrderLineId: line.id, newQuantity: qty, reason: reason.trim(), idempotencyKey: key } } })).data?.reduceOrderLine;
+      const result = (await reduce({ variables: { input: { salesOrderLineId: line.id, newQuantity: qty, reason, idempotencyKey: key } } })).data?.reduceOrderLine;
       await onChanged();
       notify(result?.message || 'Line changed.');
       onClose();
@@ -207,7 +206,7 @@ export function ReduceLineDialog({ open, line, order, onChanged, notify, onClose
       open={open}
       onOpenChange={(next) => { if (!next) onClose(); }}
       title={`Reduce or cancel ${line?.sku || 'this line'}`}
-      description={`Ordered ${qtyText(ordered, line)}${sent > 0 ? `, ${qtyText(sent, line)} already sent (the line cannot go below that)` : ''}. Enter 0 to cancel the line. Not possible once an invoice covers the line.`}
+      description={`Ordered ${qtyText(ordered, line)}${lowest > 0 ? `, ${line?.sentText || qtyText(lowest, line)} already sent. The line cannot go below ${qtyText(lowest, line)}` : ''}.${lowest > 0 ? '' : ' Enter 0 to cancel the line.'} Not possible once an invoice covers the line.`}
       confirmLabel={qty === 0 ? 'Cancel line' : 'Reduce line'}
       tone="danger"
       busy={busy.isBusy('reduce')}
@@ -216,15 +215,15 @@ export function ReduceLineDialog({ open, line, order, onChanged, notify, onClose
     >
       <div className="space-y-3">
         <Field label={`New quantity (${line?.unitLabel || 'units'})`} htmlFor="reduce-qty">
-          <Input id="reduce-qty" type="number" min={sent} max={Math.max(0, ordered - 1)} step={1} inputMode="numeric" value={quantity} onChange={(event) => setQuantity(event.target.value)} />
+          <Input id="reduce-qty" type="number" min={lowest} max={Math.max(0, ordered - smallest(line))} {...boxProps(line)} value={quantity} onChange={(event) => setQuantity(event.target.value)} />
         </Field>
-        {Number.isFinite(qty) && qty < ordered && qty >= sent ? (
+        {Number.isFinite(qty) && qty < ordered && qty >= lowest ? (
           <div className="rounded-lg border border-[var(--line)] bg-[var(--bg-soft)] px-3 py-2 text-xs font-semibold text-[var(--ink-3)]" aria-live="polite">
             <p>Line {money(lineTotal)} → <b className="text-[var(--ink)]">{money(newLineTotal)}</b> · Order {money(orderTotal)} → <b className="text-[var(--ink)]">{money(newOrderTotal)}</b></p>
             <p className="mt-1">{[fromWaiting > 0 ? `${qtyText(fromWaiting, line)} no longer waited for` : '', fromHeld > 0 ? `${qtyText(fromHeld, line)} of held stock goes back on the shelf` : ''].filter(Boolean).join('; ') || 'No stock changes.'}</p>
           </div>
         ) : null}
-        <ReasonBox id="reduce-reason" value={reason} onChange={setReason} placeholder="For example: customer measured again" />
+        <ReasonPicker use="line_reduce" label="Why is it reduced?" onChange={setReason} />
         <ErrorText text={error} />
       </div>
     </ConfirmDialog>
@@ -244,7 +243,7 @@ export function IncreaseLineDialog({ open, line, order, onChanged, notify, onClo
     setReason(''); setError(''); setKey(newKey()); setQuantity(String(Number(line?.ordered || 0)));
   }, [open, line?.id, line?.ordered]);
   const ordered = Number(line?.ordered || 0);
-  const qty = wholeNumber(quantity);
+  const qty = typedQuantity(quantity, line);
   const more = qty > ordered;
   const lineTotal = Number(line?.lineTotal || 0);
   const newLineTotal = more && ordered > 0 ? (lineTotal * qty) / ordered : lineTotal;
@@ -252,7 +251,7 @@ export function IncreaseLineDialog({ open, line, order, onChanged, notify, onClo
   const confirm = () => busy.run('increase', async () => {
     setError('');
     try {
-      const result = (await increase({ variables: { input: { salesOrderLineId: line.id, newQuantity: qty, reason: reason.trim(), idempotencyKey: key } } })).data?.increaseOrderLine;
+      const result = (await increase({ variables: { input: { salesOrderLineId: line.id, newQuantity: qty, reason, idempotencyKey: key } } })).data?.increaseOrderLine;
       await onChanged();
       notify(result?.message || 'Line changed.');
       onClose();
@@ -268,19 +267,19 @@ export function IncreaseLineDialog({ open, line, order, onChanged, notify, onClo
       description={`Ordered ${qtyText(ordered, line)}. The extra is added at this order's own rate. Free stock is held for it first; the rest waits and shows in Procurement, To order.`}
       confirmLabel="Increase line"
       busy={busy.isBusy('increase')}
-      confirmDisabled={!more || !reason.trim()}
+      confirmDisabled={!more || !reason}
       onConfirm={confirm}
     >
       <div className="space-y-3">
         <Field label={`New total quantity (${line?.unitLabel || 'units'})`} htmlFor="increase-qty" hint={more ? `${qtyText(qty - ordered, line)} more` : `Enter more than ${ordered}`}>
-          <Input id="increase-qty" type="number" min={ordered + 1} step={1} inputMode="numeric" value={quantity} onChange={(event) => setQuantity(event.target.value)} />
+          <Input id="increase-qty" type="number" min={ordered + smallest(line)} {...boxProps(line)} value={quantity} onChange={(event) => setQuantity(event.target.value)} />
         </Field>
         {more ? (
           <div className="rounded-lg border border-[var(--line)] bg-[var(--bg-soft)] px-3 py-2 text-xs font-semibold text-[var(--ink-3)]" aria-live="polite">
             <p>Line {money(lineTotal)} → <b className="text-[var(--ink)]">{money(newLineTotal)}</b> · Order {money(orderTotal)} → <b className="text-[var(--ink)]">{money(orderTotal - lineTotal + newLineTotal)}</b></p>
           </div>
         ) : null}
-        <ReasonBox id="increase-reason" value={reason} onChange={setReason} placeholder="For example: customer needs more for the balcony" />
+        <ReasonPicker use="line_increase" label="Why is it increased?" onChange={setReason} />
         <ErrorText text={error} />
       </div>
     </ConfirmDialog>
@@ -300,7 +299,7 @@ export function DeliverCompleteDialog({ open, order, onChanged, notify, onClose 
     try {
       await setValue({ variables: { salesOrderId: order.id, value: next, reason: reason.trim() } });
       await onChanged();
-      notify(next ? `${order.orderNumber} is set to deliver complete only. Part challans need an owner's override.` : `${order.orderNumber} can be delivered in parts again.`);
+      notify(next ? `${order.orderNumber} is set to deliver complete only. Only an owner can send part of it.` : `${order.orderNumber} can be delivered in parts again.`);
       onClose();
     } catch (failure) {
       setError(describeApolloError(failure, 'SetOrderDeliverComplete').message);
@@ -311,13 +310,13 @@ export function DeliverCompleteDialog({ open, order, onChanged, notify, onClose 
       open={open}
       onOpenChange={(value) => { if (!value) onClose(); }}
       title={next ? 'Deliver complete only?' : 'Allow part deliveries?'}
-      description={next ? 'Dispatch cannot make a challan that leaves part of this order behind. An owner can still override on the challan, with a reason.' : 'Dispatch can send this order in parts again.'}
+      description={next ? 'Dispatch cannot send part of this order. An owner can still allow it for one slip, with a reason.' : 'Dispatch can send this order in parts again.'}
       confirmLabel={next ? 'Deliver complete only' : 'Allow part deliveries'}
       busy={busy.isBusy('deliver-complete')}
       confirmDisabled={!reason.trim()}
       onConfirm={confirm}
     >
-      <ReasonBox id="deliver-complete-reason" value={reason} onChange={setReason} placeholder={next ? 'For example: site wants everything in one truck' : 'For example: customer agreed to part delivery'} />
+      <ReasonPicker key={`${order?.id}-${next}`} use="complete_only" onChange={setReason} />
       <ErrorText text={error} />
     </ConfirmDialog>
   );

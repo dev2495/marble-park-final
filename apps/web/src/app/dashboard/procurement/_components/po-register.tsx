@@ -11,7 +11,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { StatusPill } from "@/components/ui/status-pill";
 import { QueryErrorBanner } from "@/components/query-state";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
-import { PO_REGISTER, money, poStatus, shortDate } from "./po-shared";
+import { PO_REGISTER, money, poStatus, progressText, shortDate } from "./po-shared";
 
 const PAGE_SIZE = 20;
 const TABS = [
@@ -126,7 +126,7 @@ export function PoRegister({ initialSearch = "", refreshKey = 0, onReceive }: { 
                       <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-[var(--bg-soft)]" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label={`${pct}% received`}>
                         <div className={`h-full rounded-full ${pct >= 100 ? "bg-emerald-600" : "bg-indigo-600"}`} style={{ width: `${pct}%` }} />
                       </div>
-                      <p className="mt-1 text-xs tabular-nums text-[var(--ink-4)]">{p.received || 0} of {p.ordered || 0} {p.units} in{p.cancelled ? ` · ${p.cancelled} cancelled` : ""}</p>
+                      <p className="mt-1 text-xs tabular-nums text-[var(--ink-4)]">{progressText(p, "received")} of {progressText(p, "ordered")} in{p.cancelled || p.stone?.cancelled ? ` · ${progressText(p, "cancelled")} cancelled` : ""}</p>
                     </td>
                     <td className="whitespace-nowrap px-3 py-3.5">
                       <span className="text-[var(--ink-2)]">{po.expectedDate ? shortDate(po.expectedDate) : "Not set"}</span>

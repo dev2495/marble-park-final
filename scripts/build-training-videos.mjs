@@ -15,48 +15,49 @@ fs.mkdirSync(outputDir, { recursive: true });
 const image = (name) => path.join(imageDir, name);
 const decks = [
   {
-    file: '01-master-data-and-tiles.mp4', title: 'Master data, tile designs and physical stock',
+    file: '01-master-data-and-tiles.mp4', title: 'Master data, tiles, stone and labels',
     slides: [
-      { kicker: 'Foundation', title: 'One saleable design = one Product Master SKU', body: ['Brand, category, finish and size are controlled attributes.', 'The SKU is immutable; images, rates and attributes remain editable.', 'A showroom code helps sales find the same Product Master record.'] },
-      { kicker: 'Tile master', title: 'Keep thousands of designs manageable', body: ['Bulk-import supplier design catalogues.', 'Register only physical showroom displays.', 'A display sample is not saleable stock.'], image: image('quote-editor-tile-and-sanitaryware.png') },
-      { kicker: 'Stock truth', title: 'Opening Stock once, GRN after go-live', body: ['Opening Stock establishes the initial balance.', 'Every later inward is received through PO and GRN.', 'Posting creates traceable lots, locations and ledger entries.'], image: image('pending-inward.png') },
-      { kicker: 'Identity', title: 'Print QR labels for lots and displays', body: ['The label carries SKU, lot, inward reference and location identity.', 'Scan during review, picking and returns.', 'Reprints retain the same system identity.'], image: image('labels-and-lots.png') },
+      { kicker: 'Master Data', title: 'Add each item once', body: ['Brand, category, finish and size come from lists.', 'The item code never changes. Photo and rates can.', 'Reasons staff pick from are lists you edit too.'], image: image('master-data.jpg') },
+      { kicker: 'Stone', title: 'Granite and marble in sq ft', body: ['Type the length and width of each slab.', 'The sq ft and the total are worked out for you.', 'Every receipt is its own batch, ready to sell.'], image: image('stone-slabs.jpg') },
+      { kicker: 'Stock coming in', title: 'Opening stock once, then receipts', body: ['Opening stock is what you had before the system.', 'Everything later comes on a purchase order, or with Receive without PO.', 'Write the shade when tiles come in.'], image: image('pending-inward-new.jpg') },
+      { kicker: 'Labels', title: 'Print a label for each batch', body: ['The label carries the item, the batch and the shade.', 'Scan it at the counter, on a count or on a return.', 'A reprint keeps the same label number.'], image: image('labels-new.jpg') },
     ],
   },
   {
-    file: '02-tile-pricing-and-quotes.mp4', title: 'Tile pricing and Quote Studio',
+    file: '02-tile-pricing-and-quotes.mp4', title: 'Make a quotation',
     slides: [
-      { kicker: 'Three commercial modes', title: 'Area, pieces and boxes are all supported', body: ['Choose the basis per tile line.', 'Rates and billed quantity follow that basis.', 'Physical fulfilment remains visible in boxes.'] },
-      { kicker: 'Area', title: 'Required area + wastage → whole boxes', body: ['Enter SQFT or SQM and wastage percentage.', 'The system rounds up to enough full boxes.', 'The quote bills actual supplied coverage.'], flow: ['110 SQFT required', '÷ 15.5 / box', '8 boxes', '124 SQFT billed'] },
-      { kicker: 'Pieces', title: 'Requested pieces → whole boxes', body: ['Enter the customer’s piece requirement.', 'The system uses pieces per box and rounds up.', 'The quote shows requested, supplied and billed pieces.'], flow: ['3 pieces requested', '2 pcs / box', '2 boxes', '4 pieces billed'] },
-      { kicker: 'Quote Studio', title: 'Customer-facing image, room and rate stay editable', body: ['Search SKU or internal showroom code.', 'Set room, negotiated rate, discount and GST.', 'Save a priced quotation or selection-only PDF.'], image: image('quote-editor-tile-and-sanitaryware.png') },
+      { kicker: 'Quantity', title: 'Area, pieces, boxes or sq ft', body: ['Type the area or the number of pieces for a tile.', 'Full boxes are worked out where they are needed.', 'Stone takes sq ft with two decimals.'], image: image('quote-tile-and-stone.jpg') },
+      { kicker: 'Tile sold by the box', title: 'Pieces needed become full boxes', body: ['Type the pieces the customer needs.', 'The quote shows the boxes that will be sent.'], flow: ['3 pieces needed', '2 pcs / box', '2 boxes', '4 pieces billed'] },
+      { kicker: 'Price', title: 'Rate, discount and GST', body: ['Type the rate in rupees, or a discount off MRP.', 'A price below the floor waits for the owner.', 'Add freight, loading or unloading to the total.'], image: image('quote-tile-and-stone.jpg') },
+      { kicker: 'Send it', title: 'Confirm, then send the PDF', body: ['Press Confirm quote when it is right.', 'Send the priced PDF, or a selection without prices.', 'To change it later, save it as the next letter.'] },
     ],
   },
   {
-    file: '03-crm-lead-to-quote.mp4', title: 'CRM: lead to approved quotation',
+    file: '03-crm-lead-to-quote.mp4', title: 'From an enquiry to a quote',
     slides: [
-      { kicker: 'CRM lifecycle', title: 'Keep one customer story from enquiry to decision', body: ['Lead captures the opportunity.', 'Intent captures room-wise requirements.', 'Quote revisions preserve commercial history.'], flow: ['Lead', 'Intent', 'Selections', 'Quote', 'Revision', 'Sent'] },
-      { kicker: 'Sales desk', title: 'Start with customer, site and next action', body: ['Record budget, timeline, source and owner.', 'Use activities for calls, visits and follow-up.', 'Keep the next action visible to the sales team.'], image: image('dashboard-with-e2e-records.png') },
-      { kicker: 'Selections', title: 'Every row comes from Product Master', body: ['Mix sanitaryware, tiles and bathroom products.', 'Group lines by room or use.', 'Override the customer-facing image without changing master media.'], image: image('quote-editor-tile-and-sanitaryware.png') },
-      { kicker: 'Commercial control', title: 'Revise before order, approve exceptions', body: ['Below-floor rates go to Owner approval.', 'Issue priced or selection-only PDF.', 'After an order exists, make a revision for a new agreement.'] },
+      { kicker: 'The steps', title: 'One customer story from start to end', body: ['The lead is the enquiry.', 'The intent is what they want, room by room.', 'The quote is the price you give.'], flow: ['Lead', 'Intent', 'Quote', 'Confirmed', 'Order'] },
+      { kicker: 'Showroom', title: 'Scan what the customer likes', body: ['Scan the label on the display.', 'Set the room and the quantity.', 'Send it to the office for a quote.'] },
+      { kicker: 'Customer page', title: 'Everything about one customer', body: ['Money still to pay and open orders at the top.', 'All that happened below, newest first.', 'Call, WhatsApp or start a quote from here.'], image: image('customer-page.jpg') },
+      { kicker: 'Who does what', title: 'Sales quote, the office makes the order', body: ['A salesperson makes and sends the quote.', 'The office or a sales manager turns it into an order.', 'Sales can record a payment on their own orders.'] },
     ],
   },
   {
-    file: '04-partial-order-and-procurement.mp4', title: 'Partial orders, backorders and procurement',
+    file: '04-partial-order-and-procurement.mp4', title: 'Orders, short stock and buying',
     slides: [
-      { kicker: 'Partial conversion', title: 'One quote can create multiple sales orders', body: ['Select only quantities confirmed now.', 'Remaining quantities stay open on the same quote.', 'Close the remainder only with a customer cancellation reason.'], flow: ['Quote 10', 'Order 4', 'Order 3', '3 remain / close'] },
-      { kicker: 'Availability', title: 'Reserve what exists, backorder the shortage', body: ['Reservations use physical boxes or pieces.', 'Available lots are allocated in order.', 'Shortage automatically creates purchase demand.'], image: image('pending-inward.png') },
-      { kicker: 'Procurement', title: 'Demand → PO → partial GRNs', body: ['Group open demand by vendor.', 'Receive each supplier delivery separately.', 'Damaged quantity is isolated from saleable stock.'], flow: ['Purchase demand', 'Purchase order', 'GRN 1', 'GRN 2', 'Lots'] },
-      { kicker: 'Pending inward', title: 'Keep the customer order connected', body: ['The shortage retains quote and sales-order identity.', 'Posted inward creates labels and stock.', 'Allocation updates readiness without rebuilding the quote.'], image: image('pending-inward.png') },
+      { kicker: 'Part order', title: 'One quote can become many orders', body: ['Order only what the customer confirmed now.', 'The rest stays open on the same quote.', 'Close the rest only when they do not want it.'], flow: ['Quote 10', 'Order 4', 'Order 3', '3 still open'] },
+      { kicker: 'The order page', title: 'It always shows the next step', body: ['What is here is held for the order.', 'What is short goes to the buying list.', 'Money, dispatch and history are in one place.'], image: image('order-page-new.jpg') },
+      { kicker: 'Buying', title: 'To order, purchase order, receipt', body: ['Tick the short items and choose the supplier.', 'Receive full or part. Broken goods are kept apart.', 'Waiting orders get the goods first.'], image: image('pending-inward-new.jpg') },
+      { kicker: 'Freight on goods you buy', title: 'Write who pays the freight', body: ['The supplier, you, or already in the bill.', 'What you must pay shows in Freight to pay.'], image: image('freight-to-pay.jpg') },
     ],
   },
   {
-    file: '05-stock-dispatch-and-returns.mp4', title: 'Lots, partial dispatch, delivery and returns',
+    file: '05-stock-dispatch-and-returns.mp4', title: 'Dispatch, delivery, money and returns',
     slides: [
-      { kicker: 'Exact stock identity', title: 'Pick the right SKU, lot and location', body: ['Scan or select the lot reserved for the order.', 'Cannot pick above available or ordered balance.', 'Packing retains the allocation trail.'], image: image('labels-and-lots.png') },
-      { kicker: 'Partial dispatch', title: 'Create more than one challan against one order', body: ['Dispatch only items ready now.', 'The order keeps remaining quantities open.', 'Use OTP as delivery proof for each challan.'], image: image('dispatch-partial-flow.png') },
-      { kicker: 'Returns', title: 'Return against the original dispatch line', body: ['Choose reason, quantity and disposition.', 'Saleable return restores the original traceable lot.', 'Damaged return remains isolated for review.'], flow: ['Dispatch line', 'Return receive', 'Inspect', 'Restock / damage'] },
-      { kicker: 'Daily control', title: 'Finish with reconciliation', body: ['Lot, location, ledger and aggregate balances must agree.', 'Investigate exceptions before manual adjustment.', 'Use controlled stock count and approval when correction is needed.'], image: image('reconciliation-clean.png') },
+      { kicker: 'Dispatch', title: 'One vehicle, many customers', body: ['Tick what is going. Change any quantity.', 'Choose the vehicle and put the stops in order.', 'Print every slip together.'], image: image('dispatch-one-load.jpg') },
+      { kicker: 'Shade check', title: 'Two shades of one tile: stop and look', body: ['Send one shade, or use another batch.', 'Sending both needs a reason.'], image: image('dispatch-two-shades.jpg') },
+      { kicker: 'Delivery', title: 'Close the slips when they come back', body: ['Type money collected at the door.', 'Something came back? Press Not all delivered.', 'Nobody there? Press Delivery failed.'], image: image('close-slips.jpg') },
+      { kicker: 'Cash', title: 'The office confirms the cash', body: ['Cash counts as paid only after this.', 'The receipt is made at that moment.'], image: image('cash-to-confirm.jpg') },
+      { kicker: 'Stock count', title: 'Count, and record cutting wastage', body: ['The page shows how much should be here.', 'Pick why it is less, for example Cutting wastage.', 'Stock changes when the count is approved.'], image: image('stone-count.jpg') },
     ],
   },
 ];
@@ -113,17 +114,17 @@ for (const [deckIndex, deck] of decks.entries()) {
       'drawbox=x=0:y=61:w=1280:h=1:color=0xdbe3ee:t=fill',
       `drawtext=fontfile='${font}':textfile='${header}':fontcolor=0x18181b:fontsize=15:x=42:y=22`,
       `drawtext=fontfile='${font}':textfile='${count}':fontcolor=0x64748b:fontsize=13:x=1180:y=22`,
-      `drawtext=fontfile='${font}':textfile='${kicker}':fontcolor=0x2456a6:fontsize=15:x=42:y=116`,
+      `drawtext=fontfile='${font}':textfile='${kicker}':fontcolor=0x8f241f:fontsize=15:x=42:y=116`,
       ...titleLines.map((file, index) => `drawtext=fontfile='${font}':textfile='${file}':fontcolor=0x18181b:fontsize=${titleSize}:x=42:y=${154 + index * (titleSize + 7)}`),
       ...bodyLayers,
-      ...(flow ? [`drawbox=x=60:y=540:w=1160:h=84:color=white:t=fill`, `drawbox=x=60:y=540:w=1160:h=84:color=0xbfd2ee:t=2`, `drawtext=fontfile='${font}':textfile='${flow}':fontcolor=0x173f7c:fontsize=20:x=(w-text_w)/2:y=570`] : []),
-      'fade=t=in:st=0:d=0.3', 'fade=t=out:st=3.5:d=0.5', 'format=yuv420p',
+      ...(flow ? [`drawbox=x=60:y=540:w=1160:h=84:color=white:t=fill`, `drawbox=x=60:y=540:w=1160:h=84:color=0xe6c9c6:t=2`, `drawtext=fontfile='${font}':textfile='${flow}':fontcolor=0x8f241f:fontsize=20:x=(w-text_w)/2:y=570`] : []),
+      'fade=t=in:st=0:d=0.3', 'fade=t=out:st=6.5:d=0.5', 'format=yuv420p',
     ];
     if (slide.image) {
-      const filter = `[0:v]scale=710:520:force_original_aspect_ratio=decrease,pad=710:520:(ow-iw)/2:(oh-ih)/2:color=white[shot];color=c=0xf7f9fc:s=1280x720:d=4[bg];[bg]${draw.slice(0, -3).join(',')}[base];[base][shot]overlay=535:105,${draw.slice(-3).join(',')}[out]`;
-      run(ffmpeg, ['-y', '-loop', '1', '-i', slide.image, '-filter_complex', filter, '-map', '[out]', '-t', '4', '-an', '-r', '24', '-c:v', 'libx264', '-preset', 'fast', '-crf', '21', clipPath]);
+      const filter = `[0:v]scale=710:520:force_original_aspect_ratio=decrease,pad=710:520:(ow-iw)/2:(oh-ih)/2:color=white[shot];color=c=0xf7f4f3:s=1280x720:d=7[bg];[bg]${draw.slice(0, -3).join(',')}[base];[base][shot]overlay=535:105,${draw.slice(-3).join(',')}[out]`;
+      run(ffmpeg, ['-y', '-loop', '1', '-i', slide.image, '-filter_complex', filter, '-map', '[out]', '-t', '7', '-an', '-r', '24', '-c:v', 'libx264', '-preset', 'fast', '-crf', '21', clipPath]);
     } else {
-      run(ffmpeg, ['-y', '-f', 'lavfi', '-i', 'color=c=0xf7f9fc:s=1280x720:d=4:r=24', '-vf', draw.join(','), '-t', '4', '-an', '-c:v', 'libx264', '-preset', 'fast', '-crf', '21', clipPath]);
+      run(ffmpeg, ['-y', '-f', 'lavfi', '-i', 'color=c=0xf7f4f3:s=1280x720:d=7:r=24', '-vf', draw.join(','), '-t', '7', '-an', '-c:v', 'libx264', '-preset', 'fast', '-crf', '21', clipPath]);
     }
     clips.push(clipPath);
   }

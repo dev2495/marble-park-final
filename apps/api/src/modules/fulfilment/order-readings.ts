@@ -11,6 +11,7 @@ const PACK_UNITS = new Set(['BOX', 'PACK', 'CARTON']);
 /** "Box" for a pack unit, otherwise the unit in lower case ("pc", "set", "sqft"). */
 export function unitLabel(unit: unknown): string {
   const value = String(unit || 'PC').trim().toUpperCase() || 'PC';
+  if (value === 'SQFT') return 'sq ft';
   return PACK_UNITS.has(value) ? value.charAt(0) + value.slice(1).toLowerCase() : value.toLowerCase();
 }
 

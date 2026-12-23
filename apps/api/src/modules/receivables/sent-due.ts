@@ -4,7 +4,8 @@ import { loadOrderMoney } from './order-money';
 // whether or not an invoice was made. Built on the same money reading as the order page, so an
 // order never shows one balance there and another here.
 //
-//   due on an order = value of the goods sent (their share of the order total, with GST)
+//   due on an order = value of the goods sent (their share of the goods on the order, with GST)
+//                     + freight, loading and unloading, all of it once anything has gone
 //                     - goods returned before billing - credits - money received,
 //                     never more than the order's balance and never below zero.
 //                     A fully sent order therefore shows exactly its balance.
@@ -23,7 +24,14 @@ export type SentDueOrder = {
 export type SentDueCustomer = { orders: SentDueOrder[]; onOrders: number; held: number; due: number };
 export type SentDue = { total: number; orderCount: number; byCustomer: Map<string, SentDueCustomer> };
 
-/** Share of the order total that has left, by line value (0 to 1). */
+/** Rupees of the order that have left: the goods sent, and every charge once anything has gone. */
+export function sentValueOf(order: { totalAmount: unknown; chargesTotal: unknown }, lines: Parameters<typeof sentShare>[0]) {
+  if (!lines.some((line) => Number(line.orderedQuantity || 0) > 0 && Number(line.dispatchedQuantity || 0) > 0)) return 0;
+  const charges = paise(order.chargesTotal);
+  return (Math.round((paise(order.totalAmount) - charges) * sentShare(lines)) + charges) / 100;
+}
+
+/** Share of the goods on the order that has left, by line value (0 to 1). */
 export function sentShare(lines: Array<{ orderedQuantity: unknown; dispatchedQuantity: unknown; lineTotal: unknown }>) {
   const live = lines.filter((line) => Number(line.orderedQuantity || 0) > 0);
   if (!live.length) return 0;
@@ -60,7 +68,7 @@ export async function loadSentDue(db: any, scope: { customerId?: string; salesOr
       const reading = money.get(order.id);
       if (!reading) continue;
       const share = sentShare(order.lineItems);
-      const sent = Math.round(paise(reading.orderTotal) * share);
+      const sent = paise(sentValueOf({ totalAmount: reading.orderTotal, chargesTotal: reading.chargesTotal }, order.lineItems));
       const balance = paise(reading.balance);
       const due = share >= 1 ? balance
         : Math.min(balance, Math.max(0, sent - paise(reading.returnedBeforeInvoice) - paise(reading.credits) - paise(reading.received)));

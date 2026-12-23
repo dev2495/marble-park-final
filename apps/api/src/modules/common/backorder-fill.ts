@@ -1,7 +1,8 @@
 import { ulid } from 'ulid';
 import { reservableLotQuantityTx, reserveAvailableLotsTx } from './lot-allocation';
 import { syncSalesOrderLinesForQuoteTx } from './stock-posting';
-import { stockFactor, toSellingQtyCeil, toSellingQtyFloor } from './stock-units';
+import { isAreaStock, stockFactor, tidyQuantity, toSellingQtyCeil, toSellingQtyFloor } from './stock-units';
+import { areaText } from '@marble-park/pricing-contract/box-quantity';
 import { TERMINAL_DEMAND_STATUSES, activeDemandStatus, demandHasPartToOrder, demandOnPurchaseOrder, notOnPoQuantity } from './demand-status';
 
 // One rule for "waiting orders get the stock that comes in". Every stock gain
@@ -93,12 +94,13 @@ export function fillableQuantity(product: any, waiting: number, free: number): n
   if (want <= 0 || have <= 0) return 0;
   if (have >= want) return want;
   const factor = stockFactor(product);
-  if (factor > 1 && !product?.allowLoose) return Math.floor(have / factor) * factor;
+  if (factor > 1 && !product?.allowLoose && !isAreaStock(product)) return Math.floor(have / factor) * factor;
   return have;
 }
 
 function unitLabel(unit: unknown): string {
   const value = String(unit || 'PC').trim().toUpperCase();
+  if (value === 'SQFT') return 'sq ft';
   if (value === 'BOX') return 'Box';
   if (value === 'PC' || value === 'PCS' || value === 'PIECE') return 'pc';
   return value.charAt(0) + value.slice(1).toLowerCase();
@@ -113,6 +115,7 @@ export function sellingUnitLabel(product: any): string {
 export function sellingText(product: any, baseQty: unknown): string {
   const base = Math.max(0, Math.trunc(Number(baseQty || 0)));
   const factor = stockFactor(product);
+  if (isAreaStock(product)) return `${areaText(base / factor)} sq ft`;
   const unit = sellingUnitLabel(product);
   if (factor <= 1) return `${base} ${unit}`;
   const boxes = Math.floor(base / factor);
@@ -361,7 +364,7 @@ export async function fillBackordersTx(tx: any, productId: string, options: Fill
         }] : []),
         {
           id: ulid(), title: 'Pending dispatch item ready',
-          message: `${sku}: ${text} is in stock and reserved for ${orderNumber}. Dispatch can create the ${completed ? 'remaining' : 'part'} challan.`,
+          message: `${sku}: ${text} is in stock and reserved for ${orderNumber}. ${completed ? 'The rest of the order' : 'This part'} can go: see Dispatch, Ready to send.`,
           type: 'stock_ready', ...entity,
           href: '/dashboard/dispatch', targetRole: 'dispatch_ops',
           metadata: notificationMetadata,
@@ -408,9 +411,9 @@ export async function refreshOrderLineStockTx(tx: any, salesOrderLineId: string,
   const reservedBase = siblings.filter((row: any) => row.status === 'reserved').reduce((sum: number, row: any) => sum + Number(row.quantity || 0), 0);
   const backorderedBase = siblings.filter((row: any) => row.status === 'backordered').reduce((sum: number, row: any) => sum + Number(row.quantity || 0), 0);
   const ordered = Number(orderLine.orderedQuantity || 0);
-  const outstanding = Math.max(0, ordered - Number(orderLine.dispatchedQuantity || 0));
+  const outstanding = tidyQuantity(Math.max(0, ordered - Number(orderLine.dispatchedQuantity || 0)));
   const reservedQuantity = Math.min(outstanding, toSellingQtyFloor(stockProduct, reservedBase));
-  const backorderedQuantity = Math.min(Math.max(0, outstanding - reservedQuantity), toSellingQtyCeil(stockProduct, backorderedBase));
+  const backorderedQuantity = Math.min(tidyQuantity(Math.max(0, outstanding - reservedQuantity)), toSellingQtyCeil(stockProduct, backorderedBase));
   const dispatched = Number(orderLine.dispatchedQuantity || 0);
   const delivered = Number(orderLine.deliveredQuantity || 0);
   const status = ordered > 0 && delivered >= ordered ? 'delivered'

@@ -4,8 +4,7 @@ import { useMemo, useState } from 'react';
 import { gql, useQuery } from '@apollo/client';
 import { AlertTriangle, X } from 'lucide-react';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
-import { Field } from '@/components/ui/field';
-import { Textarea } from '@/components/ui/textarea';
+import { ReasonPicker } from '@/components/reasons/reason-picker';
 
 // "Take N from SO/…" while an order is being made (plan section 5): when an item is short, show
 // what is free and which orders hold it, and let the people allowed to move held stock take some.
@@ -54,7 +53,8 @@ export function TakeFromStock({ items, value, onChange, reason, onReasonChange, 
     const position = positions.find((row) => row.productId === item.productId);
     if (!position) return null;
     const taken = value.filter((row) => row.productId === item.productId).reduce((sum, row) => sum + row.quantity, 0);
-    const missing = Math.max(0, item.quantity - Number(position.freeQuantity || 0) - taken);
+    // Two decimals: sq ft must not carry float noise into the request.
+    const missing = Math.max(0, Math.round((item.quantity - Number(position.freeQuantity || 0) - taken) * 100) / 100);
     if (item.quantity <= Number(position.freeQuantity || 0) && !taken) return null;
     return { item, position, taken, missing };
   }).filter(Boolean) as Array<{ item: ShortItem; position: any; taken: number; missing: number }>;
@@ -62,8 +62,8 @@ export function TakeFromStock({ items, value, onChange, reason, onReasonChange, 
   if (!short.length && !value.length) return null;
 
   const confirmTake = () => {
-    if (!pending || !draftReason.trim()) return;
-    onReasonChange(draftReason.trim());
+    if (!pending || !draftReason) return;
+    onReasonChange(draftReason);
     onChange([...value.filter((row) => row.fromSalesOrderLineId !== pending.fromSalesOrderLineId), pending]);
     setPending(null);
   };
@@ -89,7 +89,7 @@ export function TakeFromStock({ items, value, onChange, reason, onReasonChange, 
                   if (quantity <= 0) return null;
                   return (
                     <button key={row.salesOrderLineId} type="button" disabled={disabled}
-                      onClick={() => { setDraftReason(reason); setPending({ fromSalesOrderLineId: row.salesOrderLineId, productId: item.productId, quantity, orderNumber: row.orderNumber, unit: position.unit }); }}
+                      onClick={() => { setDraftReason(''); setPending({ fromSalesOrderLineId: row.salesOrderLineId, productId: item.productId, quantity, orderNumber: row.orderNumber, unit: position.unit }); }}
                       className="inline-flex min-h-9 items-center rounded-lg border border-[var(--warning-border)] bg-[var(--surface)] px-2.5 text-xs font-black uppercase text-[var(--warning-fg)] disabled:opacity-50">
                       Take {quantity} from {row.orderNumber}
                     </button>
@@ -120,12 +120,10 @@ export function TakeFromStock({ items, value, onChange, reason, onReasonChange, 
         title={pending ? `Take ${pending.quantity} ${pending.unit} from ${pending.orderNumber}?` : ''}
         description={pending ? `${pending.orderNumber} waits for this stock again and gets the next that comes in. Its salesperson and the owner are told, with your reason. Nothing moves until you create this order.` : ''}
         confirmLabel="Take stock"
-        confirmDisabled={!draftReason.trim()}
+        confirmDisabled={!draftReason}
         onConfirm={confirmTake}
       >
-        <Field label="Reason (required)" htmlFor="take-from-reason" required>
-          <Textarea id="take-from-reason" rows={2} value={draftReason} onChange={(event) => setDraftReason(event.target.value)} placeholder="For example: counter sale, site starts today" />
-        </Field>
+        <ReasonPicker key={pending?.fromSalesOrderLineId} use="stock_move" label="Why is this stock moved?" suggested={reason.split(':')[0]} onChange={setDraftReason} />
       </ConfirmDialog>
     </div>
   );

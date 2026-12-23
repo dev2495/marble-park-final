@@ -1,6 +1,7 @@
 import { BadRequestException, Injectable, NotFoundException, ConflictException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
+import { readOptionalReason, saveReasonUse } from '../reasons/reasons';
 import { customersByMobileKey, maskedMobile, mobileForStorage, mobileKey } from '../common/phone';
 
 export interface CreateCustomerInput {
@@ -113,7 +114,8 @@ export class CustomersService {
         }
       : {};
     const customers = await this.prisma.customer.findMany({
-      where,
+      // The walk-in record of the counter is not a customer to look up or choose.
+      where: { AND: [where, { isWalkIn: false }] },
       // Customers can share a name: the id keeps paging stable (no repeats or gaps between pages).
       orderBy: [{ name: 'asc' }, { id: 'asc' }],
       take: Math.min(Math.max(Number(args?.take) || 50, 1), 101),
@@ -136,7 +138,8 @@ export class CustomersService {
       email: data.email,
       phone: data.phone,
     })).filter((c) => c.blocking);
-    const overrideReason = String(data.overrideReason || '').replace(/\s+/g, ' ').trim().slice(0, 300);
+    const given = duplicates.length > 0 && data.forceCreate ? await readOptionalReason(this.prisma, 'duplicate_customer', data.overrideReason) : null;
+    const overrideReason = given?.text || '';
     if (duplicates.length > 0 && !data.forceCreate) {
       throw new ConflictException({
         message: duplicateMessage(duplicates[0]),
@@ -144,7 +147,7 @@ export class CustomersService {
         matched: matchedPayload(duplicates),
       });
     }
-    if (duplicates.length > 0 && overrideReason.length < 3) {
+    if (duplicates.length > 0 && !given?.reasonCodeId && overrideReason.length < 3) {
       throw new ConflictException({
         message: `${duplicateMessage(duplicates[0])} To add a separate customer with the same details, give a reason.`,
         code: 'CUSTOMER_DUPLICATE_REASON_REQUIRED',
@@ -162,7 +165,9 @@ export class CustomersService {
           throw new ConflictException({ message: `This mobile already belongs to ${clash.name}${clash.city ? ` (${clash.city})` : ''}.`, code: 'CUSTOMER_DUPLICATE', matched: [{ id: clash.id, name: clash.name, city: clash.city, mobile: clash.mobile, maskedMobile: maskedMobile(clash.mobile), matchedOn: ['mobile'], blocking: true }] });
         }
       }
-      return tx.customer.create({ data: this.toDbCustomer(data, true) as any });
+      const created = await tx.customer.create({ data: this.toDbCustomer(data, true) as any });
+      await saveReasonUse(tx, given, { entityType: 'Customer', entityId: created.id, actorUserId });
+      return created;
     });
     await this.audit.record({
       actorUserId,
@@ -208,6 +213,7 @@ export class CustomersService {
     const candidates = await this.prisma.customer.findMany({
       where: {
         AND: [
+          { isWalkIn: false },
           input.excludeId ? { id: { not: input.excludeId } } : {},
           { OR: orFilters },
         ],

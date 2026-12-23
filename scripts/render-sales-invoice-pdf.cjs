@@ -1,12 +1,13 @@
 /* eslint-disable */
 const kit = require('./lib/finance-pdf-kit.cjs');
 const { React, Document, Page, Text, View, renderToBuffer, styles: s, money, date, embeddedImage, fetchGql, header } = kit;
-const { formatBoxQuantity } = require('../packages/pricing-contract/box-quantity');
+const { formatBoxQuantity, areaText } = require('../packages/pricing-contract/box-quantity');
 const { documentParty } = require('../packages/pricing-contract/document-party');
 
 // A boxed tile is billed in pieces (rate per piece, amount unchanged); it reads
 // in boxes like the order: "38 BOX" with "380 pc" beneath.
 function invoiceQty(line) {
+  if (line.stone) return `${areaText(line.quantity)} sq ft`; // billed in sq ft
   const qty = formatBoxQuantity(line.quantity || 0, { unit: line.unit || 'PC', piecesPerUnit: Number(line.piecesPerUnit || 1), piecesPerBox: line.piecesPerBox, soldBy: line.soldBy });
   if (!qty.isBoxed) return `${line.quantity || 0} ${line.unit || 'PC'}`;
   return `${qty.boxes}${qty.loosePieces ? ` + ${qty.loosePieces} pc` : ''} ${qty.unitLabel}\n${qty.piecesLabel}`;

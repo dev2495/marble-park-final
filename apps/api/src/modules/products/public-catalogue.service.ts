@@ -1,6 +1,7 @@
 import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { randomBytes } from 'crypto';
 import { ulid } from 'ulid';
+import { isAreaStock } from '../common/stock-units';
 import { PrismaService } from '../prisma/prisma.service';
 import { brandedLabelQrDataUrl } from '../common/branded-label-qr';
 import { parseLabelCode } from '../common/label-code';
@@ -52,6 +53,7 @@ function mediaUrls(media: any): string[] {
 }
 
 function sellingUnit(product: any) {
+  if (isAreaStock(product)) return 'sq ft';
   const basis = String(product?.priceRateBasis || '').toUpperCase();
   const uom = String(product?.priceUom || product?.salesUom || product?.unit || 'PC').toUpperCase();
   return basis === 'PIECE' ? 'PC' : uom;

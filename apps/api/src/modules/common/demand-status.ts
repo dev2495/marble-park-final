@@ -31,6 +31,10 @@
 // A PO cancel brings it back to the waiting row. Once a demand is finished (allocated, received,
 // closed, cancelled) its quantity is history only.
 //
+// One exception: a box-only tile that came back broken from a delivery. Its order waits for the broken
+// pieces, but suppliers sell and staff receive full boxes, so metadata.buyInPacksOf rounds what is to
+// buy up to a full box. The rest of that box arrives as free stock.
+//
 //   open              raised from an order shortage, not on a purchase order yet ("Not on a PO yet")
 //   ordered           on a purchase order, goods not in yet ("On PO, not in yet")
 //   partial_received  goods came in, but the order still waits for more ("Goods in, order still waiting")
@@ -91,7 +95,13 @@ export function demandHasPartToOrder(demand: any): boolean {
  * received + waiting, as always; a PO part is never taken off.
  */
 export function notOnPoQuantity(demand: any, waitingBase: number): number {
-  return num(demand?.receivedQuantity) + Math.max(demandOnPoQuantity(demand), Math.max(0, Math.trunc(num(waitingBase))));
+  return num(demand?.receivedQuantity) + Math.max(demandOnPoQuantity(demand), quantityToBuy(demand, waitingBase));
+}
+
+/** What must be bought for a waiting quantity: the same, or rounded up to full boxes (metadata.buyInPacksOf). */
+export function quantityToBuy(demand: any, waitingBase: number): number {
+  const pack = Math.max(1, Math.trunc(num(demand?.metadata?.buyInPacksOf)));
+  return Math.ceil(Math.max(0, Math.trunc(num(waitingBase))) / pack) * pack;
 }
 
 /**

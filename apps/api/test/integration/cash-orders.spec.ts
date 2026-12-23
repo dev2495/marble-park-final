@@ -68,7 +68,7 @@ describe('cash order money', () => {
     // The same key with another amount or mode is a different payment: refused, not swallowed.
     const receiptNo = after.data.recordOrderPayment.payment.receiptNumber;
     expect((await pay(admin, order.id, 150, { idempotencyKey: key })).errors?.[0]?.message).toContain(`already saved as ${receiptNo}`);
-    expect((await pay(admin, order.id, 200, { idempotencyKey: key, paymentMode: 'card' })).errors?.[0]?.message).toContain(`already saved as ${receiptNo}`);
+    expect((await pay(admin, order.id, 200, { idempotencyKey: key, paymentMode: 'card', reference: 'SLIP-2' })).errors?.[0]?.message).toContain(`already saved as ${receiptNo}`);
     const generic = await admin.gqlRaw(`mutation($input: CustomerPaymentInput!) { recordCustomerPayment(input: $input) }`, { input: { customerId: w.customer.id, salesOrderId: order.id, paymentMode: 'cash', amount: 999, idempotencyKey: key } });
     expect(generic.errors?.[0]?.message).toContain(`already saved as ${receiptNo}`);
     m = await money(admin, order.id);
@@ -115,13 +115,15 @@ describe('cash order money', () => {
     expect(row.lastReminder.at).toBeTruthy();
   });
 
-  it('credit orders stay out of the cash flow', async () => {
+  it('credit orders stay out of the cash lists; a payment on one can still be recorded from the order', async () => {
     const w = await h.world(admin, { stock: 5 });
     const order = await w.directOrder({ qty: 1, paymentMode: 'credit' });
     expect((await due(admin, { search: order.orderNumber })).rows).toHaveLength(0);
-    expect((await pay(admin, order.id, 100)).errors?.[0]?.message).toMatch(/credit order/i);
+    // 23 Dec 2026: sales and office staff record payments on any order they may see, credit too.
+    expect((await pay(admin, order.id, 100)).errors).toBeUndefined();
     const m = await money(admin, order.id);
-    expect(m.canRecordPayment).toBe(false);
+    expect([m.canRecordPayment, m.received, m.balance]).toEqual([true, 100, m.bill - 100]);
+    expect((await due(admin, { search: order.orderNumber })).rows).toHaveLength(0);
     expect((await w.order(order.id))!.paymentStatus).toBe('credit');
   });
 
@@ -184,7 +186,7 @@ describe('cash order money', () => {
     expect((await w.order(order.id))!.paymentStatus).toBe('paid');
     expect((await due(admin, { search: order.orderNumber })).rows).toHaveLength(0);
     // Voiding the receipt brings it back: status and list follow the money.
-    await admin.gql(`mutation($id: ID!) { voidCustomerPayment(id: $id) }`, { id: paid.data.recordOrderPayment.payment.id });
+    await admin.gql(`mutation($id: ID!) { voidCustomerPayment(id: $id, reason: "Entered twice") }`, { id: paid.data.recordOrderPayment.payment.id });
     expect((await w.order(order.id))!.paymentStatus).toBe('pending_cash');
     expect((await due(admin, { search: order.orderNumber })).rows).toHaveLength(1);
   });
@@ -224,7 +226,7 @@ describe('cash order money', () => {
     expect((await due(admin, { search: order.orderNumber })).rows).toHaveLength(0);
 
     // The app's advice: void the receipt and record the right amount. Nothing is due after.
-    await admin.gql(`mutation($id: ID!) { voidCustomerPayment(id: $id) }`, { id: paid.data.recordOrderPayment.payment.id });
+    await admin.gql(`mutation($id: ID!) { voidCustomerPayment(id: $id, reason: "Entered twice") }`, { id: paid.data.recordOrderPayment.payment.id });
     m = await money(admin, order.id);
     expect(m.balance).toBeCloseTo(total - unit, 2);
     expect((await pay(admin, order.id, total)).errors?.[0]?.message).toMatch(/more than the balance/);
@@ -248,20 +250,20 @@ describe('cash order money', () => {
     expect(ledgerSum(m)).toBeCloseTo(0, 2);
   });
 
-  it('a payment date must be a day, not in the future; an earlier day needs a reason and is marked backdated', async () => {
+  it('a payment date must be a day, not in the future; an earlier day is marked backdated; cash is always today', async () => {
     const w = await h.world(admin, { stock: 5 });
     const order = await w.directOrder({ qty: 1 });
     expect((await pay(admin, order.id, 10, { receivedAt: '2099-01-01T00:00:00.000Z' })).errors?.[0]?.message).toMatch(/date the money was received/);
     expect((await pay(admin, order.id, 10, { receivedAt: '2099-01-01' })).errors?.[0]?.message).toMatch(/future/);
     expect((await pay(admin, order.id, 10, { receivedAt: '2026-02-30' })).errors?.[0]?.message).toMatch(/date the money was received/);
-    // Before today, even before the order: allowed with a reason (22 Dec 2026).
+    // Before today, even before the order: allowed, and no reason is asked (23 Dec 2026). Never for cash.
     await h.prisma.salesOrder.update({ where: { id: order.id }, data: { createdAt: new Date('2026-11-10T10:00:00+05:30') } });
-    expect((await pay(admin, order.id, 10, { receivedAt: '2026-11-09' })).errors?.[0]?.message).toMatch(/why it is being entered late/);
-    const early = await pay(admin, order.id, 10, { receivedAt: '2026-11-09', backdateReason: 'Paid by UPI before the order' });
+    expect((await pay(admin, order.id, 10, { receivedAt: '2026-11-09' })).errors?.[0]?.message).toMatch(/Cash is always dated today/);
+    const early = await pay(admin, order.id, 10, { receivedAt: '2026-11-09', paymentMode: 'upi', reference: 'UPI-9' });
     expect(early.errors).toBeUndefined();
     const stored = await h.prisma.customerPayment.findUniqueOrThrow({ where: { id: early.data.recordOrderPayment.payment.id } });
-    expect(stored.metadata).toMatchObject({ source: 'order_money', backdated: { day: '2026-11-09', reason: 'Paid by UPI before the order' } });
-    const ok = await pay(admin, order.id, 10, { receivedAt: '2026-11-20', backdateReason: 'Entered late' });
+    expect(stored.metadata).toMatchObject({ source: 'order_money', backdated: { day: '2026-11-09' } });
+    const ok = await pay(admin, order.id, 10, { receivedAt: '2026-11-20', paymentMode: 'card', reference: 'SLIP-1' });
     expect(ok.errors).toBeUndefined();
     expect(ok.data.recordOrderPayment.payment.receivedAt).toBe(new Date('2026-11-20T12:00:00+05:30').toISOString());
   });

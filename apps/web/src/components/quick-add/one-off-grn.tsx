@@ -8,10 +8,11 @@ import { gql, useQuery } from '@apollo/client';
 import { Plus, Trash2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { inputClass } from './quick-add';
+import { DamageReason, ShadeField, shadeAnswered, shadePayload } from '@/components/inventory/shade-field';
 
 const SETUP = gql`query OneOffGrnSetup { masterProductCategories(status: "active") tileSizes(status: "active") }`;
 
-export type OneOffGrnRow = Record<string, any> & { productId: string; newOneOff: true };
+export type OneOffGrnRow = Record<string, any> & { productId: string; newOneOff: true; shade?: string; shadeNotMarked?: boolean };
 
 let seed = 0;
 export function newOneOffGrnRow(): OneOffGrnRow {
@@ -20,7 +21,7 @@ export function newOneOffGrnRow(): OneOffGrnRow {
     productId: `new-one-off:${Date.now().toString(36)}${seed}`, newOneOff: true, sku: 'New one-off', internalCode: '',
     name: '', category: '', unit: 'PC', mrp: '', brand: '', size: '', piecesPerPack: '', sqftPerBox: '', mrpPer: 'SQFT',
     baseUom: 'PC', purchaseUom: 'PC', allowLoose: true,
-    quantity: '1', boxes: '', loosePieces: '', enteredUnitCost: '', rateUom: 'PC', damagedQuantity: '', supplierBatch: '', shade: '',
+    quantity: '1', boxes: '', loosePieces: '', enteredUnitCost: '', rateUom: 'PC', damagedQuantity: '', supplierBatch: '', shade: '', shadeNotMarked: false, damageReason: '',
   };
 }
 
@@ -47,13 +48,14 @@ export function oneOffGrnPayload(row: any, canEnterRate: boolean) {
     ...cost,
     damagedQuantity: Number(row.damagedQuantity || 0),
     supplierBatch: row.supplierBatch || undefined,
-    shade: row.shade || undefined,
+    ...(tile ? shadePayload(row) : {}),
+    damageReason: row.damageReason || undefined,
   };
 }
 
 function Cell({ label, children, hint }: { label: string; children: ReactNode; hint?: string }) {
   return (
-    <label className="block text-xs font-semibold uppercase tracking-wider text-[var(--ink-4)]">
+    <label className="block text-[13px] font-medium text-[var(--ink-3)]">
       {label}
       <div className="mt-1">{children}</div>
       {hint ? <span className="mt-0.5 block text-[11px] font-normal normal-case tracking-normal">{hint}</span> : null}
@@ -70,7 +72,7 @@ export function AddOneOffGrnRow({ onAdd, className }: { onAdd: () => void; class
 }
 
 /** The editable one-off rows of a manual GRN. `setRows` is the whole GRN line list's setter; only rows with newOneOff are touched. */
-export function OneOffGrnRows({ rows, setRows, canViewCost }: { rows: OneOffGrnRow[]; setRows: (update: (rows: any[]) => any[]) => void; canViewCost: boolean }) {
+export function OneOffGrnRows({ rows, setRows, canViewCost, asked = false }: { rows: OneOffGrnRow[]; setRows: (update: (rows: any[]) => any[]) => void; canViewCost: boolean; asked?: boolean }) {
   const setup = useQuery(SETUP, { skip: !rows.length });
   const categories: string[] = useMemo(() => (setup.data?.masterProductCategories || []).map((row: any) => String(row.name)), [setup.data]);
   const sizes: any[] = useMemo(() => setup.data?.tileSizes || [], [setup.data]);
@@ -155,9 +157,11 @@ export function OneOffGrnRows({ rows, setRows, canViewCost }: { rows: OneOffGrnR
                   </Cell>
                 </>
               ) : null}
-              <Cell label={tile ? 'Damaged pc' : 'Damaged'}><input type="number" min="0" value={row.damagedQuantity} onChange={(e) => patch(row.productId, { damagedQuantity: e.target.value })} className={inputClass} placeholder="0" /></Cell>
-              <Cell label={tile ? 'Batch / shade' : 'Batch'}><input value={row.supplierBatch} onChange={(e) => patch(row.productId, { supplierBatch: e.target.value })} className={inputClass} /></Cell>
+              <Cell label={tile ? 'Damaged pc' : 'Damaged'}><input type="number" min="0" value={row.damagedQuantity} onChange={(e) => patch(row.productId, { damagedQuantity: e.target.value, ...(Number(e.target.value) > 0 ? {} : { damageReason: '' }) })} className={inputClass} placeholder="0" /></Cell>
+              <Cell label="Batch number"><input value={row.supplierBatch} onChange={(e) => patch(row.productId, { supplierBatch: e.target.value })} className={inputClass} placeholder="Optional" /></Cell>
+              {tile ? <div className="col-span-2"><ShadeField value={row} missing={asked && !shadeAnswered(row)} onChange={(answer) => patch(row.productId, answer)} /></div> : null}
             </div>
+            <DamageReason damaged={row.damagedQuantity} onChange={(damageReason) => patch(row.productId, { damageReason })} />
           </div>
         );
       })}

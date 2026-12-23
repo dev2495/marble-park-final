@@ -223,7 +223,7 @@ async function main() {
       supplierChallan: `COST-${suffix}`,
       locationId: location.id,
       idempotencyKey: `cost-image-${suffix}`,
-      lines: JSON.stringify([{ purchaseOrderLineId: po.lines[0].id, receivedQuantity: 2, damagedQuantity: 0 }]),
+      lines: JSON.stringify([{ purchaseOrderLineId: po.lines[0].id, shadeNotMarked: true, receivedQuantity: 2, damagedQuantity: 0 }]),
     } },
     token,
   )).receivePurchaseOrder;

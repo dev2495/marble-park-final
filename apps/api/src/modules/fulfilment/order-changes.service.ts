@@ -4,17 +4,23 @@ import { documentParty } from '@marble-park/pricing-contract/document-party';
 import { PrismaService } from '../prisma/prisma.service';
 import { fillBackordersTx, refreshOrderLineStockTx, sellingText, sellingUnitLabel, type BackorderFill } from '../common/backorder-fill';
 import { applyLotStockPostingTx } from '../common/lot-stock-posting';
+import { refuseDueOnCounterSale } from '../common/counter-orders';
 import { reservableLotQuantityTx, reserveAvailableLotsTx } from '../common/lot-allocation';
 import { assertOneOffOrderStockTx } from '../common/one-off';
 import { assertCustomerCreditAvailableTx } from '../receivables/credit-position';
 import { normalizeJsonLines, quoteLineKey, syncSalesOrderLinesForQuoteTx } from '../common/stock-posting';
-import { stockFactor, toBaseQty, toSellingQtyFloor } from '../common/stock-units';
-import { ACTIVE_DEMAND_STATUSES, TERMINAL_DEMAND_STATUSES, activeDemandStatus, demandNotOnPoQuantity, demandOnPoQuantity, demandOnPurchaseOrder, notOnPoQuantity } from '../common/demand-status';
+import { isAreaStock, stockFactor, toBaseQty, toSellingQtyCeil, toSellingQtyFloor } from '../common/stock-units';
+import { sellingQuantityOf } from '../common/whole-quantity';
+import { customerCounts } from '../common/customer-has';
+import { ACTIVE_DEMAND_STATUSES, TERMINAL_DEMAND_STATUSES, activeDemandStatus, demandNotOnPoQuantity, demandOnPoQuantity, demandOnPurchaseOrder, notOnPoQuantity, quantityToBuy } from '../common/demand-status';
 import { commercialTotalsFromLines, priceQuoteLines } from '../common/pricing';
 import { withSerializableRetry } from '../common/serializable-retry';
 import { refreshOrderFulfilmentStatusTx } from '../common/order-fulfilment-status';
 import { OPEN_PICK_LISTS } from './order-state';
-import { cashPaymentStatus, loadOrderMoney } from '../receivables/order-money';
+import { loadOrderMoney, storedPaymentStatusTx } from '../receivables/order-money';
+import { addMoney, parseCharges } from '../common/charges';
+import { cleanShade, compareShades, shadeText } from '../common/shade';
+import { readOptionalReason, readReason, saveReasonUse } from '../reasons/reasons';
 
 // Changes to an order after it is placed (plan section 5, decisions 1, 3 and 6):
 //  - move held stock from one order line to another (the same lots move, the first order is owed),
@@ -38,12 +44,6 @@ const LINE_MONEY_FIELDS = [
   'specialDiscountFromNrpInclusive', 'totalSavingFromMrpInclusive', 'taxableValueInclusive', 'taxAmountInclusive', 'grossLineTotalInclusive',
 ];
 
-export function cleanReason(value: unknown, missing: string): string {
-  const reason = String(value ?? '').replace(/\s+/g, ' ').trim().slice(0, 500);
-  if (!reason) throw new BadRequestException(missing);
-  return reason;
-}
-
 /** "27/11" in Indian time. */
 export function promiseText(value: unknown): string {
   if (!value) return '';
@@ -64,6 +64,10 @@ function meta(value: unknown): Record<string, any> {
 function sellingToBase(product: any, value: unknown, sku: string, allowZero = false): { selling: number; base: number } {
   const selling = Number(value);
   if (!Number.isFinite(selling) || selling < 0 || (!allowZero && selling <= 0)) throw new BadRequestException(`Enter a quantity for ${sku} greater than zero.`);
+  if (isAreaStock(product)) {
+    const sqft = sellingQuantityOf(selling, product, 'SQFT', sku);
+    return { selling: sqft, base: toBaseQty(product, sqft) };
+  }
   if (!Number.isInteger(selling)) throw new BadRequestException(`${sku}: whole numbers only (${selling} is not).`);
   return { selling, base: toBaseQty(product, selling) };
 }
@@ -141,13 +145,13 @@ async function lineHoldsTx(tx: any, salesOrderLineId: string): Promise<LineHolds
   return { allocations, held, onPick, movable, movableByKey, pickNumbers: Array.from(pickNumbers) };
 }
 
-/** "40 Box can move. 23 Box are on pick PK/2026/0031; cancel that pick first." */
+/** "40 Box can move. 23 Box are being loaded (PK/2026/0031). Cancel that slip on the Dispatch page first." */
 function assertMovable(holds: LineHolds, product: any, base: number, orderNumber: string) {
   if (holds.movable >= base) return;
   const sku = product?.sku || 'this item';
   if (holds.onPick > 0) {
     const picks = holds.pickNumbers.join(', ');
-    throw new BadRequestException(`${sellingText(product, holds.movable)} can move. ${sellingText(product, holds.onPick)} ${holds.onPick === stockFactor(product) ? 'is' : 'are'} on pick ${picks}; cancel that pick first.`);
+    throw new BadRequestException(`${sellingText(product, holds.movable)} can move. ${sellingText(product, holds.onPick)} ${holds.onPick === stockFactor(product) ? 'is' : 'are'} being loaded (${picks}). Cancel that slip on the Dispatch page first.`);
   }
   throw new BadRequestException(holds.movable > 0
     ? `Only ${sellingText(product, holds.movable)} of ${sku} is held for ${orderNumber}.`
@@ -442,7 +446,8 @@ export interface MoveOrderStockArgs {
  * demand; the second line's waiting shrinks.
  */
 export async function moveOrderStockTx(tx: any, args: MoveOrderStockArgs) {
-  const reason = cleanReason(args.reason, 'Enter why the stock is moved. The first order\'s salesperson sees it.');
+  const given = await readReason(tx, 'stock_move', args.reason, { missing: 'Enter why the stock is moved. The first order\'s salesperson sees it.' });
+  const reason = given.text;
   const idempotencyKey = String(args.idempotencyKey || '').trim();
   const repeated = await repeatedResultTx(tx, 'order.stock_moved_in', idempotencyKey);
   if (repeated) return repeated;
@@ -535,6 +540,7 @@ export async function moveOrderStockTx(tx: any, args: MoveOrderStockArgs) {
       metadata: JSON.parse(JSON.stringify({ salesOrderId: to.order.id, salesOrderLineId: to.line.id, fromOrderNumber: from.order.orderNumber, fromSalesOrderLineId: from.line.id, reservationId: targetReservationId, idempotencyKey: idempotencyKey || null, result, ...common })),
     },
   });
+  await saveReasonUse(tx, given, { entityType: 'SalesOrder', entityId: from.order.id, actorUserId: args.actorUserId, quantity: selling, unit: unit.toUpperCase() });
   const message = `${text} of ${sku} moved from ${from.order.orderNumber} to ${to.order.orderNumber} by ${actorName}. Reason: ${reason}. ${atRisk}`;
   await notifyTx(tx, [
     { title: 'Held stock moved to another order', message, order: from.order, targetUserId: from.order.ownerId, metadata: { ...common, toOrderNumber: to.order.orderNumber, salesOrderId: from.order.id } },
@@ -558,7 +564,7 @@ export async function takeStockForNewOrderTx(tx: any, args: { salesOrder: any; t
   if (!Array.isArray(rows)) throw new BadRequestException('The stock to take from other orders could not be read. Refresh and try again.');
   rows = rows.filter((row) => row && row.fromSalesOrderLineId && Number(row.quantity) > 0);
   if (!rows.length) return [];
-  const reason = cleanReason(args.reason, 'Enter why stock is taken from the other order. Its salesperson sees it.');
+  const { text: reason } = await readReason(tx, 'stock_move', args.reason, { missing: 'Enter why stock is taken from the other order. Its salesperson sees it.' });
   const lines = await tx.salesOrderLine.findMany({ where: { salesOrderId: args.salesOrder.id, productId: { not: null } }, orderBy: { lineNo: 'asc' } }) as any[];
   const results: any[] = [];
   for (const [index, row] of rows.entries()) {
@@ -593,9 +599,10 @@ function attr(lot: any, ...keys: string[]): string | null {
 }
 
 /**
- * One warning per order line that carries two or more lots (tiles, or lots that record a shade or
- * caliber): "2 batches: GRN/2026/0012-001 (shade A), GRN/2026/0019-002 (shade B). Check shades match
- * before sending." Warn only; nothing is refused.
+ * One warning per order line whose batches may look different on one floor: two shades, a written shade
+ * beside an unwritten one, tile batches nobody has checked, or two calibers. "2 batches:
+ * GRN/2026/0012-001 (shade A), GRN/2026/0019-002 (shade B). Check shades match before sending."
+ * Two batches of one shade are fine. Warn only; nothing is refused.
  */
 export async function batchWarningsTx(db: any, rows: Array<{ salesOrderLineId?: string | null; lotId?: string | null }>): Promise<BatchWarning[]> {
   const lotsByLine = new Map<string, Set<string>>();
@@ -610,22 +617,25 @@ export async function batchWarningsTx(db: any, rows: Array<{ salesOrderLineId?: 
   const lotIds = Array.from(new Set(lineIds.flatMap((id) => Array.from(lotsByLine.get(id) || []))));
   const [lines, lots]: any[] = await Promise.all([
     db.salesOrderLine.findMany({ where: { id: { in: lineIds } }, select: { id: true, sku: true, category: true, productId: true, lineNo: true } }),
-    db.inventoryLot.findMany({ where: { id: { in: lotIds } }, select: { id: true, lotNumber: true, attributes: true, receivedAt: true } }),
+    db.inventoryLot.findMany({ where: { id: { in: lotIds } }, select: { id: true, lotNumber: true, shade: true, shadeNotMarked: true, attributes: true, receivedAt: true } }),
   ]);
   const lotById = new Map((lots as any[]).map((lot) => [lot.id, lot]));
   const warnings: BatchWarning[] = [];
   for (const line of (lines as any[]).sort((a, b) => n(a.lineNo) - n(b.lineNo))) {
     const lineLots = Array.from(lotsByLine.get(line.id) || []).map((id) => lotById.get(id)).filter(Boolean)
       .sort((a: any, b: any) => new Date(a.receivedAt).getTime() - new Date(b.receivedAt).getTime() || String(a.lotNumber).localeCompare(String(b.lotNumber)));
-    const described = lineLots.map((lot: any) => ({ lotId: lot.id, lotNumber: lot.lotNumber, shade: attr(lot, 'shade', 'shadeCode'), caliber: attr(lot, 'caliber', 'calibre', 'size') }));
+    const described = lineLots.map((lot: any) => ({ lotId: lot.id, lotNumber: lot.lotNumber, shade: cleanShade(lot.shade), caliber: attr(lot, 'caliber', 'calibre', 'size'), shadeText: shadeText(lot) }));
     const tile = String(line.category || '').toLowerCase().includes('tile');
-    if (!tile && !described.some((lot) => lot.shade || lot.caliber)) continue;
-    const label = (lot: { lotNumber: string; shade: string | null; caliber: string | null }) => {
-      const parts = [lot.shade ? `shade ${lot.shade}` : '', lot.caliber ? `caliber ${lot.caliber}` : ''].filter(Boolean);
+    const compared = compareShades(lineLots);
+    const unchecked = tile && lineLots.some((lot: any) => !cleanShade(lot.shade) && !lot.shadeNotMarked);
+    const calibers = new Set(described.map((lot) => lot.caliber).filter(Boolean));
+    if (!compared.mixed && !compared.unsure && !unchecked && calibers.size < 2) continue;
+    const label = (lot: { lotNumber: string; caliber: string | null; shadeText: string }) => {
+      const parts = [tile || compared.shades.length ? lot.shadeText.charAt(0).toLowerCase() + lot.shadeText.slice(1) : '', lot.caliber ? `caliber ${lot.caliber}` : ''].filter(Boolean);
       return `${lot.lotNumber}${parts.length ? ` (${parts.join(', ')})` : ''}`;
     };
     warnings.push({
-      salesOrderLineId: line.id, sku: line.sku, lotCount: described.length, lots: described,
+      salesOrderLineId: line.id, sku: line.sku, lotCount: described.length, lots: described.map(({ lotId, lotNumber, shade, caliber }) => ({ lotId, lotNumber, shade, caliber })),
       text: `${described.length} batches: ${described.map(label).join(', ')}. Check shades match before sending.`,
     });
   }
@@ -662,7 +672,8 @@ export class OrderChangesService {
    */
   releaseOrderStock(input: { salesOrderLineId: string; quantity: number; reason: string; idempotencyKey?: string }, actorUserId: string) {
     return this.serializable(async (tx) => {
-      const reason = cleanReason(input.reason, 'Enter why the stock is released. The salesperson sees it.');
+      const why = await readReason(tx, 'stock_move', input.reason, { missing: 'Enter why the stock is released. The salesperson sees it.' });
+      const reason = why.text;
       const idempotencyKey = String(input.idempotencyKey || '').trim();
       const repeated = await repeatedResultTx(tx, 'order.stock_released', idempotencyKey);
       if (repeated) return repeated;
@@ -708,6 +719,7 @@ export class OrderChangesService {
           metadata: JSON.parse(JSON.stringify({ salesOrderId: order.id, salesOrderLineId: line.id, productId: product.id, sku: product.sku, quantity: result.quantity, unit: result.unit, baseQuantity: base, reason, lots, filled, idempotencyKey: idempotencyKey || null, result })),
         },
       });
+      await saveReasonUse(tx, why, { entityType: 'SalesOrder', entityId: order.id, actorUserId, quantity: result.quantity, unit: result.unit.toUpperCase() });
       const message = `${text} of ${product.sku} released from ${order.orderNumber} by ${actorName}. Reason: ${reason}. ${order.orderNumber} waits for it again${promiseText(order.promisedDate) ? `; promise date ${promiseText(order.promisedDate)} is at risk` : ''}.`;
       await notifyTx(tx, [
         { title: 'Held stock released', message, order, targetUserId: order.ownerId, metadata: { salesOrderId: order.id, sku: product.sku, quantity: result.quantity, unit: result.unit, reason } },
@@ -725,7 +737,8 @@ export class OrderChangesService {
    */
   reduceOrderLine(input: { salesOrderLineId: string; newQuantity: number; reason: string; idempotencyKey?: string }, actorUserId: string) {
     return this.serializable(async (tx) => {
-      const reason = cleanReason(input.reason, 'Enter why the line is reduced. The salesperson sees it.');
+      const why = await readReason(tx, 'line_reduce', input.reason, { missing: 'Enter why the line is reduced. The salesperson sees it.' });
+      const reason = why.text;
       const idempotencyKey = String(input.idempotencyKey || '').trim();
       const repeated = await repeatedResultTx(tx, 'order.line_reduced', idempotencyKey);
       if (repeated) return repeated;
@@ -737,7 +750,10 @@ export class OrderChangesService {
       if (String(line.status) === 'cancelled' || oldQty <= 0) throw new BadRequestException(`${line.sku} on ${order.orderNumber} is already cancelled.`);
       if (newQty >= oldQty) throw new BadRequestException(`Enter less than the ordered ${oldQty} ${unitWord}.`);
       const dispatched = n(line.dispatchedQuantity);
-      if (newQty < dispatched) throw new BadRequestException(`${dispatched} ${unitWord} of ${line.sku} already left the warehouse. The line cannot go below ${dispatched} ${unitWord}.`);
+      // In pieces, from the slips: a part box the customer kept is sent too, and needs its full box on the order.
+      const slipLines = await tx.dispatchLine.findMany({ where: { salesOrderLineId: line.id }, select: { status: true, dispatchedQuantity: true, returnedQuantity: true } });
+      const { sent: sentBase, lowest } = customerCounts(line, slipLines, product);
+      if (newQty < lowest) throw new BadRequestException(`${product ? sellingText(product, sentBase) : `${sentBase} ${unitWord}`} of ${line.sku} already left the warehouse. The line cannot go below ${lowest} ${unitWord}.`);
       const invoices = await tx.salesInvoice.findMany({ where: { salesOrderId: order.id, status: { not: 'void' } }, select: { id: true, invoiceNumber: true } }) as any[];
       if (invoices.length) {
         const covered = await tx.salesInvoiceLine.findFirst({ where: { salesInvoiceId: { in: invoices.map((row) => row.id) }, salesOrderLineId: line.id } });
@@ -759,7 +775,7 @@ export class OrderChangesService {
       if (product) {
         const holds = await lineHoldsTx(tx, line.id);
         const waitingBase = await waitingBaseTx(tx, line.id);
-        const keepBase = toBaseQty(product, Math.max(0, newQty - dispatched));
+        const keepBase = Math.max(0, toBaseQty(product, newQty) - sentBase);
         const excess = Math.max(0, holds.held + waitingBase - keepBase);
         removedWaiting = Math.min(waitingBase, excess);
         releasedHeld = excess - removedWaiting;
@@ -827,6 +843,7 @@ export class OrderChangesService {
           metadata: JSON.parse(JSON.stringify({ salesOrderId: order.id, salesOrderLineId: line.id, productId: line.productId, sku: line.sku, quantity: oldQty - newQty, unit: unitWord, fromQuantity: oldQty, toQuantity: newQty, reason, oldOrderTotal, newOrderTotal, oldLineTotal, newLineTotal: lineMoney.grossLineTotal, idempotencyKey: idempotencyKey || null, result })),
         },
       });
+      await saveReasonUse(tx, why, { entityType: 'SalesOrder', entityId: order.id, actorUserId, quantity: oldQty - newQty, unit: unitWord.toUpperCase(), amount: round2(oldOrderTotal - newOrderTotal) });
       const message = `${line.sku} on ${order.orderNumber} ${newQty === 0 ? 'cancelled' : `reduced from ${fromText} to ${toText}`} by ${actorName}. Reason: ${reason}. Order value is now ${money(newOrderTotal)}.`;
       await notifyTx(tx, [
         { title: newQty === 0 ? 'Order line cancelled' : 'Order line reduced', message, order, targetUserId: order.ownerId, metadata: { salesOrderId: order.id, sku: line.sku, fromQuantity: oldQty, toQuantity: newQty, reason } },
@@ -843,7 +860,8 @@ export class OrderChangesService {
    */
   increaseOrderLine(input: { salesOrderLineId: string; newQuantity: number; reason: string; idempotencyKey?: string }, actorUserId: string) {
     return this.serializable(async (tx) => {
-      const reason = cleanReason(input.reason, 'Enter why the line is increased. The salesperson sees it.');
+      const why = await readReason(tx, 'line_increase', input.reason, { missing: 'Enter why the line is increased. The salesperson sees it.' });
+      const reason = why.text;
       const idempotencyKey = String(input.idempotencyKey || '').trim();
       const repeated = await repeatedResultTx(tx, 'order.line_increased', idempotencyKey);
       if (repeated) return repeated;
@@ -899,6 +917,7 @@ export class OrderChangesService {
           metadata: JSON.parse(JSON.stringify({ salesOrderId: order.id, salesOrderLineId: line.id, productId: line.productId, sku: line.sku, quantity: newQty - oldQty, unit: unitWord, fromQuantity: oldQty, toQuantity: newQty, reason, oldOrderTotal, newOrderTotal, idempotencyKey: idempotencyKey || null, result })),
         },
       });
+      await saveReasonUse(tx, why, { entityType: 'SalesOrder', entityId: order.id, actorUserId, quantity: newQty - oldQty, unit: unitWord.toUpperCase(), amount: round2(newOrderTotal - oldOrderTotal) });
       const message = `${line.sku} on ${order.orderNumber} increased from ${fromText} to ${toText} by ${actorName}. Reason: ${reason}. ${stockText}. Order value is now ${money(newOrderTotal)}.`;
       const metadata = { salesOrderId: order.id, sku: line.sku, fromQuantity: oldQty, toQuantity: newQty, reason };
       await notifyTx(tx, [
@@ -915,7 +934,7 @@ export class OrderChangesService {
     const { order, line, product, base, actorUserId } = args;
     const factor = stockFactor(product);
     let quantity = Math.min(base, await reservableLotQuantityTx(tx, product.id));
-    if (quantity < base && factor > 1 && !product.allowLoose) quantity = Math.floor(quantity / factor) * factor;
+    if (quantity < base && factor > 1 && !product.allowLoose && !isAreaStock(product)) quantity = Math.floor(quantity / factor) * factor;
     if (quantity <= 0) return 0;
     const reservation = await tx.reservation.create({ data: {
       id: ulid(), quoteId: order.quoteId || null, salesOrderId: order.id, salesOrderLineId: line.id, productId: product.id, quantity, status: 'reserved', updatedAt: new Date(),
@@ -957,7 +976,7 @@ export class OrderChangesService {
     await tx.reservation.update({ where: { id: best.row.id }, data: { quantity: waits, status: 'backordered', updatedAt: now } });
     const received = n(best.demand.receivedQuantity);
     // The on-a-PO part is written out in full: a row that read as wholly on its PO now has a part still to order.
-    const next = { ...best.demand, status: 'open', orderedQuantity: received + best.incoming, quantity: received + Math.max(best.incoming, waits) };
+    const next = { ...best.demand, status: 'open', orderedQuantity: received + best.incoming, quantity: received + Math.max(best.incoming, quantityToBuy(best.demand, waits)) };
     const demandMeta = meta(best.demand.metadata);
     await tx.purchaseDemand.update({ where: { id: best.demand.id }, data: {
       quantity: next.quantity, orderedQuantity: next.orderedQuantity, status: activeDemandStatus(next),
@@ -971,12 +990,14 @@ export class OrderChangesService {
   /** Deliver complete only: part challans are refused (an owner can override on the challan). */
   setOrderDeliverComplete(salesOrderId: string, value: boolean, reasonInput: string | null | undefined, actorUserId: string) {
     return this.serializable(async (tx) => {
-      const reason = cleanReason(reasonInput, 'Enter why the delivery rule changes.');
+      const given = await readReason(tx, 'complete_only', reasonInput, { missing: 'Choose why the delivery rule changes.' });
+      const reason = given.text;
       const order = await tx.salesOrder.findUnique({ where: { id: String(salesOrderId || '') } });
       if (!order) throw new NotFoundException('Sales order not found.');
       if (order.status === 'cancelled') throw new BadRequestException(`${order.orderNumber} is cancelled.`);
       if (Boolean(order.deliverComplete) === Boolean(value)) return { salesOrderId: order.id, orderNumber: order.orderNumber, deliverComplete: Boolean(value), changed: false };
       await tx.salesOrder.update({ where: { id: order.id }, data: { deliverComplete: Boolean(value), updatedAt: new Date() } });
+      await saveReasonUse(tx, given, { entityType: 'SalesOrder', entityId: order.id, actorUserId });
       const actorName = await actorNameTx(tx, actorUserId);
       const summary = value
         ? `${actorName} set ${order.orderNumber} to deliver complete only. Part challans are refused unless an owner overrides. Reason: ${reason}.`
@@ -1071,7 +1092,7 @@ export class OrderChangesService {
         salesOrderId: order.id, orderNumber: order.orderNumber, salesOrderLineId: lineId, area: areaById.get(lineId) || null,
         label: documentParty({ billTo: order.billTo }, customerById.get(order.customerId) || {}).label,
         promisedDate: order.promisedDate ? new Date(order.promisedDate).toISOString() : null, promiseText: promiseText(order.promisedDate),
-        owed: entry.owed, unit: sellingUnitLabel(product), waitingQuantity: Math.ceil(entry.base / stockFactor(product) - 1e-9), waitingText: sellingText(product, entry.base),
+        owed: entry.owed, unit: sellingUnitLabel(product), waitingQuantity: toSellingQtyCeil(product, entry.base), waitingText: sellingText(product, entry.base),
       });
     }
     result.sort((a, b) => (a.promisedDate ? new Date(a.promisedDate).getTime() : Infinity) - (b.promisedDate ? new Date(b.promisedDate).getTime() : Infinity) || String(a.orderNumber).localeCompare(String(b.orderNumber)));
@@ -1109,6 +1130,59 @@ export class OrderChangesService {
     return batchWarningsTx(db, rows);
   }
 
+  /**
+   * Sets the freight, loading and unloading the customer pays on one order. They are part of the order
+   * total, so the balance, credit room and payment status follow. The goods and their rates do not change.
+   */
+  setOrderCharges(salesOrderId: string, chargesInput: unknown, reasonInput: unknown, actorUserId: string) {
+    const { charges, total } = parseCharges(chargesInput);
+    return this.serializable(async (tx) => {
+      const order = await tx.salesOrder.findUnique({ where: { id: salesOrderId } });
+      if (!order) throw new NotFoundException('Sales order not found');
+      if (order.status === 'cancelled') throw new BadRequestException(`${order.orderNumber} is cancelled, so its charges cannot be changed.`);
+      refuseDueOnCounterSale(order, 'its charges cannot be changed');
+      const given = await readOptionalReason(tx, 'charges_change', reasonInput);
+      const reason = given?.text || '';
+      const oldChargesTotal = n(order.chargesTotal);
+      const oldOrderTotal = n(order.totalAmount);
+      const goods = addMoney(oldOrderTotal, -oldChargesTotal);
+      if (total > oldChargesTotal && await tx.salesInvoice.count({ where: { salesOrderId: order.id, status: { not: 'void' } } })) throw new BadRequestException(`${order.orderNumber} already has an invoice, and an invoice cannot carry charges yet. Cancel the invoice first.`);
+      if (total > 0 && goods <= 0) throw new BadRequestException(`No goods are left on ${order.orderNumber}, so charges cannot be added.`);
+      const newOrderTotal = addMoney(goods, total);
+      const text = charges.length ? charges.map((row) => `${row.label} ${money(row.amount)}`).join(', ') : 'none';
+      const reply = async (changed: boolean) => {
+        const fresh = await tx.salesOrder.findUnique({ where: { id: order.id }, select: { paymentStatus: true } });
+        const paidOver = (await loadOrderMoney(tx, [order.id])).get(order.id)?.extraPaid || 0;
+        return {
+          salesOrderId: order.id, orderNumber: order.orderNumber, charges, chargesTotal: total, oldOrderTotal, newOrderTotal, paidOver, paymentStatus: fresh?.paymentStatus || order.paymentStatus,
+          message: changed ? `Charges on ${order.orderNumber}: ${text}. Order value ${money(oldOrderTotal)} → ${money(newOrderTotal)}.${paidOver > 0 ? ` The customer has now paid ${money(paidOver)} more than this order needs.` : ''}` : 'Nothing was changed.',
+        };
+      };
+      if (JSON.stringify(charges) === JSON.stringify(parseCharges(order.charges).charges)) return reply(false);
+      await tx.salesOrder.update({ where: { id: order.id }, data: { charges, chargesTotal: total, totalAmount: newOrderTotal, updatedAt: new Date() } });
+      await saveReasonUse(tx, given, { entityType: 'SalesOrder', entityId: order.id, actorUserId, amount: total });
+      // The new total is already saved, so the credit position includes it: ask for no more than that.
+      if (order.paymentMode === 'credit' && total > oldChargesTotal) await assertCustomerCreditAvailableTx(tx, order.customerId, 0);
+      await this.syncPaymentStatusTx(tx, order.id);
+      const result = await reply(true);
+      const actorName = await actorNameTx(tx, actorUserId);
+      await tx.auditEvent.create({
+        data: {
+          id: ulid(), actorUserId, action: 'order.charges_changed', entityType: 'SalesOrder', entityId: order.id,
+          summary: `${actorName} set the charges on ${order.orderNumber}: ${text}.${reason ? ` ${reason}.` : ''} Order value ${money(oldOrderTotal)} → ${money(newOrderTotal)}.`,
+          metadata: JSON.parse(JSON.stringify({ salesOrderId: order.id, oldCharges: order.charges, newCharges: charges, oldChargesTotal, newChargesTotal: total, oldOrderTotal, newOrderTotal, reason })),
+        },
+      });
+      const message = `Charges on ${order.orderNumber} are now ${text}, set by ${actorName}.${reason ? ` ${reason}.` : ''} Order value is now ${money(newOrderTotal)}.`;
+      const metadata = { salesOrderId: order.id, chargesTotal: total };
+      await notifyTx(tx, [
+        { title: 'Order charges changed', message, order, targetUserId: order.ownerId, metadata },
+        { title: 'Order charges changed', message, order, targetRole: 'owner', metadata },
+      ]);
+      return result;
+    });
+  }
+
   // ---------------------------------------------------------------- helpers
 
   /**
@@ -1133,13 +1207,16 @@ export class OrderChangesService {
         : { taxableValue: round2(n(line.taxableValue) * ratio), taxAmount: round2(n(line.taxAmount) * ratio), grossLineTotal: round2(oldLineTotal * ratio), quoteDiscountAllocatedInclusive: round2(n(line.quoteDiscountAllocatedInclusive) * ratio) };
     const oldOrderTotal = n(order.totalAmount);
     const totals = index >= 0 ? commercialTotalsFromLines(nextLines) : null;
-    const newOrderTotal: number = totals ? totals.grandTotal : round2(oldOrderTotal - oldLineTotal + lineMoney.grossLineTotal);
+    // Freight, loading and unloading stay as they are, unless no goods are left on the order at all.
+    const goodsLeft = newQty > 0 || await tx.salesOrderLine.count({ where: { salesOrderId: order.id, id: { not: line.id }, orderedQuantity: { gt: 0 }, status: { not: 'cancelled' } } }) > 0;
+    const newOrderTotal: number = !goodsLeft ? 0 : totals ? addMoney(totals.grandTotal, order.chargesTotal) : round2(oldOrderTotal - oldLineTotal + lineMoney.grossLineTotal);
     const documents = meta(order.documents);
     await tx.salesOrder.update({
       where: { id: order.id },
       data: {
-        lines: nextLines, totalAmount: newOrderTotal,
-        documents: { ...documents, ...(totals ? { pricing: { ...meta(documents.pricing), ...totals, subtotal: totals.specialValueInclusive } } : {}) },
+        lines: nextLines, totalAmount: newOrderTotal, ...(goodsLeft ? {} : { charges: [], chargesTotal: 0 }),
+        // With no goods left here, the quote's next order carries its charges instead.
+        documents: { ...documents, ...(goodsLeft ? {} : { quoteChargesTaken: false }), ...(totals ? { pricing: { ...meta(documents.pricing), ...totals, subtotal: totals.specialValueInclusive } } : {}) },
         updatedAt: new Date(),
       },
     });
@@ -1215,7 +1292,7 @@ export class OrderChangesService {
   /** Same rule as the receivables ledger: what the order has received against its (new) total. */
   private async syncPaymentStatusTx(tx: any, salesOrderId: string) {
     const [order, invoices, payments] = await Promise.all([
-      tx.salesOrder.findUnique({ where: { id: salesOrderId }, select: { totalAmount: true, paymentMode: true, status: true } }),
+      tx.salesOrder.findUnique({ where: { id: salesOrderId }, select: { totalAmount: true, chargesTotal: true, paymentMode: true, status: true } }),
       tx.salesInvoice.findMany({ where: { salesOrderId, status: { not: 'void' } }, select: { id: true, openAmount: true, totalAmount: true } }),
       tx.customerPayment.findMany({ where: { salesOrderId, status: 'posted' }, select: { amount: true, unappliedAmount: true } }),
     ]);
@@ -1229,24 +1306,17 @@ export class OrderChangesService {
     const advanceAmount = Math.max(0, Math.min(received, orderTotal));
     if (!invoices.length) {
       const fallback = order.paymentMode === 'credit' ? 'credit' : received >= orderTotal && orderTotal > 0 ? 'paid' : received > 0 ? 'advance' : 'pending_cash';
-      const paymentStatus = await cashOrderStatusTx(tx, salesOrderId, order, fallback);
+      const paymentStatus = await storedPaymentStatusTx(tx, salesOrderId, order, fallback);
       await tx.salesOrder.update({ where: { id: salesOrderId }, data: { paymentStatus, advanceAmount, updatedAt: new Date() } });
       return;
     }
     const total = invoices.reduce((sum: number, row: any) => sum + n(row.totalAmount), 0);
     const open = invoices.reduce((sum: number, row: any) => sum + n(row.openAmount), 0);
-    const paymentStatus = await cashOrderStatusTx(tx, salesOrderId, order, open <= 0 ? 'paid' : open < total ? 'partial' : 'awaiting_payment');
+    const paymentStatus = await storedPaymentStatusTx(tx, salesOrderId, order, open <= 0 ? 'paid' : open < total ? 'partial' : 'awaiting_payment');
     await tx.salesOrder.update({ where: { id: salesOrderId }, data: { paymentStatus, advanceAmount, updatedAt: new Date() } });
   }
 }
 
 function round2(value: number) {
   return Math.round((Number(value || 0) + Number.EPSILON) * 100) / 100;
-}
-
-/** A live cash order's paymentStatus follows its money reading (order-money.ts); others keep the invoice rule. */
-async function cashOrderStatusTx(tx: any, salesOrderId: string, order: { paymentMode: string; status: string }, fallback: string) {
-  if (order.paymentMode !== 'cash' || order.status === 'cancelled') return fallback;
-  const money = (await loadOrderMoney(tx, [salesOrderId])).get(salesOrderId);
-  return money ? cashPaymentStatus(money) : fallback;
 }

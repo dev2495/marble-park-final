@@ -9,6 +9,7 @@ import { QueryErrorBanner } from '@/components/query-state';
 import { NoAccessState, isAccessRefused } from '@/components/no-access-state';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Skeleton } from '@/components/ui/skeleton';
+import { CustomerLink } from '@/components/customers/customer-link';
 import { StatusPill, type StatusTone } from '@/components/ui/status-pill';
 import { useBusyAction } from '@/hooks/use-busy-action';
 import { describeApolloError } from '@/lib/apollo-errors';
@@ -132,7 +133,7 @@ export default function OrderPage() {
             </div>
             <h1 className="mp-page-title break-words">{order.orderNumber}</h1>
             <div className="space-y-1 text-sm font-semibold text-[var(--ink-3)]">
-              <p className="break-words text-base font-black text-[var(--ink)]">{party.label || customer.name || 'Customer'}</p>
+              <p className="break-words text-base font-black text-[var(--ink)]"><CustomerLink id={customer.id} name={party.label || customer.name} /></p>
               {party.isOtherName ? <p className="text-xs text-[var(--ink-4)]">Bill to {party.billTo?.name}. Customer {customer.name}.</p> : null}
               <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[var(--ink-4)]">
                 {customer.mobile ? <a href={`tel:${customer.mobile}`} className="inline-flex min-h-8 items-center gap-1 font-bold text-[var(--ink-3)]"><Phone className="h-3.5 w-3.5" aria-hidden="true" />{customer.mobile}</a> : null}
@@ -164,6 +165,7 @@ export default function OrderPage() {
           ['Payment', `${statusLabel(order.paymentMode)} · ${statusLabel(order.paymentStatus)}`],
           ['Received', money(detail.money?.received ?? order.advanceAmount)],
           ['Order value', money(order.totalAmount)],
+          ...(Number(order.chargesTotal) > 0 ? [['With freight and charges of', money(order.chargesTotal)]] : []),
           ['Balance due', money(order.due)],
         ].map(([label, value]) => (
           <div key={label} className="min-w-0">

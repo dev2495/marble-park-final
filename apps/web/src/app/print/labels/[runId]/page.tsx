@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/button';
 import { QueryErrorBanner } from '@/components/query-state';
 import { LABEL_SIZES, LABEL_SIZE_CODES, labelSizeOfPage } from '@/lib/label-sizes';
 import { compactTileSize } from '@marble-park/pricing-contract/tile-size';
+import { ReasonPicker } from '@/components/reasons/reason-picker';
 
 const RUN = gql`query LabelPrintRun($id: ID!) { internalLabelPrintRun(id: $id) }`;
 const CONFIRM = gql`mutation ConfirmLabelPrint($id: ID!) { confirmInternalLabelPrintRun(id: $id) }`;
@@ -161,7 +162,7 @@ function FinishFourByTwoLabelV4({ label, portrait, compact, medium }: { label: a
           {tileSize ? <div className="mp-v4-size"><strong className="mp-v4-tile-size">{tileSize}</strong></div> : null}
         </div>
         <div className="mp-v4-product"><span>PRODUCT</span><strong style={{ fontSize: productSize }}>{productValue}</strong></div>
-        <div className="mp-v4-finish"><span>FINISH</span><strong>{String(payload.finish || 'NOT SET').toUpperCase()}</strong></div>
+        <div className="mp-v4-finish"><span>FINISH</span><strong>{String(payload.finish || 'NOT SET').toUpperCase()}</strong>{payload.shade ? <em className="mp-v4-shade">SHADE {String(payload.shade).toUpperCase()}</em> : null}</div>
         <footer className="mp-v4-rate"><span>RATE</span><strong>Rs. {money(payload.mrpInclusive)}</strong><b>/{String(payload.priceUom || 'PC').toUpperCase()}</b></footer>
       </section>
     </div>
@@ -313,8 +314,8 @@ export default function LabelPrintPage({ params }: { params: Promise<{ runId: st
   const [nextOrientation, setNextOrientation] = useState('landscape');
   const [nextLabelSize, setNextLabelSize] = useState('');
   const [nextCopies, setNextCopies] = useState('1');
-  const [nextReason, setNextReason] = useState('Correct printer layout or reprint labels');
-  const [cancelReason, setCancelReason] = useState('Browser print dialog cancelled or printer did not complete');
+  const [nextReason, setNextReason] = useState('');
+  const [cancelReason, setCancelReason] = useState('');
   const [alignment, setAlignment] = useState({ dx: 0, dy: 0 });
   const { data, loading, error } = useQuery(RUN, { variables: { id: runId }, fetchPolicy: 'network-only' });
   const [confirm, confirmState] = useMutation(CONFIRM, { onCompleted: () => setDecision('confirmed') });
@@ -460,6 +461,11 @@ export default function LabelPrintPage({ params }: { params: Promise<{ runId: st
     .mp-v4-identity.has-tile-size { grid-template-columns: fit-content(42%) minmax(0, 1fr); }
     .mp-v4-size { display: flex; align-items: center; justify-content: flex-end; min-width: 0; min-height: 0; padding: .6mm 1.5mm .6mm 0; }
     .mp-v4-tile-size { font: 800 10pt/1.1 Arial, sans-serif; white-space: nowrap; letter-spacing: 0; }
+    /* Laid over the empty right end of the caption line, so no row and no QR moves. */
+    .mp-v4-finish { position: relative; }
+    .mp-v4-shade { position: absolute; top: .6mm; right: 1.5mm; max-width: 68%; overflow: hidden; white-space: nowrap; font: 900 6pt/1 Arial, sans-serif; }
+    .mp-v4-label-page.is-medium .mp-v4-shade { top: .45mm; right: 1.1mm; font-size: 5.5pt; }
+    .mp-v4-label-page.is-compact .mp-v4-shade { top: .35mm; right: .8mm; font-size: 4.6pt; }
     .mp-v4-finish strong { font: 800 10pt/1.05 Arial, sans-serif; overflow-wrap: anywhere; }
     .mp-v4-rate { display: flex; align-items: center; gap: 1.3mm; padding: 1mm 1.5mm; border-top: .35mm solid #111; }
     .mp-v4-rate strong { font: 900 19pt/1 Arial, sans-serif; letter-spacing: -.5pt; white-space: nowrap; }
@@ -556,13 +562,13 @@ export default function LabelPrintPage({ params }: { params: Promise<{ runId: st
 
   async function prepareNewRun() {
     const copies = Number(nextCopies);
-    if (!Number.isInteger(copies) || copies < 1 || copies > 50 || !nextLabelSize || !nextReason.trim() || busy) return;
+    if (!Number.isInteger(copies) || copies < 1 || copies > 50 || !nextLabelSize || !nextReason || busy) return;
     setPrintError(''); setBusy(true);
     try {
-      if (!settled) await cancel({ variables: { id: runId, reason: `Replaced print setup: ${nextReason.trim()}` } });
+      if (!settled) await cancel({ variables: { id: runId, reason: nextReason } });
       const result = await prepare({ variables: { input: {
         templateCode: STANDARD_TEMPLATE, labelIds: [...new Set(labels.map((label: any) => label.id))],
-        copies, orientation: nextOrientation, labelSize: nextLabelSize, reason: nextReason.trim(),
+        copies, orientation: nextOrientation, labelSize: nextLabelSize, reason: nextReason,
       } } });
       const id = result.data?.prepareInternalLabelPrintRun?.id;
       if (id) window.location.assign(`/print/labels/${id}`);
@@ -606,7 +612,7 @@ export default function LabelPrintPage({ params }: { params: Promise<{ runId: st
         </div> : null}
         {historical ? <p className="mt-4 rounded-lg bg-amber-50 p-3 text-sm font-semibold text-amber-950">This saved run uses an older fixed layout. Create a new run below for finish, correct orientation and multi-page PDF.</p> : null}
         {printError ? <p role="alert" className="mt-4 rounded-lg bg-red-50 p-3 text-sm font-semibold text-red-900">{printError}</p> : null}
-        {dialogOpened && !settled ? <div className="mt-4 rounded-lg border border-blue-200 bg-blue-50 p-4 text-blue-950"><p className="font-bold">Did every sticker print correctly?</p><p className="mt-1 text-xs">Downloading is not confirmation. Check the physical stickers and scan a QR before confirming. Cancel if output was clipped, incomplete or did not print.</p><div className="mt-3 flex flex-col gap-2 sm:flex-row"><Button disabled={confirmState.loading || cancelState.loading} onClick={() => { void confirm({ variables: { id: runId } }).catch(() => {}); }}><CheckCircle2 className="mr-2 h-4 w-4"/>Confirm printed</Button><input aria-label="Print cancellation reason" value={cancelReason} onChange={(event) => setCancelReason(event.target.value)} className="h-10 min-w-0 flex-1 rounded-md border border-blue-200 bg-white px-3 text-sm"/><Button variant="outline" disabled={cancelState.loading || confirmState.loading || !cancelReason.trim()} onClick={() => { void cancel({ variables: { id: runId, reason: cancelReason } }).catch(() => {}); }}><XCircle className="mr-2 h-4 w-4"/>Cancel / failed</Button></div></div> : null}
+        {dialogOpened && !settled ? <div className="mt-4 rounded-lg border border-blue-200 bg-blue-50 p-4 text-blue-950"><p className="font-bold">Did every sticker print correctly?</p><p className="mt-1 text-xs">Downloading is not confirmation. Check the physical stickers and scan a QR before confirming. Cancel if output was clipped, incomplete or did not print.</p><div className="mt-3"><Button disabled={confirmState.loading || cancelState.loading} onClick={() => { void confirm({ variables: { id: runId } }).catch(() => {}); }}><CheckCircle2 className="mr-2 h-4 w-4"/>Confirm printed</Button></div><div className="mt-3 space-y-3 rounded-md bg-[var(--surface)] p-3"><ReasonPicker use="label_print" label="If it did not print, why?" onChange={setCancelReason} /><Button variant="outline" disabled={cancelState.loading || confirmState.loading || !cancelReason} onClick={() => { void cancel({ variables: { id: runId, reason: cancelReason } }).catch(() => {}); }}><XCircle className="mr-2 h-4 w-4"/>Cancel / failed</Button></div></div> : null}
         {settled ? <div aria-live="polite" className={`mt-4 rounded-lg p-3 text-sm font-bold ${runStatus === 'confirmed' ? 'bg-emerald-50 text-emerald-800' : 'bg-amber-50 text-amber-800'}`}>{runStatus === 'confirmed' ? 'Print confirmed and audited. Use a new run for more copies.' : 'Run cancelled; print counts unchanged. Create a new run to retry.'}</div> : null}
         {run ? <details className="mt-4 rounded-lg border border-white/20 p-3" open={historical || settled}>
           <summary className="cursor-pointer text-sm font-bold">Change sticker size, orientation, copies or reprint</summary>
@@ -614,10 +620,10 @@ export default function LabelPrintPage({ params }: { params: Promise<{ runId: st
             <label>Physical sticker size *<select aria-label="New run sticker size" className="mt-1 h-10 w-full rounded-md bg-white px-3 text-black" value={nextLabelSize} onChange={(event) => setNextLabelSize(event.target.value)}><option value="">Choose loaded roll…</option>{LABEL_SIZE_CODES.map((code) => <option key={code} value={code}>{LABEL_SIZES[code].title} · {LABEL_SIZES[code].dimensions}</option>)}</select></label>
             <label>Printer orientation<select aria-label="New run orientation" className="mt-1 h-10 w-full rounded-md bg-white px-3 text-black" value={nextOrientation} onChange={(event) => setNextOrientation(event.target.value)}><option value="landscape">Landscape</option><option value="portrait">Portrait</option></select></label>
             <label>Copies per selected sticker<input aria-label="New run copies" type="number" min={1} max={50} step={1} className="mt-1 h-10 w-full rounded-md bg-white px-3 text-black" value={nextCopies} onChange={(event) => setNextCopies(event.target.value)}/></label>
-            <label>Reason for new run<input aria-label="New run reason" className="mt-1 h-10 w-full rounded-md bg-white px-3 text-black" value={nextReason} onChange={(event) => setNextReason(event.target.value)}/></label>
           </div>
+          <div className="mt-3 rounded-md bg-[var(--surface)] p-3"><ReasonPicker use="label_print" label="Why a new print run?" onChange={setNextReason} /></div>
           <p className="print-meta my-3 text-xs">Current run: {currentSize.name}. The new size is deliberately blank so every reprint confirms the roll that is loaded. Selected labels and their data stay unchanged.</p>
-          <Button disabled={busy || !nextLabelSize || !nextReason.trim() || !Number.isInteger(Number(nextCopies)) || Number(nextCopies) < 1 || Number(nextCopies) > 50 || uniqueLabelCount * Number(nextCopies) > 1000} onClick={prepareNewRun}>{busy ? 'Preparing…' : !nextLabelSize ? 'Choose sticker size' : 'Create new print run'}</Button>
+          <Button disabled={busy || !nextLabelSize || !nextReason || !Number.isInteger(Number(nextCopies)) || Number(nextCopies) < 1 || Number(nextCopies) > 50 || uniqueLabelCount * Number(nextCopies) > 1000} onClick={prepareNewRun}>{busy ? 'Preparing…' : !nextLabelSize ? 'Choose sticker size' : 'Create new print run'}</Button>
         </details> : null}
       </div>
     </section>

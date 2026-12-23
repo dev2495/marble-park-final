@@ -6,6 +6,10 @@ import { GraphqlRequestContext, requirePermission, requireRoles, requireSession 
 import { PrismaService } from '../prisma/prisma.service';
 import { computeStockAlertState, isAlertingState } from './stock-alerts';
 import { inventoryCostView } from '../common/cost-visibility';
+import { stoneView } from '../common/stone-view';
+
+/** The alert state is worked out before stone is turned into sq ft, on the numbers the thresholds are kept in. */
+const shown = <T>(balance: T): T => stoneView({ ...balance, alertState: (balance as any).alertState || computeStockAlertState((balance as any).available, (balance as any).lowStockThreshold, (balance as any).criticalStockThreshold) });
 
 @InputType()
 export class CreateInventoryInput {
@@ -123,7 +127,7 @@ export class InventoryResolver {
     @Args('take', { type: () => Int, nullable: true }) take?: number,
   ) {
     await requireSession(this.prisma, ctx);
-    return this.inventory.findAll({ productId, search, take });
+    return (await this.inventory.findAll({ productId, search, take })).map(shown);
   }
 
   @Query(() => GraphQLJSON)
@@ -140,7 +144,7 @@ export class InventoryResolver {
     @Args('take', { type: () => Int, nullable: true }) take?: number,
   ) {
     const user = await requireSession(this.prisma, ctx);
-    return inventoryCostView(await this.inventory.controlTower({ search, category, brand, stockState, locationId, lotState, sort, cursor, take }), user);
+    return inventoryCostView(stoneView(await this.inventory.controlTower({ search, category, brand, stockState, locationId, lotState, sort, cursor, take })), user);
   }
 
   /**
@@ -153,7 +157,7 @@ export class InventoryResolver {
     @Args('take', { type: () => Int, nullable: true }) take?: number,
   ) {
     await requireSession(this.prisma, ctx);
-    return this.inventory.findLowStock(take || 100);
+    return (await this.inventory.findLowStock(take || 100)).map(shown);
   }
 
   @Query(() => GraphQLJSON)
@@ -167,7 +171,7 @@ export class InventoryResolver {
     @Args('take', { type: () => Int, nullable: true }) take?: number,
   ) {
     await requireRoles(this.prisma, ctx, ['admin', 'owner'], 'inventory.manage');
-    return this.inventory.stockAlertPolicies({ search, category, brand, alertState, cursor, take });
+    return stoneView(await this.inventory.stockAlertPolicies({ search, category, brand, alertState, cursor, take }));
   }
 
   @Query(() => [GraphQLJSON])
@@ -176,19 +180,19 @@ export class InventoryResolver {
     @Args('take', { type: () => Int, nullable: true }) take?: number,
   ) {
     await requireSession(this.prisma, ctx);
-    return this.inventory.pendingInwardItems(take || 200);
+    return stoneView(await this.inventory.pendingInwardItems(take || 200));
   }
 
   @Query(() => InventoryOutput)
   async inventoryBalance(@Args('id', { type: () => ID }) id: string, @Context() ctx: GraphqlRequestContext) {
     await requireSession(this.prisma, ctx);
-    return this.inventory.findById(id);
+    return shown(await this.inventory.findById(id));
   }
 
   @Mutation(() => InventoryOutput)
   async createInventory(@Args('input') input: CreateInventoryInput, @Context() ctx: GraphqlRequestContext) {
     await requirePermission(this.prisma, ctx, 'inventory.manage');
-    return this.inventory.create(input as any);
+    return shown(await this.inventory.create(input as any));
   }
 
   @Mutation(() => InventoryOutput)
@@ -201,7 +205,7 @@ export class InventoryResolver {
     const user = thresholdTouched
       ? await requireRoles(this.prisma, ctx, ['admin', 'owner'], 'inventory.manage')
       : await requirePermission(this.prisma, ctx, 'inventory.manage');
-    return this.inventory.update(id, input as any, user.id);
+    return shown(await this.inventory.update(id, input as any, user.id));
   }
 
   @Mutation(() => GraphQLJSON)
@@ -210,7 +214,7 @@ export class InventoryResolver {
     @Context() ctx: GraphqlRequestContext,
   ) {
     const user = await requireRoles(this.prisma, ctx, ['admin', 'owner'], 'inventory.manage');
-    return this.inventory.bulkUpdateStockAlertPolicies(input as any, user.id);
+    return stoneView(await this.inventory.bulkUpdateStockAlertPolicies(input as any, user.id));
   }
 
   @Mutation(() => InventoryOutput)

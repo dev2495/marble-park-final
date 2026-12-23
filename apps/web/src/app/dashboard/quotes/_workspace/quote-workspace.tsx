@@ -10,6 +10,8 @@ import { gql, useMutation, useQuery } from '@apollo/client';
 import { Fragment, isValidElement, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
 import { useBusyAction } from '@/hooks/use-busy-action';
 import { useLocalDraft } from '@/hooks/use-local-draft';
+import { AdvanceFields, advanceInput, emptyPayment, paymentIssue, usePaymentRules, type PaymentDraft } from '@/components/cash-orders/payment-fields';
+import { ChargeLines, ChargesEditor, chargeRows, readChargeRows, type ChargeRow } from '@/components/cash-orders/charges-editor';
 import { useUnsavedChanges } from '@/hooks/use-unsaved-changes';
 import { useDocumentTitle } from '@/hooks/use-document-title';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
@@ -31,7 +33,10 @@ import { formatSellingQuantity } from '@marble-park/pricing-contract/box-quantit
 import { documentParty } from '@marble-park/pricing-contract/document-party';
 import { BillToPicker, billToFromDocument, billToInput, type BillToValue } from '@/components/bill-to/bill-to-picker';
 import { TakeFromStock, takeFromInput, type TakeFromRow } from '@/app/dashboard/orders/_components/take-from-stock';
+import { CustomerLink } from '@/components/customers/customer-link';
 import { cn, statusLabel } from '@/lib/utils';
+import { ReasonPicker } from '@/components/reasons/reason-picker';
+import { isStone, sqftText, tooPrecise } from '@/lib/stone';
 import {
   AREA_SUGGESTIONS, DEFAULT_AREA, baseQuoteNumber, commercialFingerprint, draftNumber, isTileLine, lineChanges, lineFromProduct, lineIssues, lineKey, money, patchLine,
   prepareLegacyLine, priceLines, pricingBasis, restoreGstRates, productImage, quoteFamilyBrandIds, quoteTypeForProduct, revisionLetter, serializeLines, tilePriceUom, tilePricingCoverage, wholeUnitWord,
@@ -43,7 +48,7 @@ import {
 function boxUnits(line: any) {
   const unit = String(line?.inventoryUom || line?.unit || 'BOX').toUpperCase();
   const fromLine = isTileLine(line) && ['BOX', 'PACK', 'CARTON'].includes(unit) ? Math.trunc(Number(line?.piecesPerPack || line?.pcsPerBox || 1)) : 1;
-  return { piecesPerUnit: Math.max(1, Number(line?.piecesPerUnit || 0) || fromLine || 1), orderUnit: unit, unit, piecesPerBox: line?.piecesPerBox, soldBy: line?.soldBy };
+  return { piecesPerUnit: Math.max(1, Number(line?.piecesPerUnit || 0) || fromLine || 1), orderUnit: unit, unit, piecesPerBox: line?.piecesPerBox, soldBy: line?.soldBy, baseUom: line?.baseUom };
 }
 function boxQtyLabel(quantity: unknown, line: any) {
   return formatSellingQuantity(quantity, boxUnits(line)).label;
@@ -77,12 +82,12 @@ const QUOTE = gql`
     quote(id: $id) {
       id quoteNumber title projectName status approvalStatus discountPercent displayMode quoteType createdAt updatedAt validUntil sentAt confirmedAt notes lines quoteMeta
       customer owner lead approval coverImage leadId customerId ownerId billTo
-      versionNumber supersedesQuoteId supersededByQuoteId intentId architectId architectName architect pricingVersion pricingStatus commercialTotal versions
+      versionNumber supersedesQuoteId supersededByQuoteId intentId architectId architectName architect pricingVersion pricingStatus commercialTotal charges chargesTotal versions
     }
   }
 `;
 const PRESET_CUSTOMER = gql`query QuoteWorkspaceCustomer($id: ID!) { customer(id: $id) { id name email mobile siteAddress city tags } }`;
-const PRODUCTS_BY_IDS = gql`query QuoteWorkspaceProducts($ids: [ID!]!) { productsByIds(ids: $ids) { id sku internalCode name category brand finish dimensions unit purchaseUom salesUom piecesPerPack coveragePerPack defaultMrpInclusive defaultNrpInclusive floorPriceInclusive priceRateBasis priceUom mrpSource media } }`;
+const PRODUCTS_BY_IDS = gql`query QuoteWorkspaceProducts($ids: [ID!]!) { productsByIds(ids: $ids) { id sku internalCode name category brand finish dimensions unit baseUom purchaseUom salesUom piecesPerPack coveragePerPack defaultMrpInclusive defaultNrpInclusive floorPriceInclusive priceRateBasis priceUom mrpSource media } }`;
 const SEARCH = gql`query QuoteWorkspaceSearch($query: String!) { globalSearch(query: $query) { products } }`;
 const FULFILLMENT = gql`query QuoteWorkspaceFulfillment($quoteId: ID!) { quoteFulfillment(quoteId: $quoteId) }`;
 const SCAN_LABEL = gql`mutation QuoteWorkspaceScan($labelCode: String!, $input: InternalLabelScanInput) { scanInternalLabel(labelCode: $labelCode, input: $input) }`;
@@ -197,6 +202,10 @@ export function QuoteWorkspace({ quoteId }: { quoteId?: string }) {
   const [search, setSearch] = useState('');
   const [searchIndex, setSearchIndex] = useState(0);
   const [resultsOpen, setResultsOpen] = useState(false);
+  // Freight, loading and unloading the customer pays. Outside the lines, so quote discounts never touch them.
+  const [chargeList, setChargeList] = useState<ChargeRow[]>([]);
+  const [baselineCharges, setBaselineCharges] = useState('[]');
+  const charges = useMemo(() => readChargeRows(chargeList), [chargeList]);
   const [expanded, setExpanded] = useState<string | null>(null);
   const [focusKey, setFocusKey] = useState<string | null>(null);
   const [dialog, setDialog] = useState<'' | 'customer' | 'architect' | 'sku' | 'order' | 'cancel' | 'lost' | 'documents' | 'owner'>('');
@@ -204,10 +213,12 @@ export function QuoteWorkspace({ quoteId }: { quoteId?: string }) {
   const [canReassign, setCanReassign] = useState(false);
   // Sales build the quote; the office, a sales manager, owner or admin places the order. The same roles the server accepts.
   const [canOrder, setCanOrder] = useState<boolean | null>(null); // null until known, so nothing flashes
+  const [canCancel, setCanCancel] = useState(false);
   useEffect(() => {
     try {
       const me = JSON.parse(localStorage.getItem('user') || 'null');
       setCanOrder(['admin', 'owner', 'sales_manager', 'office_staff'].includes(me?.role) && me?.permissionOverrides?.['quotes.manage'] !== false);
+      setCanCancel(['admin', 'owner', 'sales_manager'].includes(me?.role) && me?.permissionOverrides?.['quotes.manage'] !== false);
       setCanReassign(['admin', 'owner', 'sales_manager', 'office_staff'].includes(me?.role) || (me?.effectivePermissions || []).includes('quotes.manage'));
     } catch { setCanReassign(false); setCanOrder(false); }
   }, []);
@@ -311,6 +322,9 @@ export function QuoteWorkspace({ quoteId }: { quoteId?: string }) {
     setLines(loaded);
     setBaseline(new Map(loaded.map((line) => [line._k, line])));
     setBaselineFingerprint(commercialFingerprint(loaded, nextTaxMode, nextDiscountType, nextDiscountValue));
+    const nextCharges = chargeRows(quote.charges);
+    setChargeList(nextCharges);
+    setBaselineCharges(JSON.stringify(readChargeRows(nextCharges).charges));
     setQuoteType(quote.quoteType === 'tile' ? 'tile' : 'cp_sanitary');
     setCustomer(quote.customer || null);
     setOwnerId(quote.ownerId || quote.owner?.id || '');
@@ -366,6 +380,7 @@ export function QuoteWorkspace({ quoteId }: { quoteId?: string }) {
     gst: sum.gst + Number(row.taxAmount || 0),
     total: sum.total + Number(row.total || 0),
   }), { mrp: 0, lineNet: 0, quoteDiscount: 0, taxable: 0, gst: 0, total: 0 }), [pricing.rows]);
+  const grandTotal = Math.round((totals.total + charges.total) * 100) / 100;
   const gstOnTop = activeLines.some((line) => String(line.taxTreatment || '').toUpperCase() === 'EXCLUSIVE');
   const pricingReady = activeLines.length > 0 && blocking.length === 0 && !discountIssue;
 
@@ -378,7 +393,8 @@ export function QuoteWorkspace({ quoteId }: { quoteId?: string }) {
   const closedStatus = Boolean(quote && (['cancelled', 'superseded', 'closed', 'lost', 'won'].includes(quote.status) || quote.supersededByQuoteId));
   const expired = quote?.status === 'expired';
   const fingerprint = useMemo(() => commercialFingerprint(lines, taxMode, discountType, discountValue), [discountType, discountValue, lines, taxMode]);
-  const commercialDirty = !isNew && fingerprint !== baselineFingerprint;
+  const chargesDirty = !isNew && (Boolean(charges.issue) || JSON.stringify(charges.charges) !== baselineCharges);
+  const commercialDirty = !isNew && (fingerprint !== baselineFingerprint || chargesDirty);
   const quoteBillToKey = JSON.stringify(billToFromDocument(quote?.billTo));
   useEffect(() => {
     if (isNew || !quote) return;
@@ -401,13 +417,13 @@ export function QuoteWorkspace({ quoteId }: { quoteId?: string }) {
   // ---------- unsaved work: leave-page warning and a local copy that survives a crash ----------
   const editedSinceLoad = !isNew && baseline !== null && (commercialDirty || settingsDirty);
   dirtyRef.current = editedSinceLoad;
-  const hasWork = isNew ? (lines.length > 0 || projectName.trim() !== '' || remarks.trim() !== '' || discountValue !== '') : editedSinceLoad;
+  const hasWork = isNew ? (lines.length > 0 || projectName.trim() !== '' || remarks.trim() !== '' || discountValue !== '' || chargeList.length > 0) : editedSinceLoad;
   useUnsavedChanges(hasWork && !leaving, 'This quote has changes that are not saved. Leave and lose them?');
   useDocumentTitle(quote?.quoteNumber ? `Quote ${quote.quoteNumber}` : null);
   const draftBase = quote ? `${quote.quoteNumber}:${quote.versionNumber}:${quote.status}` : 'new';
   const draftValue = useMemo(() => ({
-    base: draftBase, quoteType, lines, customer, ownerId, architect, projectName, validUntil, displayMode, taxMode, discountType, discountValue, remarks, terms, bankDetails, coverImage, tagline, extraAreas, billTo,
-  }), [architect, bankDetails, billTo, coverImage, customer, discountType, discountValue, displayMode, draftBase, extraAreas, lines, ownerId, projectName, quoteType, remarks, tagline, taxMode, terms, validUntil]);
+    base: draftBase, quoteType, lines, customer, ownerId, architect, projectName, validUntil, displayMode, taxMode, discountType, discountValue, chargeList, remarks, terms, bankDetails, coverImage, tagline, extraAreas, billTo,
+  }), [architect, bankDetails, billTo, chargeList, coverImage, customer, discountType, discountValue, displayMode, draftBase, extraAreas, lines, ownerId, projectName, quoteType, remarks, tagline, taxMode, terms, validUntil]);
   const draft = useLocalDraft(isNew ? 'quote:new' : `quote:${quoteId}`, draftValue, { enabled: hasWork && !leaving && canEditLines });
   const applyDraft = () => {
     const saved = draft.restored;
@@ -417,6 +433,7 @@ export function QuoteWorkspace({ quoteId }: { quoteId?: string }) {
     if (isNew) { setCustomer(saved.customer ?? null); setOwnerId(saved.ownerId || ownerId); }
     setArchitect(saved.architect ?? null); setProjectName(saved.projectName || ''); setValidUntil(saved.validUntil || isoDate(null)); setDisplayMode(saved.displayMode === 'selection' ? 'selection' : 'priced');
     setTaxMode(saved.taxMode === 'non_gst' ? 'non_gst' : 'gst'); setDiscountType(saved.discountType === 'FIXED_AMOUNT' ? 'FIXED_AMOUNT' : 'PERCENT'); setDiscountValue(saved.discountValue || '');
+    if (Array.isArray(saved.chargeList)) setChargeList(saved.chargeList);
     setRemarks(saved.remarks || ''); setTerms(saved.terms || ''); setBankDetails(saved.bankDetails || ''); setCoverImage(saved.coverImage || ''); setTagline(saved.tagline || ''); setExtraAreas(Array.isArray(saved.extraAreas) ? saved.extraAreas : []);
     // Drafts saved before bill-to was kept have no billTo: leave the current one.
     if (saved && Object.prototype.hasOwnProperty.call(saved, 'billTo')) setBillTo(billToFromDocument(saved.billTo));
@@ -452,7 +469,7 @@ export function QuoteWorkspace({ quoteId }: { quoteId?: string }) {
       if (!key) continue;
       const tile = isTileLine(line);
       const qty = tile && tilePriceUom(line.pricingUom) !== 'PC' ? draftNumber(line.requestedArea) : draftNumber(line.qty ?? line.quantity);
-      const unit = tile && tilePriceUom(line.pricingUom) !== 'PC' ? tilePriceUom(line.pricingUom).toLowerCase() : String(line.inventoryUom || line.unit || 'pc').toLowerCase();
+      const unit = tile && tilePriceUom(line.pricingUom) !== 'PC' ? tilePriceUom(line.pricingUom).toLowerCase() : isStone(line) ? 'sq ft' : String(line.inventoryUom || line.unit || 'pc').toLowerCase();
       const entry = map.get(key) || { name: String(line.name || line.sku || ''), unit, qty: 0, rooms: [] };
       entry.qty += qty;
       entry.rooms.push({ area: String(line.area || DEFAULT_AREA), qty });
@@ -631,6 +648,7 @@ export function QuoteWorkspace({ quoteId }: { quoteId?: string }) {
     const family = activeLines.find((line) => quoteTypeForProduct(line) !== quoteType);
     if (family) { setError(`${family.sku || family.name} does not belong in this quote type. Remove it first.`); setFocusKey(family._k); return false; }
     if (discountIssue) { setError(discountIssue); return false; }
+    if (charges.issue) { setError(charges.issue); return false; }
     // What is already on a sales order cannot be reduced, removed or moved to another room in a revision.
     const underOrdered = lines.find((line) => orderedFor(line) > 0 && (line._removed || draftNumber(line.qty ?? line.quantity) < orderedFor(line) || !sameRoom(line.area, (baseline?.get(line._k) || line).area)));
     if (underOrdered) { setError(`${underOrdered.name}: ${orderedFor(underOrdered)} already ordered in ${(baseline?.get(underOrdered._k) || underOrdered).area}. Keep at least that quantity in that room, or cancel the order first.`); setAreaFilter('all'); setFocusKey(underOrdered._k); return false; }
@@ -645,6 +663,7 @@ export function QuoteWorkspace({ quoteId }: { quoteId?: string }) {
     validUntil: validUntil ? new Date(`${validUntil}T23:59:59`).toISOString() : undefined,
     displayMode,
     discountPercent: discountType === 'PERCENT' ? Number(discountValue || 0) : 0,
+    charges: JSON.stringify(charges.charges),
   });
   // One action at a time: a second tap while one is running does nothing.
   const run = (operation: string, task: () => Promise<void>) => busyAction.run(operation, async () => {
@@ -863,6 +882,7 @@ export function QuoteWorkspace({ quoteId }: { quoteId?: string }) {
             <button type="button" disabled={!isNew} onClick={() => setDialog('customer')} className={cn('inline-flex min-h-11 items-center gap-2 lg:min-h-0 lg:h-8 rounded-full border px-3 text-xs font-medium', customer ? 'border-[var(--line)] bg-[var(--surface)] text-[var(--ink-2)] disabled:cursor-default' : 'border-[var(--brand-500)] bg-[var(--brand-50)] font-semibold text-[var(--brand-700)]')}>
               {customer ? <><b className="font-semibold text-[var(--ink)]">{customer.name}</b><span className="text-[var(--ink-4)]">{customer.mobile}{customer.city ? ` · ${customer.city}` : ''}</span>{isFollowUp(customer) ? <span className="rounded bg-[var(--warning-bg)] px-1.5 text-[10px] font-semibold text-[var(--warning)]">follow up</span> : null}</> : <><Plus className="h-3.5 w-3.5" />Customer (name and mobile is enough)</>}
             </button>
+            {!isNew && customer?.id ? <CustomerLink id={customer.id} name="Customer page" className="inline-flex min-h-11 items-center px-1 text-[13px] font-medium text-[var(--brand-700)] lg:min-h-0" /> : null}
             <button type="button" disabled={mode === 'closed'} onClick={() => setDialog('architect')} className={cn('inline-flex min-h-11 items-center gap-2 lg:min-h-0 lg:h-8 rounded-full border px-3 text-xs font-medium', architect ? 'border-[var(--line)] text-[var(--ink-2)]' : 'border-dashed border-[var(--line-strong)] font-semibold text-[var(--brand-700)]')}>
               {architect ? <><span className="text-[var(--ink-4)]">Architect</span><b className="font-semibold text-[var(--ink)]">{architect.name}</b></> : <><Plus className="h-3.5 w-3.5" />Architect</>}
             </button>
@@ -946,7 +966,7 @@ export function QuoteWorkspace({ quoteId }: { quoteId?: string }) {
                 <div className="relative min-w-[14rem] flex-1">
                   <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-[var(--ink-4)]" />
                   <input ref={searchRef} value={search} onChange={(event) => { setSearch(event.target.value); setResultsOpen(true); setSearchIndex(0); }} onFocus={() => setResultsOpen(true)} onBlur={() => window.setTimeout(() => setResultsOpen(false), 160)} onKeyDown={onSearchKey}
-                    aria-label="Add item by code or name" placeholder={quoteType === 'tile' ? 'Add tile or chemical: code, name or brand' : 'Add item: code, name or brand'} className="h-9 w-full rounded-lg border border-[var(--line-strong)] bg-[var(--surface-2)] pl-9 pr-10 text-sm outline-none focus:border-[var(--brand-500)] focus:ring-2 focus:ring-[var(--ring)]" />
+                    aria-label="Add item by code or name" placeholder={quoteType === 'tile' ? 'Add tile, stone or chemical: code, name or brand' : 'Add item: code, name or brand'} className="h-9 w-full rounded-lg border border-[var(--line-strong)] bg-[var(--surface-2)] pl-9 pr-10 text-sm outline-none focus:border-[var(--brand-500)] focus:ring-2 focus:ring-[var(--ring)]" />
                   <kbd className="absolute right-2 top-2 rounded border border-[var(--line-strong)] bg-[var(--surface)] px-1.5 font-mono text-[10px] text-[var(--ink-4)]">/</kbd>
                 </div>
                 <label className="flex items-center gap-1.5 text-xs text-[var(--ink-3)]">into
@@ -1076,9 +1096,11 @@ export function QuoteWorkspace({ quoteId }: { quoteId?: string }) {
             {totals.quoteDiscount > 0 ? <Row label={`Quote discount ${discountType === 'PERCENT' ? `${discountValue}%` : ''}`} value={`− ${money(totals.quoteDiscount)}`} /> : null}
             <Row label={taxMode === 'gst' ? 'Taxable value' : 'Value'} value={money(totals.taxable)} />
             {taxMode === 'gst' ? <Row label={gstOnTop ? 'GST added' : 'GST (included)'} value={money(totals.gst)} /> : null}
-            <div className="mt-2 flex items-baseline justify-between border-t border-[var(--line)] pt-2"><span className="text-sm font-semibold">Total</span><b className="font-display text-2xl tabular-nums">{money(totals.total)}</b></div>
+            {canEditLines ? <ChargesEditor rows={chargeList} onChange={setChargeList} disabled={busy} className="mt-2 border-t border-[var(--line)] pt-2" /> : <ChargeLines charges={charges.charges} className="text-xs" />}
+            {displayMode === 'selection' && charges.total > 0 ? <p className="mt-1 text-[13px] text-[var(--ink-4)]">This quote goes out without prices, so the charges are not printed on it.</p> : null}
+            <div className="mt-2 flex items-baseline justify-between border-t border-[var(--line)] pt-2"><span className="text-sm font-semibold">Total</span><b className="font-display text-2xl tabular-nums">{money(grandTotal)}</b></div>
             {totals.mrp > 0 ? <p className="mt-1 text-right text-xs text-[var(--ink-4)]">{pct((1 - totals.taxable / Math.max(1, totals.mrp)) * 100)} below MRP overall</p> : null}
-            {mode === 'revising' ? <Row label={`Change from ${quote.quoteNumber}`} value={`${totals.total >= Number(quote.commercialTotal || 0) ? '+' : '−'} ${money(Math.abs(totals.total - Number(quote.commercialTotal || 0)))}`} /> : null}
+            {mode === 'revising' ? <Row label={`Change from ${quote.quoteNumber}`} value={`${grandTotal >= Number(quote.commercialTotal || 0) ? '+' : '−'} ${money(Math.abs(grandTotal - Number(quote.commercialTotal || 0)))}`} /> : null}
           </Card>
 
           {blocking.length || discountIssue ? (
@@ -1118,7 +1140,7 @@ export function QuoteWorkspace({ quoteId }: { quoteId?: string }) {
                     <b className="shrink-0 tabular-nums">{money(row.total)}</b>
                   </button>
                 ))}
-                <div className="flex items-baseline justify-between gap-2 border-t border-[var(--line)] px-1 pt-1.5"><span className="font-semibold">Total</span><b className="tabular-nums">{money(totals.total)}</b></div>
+                <div className="flex items-baseline justify-between gap-2 border-t border-[var(--line)] px-1 pt-1.5"><span className="font-semibold">{charges.total > 0 ? 'Goods total' : 'Total'}</span><b className="tabular-nums">{money(totals.total)}</b></div>
               </div>
               <p className="mt-1.5 text-[11px] text-[var(--ink-4)]">{totals.quoteDiscount > 0 ? 'After quote discount. ' : ''}{taxMode === 'gst' ? (gstOnTop ? 'GST added. ' : 'GST included. ') : ''}The PDF shows the same summary.</p>
             </Card>
@@ -1203,7 +1225,7 @@ export function QuoteWorkspace({ quoteId }: { quoteId?: string }) {
             <div className="flex flex-wrap gap-2 px-1 pb-2 text-xs">
               {pdfReady && quote.status !== 'sent' && !approvalPending ? <button type="button" disabled={busy} onClick={markSent} className="inline-flex min-h-11 items-center gap-1 px-2 font-semibold text-[var(--ink-3)] hover:text-[var(--ink)] disabled:opacity-50 xl:min-h-0 xl:px-0">{busyAction.isBusy('SendQuote') ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />}{busyAction.isBusy('SendQuote') ? 'Marking as sent…' : 'Mark as sent'}</button> : null}
               {!commercialLocked ? <button type="button" disabled={busy} onClick={() => setDialog('lost')} className="min-h-11 px-2 font-semibold text-[var(--ink-3)] hover:underline disabled:opacity-50 xl:min-h-0 xl:px-0">Customer said no</button> : null}
-              <button type="button" disabled={busy} onClick={() => setDialog('cancel')} className="min-h-11 px-2 font-semibold text-[var(--danger)] hover:underline disabled:opacity-50 xl:min-h-0 xl:px-0">Cancel quote</button>
+              {canCancel ? <button type="button" disabled={busy} onClick={() => setDialog('cancel')} className="min-h-11 px-2 font-semibold text-[var(--danger)] hover:underline disabled:opacity-50 xl:min-h-0 xl:px-0">Cancel quote</button> : null}
             </div>
           ) : null}
         </aside>
@@ -1211,7 +1233,7 @@ export function QuoteWorkspace({ quoteId }: { quoteId?: string }) {
 
       {/* Mobile action bar */}
       <div className="fixed inset-x-0 bottom-0 z-40 flex items-center gap-2 border-t border-[var(--line)] bg-[var(--surface)]/95 p-3 backdrop-blur xl:hidden">
-        <div className="min-w-0 flex-1"><p className="text-[11px] text-[var(--ink-4)]">Total</p><b className="whitespace-nowrap font-display text-base tabular-nums sm:text-lg">{money(totals.total)}</b></div>
+        <div className="min-w-0 flex-1"><p className="text-[11px] text-[var(--ink-4)]">Total</p><b className="whitespace-nowrap font-display text-base tabular-nums sm:text-lg">{money(grandTotal)}</b></div>
         {/* Narrow phones: PDF and Share become square icon buttons and the cart icon drops, so the total stays readable. */}
         <div className="flex shrink-0 items-center gap-1.5 sm:gap-2 [&>button]:min-h-11 [&_.mp-bar-label]:sr-only [&>button:has(.mp-bar-label)]:w-10 [&>button:has(.mp-bar-label)]:px-0 [&>button]:px-3 [&_.lucide-shopping-cart]:hidden sm:[&_.mp-bar-label]:not-sr-only sm:[&>button:has(.mp-bar-label)]:w-auto sm:[&>button]:px-4 sm:[&_.lucide-shopping-cart]:inline">{phoneBarActions}</div>
       </div>
@@ -1234,7 +1256,7 @@ export function QuoteWorkspace({ quoteId }: { quoteId?: string }) {
         setDialog(''); reloadFromServer(); draft.clear(); await Promise.all([quoteQuery.refetch(), fulfillmentQuery.refetch()]);
         notify(`${quote.quoteNumber} cancelled${(cancellation.orderIds || []).length ? ` with ${(cancellation.orderIds || []).length} order${(cancellation.orderIds || []).length === 1 ? '' : 's'}; held stock is free again` : ''}.${held > 0 ? ` Advance of ${money(held)} stays on the customer's account: refund it or use it on another order from Customer Accounts.` : ''}`);
       })} /> : null}
-      {quote ? <ReasonDialog open={dialog === 'lost'} onClose={() => setDialog('')} busy={busyAction.isBusy('MarkQuoteLost')} title="Customer did not go ahead" subtitle="The quote is kept as lost with your reason. Any stock it still held is freed." label="Why did the customer not go ahead?" placeholder="For example: bought elsewhere, price too high, project on hold" keepLabel="Keep quote open" confirmLabel="Mark as lost"
+      {quote ? <ReasonDialog open={dialog === 'lost'} onClose={() => setDialog('')} busy={busyAction.isBusy('MarkQuoteLost')} title="Customer did not go ahead" subtitle="The quote is kept as lost with your reason. Any stock it still held is freed." use="quote_lost" label="Why did the customer not go ahead?" keepLabel="Keep quote open" confirmLabel="Mark as lost"
         onConfirm={(reason) => run('MarkQuoteLost', async () => { await markLost({ variables: { id: quote.id, reason } }); setDialog(''); reloadFromServer(); draft.clear(); await quoteQuery.refetch(); notify(`${quote.quoteNumber} marked as lost.`); })} /> : null}
       <ConfirmDialog open={confirmDiscard} onOpenChange={setConfirmDiscard} title="Throw away your changes?" description={`Everything you changed on this screen since it was last saved will be lost. ${quote?.quoteNumber || 'The saved quote'} stays as it is.`} confirmLabel="Throw away changes" cancelLabel="Keep editing" tone="danger" onConfirm={() => { setConfirmDiscard(false); discard(); }} />
 
@@ -1339,8 +1361,8 @@ function LineRow({ line, row, issues, editable, quoteType, change, ordered, bran
                 <p className="mt-0.5 text-right text-[11px] text-[var(--ink-4)]">{qty ? <>{isBoxedLine(line) ? <b className="font-semibold text-[var(--ink-2)]">{boxQtyLabel(qty, line)}</b> : `${qty} ${String(line.inventoryUom || 'box').toLowerCase()}`}{isBoxedLine(line) ? ` · ${qty * Number(line.piecesPerPack || 1)} pc` : ''} · covers {(qty * coverage).toFixed(unit === 'SQM' ? 3 : 2)} {unit.toLowerCase()}</> : `boxes follow the ${unit.toLowerCase()}`}</p></div>
             ) : <p className="text-right text-[11px] font-semibold text-[var(--warning)]">Add box coverage in Tile Master</p>
           ) : (
-            <div><input data-primary aria-label={`Quantity for ${line.name}`} type="number" min={Math.max(1, ordered)} step={1} disabled={!canEdit} value={qty || ''} placeholder="qty" onChange={(event) => onChange({ qty: event.target.value === '' ? '' : Number(event.target.value) })} className={cn(numberCell, blockingKeys.has('qty') && 'border-[var(--warning)] bg-[var(--warning-bg)]')} />
-              <p className="mt-0.5 text-right text-[11px] text-[var(--ink-4)]">{String(line.inventoryUom || line.unit || 'pc').toLowerCase()}</p></div>
+            <div><input data-primary aria-label={`${isStone(line) ? 'Sq ft' : 'Quantity'} for ${line.name}`} type="number" min={isStone(line) ? Math.max(0.01, ordered) : Math.max(1, ordered)} step={isStone(line) ? 0.01 : 1} disabled={!canEdit} value={qty || ''} placeholder={isStone(line) ? 'sq ft' : 'qty'} onChange={(event) => onChange({ qty: event.target.value === '' ? '' : Number(event.target.value) })} className={cn(numberCell, blockingKeys.has('qty') && 'border-[var(--warning)] bg-[var(--warning-bg)]')} />
+              <p className="mt-0.5 text-right text-[11px] text-[var(--ink-4)]">{isStone(line) ? 'sq ft' : String(line.inventoryUom || line.unit || 'pc').toLowerCase()}</p></div>
           )}
         </td>
         <td className="border-b border-[var(--line)] px-2 py-1.5 align-middle">
@@ -1427,7 +1449,8 @@ function LineCard({ line, row, issues, editable, quoteType, change, ordered, oth
       : coverage > 0
         ? { label: `Area (${unit.toLowerCase()})`, value: draftNumber(line.requestedArea) || '', patch: (v: any) => ({ requestedArea: v }), min: 0, hint: qty ? `${isBoxedLine(line) ? `${boxQtyLabel(qty, line)} · ${qty * Number(line.piecesPerPack || 1)} pc` : `${qty} ${String(line.inventoryUom || 'box').toLowerCase()}`} · covers ${(qty * coverage).toFixed(unit === 'SQM' ? 3 : 2)} ${unit.toLowerCase()}` : `boxes follow the ${unit.toLowerCase()}` }
         : null
-    : { label: 'Quantity', value: qty || '', patch: (v: any) => ({ qty: v }), min: Math.max(1, ordered), hint: invUnit };
+    : isStone(line) ? { label: 'Area (sq ft)', value: qty || '', patch: (v: any) => ({ qty: v }), min: Math.max(0.01, ordered), hint: 'Two decimals allowed' }
+      : { label: 'Quantity', value: qty || '', patch: (v: any) => ({ qty: v }), min: Math.max(1, ordered), hint: invUnit };
   const stripe = line._removed ? 'border-l-[var(--danger)]' : change?.kind === 'added' ? 'border-l-[var(--success)]' : change?.kind === 'changed' ? 'border-l-[var(--info)]' : blockingKeys.size ? 'border-l-[var(--warning)]' : 'border-l-[var(--line)]';
   const invalid = (key: string) => blockingKeys.has(key) && 'border-[var(--warning)] bg-[var(--warning-bg)]';
   const showMrpLink = row?.mrpMissing;
@@ -1555,7 +1578,7 @@ function OwnerDialog({ open, onClose, busy, current, assignees, onConfirm }: { o
   const next = choices.find((user: any) => user.id === nextId);
   return (
     <Modal open={open} onClose={onClose} title="Change sales person" subtitle={`Now: ${current?.name || '—'}`}
-      footer={<><button type="button" onClick={onClose} disabled={busy} className={secondaryButton}>Keep {current?.name || 'current'}</button><button type="button" disabled={!nextId || busy} onClick={() => onConfirm(nextId, reason.trim())} className={primaryButton}>{busy ? <Loader2 className="h-4 w-4 animate-spin" /> : null}{busy ? 'Handing over…' : `Hand to ${next?.name || '…'}`}</button></>}>
+      footer={<><button type="button" onClick={onClose} disabled={busy} className={secondaryButton}>Keep {current?.name || 'current'}</button><button type="button" disabled={!nextId || busy} onClick={() => onConfirm(nextId, reason)} className={primaryButton}>{busy ? <Loader2 className="h-4 w-4 animate-spin" /> : null}{busy ? 'Handing over…' : `Hand to ${next?.name || '…'}`}</button></>}>
       <div className="space-y-3">
         <Field label="New sales person">
           <select value={nextId} onChange={(event) => setNextId(event.target.value)} className={inputClass}>
@@ -1563,7 +1586,7 @@ function OwnerDialog({ open, onClose, busy, current, assignees, onConfirm }: { o
             {choices.map((user: any) => <option key={user.id} value={user.id}>{user.name}</option>)}
           </select>
         </Field>
-        <Field label="Reason (optional)"><input value={reason} onChange={(event) => setReason(event.target.value)} className={inputClass} placeholder="e.g. Amita on leave, customer asked for Nikhil" /></Field>
+        <ReasonPicker use="salesperson_change" label="Reason (optional)" required={false} onChange={setReason} />
         <div className="grid gap-2 text-xs sm:grid-cols-2">
           <div className="rounded-lg bg-[var(--info-bg)] p-3 text-[var(--info)]"><b className="block">Moves to {next?.name || 'the new person'}</b>This quote and future revisions, its lead, open follow-ups and open intents, and any orders made from it from now on.</div>
           <div className="rounded-lg bg-[var(--bg-soft)] p-3 text-[var(--ink-3)]"><b className="block text-[var(--ink-2)]">Stays as it is</b>Orders, invoices, collections and dispatch already made, with {current?.name || 'the current person'}. Prices and items do not change. The change is kept on this quote.</div>
@@ -1575,21 +1598,22 @@ function OwnerDialog({ open, onClose, busy, current, assignees, onConfirm }: { o
 
 function CancelDialog({ open, onClose, busy, onConfirm }: { open: boolean; onClose: () => void; busy?: boolean; onConfirm: (reason: string) => void }) {
   const [reason, setReason] = useState('');
+  useEffect(() => { if (!open) setReason(''); }, [open]);
   return (
     <Modal open={open} onClose={onClose} title="Cancel quote" subtitle="Its orders are cancelled too, while nothing has left the warehouse and no invoice is open. Held and waiting stock is freed. If an advance was taken, cancel the order and refund or move the advance first."
-      footer={<><button type="button" onClick={onClose} disabled={busy} className={secondaryButton}>Keep quote</button><button type="button" disabled={!reason.trim() || busy} onClick={() => onConfirm(reason.trim())} className={cn(primaryButton, 'bg-[var(--danger)] hover:bg-[var(--danger)]')}>{busy ? <Loader2 className="h-4 w-4 animate-spin" /> : null}{busy ? 'Cancelling…' : 'Cancel quote'}</button></>}>
-      <Field label="Reason for cancelling" hint="Required. It is kept on the quote history."><input value={reason} onChange={(event) => setReason(event.target.value)} className={inputClass} placeholder="Why is this quote cancelled?" /></Field>
+      footer={<><button type="button" onClick={onClose} disabled={busy} className={secondaryButton}>Keep quote</button><button type="button" disabled={!reason || busy} onClick={() => onConfirm(reason)} className={cn(primaryButton, 'bg-[var(--danger)] hover:bg-[var(--danger)]')}>{busy ? <Loader2 className="h-4 w-4 animate-spin" /> : null}{busy ? 'Cancelling…' : 'Cancel quote'}</button></>}>
+      <ReasonPicker use="quote_cancel" label="Why is this quote cancelled?" onChange={setReason} />
     </Modal>
   );
 }
 
-function ReasonDialog({ open, onClose, busy, onConfirm, title, subtitle, label, placeholder, keepLabel, confirmLabel }: { open: boolean; onClose: () => void; busy?: boolean; onConfirm: (reason: string) => void; title: string; subtitle: string; label: string; placeholder: string; keepLabel: string; confirmLabel: string }) {
+function ReasonDialog({ open, onClose, busy, onConfirm, title, subtitle, use, label, keepLabel, confirmLabel }: { open: boolean; onClose: () => void; busy?: boolean; onConfirm: (reason: string) => void; title: string; subtitle: string; use: string; label: string; keepLabel: string; confirmLabel: string }) {
   const [reason, setReason] = useState('');
   useEffect(() => { if (!open) setReason(''); }, [open]);
   return (
     <Modal open={open} onClose={onClose} title={title} subtitle={subtitle}
-      footer={<><button type="button" onClick={onClose} disabled={busy} className={secondaryButton}>{keepLabel}</button><button type="button" disabled={!reason.trim() || busy} onClick={() => onConfirm(reason.trim())} className={cn(primaryButton, 'bg-[var(--danger)] hover:bg-[var(--danger)]')}>{busy ? <Loader2 className="h-4 w-4 animate-spin" /> : null}{busy ? 'Saving…' : confirmLabel}</button></>}>
-      <Field label={label} hint="Required. It is kept on the quote history."><input value={reason} onChange={(event) => setReason(event.target.value)} className={inputClass} placeholder={placeholder} /></Field>
+      footer={<><button type="button" onClick={onClose} disabled={busy} className={secondaryButton}>{keepLabel}</button><button type="button" disabled={!reason || busy} onClick={() => onConfirm(reason)} className={cn(primaryButton, 'bg-[var(--danger)] hover:bg-[var(--danger)]')}>{busy ? <Loader2 className="h-4 w-4 animate-spin" /> : null}{busy ? 'Saving…' : confirmLabel}</button></>}>
+      <ReasonPicker use={use} label={label} onChange={setReason} />
     </Modal>
   );
 }
@@ -1597,8 +1621,8 @@ function ReasonDialog({ open, onClose, busy, onConfirm, title, subtitle, label, 
 function OrderDrawer({ open, onClose, quote, fulfillment, onDone }: { open: boolean; onClose: () => void; quote: any; fulfillment: any; onDone: (message: string) => Promise<void> }) {
   const [quantities, setQuantities] = useState<Record<string, string>>({});
   const [paymentMode, setPaymentMode] = useState('cash');
-  const [advance, setAdvance] = useState('');
-  const [advanceMode, setAdvanceMode] = useState('cash');
+  const [advancePaid, setAdvancePaid] = useState<PaymentDraft>(emptyPayment());
+  const paymentRules = usePaymentRules();
   const [paymentTerms, setPaymentTerms] = useState('');
   const [promisedDate, setPromisedDate] = useState('');
   const [closeReason, setCloseReason] = useState('');
@@ -1630,7 +1654,7 @@ function OrderDrawer({ open, onClose, quote, fulfillment, onDone }: { open: bool
   }, [open, quote.id]);
   useEffect(() => {
     if (!open) return;
-    setError(''); setResult(null);
+    setError(''); setResult(null); setAdvancePaid(emptyPayment());
     const next: Record<string, string> = {};
     for (const line of fulfillment?.lines || []) next[line.id] = String(line.remaining || 0);
     setQuantities(next);
@@ -1643,28 +1667,34 @@ function OrderDrawer({ open, onClose, quote, fulfillment, onDone }: { open: bool
     entry.rooms += 1;
     return map.set(line.sku, entry);
   }, new Map<string, { order: number; rooms: number }>());
+  // The first order from a quote carries its freight, loading and unloading (the server decides again).
+  const carriesCharges = Number(fulfillment?.chargesTotal || 0) > 0 && !fulfillment?.chargesOnOrder;
+  const goodsTotal = Math.round(lines.reduce((sum: number, line: any) => sum + (Number(line.quantity) > 0 ? Number(line.grossLineTotal || 0) * Number(quantities[line.id] || 0) / Number(line.quantity) : 0), 0) * 100) / 100;
+  const orderTotal = Math.round((goodsTotal + (carriesCharges ? Number(fulfillment.chargesTotal) : 0)) * 100) / 100;
   const selected = lines.map((line: any) => ({ quoteLineId: line.id, quantity: Number(quantities[line.id] || 0) })).filter((line: any) => line.quantity > 0);
   const lineProductId = (line: any) => String(line.metadata?.snapshot?.productId || (String(line.lineKey || '').startsWith('product:') ? String(line.lineKey).split(':')[1] : '') || '');
   const shortItems = lines.map((line: any) => ({ productId: lineProductId(line), sku: line.sku, quantity: Number(quantities[line.id] || 0) })).filter((item: any) => item.productId && item.quantity > 0);
   const submit = async () => {
     if (orderState.loading) return;
     setError(''); setOrderError(null);
-    const fraction = lines.find((line: any) => !Number.isInteger(Number(quantities[line.id] || 0)));
-    if (fraction) { setError(`${fraction.name}: whole numbers only. This item is counted in whole ${wholeUnitWord(fraction.unit)}.`); return; }
+    const fraction = lines.find((line: any) => (isStone(line) ? tooPrecise(quantities[line.id]) : !Number.isInteger(Number(quantities[line.id] || 0))));
+    if (fraction) { setError(isStone(fraction) ? `${fraction.name}: enter sq ft with at most two decimals.` : `${fraction.name}: whole numbers only. This item is counted in whole ${wholeUnitWord(fraction.unit)}.`); return; }
+    const advanceProblem = paymentMode === 'cash' && Number(advancePaid.amount || 0) > 0 ? paymentIssue(advancePaid) : '';
+    if (advanceProblem) { setError(`Advance: ${advanceProblem}`); return; }
     const idempotencyKey = key || (globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random()}`);
     setKey(idempotencyKey);
     try {
-      const order = (await createOrder({ variables: { input: { quoteId: quote.id, paymentMode, advanceAmount: Number(advance || 0), advancePaymentMode: paymentMode === 'cash' && Number(advance || 0) > 0 ? advanceMode : undefined, paymentTerms: paymentTerms || undefined, promisedDate: promisedDate || undefined, idempotencyKey, lines: JSON.stringify(selected), notes: 'Created from quote workspace', ...(JSON.stringify(orderBillTo) !== JSON.stringify(quoteBillTo) ? { billTo: billToInput(orderBillTo) } : {}), deliverComplete, ...(takeFromInput(takes) ? { takeFrom: takeFromInput(takes), takeFromReason: takeReason } : {}) } } })).data?.createSalesOrderFromQuote;
+      const order = (await createOrder({ variables: { input: { quoteId: quote.id, paymentMode, ...(paymentMode === 'cash' ? advanceInput(advancePaid) : { advanceAmount: 0 }), paymentTerms: paymentTerms || undefined, promisedDate: promisedDate || undefined, idempotencyKey, lines: JSON.stringify(selected), notes: 'Created from quote workspace', ...(JSON.stringify(orderBillTo) !== JSON.stringify(quoteBillTo) ? { billTo: billToInput(orderBillTo) } : {}), deliverComplete, ...(takeFromInput(takes) ? { takeFrom: takeFromInput(takes), takeFromReason: takeReason } : {}) } } })).data?.createSalesOrderFromQuote;
       setResult(order);
       setKey('');
-      await onDone(`Sales order ${order?.orderNumber} created from ${quote.quoteNumber}.`);
+      await onDone(`Sales order ${order?.orderNumber} created from ${quote.quoteNumber}.${Number(order?.advanceWaiting) > 0 ? ' The advance waits for the office to confirm.' : ''}`);
     } catch (err) { setError(errorText(err, 'CreateSalesOrderFromQuote')); setOrderError(err); }
   };
   return (
     <Modal open={open} onClose={onClose} width="max-w-2xl" title={(fulfillment?.orders || []).length ? 'Order remaining items' : 'Convert to sales order'} subtitle={`${quote.quoteNumber} · confirmed by ${quote.quoteMeta?.confirmedByName || quote.owner?.name || '—'}. Choose the quantities being ordered now; the rest stays on the quote.`}
       footer={<><button type="button" onClick={onClose} className={secondaryButton}>Close</button><button type="button" disabled={orderState.loading || !selected.length} onClick={submit} className={primaryButton}>{orderState.loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <ShoppingCart className="h-4 w-4" />}Create sales order</button></>}>
       <div className="space-y-4">
-        {result ? <div className="rounded-lg bg-[var(--success-bg)] p-3 text-sm font-semibold text-[var(--success)]">Sales order {result.orderNumber} created. <a className="underline" href={result.documents?.salesOrderPdfUrl || `/api/pdf/order/${result.id}`} target="_blank" rel="noreferrer">Open its PDF</a></div> : null}
+        {result ? <div className="rounded-lg bg-[var(--success-bg)] p-3 text-sm font-semibold text-[var(--success)]">Sales order {result.orderNumber} created. <a className="underline" href={result.documents?.salesOrderPdfUrl || `/api/pdf/order/${result.id}`} target="_blank" rel="noreferrer">Open its PDF</a>{Number(result.advanceWaiting) > 0 ? <span className="mt-1 block font-medium">The advance of {money(Number(result.advanceWaiting))} waits for the office to confirm. It is not counted yet.</span> : null}</div> : null}
         {error ? <p role="alert" className="rounded-lg bg-[var(--warning-bg)] p-3 text-sm font-medium text-[var(--warning)]">{error}</p> : null}
         {error && orderError ? <SupplierCanGetMore error={orderError} onDone={(message) => { setOrderError(null); setError(''); setResult(null); setKey(''); setError(message); }} /> : null}
         {changingBillTo && quote.customer?.id ? (
@@ -1680,8 +1710,9 @@ function OrderDrawer({ open, onClose, quote, fulfillment, onDone }: { open: bool
             <label key={line.id} className="grid grid-cols-[1fr_6rem] items-center gap-3 rounded-lg border border-[var(--line)] px-3 py-2">
               <span className="min-w-0"><b className="block truncate text-sm text-[var(--ink)]">{line.name}</b><span className="text-xs text-[var(--ink-4)]">{isBoxedLine(line)
                 ? `${line.area} · ordered ${boxQtyLabel(line.ordered, line)} of ${boxQtyLabel(line.quantity, line)} (${formatSellingQuantity(line.quantity, boxUnits(line)).piecesLabel}) · ${boxQtyLabel(line.remaining, line)} left`
+                : isStone(line) ? `${line.area} · ordered ${sqftText(line.ordered)} of ${sqftText(line.quantity)} · ${sqftText(line.remaining)} left`
                 : `${line.area} · ordered ${line.ordered} of ${line.quantity} ${String(line.unit || '').toLowerCase()} · ${line.remaining} left`}</span>{(skuTotals.get(line.sku)?.rooms || 0) > 1 ? <span className="block text-[11px] font-semibold text-[var(--info)]">In {skuTotals.get(line.sku)!.rooms} rooms · {skuTotals.get(line.sku)!.order} {String(line.unit || '').toLowerCase()} ordering now in total</span> : null}</span>
-              <input type="number" min={0} step={1} inputMode="numeric" max={line.remaining} disabled={!line.remaining} value={quantities[line.id] ?? ''} onChange={(event) => setQuantities((current) => ({ ...current, [line.id]: event.target.value }))} aria-label={`Order quantity for ${line.name}`} className={numberCell} />
+              <input type="number" min={0} step={isStone(line) ? 0.01 : 1} inputMode={isStone(line) ? 'decimal' : 'numeric'} max={line.remaining} disabled={!line.remaining} value={quantities[line.id] ?? ''} onChange={(event) => setQuantities((current) => ({ ...current, [line.id]: event.target.value }))} aria-label={`Order quantity for ${line.name}`} className={numberCell} />
             </label>
           ))}
           {!lines.length ? <p className="text-sm text-[var(--ink-4)]">Nothing left to order on this quote.</p> : null}
@@ -1689,26 +1720,38 @@ function OrderDrawer({ open, onClose, quote, fulfillment, onDone }: { open: bool
         {open ? <TakeFromStock items={shortItems} value={takes} onChange={setTakes} reason={takeReason} onReasonChange={setTakeReason} disabled={orderState.loading} /> : null}
         <label className="flex items-start gap-2 rounded-lg border border-[var(--line)] px-3 py-2 text-sm">
           <input type="checkbox" checked={deliverComplete} onChange={(event) => setDeliverComplete(event.target.checked)} className="mt-0.5 h-4 w-4" />
-          <span><b className="text-[var(--ink)]">Deliver complete only</b><span className="block text-xs text-[var(--ink-4)]">Send everything together. Part challans need an owner&apos;s override.</span></span>
+          <span><b className="text-[var(--ink)]">Deliver complete only</b><span className="block text-xs text-[var(--ink-4)]">Send everything together. Only an owner can send part of it.</span></span>
         </label>
         <div className="grid gap-3 sm:grid-cols-2">
           <Field label="Payment"><select value={paymentMode} onChange={(event) => setPaymentMode(event.target.value)} className={inputClass}><option value="cash">Cash</option><option value="credit">Credit</option></select></Field>
-          {paymentMode === 'cash' ? <Field label="Advance / paid ₹"><input type="number" min={0} value={advance} onChange={(event) => setAdvance(event.target.value)} className={inputClass} placeholder="0" />{Number(advance || 0) > 0 ? <select aria-label="How the advance was paid" value={advanceMode} onChange={(event) => setAdvanceMode(event.target.value)} className={cn(inputClass, 'mt-2')}>{[['cash', 'Paid in cash'], ['upi', 'Paid by UPI'], ['card', 'Paid by card'], ['bank_transfer', 'Bank transfer'], ['neft', 'NEFT'], ['rtgs', 'RTGS'], ['cheque', 'Cheque'], ['other', 'Other']].map(([value, text]) => <option key={value} value={value}>{text}</option>)}</select> : null}</Field> : <div />}
           <Field label="Payment terms"><input value={paymentTerms} onChange={(event) => setPaymentTerms(event.target.value)} placeholder={paymentMode === 'credit' ? 'Net 30' : 'Cash on order'} className={inputClass} /></Field>
           <Field label="Promised dispatch"><input type="date" value={promisedDate} onChange={(event) => setPromisedDate(event.target.value)} className={inputClass} /></Field>
         </div>
+        <div className="rounded-lg bg-[var(--bg-soft)] px-3 py-2">
+          <div className="flex justify-between gap-3 text-sm"><span className="text-[var(--ink-3)]">Goods chosen, with GST</span><span className="tabular-nums">{money(goodsTotal)}</span></div>
+          {carriesCharges ? <ChargeLines charges={fulfillment.charges} /> : null}
+          {Number(fulfillment?.chargesTotal) > 0 && !carriesCharges ? <p className="text-[13px] text-[var(--ink-4)]">Freight and loading of {money(Number(fulfillment.chargesTotal))} is already on {fulfillment.chargesOnOrder}, so it is not added again.</p> : null}
+          <div className="mt-1 flex justify-between gap-3 border-t border-[var(--line)] pt-1 text-sm font-semibold"><span>This order</span><span className="tabular-nums">{money(orderTotal)}</span></div>
+        </div>
+        {paymentMode === 'cash' ? <AdvanceFields value={advancePaid} onChange={setAdvancePaid} rules={paymentRules} max={orderTotal} disabled={orderState.loading} /> : null}
         {(fulfillment?.orders || []).length ? (
           <div className="border-t border-[var(--line)] pt-3">
             <p className="text-xs font-bold uppercase tracking-wider text-[var(--ink-4)]">Orders from this quote</p>
             {fulfillment.orders.map((order: any) => <div key={order.id} className="mt-1 flex justify-between text-sm"><Link className="font-semibold underline" href={`/dashboard/orders/${order.id}`}>{order.orderNumber}</Link><span className="text-[var(--ink-4)]">{statusLabel(order.status)}</span><b className="tabular-nums">{money(order.totalAmount)}</b></div>)}
-            <div className="mt-3 flex gap-2">
-              <input aria-label="Reason to close what is left" value={closeReason} onChange={(event) => { setCloseReason(event.target.value); setConfirmClose(false); }} placeholder="Reason to close what is left" className={cn(inputClass, 'h-10')} />
-              <button type="button" disabled={closeState.loading || !closeReason.trim() || !lines.some((line: any) => Number(line.remaining || 0) > 0)} onClick={async () => {
-                if (!confirmClose) { setConfirmClose(true); return; }
-                try { await closeRemainder({ variables: { quoteId: quote.id, reason: closeReason } }); setCloseReason(''); setConfirmClose(false); await onDone('Remaining quantities closed. Order history is kept.'); } catch (err) { setError(errorText(err, 'CloseQuoteRemainder')); }
-              }} className={cn(secondaryButton, 'shrink-0', confirmClose && 'border-[var(--danger)] text-[var(--danger)]')}>{closeState.loading ? <Loader2 className="h-4 w-4 animate-spin" /> : null}{confirmClose ? 'Yes, close what is left' : 'Close remainder'}</button>
-            </div>
-            {confirmClose ? <p role="alert" className="mt-1 text-xs font-semibold text-[var(--danger)]">This stops the rest of the quote from being ordered. It cannot be undone. Press the button again to confirm.</p> : null}
+            {confirmClose ? (
+              <div className="mt-3 space-y-3">
+                <ReasonPicker use="quote_close_rest" label="Why close what is left?" onChange={setCloseReason} />
+                <p className="text-[13px] font-medium text-[var(--danger)]">The rest of the quote can no longer be ordered. This cannot be undone.</p>
+                <div className="flex flex-wrap gap-2">
+                  <button type="button" disabled={closeState.loading || !closeReason} onClick={async () => {
+                    try { await closeRemainder({ variables: { quoteId: quote.id, reason: closeReason } }); setCloseReason(''); setConfirmClose(false); await onDone('Remaining quantities closed. Order history is kept.'); } catch (err) { setError(errorText(err, 'CloseQuoteRemainder')); }
+                  }} className={cn(secondaryButton, 'border-[var(--danger)] text-[var(--danger)]')}>{closeState.loading ? <Loader2 className="h-4 w-4 animate-spin" /> : null}Close what is left</button>
+                  <button type="button" disabled={closeState.loading} onClick={() => { setConfirmClose(false); setCloseReason(''); }} className={secondaryButton}>Keep it open</button>
+                </div>
+              </div>
+            ) : (
+              <button type="button" disabled={!lines.some((line: any) => Number(line.remaining || 0) > 0)} onClick={() => setConfirmClose(true)} className={cn(secondaryButton, 'mt-3')}>Close what is left…</button>
+            )}
           </div>
         ) : null}
       </div>

@@ -154,7 +154,7 @@ describe('money: dues on goods sent, extra payments, customer months', () => {
     expect(await h.prisma.customerPayment.count({ where: { salesOrderId: b.id } })).toBe(1);
     // Voiding: the moved part first, then the receipt it came from.
     const voidIt = (id: string) => admin.gqlRaw(`mutation($id: ID!) { voidCustomerPayment(id: $id, reason: "Cheque bounced") }`, { id });
-    expect((await voidIt(p.id)).errors?.[0]?.message).toMatch(new RegExp(`Void ${part.receiptNumber} first`));
+    expect((await voidIt(p.id)).errors?.[0]?.message).toMatch(new RegExp(`Cancel ${part.receiptNumber} first`));
     expect((await voidIt(part.id)).errors).toBeUndefined();
     // Voiding the part undoes the move: the money is extra on the first order again.
     expect(paise((await h.prisma.customerPayment.findUniqueOrThrow({ where: { id: p.id } })).amount)).toBe(paise(paid));
@@ -183,7 +183,7 @@ describe('money: dues on goods sent, extra payments, customer months', () => {
 
     const next = await w.directOrder({ qty: 1, paymentMode: 'cash' });
     const nextDue = await total(next.id);
-    const onAccount = await admin.gql(`mutation($input: CustomerPaymentInput!) { recordCustomerPayment(input: $input) }`, { input: { customerId: w.customer.id, paymentMode: 'upi', amount: nextDue + 700, autoAllocate: false, idempotencyKey: stamp() } });
+    const onAccount = await admin.gql(`mutation($input: CustomerPaymentInput!) { recordCustomerPayment(input: $input) }`, { input: { customerId: w.customer.id, paymentMode: 'upi', reference: 'HT-REF', amount: nextDue + 700, autoAllocate: false, idempotencyKey: stamp() } });
     expect((await toOrder(manager, onAccount.recordCustomerPayment.id, next.id)).errors).toBeUndefined();
     expect((await orderMoney(next.id)).balance).toBe(0);
     expect(paise((await h.prisma.customerPayment.findUniqueOrThrow({ where: { id: onAccount.recordCustomerPayment.id } })).unappliedAmount)).toBe(70000);

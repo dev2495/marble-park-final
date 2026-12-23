@@ -40,6 +40,11 @@ class UpdateSettingsInput {
   @Field({ nullable: true }) documentNumberingPeriod?: string;
   @Field({ nullable: true }) invoiceGstSplitEnabled?: boolean;
   @Field({ nullable: true }) quoteExpiryEnabled?: boolean;
+  @Field({ nullable: true }) confirmSalesNonCash?: boolean;
+  @Field({ nullable: true }) mixedShadeOwnerOnly?: boolean;
+  @Field({ nullable: true }) showBalanceOnSlip?: boolean;
+  @Field(() => Number, { nullable: true }) ewayReminderValue?: number;
+  @Field(() => Number, { nullable: true }) stoneWastageLimit?: number;
 }
 
 @InputType()

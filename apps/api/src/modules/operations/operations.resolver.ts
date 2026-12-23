@@ -1,12 +1,16 @@
 import { BadRequestException } from '@nestjs/common';
 import { Args, Context, Field, ID, InputType, Int, Mutation, Query, Resolver } from '@nestjs/graphql';
 import { GraphQLJSON } from 'graphql-scalars';
-import { GraphqlRequestContext, ownOrdersOnly, requirePermission, requireRoles, requireSession } from '../auth/session-context';
+import { GraphqlRequestContext, ownOrdersOnly, requireAnyPermission, requirePermission, requireRoles, requireSession } from '../auth/session-context';
 import { PrismaService } from '../prisma/prisma.service';
-import { assertNoCostInput, inventoryCostView } from '../common/cost-visibility';
+import { assertNoCostInput, inventoryCostView as costView } from '../common/cost-visibility';
+import { stoneView } from '../common/stone-view';
 import { OperationsService } from './operations.service';
 import { MoneyAmount, TextLimit } from '../common/input-rules';
 import { OpeningStockWorkbookService } from './opening-stock-workbook.service';
+
+/** Stone in sq ft, and cost only for people who may see it. */
+const inventoryCostView = <T>(value: T, user: { role?: string }): T => costView(stoneView(value), user);
 
 @InputType()
 class CountSheetFilterInput {
@@ -142,6 +146,13 @@ class StockAdjustmentDecisionInput {
   @Field({ nullable: true }) reason?: string;
 }
 
+@InputType()
+class LotShadeInput {
+  @Field(() => ID) lotId!: string;
+  @TextLimit(30) @Field({ nullable: true }) shade?: string;
+  @Field({ nullable: true, description: 'Staff looked and the box carries no shade.' }) notMarked?: boolean;
+}
+
 @Resolver()
 export class OperationsResolver {
   constructor(private operations: OperationsService, private prisma: PrismaService, private openingWorkbook: OpeningStockWorkbookService) {}
@@ -269,7 +280,14 @@ export class OperationsResolver {
     @Context() ctx: GraphqlRequestContext,
   ) {
     const user = await requireRoles(this.prisma, ctx, ['admin', 'owner'], 'inventory.manage');
-    return this.operations.correctMissingInventoryLotCost(id, unitCost, reason, user.id);
+    return stoneView(await this.operations.correctMissingInventoryLotCost(id, unitCost, reason, user.id));
+  }
+
+  /** The people who count, receive or look after stock can write a batch's shade. */
+  @Mutation(() => GraphQLJSON)
+  async setLotShade(@Args('input') input: LotShadeInput, @Context() ctx: GraphqlRequestContext) {
+    const user = await requireAnyPermission(this.prisma, ctx, ['inventory.manage', 'stock_counts.manage', 'goods_receipts.manage']);
+    return stoneView(await this.operations.setLotShade(input, user.id));
   }
 
   @Query(() => [GraphQLJSON])
@@ -328,7 +346,7 @@ export class OperationsResolver {
   async createOpeningStockSession(@Args('input') input: OpeningStockInput, @Context() ctx: GraphqlRequestContext) {
     const user = await requirePermission(this.prisma, ctx, 'inventory.manage');
     assertNoCostInput(input.lines, user, (message) => new BadRequestException(message));
-    return this.operations.createOpeningStockSession(input as any, user.id);
+    return stoneView(await this.operations.createOpeningStockSession(input as any, user.id));
   }
 
   @Mutation(() => GraphQLJSON)
@@ -338,13 +356,13 @@ export class OperationsResolver {
     @Args('ownerOverrideReason', { nullable: true }) ownerOverrideReason?: string,
   ) {
     const user = await requireRoles(this.prisma, ctx, ['admin', 'owner'], 'inventory.manage');
-    return this.operations.approveOpeningStockSession(id, user.id, ownerOverrideReason);
+    return stoneView(await this.operations.approveOpeningStockSession(id, user.id, ownerOverrideReason));
   }
 
   @Mutation(() => GraphQLJSON)
   async cancelOpeningStockSession(@Args('id', { type: () => ID }) id: string, @Args('reason') reason: string, @Context() ctx: GraphqlRequestContext) {
     const user = await requirePermission(this.prisma, ctx, 'inventory.manage');
-    return this.operations.cancelOpeningStockSession(id, reason, user.id);
+    return stoneView(await this.operations.cancelOpeningStockSession(id, reason, user.id));
   }
 
   @Query(() => [GraphQLJSON])
@@ -360,7 +378,7 @@ export class OperationsResolver {
   @Mutation(() => GraphQLJSON)
   async createStockTransfer(@Args('input') input: StockTransferInput, @Context() ctx: GraphqlRequestContext) {
     const user = await requirePermission(this.prisma, ctx, 'transfers.manage');
-    return this.operations.createStockTransfer(input as any, user.id);
+    return stoneView(await this.operations.createStockTransfer(input as any, user.id));
   }
 
   @Mutation(() => GraphQLJSON)
@@ -371,7 +389,7 @@ export class OperationsResolver {
     @Context() ctx: GraphqlRequestContext,
   ) {
     const user = await requirePermission(this.prisma, ctx, 'transfers.manage');
-    return this.operations.transitionStockTransfer(id, action, input as any, user.id);
+    return stoneView(await this.operations.transitionStockTransfer(id, action, input as any, user.id));
   }
 
   @Query(() => [GraphQLJSON])
@@ -381,13 +399,13 @@ export class OperationsResolver {
     @Args('take', { type: () => Int, nullable: true }) take?: number,
   ) {
     await requirePermission(this.prisma, ctx, 'stock_counts.manage');
-    return this.operations.inventoryPeriodCloses({ status, take });
+    return stoneView(await this.operations.inventoryPeriodCloses({ status, take }));
   }
 
   @Mutation(() => GraphQLJSON)
   async closeInventoryPeriod(@Args('input') input: InventoryPeriodCloseInput, @Context() ctx: GraphqlRequestContext) {
     const user = await requirePermission(this.prisma, ctx, 'stock_counts.manage');
-    return this.operations.closeInventoryPeriod(input as any, user.id);
+    return stoneView(await this.operations.closeInventoryPeriod(input as any, user.id));
   }
 
   @Mutation(() => GraphQLJSON)
@@ -399,7 +417,14 @@ export class OperationsResolver {
   @Mutation(() => GraphQLJSON)
   async approveStockCountSession(@Args('id', { type: () => ID }) id: string, @Context() ctx: GraphqlRequestContext) {
     const user = await requirePermission(this.prisma, ctx, 'stock_counts.manage');
-    return inventoryCostView(await this.operations.approveStockCountSession(id, user.id), user);
+    return inventoryCostView(await this.operations.approveStockCountSession(id, user.id, user.role), user);
+  }
+
+  /** For each stone batch at a godown: last count, what came and went since, and what should be here. In sq ft. */
+  @Query(() => GraphQLJSON)
+  async stoneCountSheet(@Args('locationId') locationId: string, @Context() ctx: GraphqlRequestContext, @Args('lotIds', { type: () => [String], nullable: true }) lotIds?: string[]) {
+    await requireAnyPermission(this.prisma, ctx, ['stock_counts.manage', 'inventory.manage']);
+    return this.operations.stoneCountSheet({ locationId, lotIds });
   }
 
   @Mutation(() => GraphQLJSON)
@@ -421,7 +446,7 @@ export class OperationsResolver {
   ) {
     // Reopening books is an owner decision: owner and admin only, always audited.
     const user = await requireRoles(this.prisma, ctx, ['admin', 'owner'], 'stock_counts.manage');
-    return this.operations.reopenInventoryPeriod(id, reason, user.id);
+    return stoneView(await this.operations.reopenInventoryPeriod(id, reason, user.id));
   }
 
   @Query(() => [GraphQLJSON])
@@ -458,7 +483,7 @@ export class OperationsResolver {
     @Args('take', { type: () => Int, nullable: true }) take?: number,
   ) {
     await requirePermission(this.prisma, ctx, 'inventory.manage');
-    return this.operations.stockReconciliation({ productId, take });
+    return stoneView(await this.operations.stockReconciliation({ productId, take }));
   }
 
   @Query(() => [GraphQLJSON])
@@ -473,7 +498,7 @@ export class OperationsResolver {
     @Args('skip', { type: () => Int, nullable: true }) skip?: number,
   ) {
     await requirePermission(this.prisma, ctx, 'labels.manage');
-    return this.operations.internalLabelJobs({ sourceType, sourceId, status, search, printState, take, skip });
+    return stoneView(await this.operations.internalLabelJobs({ sourceType, sourceId, status, search, printState, take, skip }));
   }
 
   @Query(() => [GraphQLJSON])
@@ -485,7 +510,7 @@ export class OperationsResolver {
   @Query(() => GraphQLJSON)
   async internalLabelPrintRun(@Args('id', { type: () => ID }) id: string, @Context() ctx: GraphqlRequestContext) {
     await requirePermission(this.prisma, ctx, 'labels.manage');
-    return this.operations.internalLabelPrintRun(id);
+    return stoneView(await this.operations.internalLabelPrintRun(id));
   }
 
   @Query(() => GraphQLJSON)
@@ -494,7 +519,7 @@ export class OperationsResolver {
     @Context() ctx: GraphqlRequestContext,
   ) {
     await requirePermission(this.prisma, ctx, 'labels.manage');
-    return this.operations.internalLabelPrintData(id);
+    return stoneView(await this.operations.internalLabelPrintData(id));
   }
 
   @Mutation(() => GraphQLJSON)
@@ -506,7 +531,7 @@ export class OperationsResolver {
   @Mutation(() => GraphQLJSON)
   async printInternalLabelJob(@Args('id', { type: () => ID }) id: string, @Context() ctx: GraphqlRequestContext) {
     const user = await requirePermission(this.prisma, ctx, 'labels.manage');
-    return this.operations.printInternalLabelJob(id, user.id);
+    return stoneView(await this.operations.printInternalLabelJob(id, user.id));
   }
 
   @Mutation(() => GraphQLJSON)
@@ -559,13 +584,13 @@ export class OperationsResolver {
     @Args('take', { type: () => Int, nullable: true }) take?: number,
   ) {
     await requirePermission(this.prisma, ctx, 'inventory.manage');
-    return this.operations.stockAdjustmentRequests({ status, take, recordId });
+    return stoneView(await this.operations.stockAdjustmentRequests({ status, take, recordId }));
   }
 
   @Mutation(() => GraphQLJSON)
   async requestStockAdjustment(@Args('input') input: StockAdjustmentRequestInput, @Context() ctx: GraphqlRequestContext) {
     const user = await requirePermission(this.prisma, ctx, 'inventory.manage');
-    return this.operations.requestStockAdjustment(input as any, user.id);
+    return stoneView(await this.operations.requestStockAdjustment(input as any, user.id));
   }
 
   @Mutation(() => GraphQLJSON)
@@ -576,7 +601,7 @@ export class OperationsResolver {
     @Context() ctx: GraphqlRequestContext,
   ) {
     const user = await requirePermission(this.prisma, ctx, 'stock_counts.manage');
-    return this.operations.decideStockAdjustment(id, action, input as any, user.id);
+    return stoneView(await this.operations.decideStockAdjustment(id, action, input as any, user.id, user.role));
   }
 
   @Query(() => GraphQLJSON)

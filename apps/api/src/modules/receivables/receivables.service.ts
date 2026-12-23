@@ -4,16 +4,20 @@ import { AuditService } from '../audit/audit.service';
 import { nextDocumentNumber } from '../common/sequence';
 import { PrismaService } from '../prisma/prisma.service';
 import { Prisma } from '@prisma/client';
-import { stockFactor, tileBoxReading } from '../common/stock-units';
+import { isAreaStock, stockFactor, tileBoxReading } from '../common/stock-units';
 import { invoiceGstSplit } from './gst-split';
 import { billToSnapshot, documentParty } from '@marble-park/pricing-contract/document-party';
 import { receivablePosition } from './receivable-position';
 import { withSerializableRetry } from '../common/serializable-retry';
+import { WALK_IN_CUSTOMER_ID, refuseChequeFromWalkIn, refuseDueOnWalkIn, refuseMoveForWalkIn } from '../common/counter-orders';
 import { mobileKey } from '../common/phone';
 import { paymentDays } from './payment-terms';
-import { cashPaymentStatus, loadOrderMoney } from './order-money';
+import { loadOrderMoney, storedPaymentStatusTx } from './order-money';
+import { hasPermission } from '../auth/rbac';
+import { CONFIRM_RIGHT } from './cash-work';
+import { readOptionalReason, readReason, saveReasonUse } from '../reasons/reasons';
 import { loadHeldMoney, loadSentDue } from './sent-due';
-import { indiaDay, paymentDate } from './payment-date';
+import { PAYMENT_MODES, indiaDay, paymentDate, paymentMode as readPaymentMode, paymentReference } from './payment-date';
 
 type InvoiceInput = {
   salesOrderId: string;
@@ -23,7 +27,7 @@ type InvoiceInput = {
   idempotencyKey?: string;
 };
 
-type PaymentInput = {
+export type PaymentInput = {
   customerId: string;
   salesOrderId?: string | null;
   salesInvoiceId?: string | null;
@@ -32,7 +36,11 @@ type PaymentInput = {
   amount: number;
   receivedAt?: string | Date | null;
   /** Set by the payment date rule (payment-date.ts), never by a caller's own input. */
-  backdated?: { day: string; reason: string } | null;
+  backdated?: { day: string } | null;
+  /** Set when the money waited for someone to confirm it (payment-requests.service.ts): who took it and when. */
+  cashRequest?: { requestId: string; takenBy: string; takenByName: string | null; takenAt: string } | null;
+  /** Which form it came from, kept with the receipt. */
+  source?: string;
   valueDate?: string | Date | null;
   reference?: string;
   notes?: string;
@@ -40,6 +48,26 @@ type PaymentInput = {
   autoAllocate?: boolean;
   idempotencyKey?: string;
 };
+
+type PaymentReading = { receivedAt: string; amount: number; paymentMode: string; reference: string | null; notes: string };
+export type CorrectPaymentInput = { receivedAt?: string | null; amount: number; paymentMode: string; reference?: string | null; notes?: string | null };
+
+/** "amount ₹1,000 to ₹800, date 2026-12-20 to 2026-12-17" */
+function correctionText(before: PaymentReading, after: PaymentReading) {
+  const labels: Array<[keyof PaymentReading, string]> = [['amount', 'amount'], ['receivedAt', 'date'], ['paymentMode', 'payment type'], ['reference', 'reference'], ['notes', 'note']];
+  const show = (key: keyof PaymentReading, value: unknown) => (key === 'amount' ? `₹${Number(value).toLocaleString('en-IN', { maximumFractionDigits: 2 })}` : key === 'paymentMode' ? String(value).replaceAll('_', ' ').toUpperCase() : String(value || 'none'));
+  return labels.filter(([key]) => (before[key] || '') !== (after[key] || '')).map(([key, label]) => (key === 'notes' ? 'note changed' : `${label} ${show(key, before[key])} to ${show(key, after[key])}`)).join(', ');
+}
+
+/** Why a receipt cannot be corrected, or null when it can. The screens use it to show the button. */
+export function correctionRefusal(payment: any): string | null {
+  const meta = (payment.metadata as any) || {};
+  if (payment.status !== 'posted') return `${payment.receiptNumber} was cancelled, so it cannot be corrected.`;
+  if (payment.paymentMode === 'cash') return 'Cash cannot be corrected. An owner can cancel this payment, and then it can be entered again.';
+  if (meta.advanceRefund) return `Money from ${payment.receiptNumber} was paid back to the customer, so it cannot be corrected.`;
+  const moved = meta.splitFrom || (Array.isArray(meta.splits) && meta.splits.length) || meta.movedToOrder || meta.movedToAccount;
+  return moved ? `Money from ${payment.receiptNumber} was moved, so it cannot be corrected.` : null;
+}
 
 type CollectionTaskInput = {
   customerId: string;
@@ -57,7 +85,7 @@ function roundMoney(value: number) {
   return Math.round((Number(value || 0) + Number.EPSILON) * 100) / 100;
 }
 
-function asDate(value?: string | Date | null) {
+export function asDate(value?: string | Date | null) {
   if (!value) return null;
   const parsed = new Date(value);
   if (Number.isNaN(parsed.getTime())) throw new BadRequestException('Enter a valid date.');
@@ -84,7 +112,8 @@ function sourceLabel(type: string) {
   if (type === 'CreditNoteRefund') return 'Refund';
   if (type === 'AdvanceRefund') return 'Advance refund';
   if (type === 'ReceiptSplit') return 'Moved to another order';
-  if (type === 'CustomerPaymentVoid') return 'Receipt reversal';
+  if (type === 'CustomerPaymentVoid') return 'Receipt cancelled';
+  if (type === 'CustomerPaymentCorrection') return 'Receipt corrected';
   return type;
 }
 
@@ -191,7 +220,7 @@ export class ReceivablesService {
 
   private async syncSalesOrderPaymentStatusTx(tx: any, salesOrderId: string) {
     const [order, invoices, payments] = await Promise.all([
-      tx.salesOrder.findUnique({ where: { id: salesOrderId }, select: { totalAmount: true, paymentMode: true, status: true } }),
+      tx.salesOrder.findUnique({ where: { id: salesOrderId }, select: { totalAmount: true, chargesTotal: true, paymentMode: true, status: true } }),
       tx.salesInvoice.findMany({ where: { salesOrderId, status: { not: 'void' } }, select: { id: true, openAmount: true, totalAmount: true } }),
       tx.customerPayment.findMany({ where: { salesOrderId, status: 'posted' }, select: { amount: true, unappliedAmount: true } }),
     ]);
@@ -213,13 +242,13 @@ export class ReceivablesService {
       const fallback = order.paymentMode === 'credit'
         ? 'credit'
         : received >= orderTotal && orderTotal > 0 ? 'paid' : received > 0 ? 'advance' : 'pending_cash';
-      const paymentStatus = await cashOrderStatusTx(tx, salesOrderId, order, fallback);
+      const paymentStatus = await storedPaymentStatusTx(tx, salesOrderId, order, fallback);
       await tx.salesOrder.update({ where: { id: salesOrderId }, data: { paymentStatus, advanceAmount, updatedAt: new Date() } });
       return;
     }
     const total = invoices.reduce((sum: number, row: any) => sum + Number(row.totalAmount || 0), 0);
     const open = invoices.reduce((sum: number, row: any) => sum + Number(row.openAmount || 0), 0);
-    const paymentStatus = await cashOrderStatusTx(tx, salesOrderId, order, open <= 0 ? 'paid' : open < total ? 'partial' : 'awaiting_payment');
+    const paymentStatus = await storedPaymentStatusTx(tx, salesOrderId, order, open <= 0 ? 'paid' : open < total ? 'partial' : 'awaiting_payment');
     await tx.salesOrder.update({ where: { id: salesOrderId }, data: { paymentStatus, advanceAmount, updatedAt: new Date() } });
   }
 
@@ -315,6 +344,7 @@ export class ReceivablesService {
         hsnCode: line.productId ? hsnByProduct.get(line.productId) || null : null,
         piecesPerUnit: inPieces ? factorByProduct.get(line.productId) || 1 : 1,
         ...(inPieces ? tileBoxReading(invoiceProductById.get(line.productId)) : { piecesPerBox: 1, soldBy: null }),
+        ...(isAreaStock(invoiceProductById.get(line.productId)) ? { stone: true } : {}),
       };
     });
     const quote = invoice.quoteId ? await this.prisma.quote.findUnique({ where: { id: invoice.quoteId }, select: { quoteMeta: true } }).catch(() => null) : null;
@@ -344,6 +374,7 @@ export class ReceivablesService {
     const orderIds = [...new Set(candidates.map((row: any) => row.salesOrderId).filter(Boolean))];
     const orders = orderIds.length ? await this.prisma.salesOrder.findMany({ where: { id: { in: orderIds } } }) : [];
     const orderById = new Map((orders as any[]).map((row) => [row.id, row]));
+    const stoneIds = new Set((candidates.length ? await this.prisma.product.findMany({ where: { id: { in: [...new Set(candidates.map((row: any) => row.productId).filter(Boolean))] as string[] }, baseUom: 'SQFT100' }, select: { id: true } }) : []).map((row) => row.id));
     const customerIds = [...new Set(candidates.map((row: any) => orderById.get(row.salesOrderId || '')?.customerId).filter(Boolean))];
     const customers = customerIds.length ? await this.prisma.customer.findMany({ where: { id: { in: customerIds } } }) : [];
     const customerById = new Map((customers as any[]).map((row) => [row.id, row]));
@@ -359,7 +390,8 @@ export class ReceivablesService {
         paymentTerms: order?.paymentTerms || '',
         lineCount: rows.length,
         dispatchLineIds: rows.map((row) => row.id),
-        lines: rows.map((row) => ({ id: row.id, sku: row.sku, name: row.name, quantity: billableQuantity(row), dispatchedQuantity: row.dispatchedQuantity, returnedQuantity: Number(row.returnedQuantity || 0), status: row.status, challanId: row.challanId })),
+        // Stone reads in sq ft here too, never in hundredths.
+        lines: rows.map((row) => ({ id: row.id, sku: row.sku, name: row.name, unit: stoneIds.has(row.productId) ? 'SQFT' : row.unit, quantity: billableQuantity(row) / (stoneIds.has(row.productId) ? 100 : 1), dispatchedQuantity: Number(row.dispatchedQuantity || 0) / (stoneIds.has(row.productId) ? 100 : 1), returnedQuantity: Number(row.returnedQuantity || 0) / (stoneIds.has(row.productId) ? 100 : 1), status: row.status, challanId: row.challanId })),
       };
     });
   }
@@ -373,6 +405,8 @@ export class ReceivablesService {
       }
       const order = await tx.salesOrder.findUnique({ where: { id: input.salesOrderId } });
       if (!order) throw new NotFoundException('Sales order not found.');
+      // An invoice carries goods only. Until it can carry freight too, mixing them would leave the customer's statement short.
+      if (Number(order.chargesTotal || 0) > 0) throw new BadRequestException(`${order.orderNumber} has freight or other charges, and an invoice cannot carry them yet. Leave it without an invoice: what the customer has to pay is already right on the order.`);
       const dispatchWhere: any = {
         salesOrderId: order.id,
         status: { in: ['dispatched', 'delivered'] },
@@ -409,19 +443,21 @@ export class ReceivablesService {
           || orderJsonLines.find((row: any) => String(row.sku || '') === String(dispatchLine.sku || '')) || {};
         const factor = factorByProduct.get(dispatchLine.productId) || 1;
         const orderedSelling = Number(orderLine?.orderedQuantity || fallback.qty || fallback.quantity || 0);
-        const orderedQuantity = Math.max(1, orderedSelling > 0 ? orderedSelling * factor : Number(dispatchLine.orderedQuantity || 1));
+        const orderedQuantity = Math.max(1, orderedSelling > 0 ? Math.round(orderedSelling * factor) : Number(dispatchLine.orderedQuantity || 1));
         const quantity = Math.max(1, billableQuantity(dispatchLine));
         const taxableValue = roundMoney(Number(orderLine?.taxableValue ?? fallback.taxableValue ?? 0) * quantity / orderedQuantity);
         const taxAmount = roundMoney(Number(orderLine?.taxAmount ?? fallback.taxAmount ?? 0) * quantity / orderedQuantity);
         const grossLineTotal = roundMoney(Number(orderLine?.grossLineTotal ?? fallback.grossLineTotal ?? fallback.lineTotal ?? 0) * quantity / orderedQuantity);
         const lotUnitCost = Number(dispatchLine.lot?.unitCost || 0);
-        const costSnapshot = Number.isFinite(lotUnitCost) && lotUnitCost > 0 ? lotUnitCost : null;
+        // Stone is billed in sq ft with its cost per sq ft; the stock tables keep hundredths.
+        const parts = isAreaStock(productById.get(dispatchLine.productId)) ? factor : 1;
+        const costSnapshot = Number.isFinite(lotUnitCost) && lotUnitCost > 0 ? lotUnitCost * parts : null;
         const costSnapshotSource = costSnapshot ? 'InventoryLot.unitCost' : null;
         return {
           dispatchLineId: dispatchLine.id, salesOrderLineId: dispatchLine.salesOrderLineId || null, productId: dispatchLine.productId || orderLine?.productId || fallback.productId || null,
           sku: dispatchLine.sku, name: dispatchLine.name, brand: orderLine?.brand || fallback.brand || '', finish: orderLine?.finish || fallback.finish || null,
-          unit: factor > 1 ? String(productById.get(dispatchLine.productId)?.baseUom || 'PC').toUpperCase() : (orderLine?.unit || fallback.unit || 'PC'), quantity,
-          unitPrice: roundMoney(grossLineTotal / quantity), taxRate: Number(orderLine?.taxRate ?? fallback.taxRate ?? 0), taxableValue, taxAmount, grossLineTotal,
+          unit: parts > 1 ? 'SQFT' : factor > 1 ? String(productById.get(dispatchLine.productId)?.baseUom || 'PC').toUpperCase() : (orderLine?.unit || fallback.unit || 'PC'), quantity: quantity / parts,
+          unitPrice: roundMoney(grossLineTotal / (quantity / parts)), taxRate: Number(orderLine?.taxRate ?? fallback.taxRate ?? 0), taxableValue, taxAmount, grossLineTotal,
           pricingVersion: orderLine?.pricingVersion || 'unified_retail_v1',
           priceRateBasis: orderLine?.priceRateBasis || orderLine?.mrpRateBasis || fallback.priceRateBasis || fallback.rateBasis || null,
           mrpInclusive: orderLine?.mrpInclusive ?? orderLine?.mrp ?? fallback.mrpInclusive ?? null,
@@ -533,10 +569,7 @@ export class ReceivablesService {
       if (!order || order.customerId !== input.customerId) throw new BadRequestException('The selected sales order does not belong to this customer.');
     }
     const receivedAt = asDate(input.receivedAt) || new Date();
-    const paymentMode = String(input.paymentMode || '').trim().toLowerCase();
-    if (!['cash', 'upi', 'neft', 'rtgs', 'card', 'cheque', 'bank_transfer', 'other'].includes(paymentMode)) {
-      throw new BadRequestException('Choose a valid payment mode.');
-    }
+    const paymentMode = readPaymentMode(input.paymentMode);
     const receiptNumber = await this.nextNumber(tx, 'customer_receipt', 'RCPT', 'customerPayment', 'receiptNumber', receivedAt);
     const payment = await tx.customerPayment.create({
       data: {
@@ -545,7 +578,7 @@ export class ReceivablesService {
         amount, unappliedAmount: amount, status: 'posted', receivedAt, valueDate: asDate(input.valueDate), reference: String(input.reference || '').trim() || null,
         notes: String(input.notes || ''), attachmentUrls: Array.isArray(input.attachmentUrls) ? input.attachmentUrls : [],
         createdBy: actorUserId, postedAt: new Date(), updatedAt: new Date(),
-        metadata: { source: 'customer_accounts', ...(input.backdated ? { backdated: input.backdated } : {}) },
+        metadata: { source: input.source || 'customer_accounts', ...(input.backdated ? { backdated: input.backdated } : {}), ...(input.cashRequest ? { cashRequest: input.cashRequest } : {}) },
       },
     });
     await this.ledgerEntry(tx, {
@@ -586,27 +619,30 @@ export class ReceivablesService {
       order?.ownerId ? tx.user.findUnique({ where: { id: order.ownerId }, select: { id: true, role: true } }) : null,
     ]);
     const backdated = (payment.metadata as any)?.backdated;
+    const waited = (payment.metadata as any)?.cashRequest;
+    const by = waited ? `, taken by ${waited.takenByName || 'a colleague'}, confirmed by ${actor?.name || 'the office'}` : actor?.name ? `, recorded by ${actor.name}` : '';
     const amount = `₹${Number(payment.amount).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
     const data = {
       title: `Payment received: ${amount}`, type: 'payment_received', entityType: 'CustomerPayment', entityId: payment.id,
-      message: `${amount} from ${customer.name} by ${String(payment.paymentMode).replaceAll('_', ' ').toUpperCase()}${order ? ` for ${order.orderNumber}` : ''}. Receipt ${payment.receiptNumber}${actor?.name ? `, recorded by ${actor.name}` : ''}.${backdated ? ` Backdated to ${backdated.day}: ${backdated.reason}` : ''}`,
+      message: `${amount} from ${customer.name} by ${String(payment.paymentMode).replaceAll('_', ' ').toUpperCase()}${order ? ` for ${order.orderNumber}` : ''}. Receipt ${payment.receiptNumber}${by}.${backdated ? ` Dated ${backdated.day}, entered ${indiaDay(new Date())}.` : ''}`,
       metadata: { receiptNumber: payment.receiptNumber, salesOrderId: payment.salesOrderId, customerId: payment.customerId, backdated: Boolean(backdated) },
     };
     await tx.notification.createMany({ data: [
       { id: ulid(), ...data, href: order ? `/dashboard/orders/${order.id}` : `/dashboard/payments?customerId=${encodeURIComponent(payment.customerId)}`, targetRole: 'owner' },
       // An owner who is also the salesperson is told once, with the other owners.
       ...(sales && sales.role !== 'owner' ? [{ id: ulid(), ...data, href: `/dashboard/orders/${order.id}`, targetUserId: sales.id }] : []),
+      // Whoever took the cash hears that it now counts, when they are not the order's salesperson.
+      ...(waited && waited.takenBy !== sales?.id ? [{ id: ulid(), ...data, href: order ? `/dashboard/orders/${order.id}?tab=money` : '/dashboard/orders', targetUserId: waited.takenBy }] : []),
     ] });
   }
 
-  async recordCustomerPayment(raw: PaymentInput & { backdateReason?: string | null }, actorUserId: string) {
+  /** The customer account form: the same date and reference rules as the order form. */
+  readAccountPayment(raw: PaymentInput): PaymentInput {
+    const mode = readPaymentMode(raw.paymentMode);
     // A full timestamp is read as its India day; the form sends the day itself.
     const sent = raw.receivedAt ? String(raw.receivedAt instanceof Date ? raw.receivedAt.toISOString() : raw.receivedAt).trim() : null;
-    const date = paymentDate(sent && sent.length > 10 ? indiaDay(asDate(sent)!) : sent, raw.backdateReason);
-    const input: PaymentInput = { ...raw, receivedAt: date.receivedAt, backdated: date.backdated };
-    const payment = await withSerializableRetry(() => this.prisma.$transaction((tx) => this.recordCustomerPaymentTx(tx, input, actorUserId), { isolationLevel: 'Serializable', timeout: 30000 }));
-    await this.audit.record({ actorUserId, action: 'payment.post', entityType: 'CustomerPayment', entityId: payment.id, summary: `Posted receipt ${payment.receiptNumber}`, metadata: { customerId: payment.customerId, amount: payment.amount, paymentMode: payment.paymentMode } });
-    return this.customerPayment(payment.id);
+    const date = paymentDate(sent && sent.length > 10 ? indiaDay(asDate(sent)!) : sent, mode);
+    return { ...raw, paymentMode: mode, reference: paymentReference(mode, raw.reference), receivedAt: date.receivedAt, backdated: date.backdated };
   }
 
   async allocateCustomerPayment(paymentId: string, salesInvoiceId: string, amount: number, actorUserId: string) {
@@ -633,21 +669,26 @@ export class ReceivablesService {
   }
 
   async voidCustomerPayment(id: string, actorUserId: string, reason?: string) {
-    const note = String(reason || '').trim().slice(0, 500);
+    let note = '';
     let changed = false;
     const payment = await withSerializableRetry(() => this.prisma.$transaction(async (tx) => {
+      changed = false;
+      const why = await readReason(tx, 'payment_cancel', reason, { min: 3, missing: 'Choose why this payment is cancelled.' });
+      note = why.text;
       const payment = await tx.customerPayment.findUnique({ where: { id } });
       if (!payment) throw new NotFoundException('Receipt not found.');
       if (payment.status === 'void') return payment;
       // A refunded advance already has its money-out debit on the ledger; a void would charge the customer twice.
       if ((payment.metadata as any)?.advanceRefund) throw new BadRequestException('This advance was already refunded. It cannot be voided.');
+      refuseDueOnWalkIn(payment, await this.orderOfPaymentTx(tx, payment), 'its payment cannot be cancelled on its own');
       const movedPart = await tx.customerPayment.findFirst({ where: { status: 'posted', metadata: { path: ['splitFrom', 'paymentId'], equals: id } }, select: { receiptNumber: true } });
-      if (movedPart) throw new BadRequestException(`Part of ${payment.receiptNumber} was moved to another order as ${movedPart.receiptNumber}. Void ${movedPart.receiptNumber} first, then this one.`);
+      if (movedPart) throw new BadRequestException(`Part of ${payment.receiptNumber} was moved to another order as ${movedPart.receiptNumber}. Cancel ${movedPart.receiptNumber} first, then this one.`);
       changed = true;
+      await saveReasonUse(tx, why, { entityType: 'CustomerPayment', entityId: id, actorUserId, amount: Number(payment.amount || 0) });
       const allocations = await tx.customerAllocation.findMany({ where: { sourceType: 'CustomerPayment', sourceId: id, status: ACTIVE_ALLOCATION } });
       await tx.customerAllocation.updateMany({ where: { id: { in: allocations.map((row: any) => row.id) } }, data: { status: 'void', updatedAt: new Date() } });
       // Mark the receipt void first so the order figures below no longer count it.
-      const voided = await tx.customerPayment.update({ where: { id }, data: { status: 'void', unappliedAmount: 0, voidedAt: new Date(), voidedBy: actorUserId, updatedAt: new Date(), metadata: { ...((payment.metadata as any) || {}), ...(note ? { voidReason: note } : {}) } } });
+      const voided = await tx.customerPayment.update({ where: { id }, data: { status: 'void', unappliedAmount: 0, voidedAt: new Date(), voidedBy: actorUserId, updatedAt: new Date(), metadata: { ...((payment.metadata as any) || {}), voidReason: note } } });
       const returnedTo = await this.returnSplitTx(tx, payment, actorUserId);
       const orderIds = new Set<string>();
       if (returnedTo?.salesOrderId) orderIds.add(returnedTo.salesOrderId);
@@ -659,12 +700,121 @@ export class ReceivablesService {
       for (const orderId of orderIds) await this.syncSalesOrderPaymentStatusTx(tx, orderId);
       await this.ledgerEntry(tx, {
         customerId: payment.customerId, sourceType: 'CustomerPaymentVoid', sourceId: payment.id, sourceKey: `payment-void:${payment.id}`,
-        debit: Number(payment.amount || 0), narration: `Receipt reversal ${payment.receiptNumber}${note ? ` (${note})` : ''}`, createdBy: actorUserId,
+        debit: Number(payment.amount || 0), narration: `Receipt reversal ${payment.receiptNumber} (${note})`, createdBy: actorUserId,
       });
       return voided;
     }, { isolationLevel: 'Serializable', timeout: 30000 }));
-    if (changed) await this.audit.record({ actorUserId, action: 'payment.void', entityType: 'CustomerPayment', entityId: id, summary: `Voided receipt ${payment.receiptNumber}`, metadata: { amount: payment.amount, reason: note || null } });
+    if (changed) await this.audit.record({ actorUserId, action: 'payment.void', entityType: 'CustomerPayment', entityId: id, summary: `Voided receipt ${payment.receiptNumber}`, metadata: { amount: payment.amount, reason: note } });
     return payment;
+  }
+
+  /**
+   * Corrects a receipt that is not cash: the day, amount, mode, reference or note. The receipt keeps
+   * its number. The ledger keeps every old entry; the old figure is taken back on its own day and the
+   * right one added on the right day, so a statement up to any date reads correctly. How the receipt
+   * read before and after is kept with the reason.
+   */
+  async correctPayment(id: string, input: CorrectPaymentInput, reasonInput: string, expectedUpdatedAt: string, actorUserId: string) {
+    const done = await withSerializableRetry(() => this.prisma.$transaction(async (tx) => {
+      const payment = await tx.customerPayment.findUnique({ where: { id } });
+      if (!payment) throw new NotFoundException('Receipt not found.');
+      const refused = correctionRefusal(payment);
+      if (refused) throw new BadRequestException(refused);
+      const meta = (payment.metadata as any) || {};
+      const seen = asDate(expectedUpdatedAt);
+      if (!seen || Math.abs(seen.getTime() - payment.updatedAt.getTime()) > 1) throw new BadRequestException('This payment was changed after you opened it. Close this, refresh and check it again.');
+      const why = await readReason(tx, 'payment_correct', reasonInput, { min: 3, missing: 'Choose a reason for the correction.' });
+
+      const mode = readPaymentMode(input.paymentMode);
+      if (mode === 'cash') throw new BadRequestException('A payment cannot be changed to cash. Cancel it, and enter the cash as a new payment.');
+      if (mode === 'other' && payment.paymentMode !== 'other') throw new BadRequestException('A payment cannot be changed to Other, because its reference would be lost. Choose how it was really paid.');
+      const reference = paymentReference(mode, input.reference);
+      const amount = roundMoney(Number(input.amount || 0));
+      if (!Number.isFinite(amount) || amount <= 0) throw new BadRequestException('Enter the amount received.');
+      const oldAmount = roundMoney(Number(payment.amount || 0));
+      if (mode !== payment.paymentMode && payment.customerId === WALK_IN_CUSTOMER_ID) refuseChequeFromWalkIn(payment.customerId, mode);
+      if (amount !== oldAmount) refuseDueOnWalkIn(payment, await this.orderOfPaymentTx(tx, payment), 'the amount of its payment cannot be changed');
+      // "Other" has nothing to check it by, so making it bigger is new money that someone must confirm.
+      if (mode === 'other' && amount > oldAmount) {
+        const actor = await tx.user.findUnique({ where: { id: actorUserId }, select: { role: true, permissionOverrides: true } });
+        if (!actor || !hasPermission(actor, CONFIRM_RIGHT)) throw new BadRequestException('Enter the extra money as a new payment, so the office can confirm it.');
+      }
+      const oldDay = indiaDay(payment.receivedAt);
+      const date = paymentDate(input.receivedAt, mode);
+      const day = date.receivedAt ? indiaDay(date.receivedAt) : oldDay;
+      const receivedAt = day === oldDay ? payment.receivedAt : asDate(date.receivedAt)!;
+      const notes = String(input.notes ?? payment.notes ?? '').trim().slice(0, 2000);
+      const read = (row: { amount: number; paymentMode: string; reference: string | null; notes: string }, on: string) => ({ receivedAt: on, amount: row.amount, paymentMode: row.paymentMode, reference: row.reference || null, notes: row.notes });
+      const before = read({ ...payment, amount: oldAmount, notes: String(payment.notes || '') }, oldDay);
+      const after = read({ amount, paymentMode: mode, reference, notes }, day);
+      if (JSON.stringify(before) === JSON.stringify(after)) throw new BadRequestException('Nothing was changed.');
+
+      const allocations = await tx.customerAllocation.findMany({ where: { sourceType: 'CustomerPayment', sourceId: id, status: ACTIVE_ALLOCATION }, select: { amount: true, salesInvoiceId: true } });
+      const matched = roundMoney(allocations.reduce((sum: number, row: any) => sum + Number(row.amount || 0), 0));
+      const rs = (value: number) => `₹${value.toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
+      if (amount < matched) throw new BadRequestException(`${rs(matched)} of this payment is already matched to invoices, so it cannot be less than that.`);
+      const money = payment.salesOrderId ? (await loadOrderMoney(tx, [payment.salesOrderId])).get(payment.salesOrderId) : null;
+      if (money && amount > oldAmount) {
+        const most = roundMoney(oldAmount + money.balance);
+        if (amount > most) throw new BadRequestException(`That is more than the order can take. This payment can be at most ${rs(most)}. Enter the rest as a payment on the customer's account.`);
+      }
+
+      const now = new Date();
+      const { backdated: _old, ...rest } = meta;
+      await tx.customerPayment.update({
+        where: { id },
+        data: { amount, paymentMode: mode, reference: reference || null, notes, receivedAt, updatedAt: now, metadata: { ...rest, ...(day < indiaDay(payment.createdAt) ? { backdated: day === oldDay && meta.backdated ? meta.backdated : { day } } : {}) } },
+      });
+      const updated = await this.updatePaymentUnappliedTx(tx, id);
+      const change = await tx.customerPaymentChange.create({ data: { id: ulid(), paymentId: id, before, after, reason: why.text, changedBy: actorUserId, changedAt: now } });
+      await saveReasonUse(tx, why, { entityType: 'CustomerPayment', entityId: id, actorUserId, amount });
+      // Same day: only the difference. Another day: the old figure back on its day, the new one on the right day.
+      const entry = (part: string, effectiveAt: Date, value: { debit?: number; credit?: number }) => this.ledgerEntry(tx, {
+        customerId: payment.customerId, sourceType: 'CustomerPaymentCorrection', sourceId: id, sourceKey: `payment-correct:${change.id}:${part}`, effectiveAt, ...value,
+        narration: `Receipt ${payment.receiptNumber} corrected: ${why.text}`, createdBy: actorUserId, metadata: { receiptNumber: payment.receiptNumber, changeId: change.id, salesOrderId: payment.salesOrderId || null },
+      });
+      if (day !== oldDay) {
+        await entry('old', payment.receivedAt, { debit: oldAmount });
+        await entry('new', receivedAt, { credit: amount });
+      } else if (amount !== oldAmount) {
+        await entry('difference', receivedAt, amount > oldAmount ? { credit: roundMoney(amount - oldAmount) } : { debit: roundMoney(oldAmount - amount) });
+      }
+      const invoices = allocations.length ? await tx.salesInvoice.findMany({ where: { id: { in: allocations.map((row: any) => row.salesInvoiceId) } }, select: { salesOrderId: true } }) : [];
+      for (const orderId of new Set([payment.salesOrderId, ...invoices.map((row: any) => row.salesOrderId)].filter(Boolean))) await this.syncSalesOrderPaymentStatusTx(tx, String(orderId));
+      await this.notifyCorrectionTx(tx, updated, before, after, why.text, actorUserId);
+      return { updated, before, after, reason: why.text };
+    }, { isolationLevel: 'Serializable', timeout: 30000 }));
+    await this.audit.record({ actorUserId, action: 'payment.correct', entityType: 'CustomerPayment', entityId: id, summary: `Corrected receipt ${done.updated!.receiptNumber}: ${correctionText(done.before, done.after)}. ${done.reason}`, metadata: { before: done.before, after: done.after, reason: done.reason } });
+    return this.customerPayment(id);
+  }
+
+  private orderOfPaymentTx(tx: any, payment: any) {
+    return payment.salesOrderId ? tx.salesOrder.findUnique({ where: { id: payment.salesOrderId }, select: { orderNumber: true, channel: true, status: true } }) : null;
+  }
+
+  private async notifyCorrectionTx(tx: any, payment: any, before: PaymentReading, after: PaymentReading, reason: string, actorUserId: string) {
+    const [actor, order] = await Promise.all([
+      tx.user.findUnique({ where: { id: actorUserId }, select: { name: true } }),
+      payment.salesOrderId ? tx.salesOrder.findUnique({ where: { id: payment.salesOrderId }, select: { id: true, orderNumber: true, ownerId: true } }) : null,
+    ]);
+    const sales = order ? await tx.user.findUnique({ where: { id: order.ownerId }, select: { id: true, role: true } }) : null;
+    const data = {
+      title: `Payment corrected: ${payment.receiptNumber}`, type: 'payment_corrected', entityType: 'CustomerPayment', entityId: payment.id,
+      message: `${actor?.name || 'Someone'} corrected ${payment.receiptNumber}${order ? ` on ${order.orderNumber}` : ''}: ${correctionText(before, after)}. ${reason}.`,
+      href: order ? `/dashboard/orders/${order.id}?tab=money` : `/dashboard/payments?customerId=${encodeURIComponent(payment.customerId)}`, metadata: { before, after, reason },
+    };
+    await tx.notification.createMany({ data: [
+      { id: ulid(), ...data, targetRole: 'owner' },
+      ...(sales && sales.role !== 'owner' ? [{ id: ulid(), ...data, targetUserId: sales.id }] : []),
+    ] });
+  }
+
+  /** Every correction of a receipt, newest first, with who made it. */
+  async paymentChanges(paymentIds: string[]) {
+    const rows = paymentIds.length ? await this.prisma.customerPaymentChange.findMany({ where: { paymentId: { in: paymentIds } }, orderBy: [{ changedAt: 'desc' }, { id: 'desc' }] }) : [];
+    const people = rows.length ? await this.prisma.user.findMany({ where: { id: { in: Array.from(new Set(rows.map((row) => row.changedBy))) } }, select: { id: true, name: true } }) : [];
+    const nameOf = new Map(people.map((row) => [row.id, row.name]));
+    return rows.map((row) => ({ id: row.id, paymentId: row.paymentId, before: row.before, after: row.after, reason: row.reason, changedAt: row.changedAt.toISOString(), changedBy: nameOf.get(row.changedBy) || null }));
   }
 
   /**
@@ -677,7 +827,7 @@ export class ReceivablesService {
   private async spareMoneyTx(tx: any, paymentId: string) {
     const payment = await tx.customerPayment.findUnique({ where: { id: paymentId } });
     if (!payment) throw new NotFoundException('Receipt not found.');
-    if (payment.status !== 'posted') throw new BadRequestException(`Receipt ${payment.receiptNumber} is void, so there is nothing to refund or move.`);
+    if (payment.status !== 'posted') throw new BadRequestException(`Receipt ${payment.receiptNumber} is cancelled, so there is nothing to refund or move.`);
     const free = Math.max(0, roundMoney(Number(payment.unappliedAmount || 0)));
     if (!payment.salesOrderId) return { payment, order: null, spare: free, kind: 'account' as const };
     const order = await tx.salesOrder.findUnique({ where: { id: payment.salesOrderId }, select: { id: true, orderNumber: true, status: true } });
@@ -763,21 +913,25 @@ export class ReceivablesService {
    * cash refund on a return is: a debit on the customer ledger (marked moneyOut) that cancels
    * that part of the receipt's credit. The receipt keeps its amount and its history.
    */
-  async refundOrderAdvance(paymentId: string, reason: string, actorUserId: string, refundMode?: string | null, shownAmount?: number | null) {
-    const note = String(reason || '').replace(/\s+/g, ' ').trim().slice(0, 500);
-    if (note.length < 3) throw new BadRequestException('Give a short reason for the refund.');
+  async refundOrderAdvance(paymentId: string, reason: string, actorUserId: string, refundMode?: string | null, shownAmount?: number | null, outerTx?: any) {
+    let note = '';
     const mode = String(refundMode || 'cash').trim().toLowerCase();
-    if (!['cash', 'upi', 'neft', 'rtgs', 'card', 'cheque', 'bank_transfer', 'other'].includes(mode)) throw new BadRequestException('Choose how the refund was paid.');
+    if (!PAYMENT_MODES.includes(mode)) throw new BadRequestException('Choose how the refund was paid.');
     let changed = false;
     let refunded = 0;
-    const result = await withSerializableRetry(() => this.prisma.$transaction(async (tx) => {
+    // `outerTx`: a counter sale being undone, saved together with its return and cancel.
+    const saved = <T>(work: (tx: any) => Promise<T>): Promise<T> => (outerTx ? work(outerTx) : withSerializableRetry(() => this.prisma.$transaction(work, { isolationLevel: 'Serializable', timeout: 30000 })));
+    const result = await saved(async (tx) => {
       changed = false;
+      const why = await readReason(tx, 'money_move', reason, { min: 3, missing: 'Give a short reason for the refund.' });
+      note = why.text;
       const { payment, order, spare: amount, kind } = await this.spareMoneyTx(tx, paymentId);
       const before = refundEntries(payment);
       if (before.length && amount <= 0) return payment; // already refunded: a double click does nothing
       if (!order) throw new BadRequestException(`Receipt ${payment.receiptNumber} is not on a cancelled order. It is already on the customer's account.`);
       if (amount <= 0) throw kind === 'extra' ? this.liveOrderRefusal(payment, order) : new BadRequestException(`Receipt ${payment.receiptNumber} has no unused money left to refund.`);
       this.assertShownAmount(amount, shownAmount);
+      await saveReasonUse(tx, why, { entityType: 'CustomerPayment', entityId: payment.id, actorUserId, amount });
       const paidAt = new Date();
       const moneyAccount = mode === 'cash' ? 'cash_drawer' : 'bank';
       await this.ledgerEntry(tx, {
@@ -796,8 +950,13 @@ export class ReceivablesService {
       changed = true;
       refunded = amount;
       return updated;
-    }, { isolationLevel: 'Serializable', timeout: 30000 }));
-    if (changed) await this.audit.record({ actorUserId, action: 'payment.advance_refund', entityType: 'CustomerPayment', entityId: paymentId, summary: `Refunded ${refunded.toFixed(2)} from ${result.receiptNumber}`, metadata: { amount: refunded, reason: note, paymentMode: mode, salesOrderId: result.salesOrderId } });
+    });
+    const event = { actorUserId, action: 'payment.advance_refund', entityType: 'CustomerPayment', entityId: paymentId, summary: `Refunded ${refunded.toFixed(2)} from ${result.receiptNumber}`, metadata: { amount: refunded, reason: note, paymentMode: mode, salesOrderId: result.salesOrderId } };
+    if (outerTx) {
+      if (changed) await outerTx.auditEvent.create({ data: { id: ulid(), ...event } });
+      return result;
+    }
+    if (changed) await this.audit.record(event);
     return this.customerPayment(paymentId);
   }
 
@@ -809,12 +968,14 @@ export class ReceivablesService {
    * collections for every day and month stay exactly the same.
    */
   async moveReceiptToOrder(paymentId: string, salesOrderId: string, reason: string, actorUserId: string, shownAmount?: number | null) {
-    const note = String(reason || '').replace(/\s+/g, ' ').trim().slice(0, 500);
-    if (note.length < 3) throw new BadRequestException('Give a short reason for moving this money.');
+    let note = '';
     let moved: { amount: number; from: string | null; to: string; receiptNumber: string } | null = null;
     const resultId = await withSerializableRetry(() => this.prisma.$transaction(async (tx) => {
       moved = null;
+      const why = await readReason(tx, 'money_move', reason, { min: 3, missing: 'Give a short reason for moving this money.' });
+      note = why.text;
       const { payment, order, spare, kind } = await this.spareMoneyTx(tx, paymentId);
+      refuseMoveForWalkIn(payment);
       if (payment.salesOrderId === salesOrderId) {
         if ((payment.metadata as any)?.movedToOrder) return payment.id; // a double click does nothing
         throw new BadRequestException(`Receipt ${payment.receiptNumber} is already on this order.`);
@@ -834,6 +995,7 @@ export class ReceivablesService {
       if (due <= 0) { if (again) return again; throw new BadRequestException(`${target.orderNumber} is already paid in full.`); }
       const amount = roundMoney(Math.min(spare, due));
       this.assertShownAmount(amount, shownAmount);
+      await saveReasonUse(tx, why, { entityType: 'CustomerPayment', entityId: payment.id, actorUserId, amount });
       const now = new Date();
       const trail = { amount, fromSalesOrderId: order?.id || null, fromOrderNumber: order?.orderNumber || null, toSalesOrderId: target.id, toOrderNumber: target.orderNumber, at: now.toISOString(), by: actorUserId, reason: note };
       let onTarget: any;
@@ -860,14 +1022,16 @@ export class ReceivablesService {
    * account and goes to the oldest open invoice now (and to the next invoice later).
    */
   async moveAdvanceToAccount(paymentId: string, reason: string, actorUserId: string) {
-    const note = String(reason || '').replace(/\s+/g, ' ').trim().slice(0, 500);
-    if (note.length < 3) throw new BadRequestException('Give a short reason for moving this advance.');
+    let note = '';
     let changed = false;
     let fromOrder: { id: string; orderNumber: string } | null = null;
     let applied = 0;
     const result = await withSerializableRetry(() => this.prisma.$transaction(async (tx) => {
       changed = false;
+      const why = await readReason(tx, 'money_move', reason, { min: 3, missing: 'Give a short reason for moving this advance.' });
+      note = why.text;
       const { payment, order, spare, kind } = await this.spareMoneyTx(tx, paymentId);
+      refuseMoveForWalkIn(payment);
       if (!order) return payment; // already on account: a double click does nothing
       if (kind === 'extra') throw this.liveOrderRefusal(payment, order);
       const refundedBefore = refundEntries(payment).length > 0;
@@ -887,6 +1051,7 @@ export class ReceivablesService {
       const updated = await this.updatePaymentUnappliedTx(tx, moving.id);
       const touched = allocation.invoiceIds.length ? await tx.salesInvoice.findMany({ where: { id: { in: allocation.invoiceIds } }, select: { salesOrderId: true } }) : [];
       for (const orderId of new Set<string>([order.id, ...touched.map((row: any) => row.salesOrderId).filter(Boolean)])) await this.syncSalesOrderPaymentStatusTx(tx, orderId);
+      await saveReasonUse(tx, why, { entityType: 'CustomerPayment', entityId: payment.id, actorUserId, amount: spare });
       changed = true;
       fromOrder = { id: order.id, orderNumber: order.orderNumber };
       applied = allocation.allocated;
@@ -903,13 +1068,15 @@ export class ReceivablesService {
    * touched it, because voiding cannot undo those.
    */
   async voidSalesInvoice(id: string, reason: string, actorUserId: string) {
-    const note = String(reason || '').trim().slice(0, 500);
-    if (note.length < 3) throw new BadRequestException('Give a short reason for voiding this invoice.');
+    let note = '';
     let changed = false;
     const result = await withSerializableRetry(() => this.prisma.$transaction(async (tx) => {
+      changed = false;
+      const why = await readReason(tx, 'invoice_cancel', reason, { min: 3, missing: 'Give a short reason for cancelling this invoice.' });
+      note = why.text;
       const invoice = await tx.salesInvoice.findUnique({ where: { id }, include: { lines: true } });
       if (!invoice) throw new NotFoundException('Invoice not found.');
-      if (invoice.status === 'void') throw new BadRequestException(`Invoice ${invoice.invoiceNumber} is already void.`);
+      if (invoice.status === 'void') throw new BadRequestException(`Invoice ${invoice.invoiceNumber} is already cancelled.`);
       changed = true;
       const allocations = await tx.customerAllocation.findMany({ where: { salesInvoiceId: id, status: ACTIVE_ALLOCATION } });
       if (allocations.some((row: any) => row.sourceType !== 'CustomerPayment')) {
@@ -940,6 +1107,7 @@ export class ReceivablesService {
       const payments = allocations.length ? await tx.customerPayment.findMany({ where: { id: { in: allocations.map((row: any) => row.sourceId) } }, select: { salesOrderId: true } }) : [];
       payments.forEach((row: any) => { if (row.salesOrderId) orderIds.add(row.salesOrderId); });
       for (const orderId of orderIds) await this.syncSalesOrderPaymentStatusTx(tx, orderId);
+      await saveReasonUse(tx, why, { entityType: 'SalesInvoice', entityId: id, actorUserId, amount: Number(invoice.totalAmount || 0) });
       return voided;
     }, { isolationLevel: 'Serializable', timeout: 30000 }));
     if (changed) await this.audit.record({ actorUserId, action: 'invoice.void', entityType: 'SalesInvoice', entityId: id, summary: `Voided invoice ${result.invoiceNumber}`, metadata: { reason: note, totalAmount: result.totalAmount, salesOrderId: result.salesOrderId } });
@@ -1011,7 +1179,7 @@ export class ReceivablesService {
     const orderNumberById = new Map((orders as any[]).map((row) => [row.id, row.orderNumber]));
     const invoiceById = new Map((invoices as any[]).map((row) => [row.id, { ...row, orderNumber: orderNumberById.get(row.salesOrderId) || null, billToLabel: documentParty(row, customer).label }]));
     const billTo = await this.paymentBillTo(payment, customer, allocations as any[], invoices as any[]);
-    return { ...payment, customer, billTo, party: documentParty({ billTo }, customer), allocations: allocations.map((row: any) => ({ ...row, invoice: invoiceById.get(row.salesInvoiceId) || null })) };
+    return { ...payment, canCorrect: !correctionRefusal(payment), changes: await this.paymentChanges([id]), customer, billTo, party: documentParty({ billTo }, customer), allocations: allocations.map((row: any) => ({ ...row, invoice: invoiceById.get(row.salesInvoiceId) || null })) };
   }
 
   /**
@@ -1162,9 +1330,12 @@ export class ReceivablesService {
   /** Receipts against an order read "Received from <the order's bill-to>". */
   private async withPaymentLabels(payments: any[], customer: any) {
     const orderIds = Array.from(new Set(payments.map((row) => row.salesOrderId).filter(Boolean))) as string[];
-    const orders = orderIds.length ? await this.prisma.salesOrder.findMany({ where: { id: { in: orderIds } }, select: { id: true, billTo: true } }) : [];
+    const orders = orderIds.length ? await this.prisma.salesOrder.findMany({ where: { id: { in: orderIds } }, select: { id: true, billTo: true, channel: true, status: true } }) : [];
     const orderById = new Map((orders as any[]).map((row) => [row.id, row]));
-    return payments.map((row) => ({ ...row, billToLabel: documentParty(orderById.get(row.salesOrderId) || {}, customer).label }));
+    const changes = await this.paymentChanges(payments.map((row) => row.id));
+    // A walk-in sale is cancelled as a whole, so its receipt has no cancel button of its own.
+    const onWalkInSale = (row: any) => { const order: any = orderById.get(row.salesOrderId); return row.customerId === WALK_IN_CUSTOMER_ID && order?.channel === 'counter' && order.status !== 'cancelled'; };
+    return payments.map((row) => ({ ...row, onWalkInSale: onWalkInSale(row), canCorrect: !correctionRefusal(row), changes: changes.filter((change) => change.paymentId === row.id), billToLabel: documentParty(orderById.get(row.salesOrderId) || {}, customer).label }));
   }
 
   /**
@@ -1174,7 +1345,8 @@ export class ReceivablesService {
   private async statementBilledAs(entries: any[], customer: any) {
     const result = new Map<string, string>();
     const invoiceIds = entries.filter((row) => row.sourceType === 'SalesInvoice').map((row) => row.sourceId);
-    const paymentIds = entries.filter((row) => row.sourceType === 'CustomerPayment').map((row) => row.sourceId);
+    const ofPayment = (row: any) => ['CustomerPayment', 'CustomerPaymentCorrection'].includes(row.sourceType);
+    const paymentIds = entries.filter(ofPayment).map((row) => row.sourceId);
     const [invoices, payments] = await Promise.all([
       invoiceIds.length ? this.prisma.salesInvoice.findMany({ where: { id: { in: invoiceIds } }, select: { id: true, billTo: true } }) : [],
       paymentIds.length ? this.prisma.customerPayment.findMany({ where: { id: { in: paymentIds }, salesOrderId: { not: null } }, select: { id: true, salesOrderId: true } }) : [],
@@ -1186,7 +1358,7 @@ export class ReceivablesService {
     const orderName = new Map((orders as any[]).map((row) => [row.id, nameOf(row)]));
     const paymentName = new Map((payments as any[]).map((row) => [row.id, orderName.get(row.salesOrderId) || null]));
     for (const entry of entries) {
-      const name = entry.sourceType === 'SalesInvoice' ? invoiceName.get(entry.sourceId) : entry.sourceType === 'CustomerPayment' ? paymentName.get(entry.sourceId) : null;
+      const name = entry.sourceType === 'SalesInvoice' ? invoiceName.get(entry.sourceId) : ofPayment(entry) ? paymentName.get(entry.sourceId) : null;
       if (name) result.set(entry.id, name);
     }
     return result;
@@ -1273,7 +1445,7 @@ export class ReceivablesService {
         openTaskCount: (tasksByCustomer.get(balance.customerId) || []).length,
         nextDueDate: customerInvoices.find((row) => Number(row.openAmount || 0) > 0)?.dueDate || null,
       };
-    }).filter((row) => row.customer && matches(row.customer)).sort((a, b) => b.sentDue - a.sentDue || b.balance - a.balance || String(a.customerId).localeCompare(String(b.customerId)));
+    }).filter((row) => row.customer && !row.customer.isWalkIn && matches(row.customer)).sort((a, b) => b.sentDue - a.sentDue || b.balance - a.balance || String(a.customerId).localeCompare(String(b.customerId)));
     const accounts = allAccounts.slice(skip, skip + take);
     // Every open invoice, most overdue and largest first, searched like the accounts, in pages.
     const queue = (invoices as any[])
@@ -1311,10 +1483,13 @@ export class ReceivablesService {
   async upsertCreditProfile(customerId: string, input: any, actorUserId: string) {
     const customer = await this.prisma.customer.findUnique({ where: { id: customerId } });
     if (!customer) throw new NotFoundException('Customer not found.');
-    const profile = await this.prisma.customerCreditProfile.upsert({
-      where: { customerId },
-      update: { creditLimit: Math.max(0, Number(input.creditLimit || 0)), defaultPaymentTerms: String(input.defaultPaymentTerms || ''), creditHold: !!input.creditHold, holdReason: String(input.holdReason || ''), collectionOwnerId: input.collectionOwnerId || null, updatedAt: new Date() },
-      create: { id: ulid(), customerId, creditLimit: Math.max(0, Number(input.creditLimit || 0)), defaultPaymentTerms: String(input.defaultPaymentTerms || ''), creditHold: !!input.creditHold, holdReason: String(input.holdReason || ''), collectionOwnerId: input.collectionOwnerId || null, updatedAt: new Date() },
+    const profile = await this.prisma.$transaction(async (tx) => {
+      const before = await tx.customerCreditProfile.findUnique({ where: { customerId }, select: { creditHold: true, holdReason: true } });
+      const why = input.creditHold ? await readOptionalReason(tx, 'credit_hold', input.holdReason) : null;
+      const data = { creditLimit: Math.max(0, Number(input.creditLimit || 0)), defaultPaymentTerms: String(input.defaultPaymentTerms || ''), creditHold: !!input.creditHold, holdReason: why?.text || '', collectionOwnerId: input.collectionOwnerId || null, updatedAt: new Date() };
+      const saved = await tx.customerCreditProfile.upsert({ where: { customerId }, update: data, create: { id: ulid(), customerId, ...data } });
+      if (why && (!before?.creditHold || before.holdReason !== why.text)) await saveReasonUse(tx, why, { entityType: 'Customer', entityId: customerId, actorUserId });
+      return saved;
     });
     await this.audit.record({ actorUserId, action: 'customer.credit_profile.update', entityType: 'Customer', entityId: customerId, summary: `Updated credit profile for ${customer.name}`, metadata: { creditLimit: profile.creditLimit, creditHold: profile.creditHold } });
     return profile;
@@ -1339,11 +1514,4 @@ export class ReceivablesService {
     await this.audit.record({ actorUserId, action: 'collection_task.complete', entityType: 'CollectionTask', entityId: id, summary: 'Completed collection task', metadata: { customerId: task.customerId } });
     return updated;
   }
-}
-
-/** A live cash order's paymentStatus follows its money reading (order-money.ts); others keep the invoice rule. */
-async function cashOrderStatusTx(tx: any, salesOrderId: string, order: { paymentMode: string; status: string }, fallback: string) {
-  if (order.paymentMode !== 'cash' || order.status === 'cancelled') return fallback;
-  const money = (await loadOrderMoney(tx, [salesOrderId])).get(salesOrderId);
-  return money ? cashPaymentStatus(money) : fallback;
 }

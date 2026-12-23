@@ -5,7 +5,8 @@ import { withSerializableRetry } from '../common/serializable-retry';
 // for many orders at once with a fixed number of queries, straight from the receipts,
 // allocations and credit notes (never from a stored total that could be stale):
 //
-//   bill      = the order's total now (after reductions and cancelled lines, with GST), less
+//   bill      = the order's total now (after reductions and cancelled lines, with GST, and with
+//               the freight, loading and unloading the customer pays), less
 //               goods returned before they were invoiced and not sent again (the invoice
 //               leaves those out; no credit note is made for them, so nothing counts twice)
 //   received  = receipt money that belongs to this order
@@ -27,8 +28,10 @@ export type OrderMoney = {
   salesOrderId: string;
   paymentMode: string;
   cancelled: boolean;
-  /** The order total as stored (after reductions and cancelled lines, with GST). */
+  /** The order total as stored (after reductions and cancelled lines, with GST and charges). */
   orderTotal: number;
+  /** Freight, loading and unloading inside orderTotal. */
+  chargesTotal: number;
   /** Goods returned before they were invoiced and not sent again: not billed, so not owed. */
   returnedBeforeInvoice: number;
   /** What the customer owes for: order total less goods returned before invoicing. */
@@ -53,7 +56,7 @@ export async function loadOrderMoney(db: any, orderIds: string[]): Promise<Map<s
   const ids = Array.from(new Set(orderIds.filter(Boolean)));
   if (!ids.length) return result;
   const [orders, invoices, payments, creditNotes]: any[] = await Promise.all([
-    db.salesOrder.findMany({ where: { id: { in: ids } }, select: { id: true, totalAmount: true, status: true, paymentMode: true } }),
+    db.salesOrder.findMany({ where: { id: { in: ids } }, select: { id: true, totalAmount: true, chargesTotal: true, status: true, paymentMode: true } }),
     db.salesInvoice.findMany({ where: { salesOrderId: { in: ids }, status: { not: 'void' } }, select: { id: true, salesOrderId: true } }),
     db.customerPayment.findMany({ where: { salesOrderId: { in: ids }, status: 'posted' }, select: { id: true, salesOrderId: true, amount: true, unappliedAmount: true, idempotencyKey: true, receivedAt: true } }),
     db.creditNote.findMany({ where: { salesOrderId: { in: ids }, status: 'issued' }, select: { id: true, salesOrderId: true, amount: true, refundMode: true } }),
@@ -117,7 +120,9 @@ export async function loadOrderMoney(db: any, orderIds: string[]): Promise<Map<s
     const sum = at(order.id);
     const cancelled = order.status === 'cancelled';
     const orderTotal = paise(order.totalAmount);
-    const returned = Math.min(orderTotal, returnedBefore.get(order.id) || 0);
+    // Goods that came back are not owed; the freight that took them there still is.
+    const charges = Math.min(orderTotal, paise(order.chargesTotal));
+    const returned = Math.min(orderTotal - charges, returnedBefore.get(order.id) || 0);
     const bill = orderTotal - returned;
     const received = sum.received - sum.refunded;
     const open = bill - sum.credits - received;
@@ -126,7 +131,7 @@ export async function loadOrderMoney(db: any, orderIds: string[]): Promise<Map<s
     const status: OrderMoney['status'] = cancelled ? 'cancelled' : balance <= 0 ? 'paid' : received > 0 || sum.credits > 0 ? 'part_paid' : 'not_paid';
     result.set(order.id, {
       salesOrderId: order.id, paymentMode: order.paymentMode, cancelled,
-      orderTotal: rupees(orderTotal), returnedBeforeInvoice: rupees(returned), bill: rupees(bill), advance: rupees(sum.advance), received: rupees(received), refunded: rupees(sum.refunded), credits: rupees(sum.credits),
+      orderTotal: rupees(orderTotal), chargesTotal: rupees(charges), returnedBeforeInvoice: rupees(returned), bill: rupees(bill), advance: rupees(sum.advance), received: rupees(received), refunded: rupees(sum.refunded), credits: rupees(sum.credits),
       balance: rupees(balance), extraPaid: rupees(extraPaid), hasInvoices: sum.invoices > 0, lastPaymentAt: sum.last, status,
     });
   }
@@ -142,6 +147,19 @@ export function cashPaymentStatus(money: OrderMoney): string {
   if (money.balance <= 0 && (money.bill > 0 || money.received > 0)) return 'paid';
   if (money.received > 0 || money.credits > 0) return money.hasInvoices ? 'partial' : 'advance';
   return money.hasInvoices ? 'awaiting_payment' : 'pending_cash';
+}
+
+/**
+ * The payment status to store on an order. A live cash order follows its money reading. A credit
+ * order follows its invoices (`fromInvoices`), which never carry the charges: with those still to
+ * pay it is not "paid" yet.
+ */
+export async function storedPaymentStatusTx(tx: any, salesOrderId: string, order: { paymentMode: string; status: string; chargesTotal?: unknown }, fromInvoices: string) {
+  if (order.status === 'cancelled') return fromInvoices;
+  if (order.paymentMode !== 'cash' && !(fromInvoices === 'paid' && Number(order.chargesTotal || 0) > 0)) return fromInvoices;
+  const money = (await loadOrderMoney(tx, [salesOrderId])).get(salesOrderId);
+  if (!money) return fromInvoices;
+  return order.paymentMode === 'cash' ? cashPaymentStatus(money) : money.balance > 0 ? 'partial' : 'paid';
 }
 
 /**

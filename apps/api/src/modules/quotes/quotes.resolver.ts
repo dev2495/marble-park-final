@@ -40,6 +40,11 @@ export class QuoteOutput {
   @Field(() => Number, { nullable: true })
   commercialTotal?: number;
 
+  @Field(() => GraphQLJSON, { nullable: true, description: 'Freight, loading and unloading the customer pays: [{ kind, label, amount }]. Already inside commercialTotal.' })
+  charges?: any;
+  @Field(() => Number, { nullable: true })
+  chargesTotal?: number;
+
   @Field({ nullable: true }) quoteDiscountMode?: string;
   @Field(() => Number, { nullable: true }) quoteDiscountValue?: number;
   @Field({ nullable: true }) pricingVersion?: string;
@@ -179,6 +184,9 @@ export class CreateQuoteInput {
   @Field(() => String, { nullable: true })
   architectId?: string;
 
+  @Field(() => String, { nullable: true, description: 'JSON [{ kind: freight | loading | unloading | other, label, amount }], GST already in. Left out on a revision: copied from the quote it revises.' })
+  charges?: string;
+
   @Field(() => Boolean, { nullable: true, description: 'Save an incomplete commercial draft without enabling send, PDF, share, approval, or conversion.' })
   saveAsDraft?: boolean;
 
@@ -220,6 +228,9 @@ export class UpdateQuoteInput {
 
   @Field(() => String, { nullable: true })
   architectId?: string;
+
+  @Field(() => String, { nullable: true, description: 'JSON [{ kind: freight | loading | unloading | other, label, amount }], GST already in. Left out: unchanged.' })
+  charges?: string;
 
   @Field(() => Boolean, { nullable: true, description: 'Keep incomplete pricing as a draft. Commercial actions still require valid MRP.' })
   saveAsDraft?: boolean;
@@ -281,6 +292,12 @@ export class CreateSalesOrderInput {
   @Field(() => String, { nullable: true, description: 'How the advance was paid: cash (default), upi, neft, rtgs, card, cheque, bank_transfer, other.' })
   advancePaymentMode?: string;
 
+  @Field(() => String, { nullable: true, description: 'Cheque number or UPI / UTR number of the advance. Needed for those modes.' })
+  advanceReference?: string;
+
+  @Field(() => String, { nullable: true, description: 'The day the advance came (yyyy-mm-dd), up to today. Cash is always today.' })
+  advanceReceivedAt?: string;
+
   @Field(() => String, { nullable: true, description: 'Bill-to of the order as JSON. Left out: copied from the quote. "null" or empty name: the customer.' })
   billTo?: string;
 
@@ -307,6 +324,9 @@ export class CreateDirectSalesOrderInput {
   @Field({ nullable: true }) idempotencyKey?: string;
   @Field({ nullable: true, description: 'gst (default) or non_gst, as on a quote' }) taxMode?: string;
   @Field({ nullable: true, description: 'How the advance was paid: cash (default), upi, neft, rtgs, card, cheque, bank_transfer, other.' }) advancePaymentMode?: string;
+  @Field({ nullable: true, description: 'Cheque number or UPI / UTR number of the advance. Needed for those modes.' }) advanceReference?: string;
+  @Field({ nullable: true, description: 'The day the advance came (yyyy-mm-dd), up to today. Cash is always today.' }) advanceReceivedAt?: string;
+  @Field({ nullable: true, description: 'JSON [{ kind: freight | loading | unloading | other, label, amount }], GST already in. Added to the order total.' }) charges?: string;
   @Field({ nullable: true, description: 'Who the order is made out to, as JSON. Null = the customer.' }) billTo?: string;
   @Field(() => Boolean, { nullable: true, description: 'Deliver complete only: part challans are refused unless an owner overrides.' }) deliverComplete?: boolean;
   @Field(() => String, { nullable: true, description: 'JSON [{ fromSalesOrderLineId, productId, quantity }]: held stock moved from other orders to this one in the same transaction. Permission reservations.move.' }) takeFrom?: string;

@@ -1,6 +1,7 @@
 /* eslint-disable */
 const React = require('react');
 const { Document, Page, Text, View, StyleSheet, Image, renderToBuffer } = require('@react-pdf/renderer');
+const { isAreaStock, areaText } = require('../packages/pricing-contract/box-quantity');
 
 // Long codes have no spaces; a hair-space break point after each separator
 // (and inside very long runs) lets them wrap inside their column.
@@ -123,7 +124,9 @@ function build({ order, settings }, requestUrl) {
       ...lines.map((line, index) => {
         const enteredRate = Number(line.enteredUnitCost || line.unitCost || 0);
         const known = enteredRate > 0 && String(line.costStatus || 'complete') !== 'missing';
-        const factor = Math.max(1, Number(line.rateUomFactor || 1));
+        // Stone reaches this page in sq ft with its rate per sq ft, so nothing is converted again.
+        const stone = isAreaStock(line.product);
+        const factor = stone ? 1 : Math.max(1, Number(line.rateUomFactor || 1));
         const baseQuantity = Number(line.orderedQuantity || 0);
         const displayQuantity = factor > 1 && baseQuantity % factor === 0 ? baseQuantity / factor : baseQuantity;
         const displayUom = factor > 1 && baseQuantity % factor === 0 ? (line.rateUom || line.unit || 'PC') : (line.unit || 'PC');
@@ -133,8 +136,8 @@ function build({ order, settings }, requestUrl) {
           e(Text, { style: s.c1 }, String(index + 1)),
           e(Text, { style: s.c2, hyphenationCallback: codeBreaks }, breakable(line.metadata?.internalCode || line.sku || '')),
           e(Text, { style: s.c3, hyphenationCallback: codeBreaks }, breakable([line.name, line.brand, line.finish].filter(Boolean).join(' · '))),
-          e(Text, { style: s.c4 }, `${displayQuantity} ${displayUom}`),
-          e(Text, { style: s.c5 }, known ? `${money(displayRate)} / ${displayUom}` : 'Pending supplier rate'),
+          e(Text, { style: s.c4 }, stone ? `${areaText(baseQuantity)} sq ft` : `${displayQuantity} ${displayUom}`),
+          e(Text, { style: s.c5 }, known ? `${money(displayRate)} / ${stone ? 'sq ft' : displayUom}` : 'Pending supplier rate'),
           e(Text, { style: s.c6 }, known ? money(lineValue) : 'Pending'),
         );
       }),

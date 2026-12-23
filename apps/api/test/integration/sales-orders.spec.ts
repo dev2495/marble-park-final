@@ -205,7 +205,7 @@ describe('sales orders: cancel, safety key, advance', () => {
   it('a direct order advance paid by UPI is recorded as UPI into the bank', async () => {
     const w = await h.world(admin, { stock: 5 });
     const order = (await admin.gql(DIRECT, { input: {
-      customerId: w.customer.id, ownerId: w.ownerId, paymentMode: 'cash', advanceAmount: 400, advancePaymentMode: 'upi',
+      customerId: w.customer.id, ownerId: w.ownerId, paymentMode: 'cash', advanceAmount: 400, advancePaymentMode: 'upi', advanceReference: 'HT-ADV',
       idempotencyKey: `HT-UPI-${stamp()}`, lines: JSON.stringify([w.line({ qty: 1 })]),
     } })).createDirectSalesOrder;
     const receipt = (await h.prisma.customerPayment.findFirst({ where: { salesOrderId: order.id } }))!;
@@ -219,7 +219,7 @@ describe('sales orders: cancel, safety key, advance', () => {
     const quote = await w.createQuote([w.line({ qty: 2 })]);
     const f = await w.quoteFulfillment(quote.id);
     const order = (await admin.gql(FROM_QUOTE, { input: {
-      quoteId: quote.id, paymentMode: 'cash', advanceAmount: 300, advancePaymentMode: 'neft', idempotencyKey: `HT-NEFT-${stamp()}`,
+      quoteId: quote.id, paymentMode: 'cash', advanceAmount: 300, advancePaymentMode: 'neft', advanceReference: 'HT-ADV', idempotencyKey: `HT-NEFT-${stamp()}`,
       lines: JSON.stringify([{ quoteLineId: f.lines[0].id, quantity: 1 }]),
     } })).createSalesOrderFromQuote;
     expect((await h.prisma.customerPayment.findFirst({ where: { salesOrderId: order.id } }))!.paymentMode).toBe('neft');
@@ -292,7 +292,7 @@ describe('cancelling a quote with an advance on its order (review fix R7)', () =
     const quote = await w.createQuote([w.line({ qty: 2 })]);
     const f = await w.quoteFulfillment(quote.id);
     const order = (await admin.gql(FROM_QUOTE, { input: {
-      quoteId: quote.id, paymentMode: 'cash', advanceAmount: 500, advancePaymentMode: 'upi', idempotencyKey: `HT-R7-${stamp()}`,
+      quoteId: quote.id, paymentMode: 'cash', advanceAmount: 500, advancePaymentMode: 'upi', advanceReference: 'HT-ADV', idempotencyKey: `HT-R7-${stamp()}`,
       lines: JSON.stringify([{ quoteLineId: f.lines[0].id, quantity: 2 }]),
     } })).createSalesOrderFromQuote;
     const CANCEL_QUOTE = `mutation($id: ID!, $reason: String!) { cancelQuote(id: $id, reason: $reason) { id status } }`;

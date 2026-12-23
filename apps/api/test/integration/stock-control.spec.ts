@@ -1,5 +1,5 @@
 import { Harness, Session, stamp } from '../harness';
-import { expectStockBooksAgree, orderLines, lotsAt, createCount, approveCount, sumBy } from '../stock-helpers';
+import { expectStockBooksAgree, orderLines, lotsAt, createCount, approveCount, sumBy, transitionTransfer } from '../stock-helpers';
 
 /** Stock lane B3, B6, B7, B8, B12, B14: counts, periods, purchase orders, whole numbers, double posting. */
 describe('stock: counts, periods, purchase orders and double posting', () => {
@@ -73,7 +73,7 @@ describe('stock: counts, periods, purchase orders and double posting', () => {
       await admin.gql(`mutation($id: ID!, $action: String!) { transitionStockTransfer(id: $id, action: $action) }`, { id: t.id, action: 'receive' });
     }
     for (const t of await h.prisma.stockTransfer.findMany({ where: { status: { in: ['submitted', 'approved'] } } })) {
-      await admin.gql(`mutation($id: ID!, $action: String!) { transitionStockTransfer(id: $id, action: $action) }`, { id: t.id, action: 'cancel' });
+      await transitionTransfer(admin, t.id, 'cancel');
     }
     const [lot] = await lotsAt(h, w.product.id, w.location.id);
     const count = await createCount(admin, { locationId: w.location.id, countType: 'monthly', periodKey: last, lines: [{ productId: w.product.id, lotId: lot.lotId, countedQuantity: 5 }] });

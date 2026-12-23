@@ -386,7 +386,7 @@ export default function UsersPage() {
                 <div className="rounded-r4 border border-[var(--line)] p-3">
                   <p className="flex items-center gap-2 text-sm font-semibold text-[var(--ink)]"><KeyRound className="h-4 w-4 text-[var(--warning)]" />Reset password</p>
                   <div className="mt-2 flex gap-2">
-                    <Input value={resetPassword} onChange={(event) => setResetPassword(event.target.value)} placeholder="New password, 12+ characters" />
+                    <Input value={resetPassword} onChange={(event) => setResetPassword(event.target.value)} aria-label="New password for this person" placeholder="New password, 12+ characters" />
                     <Button type="button" variant="outline" onClick={() => setResetPassword(generatePassword())}>Generate</Button>
                     {resetPassword ? <Button type="button" variant="ghost" title="Copy password" onClick={() => navigator.clipboard?.writeText(resetPassword)}><Copy className="h-4 w-4" /></Button> : null}
                     <Button type="button" disabled={resetPassword.length < 12 || updating || locked} onClick={submitResetPassword}>Apply</Button>

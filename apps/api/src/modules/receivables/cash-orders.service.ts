@@ -8,15 +8,15 @@ import { isPrivileged, type SessionUser } from '../auth/session-context';
 import { indianMobile } from '../common/phone';
 import { withSerializableRetry } from '../common/serializable-retry';
 import { ADVANCE_KEY_PREFIX, loadOrderMoney, resyncCashPaymentStatuses, type OrderMoney } from './order-money';
-import { ReceivablesService, assertSamePayment, refundEntries } from './receivables.service';
-import { dayText, indiaDay, paymentDate } from './payment-date';
+import { ReceivablesService, correctionRefusal, refundEntries } from './receivables.service';
+import { PaymentRequestsService } from './payment-requests.service';
+import { dayText, indiaDay, paymentDate, paymentMode, paymentReference } from './payment-date';
 
 // Cash orders: the customer pays the shop for the order (advance, then the rest), unlike
 // credit orders that are billed and collected on the customer's account. This service is
 // the money side of a cash order: its ledger, the "payment due" lists, payments recorded
 // from the order, and reminders / promises to pay (kept as order audit events).
 
-export const PAYMENT_MODES = ['cash', 'upi', 'neft', 'rtgs', 'card', 'cheque', 'bank_transfer', 'other'];
 export const REMINDER_ACTION = 'order.payment_reminder';
 export const PROMISE_ACTION = 'order.payment_promise';
 const REMINDER_CHANNELS = ['whatsapp', 'call'];
@@ -47,7 +47,7 @@ function indiaMonthStart(now = new Date()) {
 @Injectable()
 export class CashOrdersService implements OnApplicationBootstrap {
   private readonly logger = new Logger(CashOrdersService.name);
-  constructor(private prisma: PrismaService, private audit: AuditService, private receivables: ReceivablesService) {}
+  constructor(private prisma: PrismaService, private audit: AuditService, private receivables: ReceivablesService, private requests: PaymentRequestsService) {}
 
   /**
    * At every API start, re-check each live cash order's stored paymentStatus against its money
@@ -82,9 +82,11 @@ export class CashOrdersService implements OnApplicationBootstrap {
     const linesBy = new Map((lines as any[]).map((row) => [row.salesOrderId, row._sum || {}]));
     for (const id of orderIds) {
       const sum: any = linesBy.get(id) || {};
-      const ordered = Number(sum.orderedQuantity || 0);
-      const sent = Number(sum.dispatchedQuantity || 0);
-      const delivered = Number(sum.deliveredQuantity || 0);
+      // Two decimals: sums of sq ft must compare equal whatever order they were added in.
+      const two = (value: unknown) => Math.round(Number(value || 0) * 100) / 100;
+      const ordered = two(sum.orderedQuantity);
+      const sent = two(sum.dispatchedQuantity);
+      const delivered = two(sum.deliveredQuantity);
       const stage: Stage = ordered > 0 && delivered >= ordered ? 'delivered' : ordered > 0 && sent >= ordered ? 'dispatched' : sent > 0 ? 'part_dispatched' : 'not_dispatched';
       const challan: any = challanBy.get(id);
       result.set(id, { stage, firstDispatchedAt: challan?._min?.dispatchedAt || null, deliveredAt: challan?._max?.deliveredAt || null });
@@ -119,7 +121,7 @@ export class CashOrdersService implements OnApplicationBootstrap {
   }
 
   private moneyFields(money: OrderMoney) {
-    return { bill: money.bill, orderTotal: money.orderTotal, returnedBeforeInvoice: money.returnedBeforeInvoice, advance: money.advance, received: money.received, refunded: money.refunded, credits: money.credits, balance: money.balance, extraPaid: money.extraPaid, moneyStatus: money.status, lastPaymentAt: iso(money.lastPaymentAt) };
+    return { bill: money.bill, orderTotal: money.orderTotal, chargesTotal: money.chargesTotal, returnedBeforeInvoice: money.returnedBeforeInvoice, advance: money.advance, received: money.received, refunded: money.refunded, credits: money.credits, balance: money.balance, extraPaid: money.extraPaid, moneyStatus: money.status, lastPaymentAt: iso(money.lastPaymentAt) };
   }
 
   /**
@@ -155,9 +157,17 @@ export class CashOrdersService implements OnApplicationBootstrap {
     const users: any[] = people.length ? await this.prisma.user.findMany({ where: { id: { in: people } }, select: { id: true, name: true } }) : [];
     const nameOf = new Map(users.map((row) => [row.id, row.name]));
 
-    type Row = { id: string; at: string; kind: string; title: string; detail: string; amount: number; effect: number; by: string | null; paymentId?: string | null; receiptNumber?: string | null; paymentMode?: string | null; reference?: string | null; status?: string; posted?: string };
+    const [corrections, requests] = await Promise.all([this.receivables.paymentChanges(ownIds), this.requests.onOrders([order.id], user)]);
+    const changesOf = (id: string) => corrections.filter((row) => row.paymentId === id);
+    const mayCorrect = hasPermission(user, 'payments.manage');
+    /** The receipt as the correction form needs it, only for people who may correct it. */
+    const correctable = (payment: any) => (mayCorrect && !correctionRefusal(payment)
+      ? { id: payment.id, receiptNumber: payment.receiptNumber, amount: Number(payment.amount), paymentMode: payment.paymentMode, reference: payment.reference, notes: payment.notes, receivedAt: iso(payment.receivedAt), updatedAt: iso(payment.updatedAt) }
+      : null);
+
+    type Row = { changes?: any[]; correctable?: any; id: string; at: string; kind: string; title: string; detail: string; amount: number; effect: number; by: string | null; paymentId?: string | null; receiptNumber?: string | null; paymentMode?: string | null; reference?: string | null; status?: string; posted?: string };
     const rows: Row[] = [];
-    rows.push({ id: `bill:${order.id}`, at: iso(order.createdAt)!, kind: 'bill', title: 'Order value', detail: `${order.orderNumber} · with GST`, amount: Number(order.totalAmount || 0), effect: paise(order.totalAmount), by: owner?.name || null });
+    rows.push({ id: `bill:${order.id}`, at: iso(order.createdAt)!, kind: 'bill', title: 'Order value', detail: [order.orderNumber, 'with GST', money.chargesTotal > 0 ? `${(order.charges as any[] || []).map((row) => `${row.label} ₹${Number(row.amount).toLocaleString('en-IN')}`).join(', ')} included` : null].filter(Boolean).join(' · '), amount: Number(order.totalAmount || 0), effect: paise(order.totalAmount), by: owner?.name || null });
     if (money.returnedBeforeInvoice > 0) {
       const lastReturn: any = await this.prisma.returnOrder.findFirst({ where: { salesOrderId: order.id, status: { not: 'cancelled' } }, orderBy: { createdAt: 'desc' }, select: { returnNumber: true, receivedAt: true, createdAt: true } });
       rows.push({ id: `rbi:${order.id}`, at: iso(lastReturn?.receivedAt || lastReturn?.createdAt || order.updatedAt)!, kind: 'credit', title: 'Returned before invoice', detail: `Goods taken back before billing${lastReturn?.returnNumber ? ` · ${lastReturn.returnNumber}` : ''}. Not billed, not owed.`, amount: money.returnedBeforeInvoice, effect: -paise(money.returnedBeforeInvoice), by: null });
@@ -167,14 +177,15 @@ export class CashOrdersService implements OnApplicationBootstrap {
     for (const payment of ownPayments as any[]) {
       const isAdvance = String(payment.idempotencyKey || '') === `${ADVANCE_KEY_PREFIX}${order.id}`;
       const meta = (payment.metadata || {}) as any;
-      const base = { paymentId: payment.id, receiptNumber: payment.receiptNumber, paymentMode: payment.paymentMode, reference: payment.reference || null, by: nameOf.get(payment.createdBy) || null, posted: iso(payment.createdAt)! };
+      const waited = meta.cashRequest;
+      const base = { changes: changesOf(payment.id), correctable: correctable(payment), paymentId: payment.id, receiptNumber: payment.receiptNumber, paymentMode: payment.paymentMode, reference: payment.reference || null, by: nameOf.get(payment.createdBy) || null, posted: iso(payment.createdAt)! };
       const title = isAdvance ? 'Advance received' : meta.splitFrom ? 'Payment moved from another order' : 'Payment received';
       if (payment.status === 'void') {
-        rows.push({ id: `pay:${payment.id}`, at: iso(payment.receivedAt)!, kind: 'void', title: `${title} (voided)`, detail: `${payment.receiptNumber}${meta.voidReason ? ` · ${meta.voidReason}` : ''}`, amount: Number(payment.amount || 0), effect: 0, status: 'void', ...base });
+        rows.push({ id: `pay:${payment.id}`, at: iso(payment.receivedAt)!, kind: 'void', title: `${title} (cancelled)`, detail: `${payment.receiptNumber}${meta.voidReason ? ` · ${meta.voidReason}` : ''}`, amount: Number(payment.amount || 0), effect: 0, status: 'void', ...base });
         continue;
       }
       const counted = paise(payment.amount) - (elsewhereBy.get(payment.id) || 0);
-      rows.push({ id: `pay:${payment.id}`, at: iso(payment.receivedAt)!, kind: isAdvance ? 'advance' : 'payment', title, detail: [payment.receiptNumber, payment.notes && !isAdvance ? payment.notes : null, meta.backdated ? `Backdated, entered ${indiaDay(payment.createdAt)}: ${meta.backdated.reason}` : null].filter(Boolean).join(' · '), amount: counted / 100, effect: -counted, status: 'posted', ...base });
+      rows.push({ id: `pay:${payment.id}`, at: iso(payment.receivedAt)!, kind: isAdvance ? 'advance' : 'payment', title, detail: [payment.receiptNumber, payment.notes && !isAdvance ? payment.notes : null, waited ? `Taken by ${waited.takenByName || 'a colleague'} on ${indiaDay(waited.takenAt)}, confirmed by the office` : null, meta.backdated ? `Entered ${indiaDay(payment.createdAt)}${meta.backdated.reason ? `: ${meta.backdated.reason}` : ''}` : null].filter(Boolean).join(' · '), amount: counted / 100, effect: -counted, status: 'posted', ...base });
       if (elsewhereBy.get(payment.id)) rows.push({ id: `moved:${payment.id}`, at: iso(payment.updatedAt)!, kind: 'note', title: 'Part used on another order', detail: `${payment.receiptNumber}: ${(elsewhereBy.get(payment.id)! / 100).toFixed(2)} applied to another order's invoice`, amount: 0, effect: 0, by: null });
       // An advance shows no notes, so a part moved away gets its own line.
       if (isAdvance) (Array.isArray(meta.splits) ? meta.splits : []).filter((row: any) => !row.returned).forEach((row: any) => rows.push({ id: `split:${row.paymentId}`, at: row.at || iso(payment.updatedAt)!, kind: 'note', title: 'Part moved to another order', detail: `${Number(row.amount).toFixed(2)} of ${payment.receiptNumber} moved to ${row.toOrderNumber || 'the customer account'} as ${row.receiptNumber}`, amount: 0, effect: 0, by: null }));
@@ -219,7 +230,9 @@ export class CashOrdersService implements OnApplicationBootstrap {
       stage: st.stage, firstDispatchedAt: iso(st.firstDispatchedAt), deliveredAt: iso(st.deliveredAt),
       ledger, ledgerBalance: running / 100,
       lastReminder: follow.get(order.id)?.lastReminder || null, reminderCount: follow.get(order.id)?.reminderCount || 0, promise: follow.get(order.id)?.promise || null,
-      canRecordPayment: hasPermission(user, 'payments.manage') && order.paymentMode === 'cash' && order.status !== 'cancelled',
+      canRecordPayment: hasPermission(user, 'payments.record') && order.status !== 'cancelled',
+      // Money entered but not confirmed: shown, never counted. Refused money stays in sight for whoever entered it.
+      cashWaiting: requests.filter((row) => row.status === 'waiting'), cashNotReceived: requests.filter((row) => row.status === 'not_received'),
       canRemind: REMINDER_ROLES.includes(user.role) && order.status !== 'cancelled',
     };
   }
@@ -264,6 +277,8 @@ export class CashOrdersService implements OnApplicationBootstrap {
     const customerBy = new Map((customers as any[]).map((row) => [row.id, row]));
     const ownerBy = new Map((owners as any[]).map((row) => [row.id, row]));
     const now = new Date();
+    const waitingRows = await this.requests.onOrders(ids, user, ['waiting']);
+    const waitingOn = (id: string) => money2(waitingRows.filter((row) => row.order?.id === id).reduce((sum, row) => sum + row.amount, 0));
     const all = due.map((order) => {
       const money = moneyMap.get(order.id)!;
       const st = stages.get(order.id)!;
@@ -273,7 +288,7 @@ export class CashOrdersService implements OnApplicationBootstrap {
       return {
         salesOrderId: order.id, orderNumber: order.orderNumber, createdAt: iso(order.createdAt), paymentStatus: order.paymentStatus, paymentTerms: order.paymentTerms || '',
         customer, billToLabel: documentParty(order, customer).label, whatsappNumber: mobile ? `91${mobile}` : null,
-        owner: ownerBy.get(order.ownerId) || null, ...this.moneyFields(money),
+        owner: ownerBy.get(order.ownerId) || null, ...this.moneyFields(money), cashWaiting: waitingOn(order.id),
         stage: st.stage, firstDispatchedAt: iso(st.firstDispatchedAt), deliveredAt: iso(st.deliveredAt),
         daysSinceDispatch: st.firstDispatchedAt ? Math.max(0, Math.floor((now.getTime() - new Date(st.firstDispatchedAt).getTime()) / DAY)) : null,
         lastReminder: f?.lastReminder || null, reminderCount: f?.reminderCount || 0, promise: f?.promise || null,
@@ -320,52 +335,48 @@ export class CashOrdersService implements OnApplicationBootstrap {
         collectedToday: sum(onCash.filter((row) => new Date(row.receivedAt) >= dayStart)), collectedThisMonth: sum(onCash),
       },
       owners: Array.from(new Map(all.filter((row) => row.owner).map((row) => [row.owner!.id, row.owner])).values()).sort((a: any, b: any) => String(a.name).localeCompare(String(b.name))),
-      canRecordPayment: hasPermission(user, 'payments.manage'),
+      canRecordPayment: hasPermission(user, 'payments.record'),
       canRemind: REMINDER_ROLES.includes(user.role),
     };
   }
 
   /**
-   * A payment taken against a cash order, from the order page or a due list. Never more than
-   * the balance (read and written in one serializable transaction); a repeated key returns
-   * the first receipt.
+   * A payment taken against an order, from the order page or a due list. Never more than the balance
+   * (read and written in one serializable transaction); a repeated key returns the first result.
+   * Money from someone who may not confirm it waits instead of counting (payment-requests.service.ts).
    */
-  async recordOrderPayment(input: { salesOrderId: string; amount: number; paymentMode: string; reference?: string | null; receivedAt?: string | null; backdateReason?: string | null; notes?: string | null; idempotencyKey: string }, user: SessionUser) {
+  async recordOrderPayment(input: { salesOrderId: string; amount: number; paymentMode: string; reference?: string | null; receivedAt?: string | null; notes?: string | null; idempotencyKey: string }, user: SessionUser) {
     const key = String(input.idempotencyKey || '').trim();
     if (key.length < 8) throw new BadRequestException('Missing payment key. Close the form and try again.');
-    const mode = String(input.paymentMode || '').trim().toLowerCase();
-    if (!PAYMENT_MODES.includes(mode)) throw new BadRequestException('Choose how the customer paid.');
+    const mode = paymentMode(input.paymentMode);
     const amount = money2(Number(input.amount || 0));
     if (!Number.isFinite(amount) || amount <= 0) throw new BadRequestException('Enter the amount received.');
-    const reference = String(input.reference || '').trim().slice(0, 120);
-    if (['upi', 'neft', 'rtgs', 'cheque', 'bank_transfer'].includes(mode) && !reference) throw new BadRequestException(mode === 'cheque' ? 'Enter the cheque number.' : 'Enter the payment reference (UPI / UTR number).');
-    const date = paymentDate(input.receivedAt, input.backdateReason);
-    let created = false;
-    const payment = await withSerializableRetry(() => this.prisma.$transaction(async (tx) => {
-      created = false;
-      const existing = await tx.customerPayment.findUnique({ where: { idempotencyKey: key } });
-      if (existing) {
-        if (existing.salesOrderId !== input.salesOrderId) throw new BadRequestException('This payment key was already used for another order.');
-        return assertSamePayment(existing, { customerId: existing.customerId, salesOrderId: input.salesOrderId, paymentMode: mode, amount, reference });
-      }
+    const reference = paymentReference(mode, input.reference);
+    const date = paymentDate(input.receivedAt, mode);
+    const { payment, request, created } = await withSerializableRetry(() => this.prisma.$transaction(async (tx) => {
       const order = await this.orderFor(input.salesOrderId, user, tx);
-      if (order.paymentMode !== 'cash') throw new BadRequestException(`${order.orderNumber} is a credit order. Record its payment on the customer account.`);
+      const entry = {
+        customerId: order.customerId, salesOrderId: order.id, paymentMode: mode, amount, reference, receivedAt: date.receivedAt, backdated: date.backdated,
+        notes: String(input.notes || '').trim().slice(0, 2000), autoAllocate: true, idempotencyKey: key, source: 'order_money',
+      };
+      const repeated = await this.requests.repeatedTx(tx, entry);
+      if (repeated) return repeated;
       if (order.status === 'cancelled') throw new BadRequestException(`${order.orderNumber} is cancelled. Nothing is due on it.`);
       const money = (await loadOrderMoney(tx, [order.id])).get(order.id)!;
       if (money.balance <= 0) throw new BadRequestException(`${order.orderNumber} is already paid in full.`);
       if (paise(amount) > paise(money.balance)) throw new BadRequestException(`That is more than the balance due (₹${money.balance.toLocaleString('en-IN')}). Record the extra on the customer account instead.`);
-      const row = await this.receivables.recordCustomerPaymentTx(tx, {
-        customerId: order.customerId, salesOrderId: order.id, paymentMode: mode, amount, reference, receivedAt: date.receivedAt, backdated: date.backdated,
-        notes: String(input.notes || '').trim().slice(0, 2000), autoAllocate: true, idempotencyKey: key,
-      }, user.id);
-      await tx.customerPayment.update({ where: { id: row.id }, data: { metadata: { ...((row.metadata as any) || {}), source: 'order_money' } } });
-      created = true;
-      return row;
+      const waiting = (await this.requests.waitsTx(tx, mode, user.id)) ? await this.requests.waitingOnOrderTx(tx, order.id) : 0;
+      if (paise(amount) + paise(waiting) > paise(money.balance)) throw new BadRequestException(`₹${waiting.toLocaleString('en-IN')} is already waiting for the office on ${order.orderNumber}, and only ₹${money.balance.toLocaleString('en-IN')} is due. Withdraw that one first if it was wrong.`);
+      return this.requests.takeTx(tx, entry, user.id);
     }, { isolationLevel: 'Serializable', timeout: 30000 }));
-    if (created) {
+    if (created && payment) {
       await this.audit.record({ actorUserId: user.id, action: 'payment.post', entityType: 'CustomerPayment', entityId: payment.id, summary: `Posted receipt ${payment.receiptNumber} against order`, metadata: { customerId: payment.customerId, salesOrderId: payment.salesOrderId, amount: payment.amount, paymentMode: payment.paymentMode, source: 'order_money' } });
     }
-    return { payment: { id: payment.id, receiptNumber: payment.receiptNumber, amount: Number(payment.amount), paymentMode: payment.paymentMode, reference: payment.reference, receivedAt: iso(payment.receivedAt) }, order: await this.orderMoney(input.salesOrderId, user) };
+    return {
+      payment: payment ? { id: payment.id, receiptNumber: payment.receiptNumber, amount: Number(payment.amount), paymentMode: payment.paymentMode, reference: payment.reference, receivedAt: iso(payment.receivedAt) } : null,
+      request: request && !payment ? { id: request.id, status: request.status, amount: Number(request.amount) } : null,
+      order: await this.orderMoney(input.salesOrderId, user),
+    };
   }
 
   /** An order follow-up (reminder or promise) as an audit event, written once per key. */

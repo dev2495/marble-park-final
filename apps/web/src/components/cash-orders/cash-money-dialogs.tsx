@@ -2,14 +2,15 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { gql, useMutation } from '@apollo/client';
-import { CalendarCheck, CheckCircle2, FileText, MessageCircle, Receipt } from 'lucide-react';
+import { CalendarCheck, CheckCircle2, Clock, FileText, MessageCircle } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Field } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { describeApolloError } from '@/lib/apollo-errors';
-import { PAYMENT_MODES, dayLabel, indiaToday, receiptMessage, reminderMessage, requestKey, rupees, whatsappHref } from '@/lib/payment-reminder';
+import { dayLabel, exactRupees, indiaToday, receiptMessage, reminderMessage, requestKey, rupees, whatsappHref } from '@/lib/payment-reminder';
+import { PaymentFields, emptyPayment, paymentButton, paymentInput, paymentIssue, paymentOutcome, paymentWaits, usePaymentRules, type PaymentDraft } from './payment-fields';
 
 // The three things staff do on a cash order that still owes money: take a payment, send a
 // WhatsApp reminder from their own phone, and note when the customer promised to pay.
@@ -24,6 +25,10 @@ export type CashTarget = {
   received: number;
   credits?: number;
   balance: number;
+  /** Freight, loading and unloading inside the bill. */
+  chargesTotal?: number;
+  /** Entered but not confirmed by the office yet. */
+  cashWaiting?: number;
 };
 
 const RECORD_ORDER_PAYMENT = gql`mutation RecordOrderPayment($input: OrderPaymentInput!) { recordOrderPayment(input: $input) }`;
@@ -39,8 +44,8 @@ function MoneyStrip({ target }: { target: CashTarget }) {
     <div className="grid grid-cols-3 gap-px overflow-hidden rounded-xl border border-[var(--line)] bg-[var(--line)] text-center">
       {[['Bill', target.bill, ''], ['Received', target.received, 'text-[var(--success-fg)]'], ['Balance due', target.balance, 'text-[var(--danger-fg)]']].map(([label, value, tone]) => (
         <div key={String(label)} className="bg-[var(--surface)] px-2 py-2.5">
-          <p className="text-[11px] font-black uppercase tracking-[0.1em] text-[var(--ink-4)]">{label}</p>
-          <p className={`mt-0.5 text-base font-black tabular-nums ${tone || 'text-[var(--ink)]'}`}>{rupees(value)}</p>
+          <p className="text-[13px] font-medium text-[var(--ink-4)]">{label}</p>
+          <p className={`mt-0.5 text-base font-bold tabular-nums ${tone || 'text-[var(--ink)]'}`}>{rupees(value)}</p>
         </div>
       ))}
     </div>
@@ -49,40 +54,36 @@ function MoneyStrip({ target }: { target: CashTarget }) {
 
 /** Record a payment against the order. Prefilled with the balance; one key per opened form. */
 export function RecordPaymentDialog({ target, onClose, onDone }: { target: CashTarget | null; onClose: () => void; onDone: (result: any) => void | Promise<void> }) {
-  const [amount, setAmount] = useState('');
-  const [mode, setMode] = useState('cash');
-  const [reference, setReference] = useState('');
-  const [receivedAt, setReceivedAt] = useState(indiaToday());
-  const [backdateReason, setBackdateReason] = useState('');
+  const [draft, setDraft] = useState<PaymentDraft>(emptyPayment());
   const [notes, setNotes] = useState('');
   const [error, setError] = useState('');
   const [key, setKey] = useState('');
   const [done, setDone] = useState<any>(null);
   const [record, state] = useMutation(RECORD_ORDER_PAYMENT);
+  const rules = usePaymentRules();
+  // Money already with the office is still shown as due, but should not be entered a second time.
+  const waiting = Number(target?.cashWaiting || 0);
 
   useEffect(() => {
     if (!target) return;
-    setAmount(String(Math.round(Number(target.balance || 0) * 100) / 100));
-    setMode('cash'); setReference(''); setReceivedAt(indiaToday()); setBackdateReason(''); setNotes(''); setError(''); setDone(null);
+    setDraft(emptyPayment(Math.max(0, Math.round((Number(target.balance || 0) - Number(target.cashWaiting || 0)) * 100) / 100) || ''));
+    setNotes(''); setError(''); setDone(null);
     setKey(requestKey(`order-pay:${target.salesOrderId}`));
   }, [target]);
 
-  const modeInfo = PAYMENT_MODES.find((row) => row.value === mode);
-  const value = Number(amount || 0);
+  const value = Number(draft.amount || 0);
   const tooMuch = target ? value > Number(target.balance) + 0.001 : false;
-  const backdated = Boolean(receivedAt) && receivedAt < indiaToday();
   const left = target ? Math.max(0, Math.round((Number(target.balance) - value) * 100) / 100) : 0;
+  const waits = paymentWaits(rules, draft.mode);
 
   async function submit(event: React.FormEvent) {
     event.preventDefault();
     if (!target) return;
-    setError('');
-    if (!(value > 0)) { setError('Enter the amount received.'); return; }
-    if (tooMuch) { setError(`That is more than the balance due (${rupees(target.balance)}).`); return; }
-    if (modeInfo?.needsReference && !reference.trim()) { setError(`Enter the ${modeInfo.referenceLabel?.toLowerCase() || 'reference'}.`); return; }
-    if (backdated && backdateReason.trim().length < 3) { setError('Write why this payment is being entered late.'); return; }
+    const issue = paymentIssue(draft, Number(target.balance));
+    setError(issue);
+    if (issue) return;
     try {
-      const result = (await record({ variables: { input: { salesOrderId: target.salesOrderId, amount: value, paymentMode: mode, reference: reference.trim() || null, receivedAt, backdateReason: backdated ? backdateReason.trim() : null, notes: notes.trim() || null, idempotencyKey: key } } })).data?.recordOrderPayment;
+      const result = (await record({ variables: { input: { salesOrderId: target.salesOrderId, ...paymentInput(draft), notes: notes.trim() || null, idempotencyKey: key } } })).data?.recordOrderPayment;
       setDone(result);
       await onDone(result);
     } catch (failure) {
@@ -97,60 +98,48 @@ export function RecordPaymentDialog({ target, onClose, onDone }: { target: CashT
   return (
     <Dialog open={Boolean(target)} onOpenChange={(open) => { if (!open) onClose(); }} dismissOnOverlay={false}>
       <DialogContent showClose className="max-w-lg">
-        {target && done ? (
+        {target && done && !receipt ? (
+          <div className="space-y-4">
+            <DialogHeader>
+              <DialogTitle className="flex items-center gap-2"><Clock className="h-5 w-5 text-[var(--warning-fg)]" aria-hidden="true" />Sent to the office</DialogTitle>
+              <DialogDescription>{exactRupees(done.request?.amount)} for {target.orderNumber} waits until someone in the office confirms it.</DialogDescription>
+            </DialogHeader>
+            <p className="text-sm text-[var(--ink-2)]">Hand over the money. {target.orderNumber} still shows {rupees(after?.balance || 0)} to pay until then. You will be told when it is confirmed, and the receipt is made at that moment.</p>
+            <DialogFooter><Button type="button" className="min-h-11" onClick={onClose}>Done</Button></DialogFooter>
+          </div>
+        ) : target && done ? (
           <div className="space-y-4">
             <DialogHeader>
               <DialogTitle className="flex items-center gap-2"><CheckCircle2 className="h-5 w-5 text-[var(--success-fg)]" aria-hidden="true" />Payment recorded</DialogTitle>
-              <DialogDescription>Receipt {receipt?.receiptNumber} · {rupees(receipt?.amount)} for {target.orderNumber}.</DialogDescription>
+              <DialogDescription>Receipt {receipt?.receiptNumber}, {exactRupees(receipt?.amount)} for {target.orderNumber}.</DialogDescription>
             </DialogHeader>
-            <div className="rounded-xl border border-[var(--line)] bg-[var(--bg-soft)] p-4 text-center">
-              <p className="text-xs font-black uppercase tracking-[0.12em] text-[var(--ink-4)]">{Number(after?.balance || 0) > 0 ? 'Still due' : 'Fully paid'}</p>
-              <p className={`mt-1 text-3xl font-black tabular-nums ${Number(after?.balance || 0) > 0 ? 'text-[var(--danger-fg)]' : 'text-[var(--success-fg)]'}`}>{rupees(after?.balance || 0)}</p>
+            <div className="rounded-xl bg-[var(--bg-soft)] p-4 text-center">
+              <p className="text-sm font-medium text-[var(--ink-3)]">{Number(after?.balance || 0) > 0 ? 'Still to pay' : 'Fully paid'}</p>
+              <p className={`mt-1 text-3xl font-bold tabular-nums ${Number(after?.balance || 0) > 0 ? 'text-[var(--danger-fg)]' : 'text-[var(--success-fg)]'}`}>{rupees(after?.balance || 0)}</p>
             </div>
             <DialogFooter className="sm:justify-between">
               <div className="flex flex-col gap-2 sm:flex-row">
-                <Button asChild variant="outline"><a href={`/api/pdf/receipt/${receipt?.id}`} target="_blank" rel="noreferrer"><FileText className="mr-2 h-4 w-4" aria-hidden="true" />Receipt PDF</a></Button>
-                <Button asChild variant="outline"><a href={whatsappHref(target.whatsappNumber, shareText)} target="_blank" rel="noreferrer"><MessageCircle className="mr-2 h-4 w-4" aria-hidden="true" />Send on WhatsApp</a></Button>
+                <Button asChild variant="outline" className="min-h-11"><a href={`/api/pdf/receipt/${receipt?.id}`} target="_blank" rel="noreferrer"><FileText className="mr-2 h-4 w-4" aria-hidden="true" />Receipt PDF</a></Button>
+                <Button asChild variant="outline" className="min-h-11"><a href={whatsappHref(target.whatsappNumber, shareText)} target="_blank" rel="noreferrer"><MessageCircle className="mr-2 h-4 w-4" aria-hidden="true" />Send on WhatsApp</a></Button>
               </div>
-              <Button type="button" onClick={onClose}>Done</Button>
+              <Button type="button" className="min-h-11" onClick={onClose}>Done</Button>
             </DialogFooter>
           </div>
         ) : target ? (
           <form onSubmit={submit} className="space-y-4">
             <DialogHeader>
-              <DialogTitle>Record payment · {target.orderNumber}</DialogTitle>
-              <DialogDescription>{target.billToLabel || target.customer?.name || 'Customer'}</DialogDescription>
+              <DialogTitle>Record a payment</DialogTitle>
+              <DialogDescription>{target.billToLabel || target.customer?.name || 'Customer'}, {target.orderNumber}. Still to pay {exactRupees(target.balance)}{waiting > 0 ? `, of which ${exactRupees(waiting)} is waiting for the office` : ''}.</DialogDescription>
             </DialogHeader>
-            <MoneyStrip target={target} />
-            <Field label="Amount received (₹)" required hint={tooMuch ? undefined : left > 0 ? `${rupees(left)} will still be due.` : 'This clears the order.'} error={tooMuch ? `More than the balance due (${rupees(target.balance)}).` : undefined}>
-              <Input type="number" inputMode="decimal" min="0.01" step="0.01" value={amount} onChange={(event) => setAmount(event.target.value)} className="h-12 text-xl font-black tabular-nums" data-autofocus />
-            </Field>
-            <fieldset>
-              <legend className="mb-1.5 text-sm font-semibold text-[var(--ink-2)]">Paid by</legend>
-              <div className="grid grid-cols-4 gap-2">
-                {PAYMENT_MODES.map((row) => (
-                  <button key={row.value} type="button" aria-pressed={mode === row.value} onClick={() => setMode(row.value)} className={`min-h-10 rounded-lg border px-2 text-sm font-bold transition ${mode === row.value ? 'border-[var(--brand-600)] bg-[var(--brand-50)] text-[var(--brand-700)]' : 'border-[var(--line)] text-[var(--ink-3)] hover:bg-[var(--bg-soft)]'}`}>{row.label}</button>
-                ))}
-              </div>
-            </fieldset>
-            <div className="grid gap-3 sm:grid-cols-2">
-              <Field label={modeInfo?.referenceLabel || 'Reference'} required={Boolean(modeInfo?.needsReference)} hint={modeInfo?.needsReference ? undefined : 'Optional'}>
-                <Input value={reference} onChange={(event) => setReference(event.target.value)} maxLength={120} placeholder={modeInfo?.needsReference ? '' : 'Receipt book no., note'} />
-              </Field>
-              <Field label="Received on">
-                <Input type="date" value={receivedAt} max={indiaToday()} onChange={(event) => setReceivedAt(event.target.value)} />
-              </Field>
-            </div>
-            {backdated ? <Field label="Why is it entered late?" required hint="The payment is marked backdated, with today as the day it was entered.">
-              <Input value={backdateReason} onChange={(event) => setBackdateReason(event.target.value)} maxLength={300} placeholder="For example: advance paid by UPI before the order was made" />
-            </Field> : null}
-            <Field label="Note" hint="Optional">
+            <PaymentFields value={draft} onChange={setDraft} amountHint={left > 0 ? `${exactRupees(left)} will still be to pay.` : 'This pays the order in full.'} amountError={tooMuch ? `More than what is still to pay (${exactRupees(target.balance)}).` : undefined} />
+            <Field label="Note" hint="If needed">
               <Textarea rows={2} value={notes} onChange={(event) => setNotes(event.target.value)} maxLength={500} />
             </Field>
+            <p className={`rounded-lg px-3 py-2 text-sm ${waits ? 'bg-[var(--warning-bg)] text-[var(--warning-fg)]' : 'bg-[var(--bg-soft)] text-[var(--ink-3)]'}`}>{paymentOutcome(rules, draft.mode)}</p>
             <ErrorLine text={error} />
             <DialogFooter>
-              <Button type="button" variant="outline" onClick={onClose}>Cancel</Button>
-              <Button type="submit" loading={state.loading} disabled={tooMuch}><Receipt className="mr-2 h-4 w-4" aria-hidden="true" />Save payment {value > 0 ? rupees(value) : ''}</Button>
+              <Button type="button" variant="outline" className="min-h-11" onClick={onClose}>Cancel</Button>
+              <Button type="submit" className="h-auto min-h-11 whitespace-normal" loading={state.loading} disabled={tooMuch}>{paymentButton(rules, draft.mode, value)}</Button>
             </DialogFooter>
           </form>
         ) : null}
@@ -167,7 +156,7 @@ export function ReminderDialog({ target, onClose, onDone }: { target: CashTarget
   const [error, setError] = useState('');
   const [key, setKey] = useState('');
   const [record, state] = useMutation(RECORD_REMINDER);
-  const generated = useMemo(() => target ? reminderMessage({ customerName: target.customer?.name, orderNumber: target.orderNumber, bill: target.bill, received: target.received, credits: target.credits, balance: target.balance, payBy: payBy || null }) : '', [target, payBy]);
+  const generated = useMemo(() => target ? reminderMessage({ customerName: target.customer?.name, orderNumber: target.orderNumber, bill: target.bill, chargesTotal: target.chargesTotal, received: target.received, credits: target.credits, balance: target.balance, payBy: payBy || null }) : '', [target, payBy]);
 
   useEffect(() => {
     if (!target) return;

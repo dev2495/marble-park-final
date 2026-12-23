@@ -2,6 +2,7 @@ import { BadRequestException, Injectable, NotFoundException } from '@nestjs/comm
 import { Prisma } from '@prisma/client';
 import { ulid } from 'ulid';
 import { documentParty } from '@marble-park/pricing-contract/document-party';
+import { refuseWalkIn } from '../common/counter-orders';
 import { PrismaService } from '../prisma/prisma.service';
 import { billToName, checkedBillTo, resolveBillToTx, sameBillTo } from './bill-to';
 
@@ -34,6 +35,7 @@ export class BillingPartiesService {
   async saveProfile(input: BillingProfileInput, actorUserId: string) {
     const customerId = String(input.customerId || '').trim();
     if (!customerId) throw new BadRequestException('Select the customer first.');
+    refuseWalkIn(customerId);
     const party = checkedBillTo({ name: input.name, gstin: input.gstin, address: input.address, city: input.city, state: input.state });
     if (!party) throw new BadRequestException('Enter the billing name (at least 2 letters).');
     return this.prisma.$transaction(async (tx) => {

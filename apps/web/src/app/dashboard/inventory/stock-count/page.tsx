@@ -3,15 +3,26 @@
 import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { gql, useMutation, useQuery } from '@apollo/client';
-import { AlertTriangle, Check, CheckCircle2, ChevronLeft, ChevronRight, ClipboardCheck, Eye, Search } from 'lucide-react';
+import { Search } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { ConfirmDialog } from '@/components/ui/confirm-dialog';
+import { EmptyState } from '@/components/ui/empty-state';
 import { Field } from '@/components/ui/field';
-import { QueryErrorBanner, QueryLoading } from '@/components/query-state';
-import { StockControlWorkspace } from '@/components/inventory/stock-control-workspace';
-import { cn, statusLabel } from '@/lib/utils';
+import { Input } from '@/components/ui/input';
+import { PageHeader } from '@/components/ui/page-header';
+import { Pager } from '@/components/ui/pager';
+import { Skeleton } from '@/components/ui/skeleton';
+import { NoAccessState, isAccessRefused } from '@/components/no-access-state';
+import { QueryErrorBanner } from '@/components/query-state';
+import { SHADE_RIGHTS, isTileProduct } from '@/components/inventory/lot-shade';
+import { REASON_CHOICES, ReasonPicker } from '@/components/reasons/reason-picker';
+import { useBusyAction } from '@/hooks/use-busy-action';
+import { useDebouncedValue } from '@/hooks/use-debounced-value';
+import { useUnsavedChanges } from '@/hooks/use-unsaved-changes';
+import { entryPayload, entryProblem, entrySqft, isStone, newStoneEntry, splitText, type StoneEntry } from '@/lib/stone';
+import { cn } from '@/lib/utils';
 import { StockCountExcel } from './stock-count-excel';
+import { CountRow, STOCK_COUNT_REASONS, WASTAGE_ID, signed, wastageOf, type CountedLine, type StoneSum } from './count-row';
+import { SentCounts, isWaiting } from './sent-counts';
 
 const DATA = gql`
   query StockCountPage($search: String, $locationId: String, $recordId: String) {
@@ -19,136 +30,224 @@ const DATA = gql`
     stockLocations(status: "active")
     stockCountSessions(take: 80, recordId: $recordId)
     inventoryPeriodCloses(take: 12)
+    me { id role effectivePermissions }
   }
 `;
+const SHEET = gql`query StoneCountSheet($locationId: String!, $lotIds: [String!]) { stoneCountSheet(locationId: $locationId, lotIds: $lotIds) }`;
 const CREATE = gql`mutation CreateStockCountSession($input: StockCountInput!) { createStockCountSession(input: $input) }`;
-const APPROVE = gql`mutation ApproveStockCountSession($id: ID!) { approveStockCountSession(id: $id) }`;
-const REJECT = gql`mutation RejectStockCountSession($id: ID!, $reason: String!) { rejectStockCountSession(id: $id, reason: $reason) }`;
 
 const PAGE_SIZE = 30;
+const FILTERS = [['all', 'All'], ['uncounted', 'Not counted'], ['entered', 'Counted'], ['variance', 'Different'], ['shade', 'Shade not written']] as const;
+const LINKS = [['Stock overview', '/dashboard/inventory/control'], ['Check stock against movements', '/dashboard/inventory/reconciliation'], ['Stock movements', '/dashboard/inventory/ledger'], ['Opening stock and month close', '/dashboard/inventory/opening-stock'], ['Transfers', '/dashboard/inventory/transfers'], ['Returns', '/dashboard/returns']] as const;
+const selectClass = 'h-11 w-full rounded-md border border-[var(--input-border)] bg-[var(--surface)] px-3 text-sm text-[var(--ink)]';
+const batches = (count: number) => `${count} ${count === 1 ? 'batch' : 'batches'}`;
+const errorText = (caught: any) => caught?.graphQLErrors?.[0]?.message || caught?.message || 'Could not send the count. Try again.';
 
 export default function StockCountPage() {
+  const [view, setView] = useState<'count' | 'sent'>('count');
   const [search, setSearch] = useState('');
+  const term = useDebouncedValue(search.trim(), 250);
   const [locationId, setLocationId] = useState('');
   const [counts, setCounts] = useState<Record<string, string>>({});
+  const [stones, setStones] = useState<Record<string, StoneEntry>>({});
+  // The rows already counted stay in the count while the search shows others.
+  const [kept, setKept] = useState<Record<string, any>>({});
   const [notes, setNotes] = useState('');
+  // Why each differing batch differs. A batch without its own reason uses the one given for all.
+  const [ownReasons, setOwnReasons] = useState<Record<string, string>>({});
+  const [sharedReason, setSharedReason] = useState('');
+  const [round, setRound] = useState(0);
   const [countType, setCountType] = useState('cycle');
   const [periodKey, setPeriodKey] = useState('');
-  const [lotFilter, setLotFilter] = useState('all');
-  const [sessionFilter, setSessionFilter] = useState('all');
-  const [page, setPage] = useState(0);
-  const [selectedSessionId, setSelectedSessionId] = useState('');
+  const [filter, setFilter] = useState<string>('all');
+  const [page, setPage] = useState(1);
+  const [selectedId, setSelectedId] = useState('');
   const [recordId, setRecordId] = useState('');
-  useEffect(() => { const id = new URLSearchParams(window.location.search).get('recordId') || ''; setRecordId(id); setSelectedSessionId(id); }, []);
-  const { data, loading, error, refetch } = useQuery(DATA, { variables: { recordId: recordId || undefined, search: search || undefined, locationId: locationId || undefined }, fetchPolicy: 'cache-and-network' });
-  const [create, { loading: creating, error: createError }] = useMutation(CREATE, { onCompleted: () => { setCounts({}); setNotes(''); setPage(0); refetch(); } });
-  const [approve, { loading: approving, error: approveError }] = useMutation(APPROVE, { onCompleted: () => refetch() });
-  const [rejectCount, { loading: rejecting, error: rejectError }] = useMutation(REJECT, { onCompleted: () => refetch() });
-  const [rejectOpen, setRejectOpen] = useState(false);
-  const [rejectReason, setRejectReason] = useState('');
+  const [sent, setSent] = useState('');
+  const [sendError, setSendError] = useState('');
+  const busy = useBusyAction();
+  useEffect(() => { const id = new URLSearchParams(window.location.search).get('recordId') || ''; if (id) { setRecordId(id); setSelectedId(id); setView('sent'); } }, []);
 
-  const lots = useMemo<any[]>(() => (data?.inventoryLots || []).flatMap((lot: any) => (lot.balances || []).map((balance: any) => ({ ...balance, lot, product: lot.product }))), [data?.inventoryLots]);
+  const { data, loading, error, refetch } = useQuery(DATA, { variables: { recordId: recordId || undefined, search: term || undefined, locationId: locationId || undefined }, fetchPolicy: 'cache-and-network' });
+  const [create] = useMutation(CREATE);
+  const reasons = useQuery(REASON_CHOICES, { variables: { use: STOCK_COUNT_REASONS }, errorPolicy: 'all' });
+  const wastageLabel: string = (reasons.data?.reasonChoices || []).find((row: any) => row.id === WASTAGE_ID)?.label || '';
+
   const locations = useMemo<any[]>(() => data?.stockLocations || [], [data?.stockLocations]);
-  const defaultLocation = useMemo(() => locations.find((location) => location.defaultStockScope) || locations[0], [locations]);
-  const selectedLocation = useMemo(() => locations.find((location) => location.id === locationId) || defaultLocation, [defaultLocation, locationId, locations]);
+  const location = useMemo(() => locations.find((row) => row.id === locationId) || locations.find((row) => row.defaultStockScope) || locations[0], [locationId, locations]);
+  useEffect(() => { if (!locationId && location?.id) setLocationId(location.id); }, [location?.id, locationId]);
+  const rows = useMemo<any[]>(() => (data?.inventoryLots || []).flatMap((lot: any) => (lot.balances || []).filter((balance: any) => !locationId || balance.locationId === locationId).map((balance: any) => ({ ...balance, lot, product: lot.product }))), [data?.inventoryLots, locationId]);
+  const byLot = useMemo(() => ({ ...kept, ...Object.fromEntries(rows.map((row) => [row.lotId, row])) }), [kept, rows]);
   const sessions = useMemo<any[]>(() => data?.stockCountSessions || [], [data?.stockCountSessions]);
-  const closedPeriods = useMemo<any[]>(() => data?.inventoryPeriodCloses || [], [data?.inventoryPeriodCloses]);
-  const selectedLines = useMemo(() => lots
-    .filter((row) => counts[row.lotId] !== undefined && counts[row.lotId] !== '')
-    .map((row) => ({ productId: row.product.id, lotId: row.lotId, locationId: row.locationId, countedQuantity: Number(counts[row.lotId] || 0), expectedQuantity: Number(row.onHand || 0), variance: Number(counts[row.lotId] || 0) - Number(row.onHand || 0), reason: notes || 'Physical count' })), [lots, counts, notes]);
-  const varianceLines = selectedLines.filter((line) => line.variance !== 0);
-  const filteredLots = useMemo(() => lots.filter((row) => {
-    const entered = counts[row.lotId] !== undefined && counts[row.lotId] !== '';
-    const variance = entered && Number(counts[row.lotId]) !== Number(row.onHand || 0);
-    if (lotFilter === 'uncounted') return !entered;
-    if (lotFilter === 'entered') return entered;
-    if (lotFilter === 'variance') return variance;
+  const waiting = sessions.filter(isWaiting).length;
+  const lastClose = data?.inventoryPeriodCloses?.[0];
+
+  const stoneIds = useMemo(() => Array.from(new Set([...rows.filter((row) => isStone(row.product)).map((row) => row.lotId), ...Object.keys(stones)])).sort(), [rows, stones]);
+  const sheet = useQuery(SHEET, { variables: { locationId, lotIds: stoneIds }, skip: !locationId || !stoneIds.length, fetchPolicy: 'cache-and-network' });
+  const sheetData = sheet.data?.stoneCountSheet;
+  const sums = useMemo(() => new Map<string, StoneSum>((sheetData?.rows || []).map((row: StoneSum) => [row.lotId, row])), [sheetData]);
+  const limit = Number(sheetData?.limit ?? 5);
+
+  // Every batch counted so far, on screen or not.
+  const lines = useMemo(() => {
+    const out = new Map<string, CountedLine>();
+    for (const [lotId, value] of Object.entries(counts)) {
+      const row = byLot[lotId];
+      if (value === '' || !row) continue;
+      const counted = Number(value);
+      out.set(lotId, { counted, variance: counted - Number(row.onHand || 0), problem: Number.isInteger(counted) && counted >= 0 ? '' : 'Enter a whole number, zero or more.' });
+    }
+    for (const [lotId, entry] of Object.entries(stones)) {
+      const row = byLot[lotId];
+      // An open batch with nothing typed yet is not counted.
+      if (!row || (entry.mode === 'total' ? entry.total === '' : entry.slabs.every((slab) => !slab.length && !slab.width))) continue;
+      const counted = entrySqft(entry);
+      const problem = entry.mode === 'total' && Number(entry.total) === 0 ? '' : entryProblem(entry);
+      out.set(lotId, { counted, variance: Math.round((counted - Number(row.onHand || 0)) * 100) / 100, problem: problem ? `${problem[0].toUpperCase()}${problem.slice(1)}` : '' });
+    }
+    return out;
+  }, [byLot, counts, stones]);
+  // Cutting wastage never explains a batch that has more than expected, chosen here or for all.
+  const fits = (lotId: string, reason: string | undefined) => (reason && wastageLabel && reason.startsWith(wastageLabel) && (lines.get(lotId)?.variance || 0) > 0 ? undefined : reason);
+  const ownOf = (lotId: string) => fits(lotId, ownReasons[lotId]);
+  const reasonOf = (lotId: string) => (lines.get(lotId)?.variance ? ownOf(lotId) ?? fits(lotId, sharedReason) ?? '' : '');
+  const counted = Array.from(lines.entries());
+  const different = counted.filter(([, line]) => line.variance);
+  const broken = counted.filter(([, line]) => line.problem).length;
+  const noReason = different.filter(([lotId, line]) => !line.problem && !reasonOf(lotId)).length;
+  const over = different.filter(([lotId, line]) => isStone(byLot[lotId].product) && line.variance < 0 && wastageOf(sums.get(lotId)?.used || 0, -line.variance + (sums.get(lotId)?.lost || 0)) > limit);
+  const gap = (stone: boolean) => Math.round(different.filter(([lotId]) => isStone(byLot[lotId].product) === stone).reduce((total, [, line]) => total + Math.abs(line.variance), 0) * 100) / 100;
+  useUnsavedChanges(counted.length > 0, 'This count is not sent yet. Leave and lose it?');
+
+  const shown = rows.filter((row) => {
+    const line = lines.get(row.lotId);
+    if (filter === 'uncounted') return !line;
+    if (filter === 'entered') return Boolean(line);
+    if (filter === 'variance') return Boolean(line?.variance);
+    if (filter === 'shade') return isTileProduct(row.product) && !row.lot?.shade && !row.lot?.shadeNotMarked;
     return true;
-  }), [counts, lotFilter, lots]);
-  const pageCount = Math.max(1, Math.ceil(filteredLots.length / PAGE_SIZE));
-  const pageLots = filteredLots.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
-  const filteredSessions = sessionFilter === 'all' ? sessions : sessions.filter((session) => session.status === sessionFilter);
-  const selectedSession = sessions.find((session) => session.id === selectedSessionId) || filteredSessions[0];
-  const needsVarianceNote = varianceLines.length > 0 && notes.trim().length < 5;
+  });
+  const pageCount = Math.max(1, Math.ceil(shown.length / PAGE_SIZE));
+  const at = Math.min(page, pageCount);
+  const permissions: string[] = data?.me?.effectivePermissions || [];
+  const canCount = permissions.includes('stock_counts.manage');
+  const canWriteShade = SHADE_RIGHTS.some((right) => permissions.includes(right));
 
-  const submit = () => {
-    if (!selectedLines.length || needsVarianceNote) return;
-    create({ variables: { input: { scope: 'lot_location', countType, periodKey: periodKey || undefined, effectiveAt: new Date().toISOString(), device: 'web', locationId: selectedLocation?.id || undefined, notes, submit: true, lines: JSON.stringify(selectedLines.map(({ expectedQuantity, variance, ...line }) => line)) } } });
+  const keep = (row: any) => setKept((current) => ({ ...current, [row.lotId]: row }));
+  const forget = (lotId: string) => setOwnReasons((current) => { const next = { ...current }; delete next[lotId]; return next; });
+  const clear = () => { setCounts({}); setStones({}); setKept({}); setOwnReasons({}); setSharedReason(''); setNotes(''); setRound((value) => value + 1); setPage(1); };
+  const changeLocation = (next: string) => {
+    if (counted.length && !window.confirm(`You counted ${batches(counted.length)} at ${location?.name}. Changing the godown clears them. Change it?`)) return;
+    clear(); setLocationId(next);
   };
+  const fromExcel = (next: Record<string, string>) => {
+    const stone: Record<string, StoneEntry> = {}; const plain: Record<string, string> = {}; const found: Record<string, any> = {};
+    for (const [lotId, value] of Object.entries(next)) {
+      const row = byLot[lotId];
+      if (!row) continue;
+      found[lotId] = row;
+      if (isStone(row.product)) stone[lotId] = newStoneEntry(Number(value)); else plain[lotId] = value;
+    }
+    setKept((current) => ({ ...current, ...found })); setCounts((current) => ({ ...current, ...plain })); setStones((current) => ({ ...current, ...stone }));
+    setFilter('entered'); setPage(1);
+  };
+  const blocked = !counted.length ? 'Enter what you counted first.' : broken ? `${batches(broken)} ${broken === 1 ? 'needs' : 'need'} fixing.` : noReason ? `${batches(noReason)} ${noReason === 1 ? 'differs and needs' : 'differ and need'} a reason.` : countType !== 'cycle' && !periodKey.trim() ? `Write which ${countType === 'monthly' ? 'month' : 'year'} this count is for.` : '';
+  const send = () => busy.run('send', async () => {
+    if (blocked) return;
+    setSendError(''); setSent('');
+    const input = counted.map(([lotId, line]) => {
+      const row = byLot[lotId];
+      const entry = stones[lotId];
+      const slabs = entry?.mode === 'slabs' ? entryPayload(entry) : {};
+      return { productId: row.product.id, lotId, locationId: row.locationId, countedQuantity: line.counted, ...slabs, reason: reasonOf(lotId) };
+    });
+    try {
+      const result = await create({ variables: { input: { scope: 'lot_location', countType, periodKey: periodKey.trim() || undefined, effectiveAt: new Date().toISOString(), device: 'web', locationId: location?.id, notes, submit: true, lines: JSON.stringify(input) } } });
+      const session = result.data?.createStockCountSession;
+      clear(); setSelectedId(session?.id || ''); setSent(`${session?.countNumber || 'The count'} is sent. Stock changes when it is approved.`); setView('sent');
+      await Promise.all([refetch(), sheet.refetch().catch(() => undefined)]);
+    } catch (caught) { setSendError(errorText(caught)); }
+  });
 
-  useEffect(() => {
-    if (!locationId && defaultLocation?.id) setLocationId(defaultLocation.id);
-  }, [defaultLocation?.id, locationId]);
-  useEffect(() => { setPage(0); }, [locationId, lotFilter, search]);
-  useEffect(() => { if (page >= pageCount) setPage(Math.max(0, pageCount - 1)); }, [page, pageCount]);
-
+  if (error && isAccessRefused(error) && !data) return <NoAccessState area="stock counts" pageTitle="Count stock" />;
+  if (data && !canCount) return <NoAccessState area="stock counts" pageTitle="Count stock" />;
   return (
-    <StockControlWorkspace
-      title="Physical stock count"
-      description="Choose what to count, enter the quantities, check the differences, then send the count for approval."
-      action={<Button asChild variant="outline"><Link href="/dashboard/inventory/reconciliation">Review reconciliation</Link></Button>}
-      metrics={[
-        { label: 'Scope', value: lots.length.toLocaleString('en-IN'), note: `${selectedLocation?.code || '—'} · active lots loaded` },
-        { label: 'Progress', value: `${selectedLines.length}/${lots.length || 0}`, note: `${Math.round((selectedLines.length / Math.max(lots.length, 1)) * 100)}% of loaded scope entered`, tone: selectedLines.length ? 'info' : 'neutral' },
-        { label: 'Variance lines', value: varianceLines.length, note: varianceLines.length ? `${varianceLines.reduce((sum, line) => sum + Math.abs(line.variance), 0)} units differ from book` : 'No entered variance', tone: varianceLines.length ? 'warning' : 'success' },
-        { label: 'Awaiting post', value: sessions.filter((row) => !['posted', 'cancelled'].includes(row.status)).length, note: 'Submitted count sessions', tone: sessions.some((row) => !['posted', 'cancelled'].includes(row.status)) ? 'warning' : 'success' },
-        { label: 'Latest period close', value: closedPeriods[0]?.periodKey || 'Not closed', note: closedPeriods[0] ? `${closedPeriods[0].status} · ${new Date(closedPeriods[0].effectiveAt).toLocaleDateString('en-IN')}` : 'Monthly/year-end close not started' },
-      ]}
-    >
-      {error ? <QueryErrorBanner error={error} onRetry={() => refetch()} /> : null}
-      {createError ? <QueryErrorBanner error={createError} /> : null}
-      {approveError ? <QueryErrorBanner error={approveError} /> : null}
-      <ConfirmDialog
-        open={rejectOpen}
-        onOpenChange={(open) => { setRejectOpen(open); if (!open) setRejectReason(''); }}
-        title={`Reject ${selectedSession?.countNumber || 'this count'}?`}
-        description="Nothing is posted to stock. Count the items again if needed."
-        confirmLabel="Reject count"
-        tone="danger"
-        busy={rejecting}
-        confirmDisabled={rejectReason.trim().length < 5}
-        onConfirm={async () => {
-          if (!selectedSession) return;
-          try {
-            await rejectCount({ variables: { id: selectedSession.id, reason: rejectReason.trim() } });
-            setRejectOpen(false);
-            setRejectReason('');
-          } catch { /* shown below */ }
-        }}
-      >
-        <Field label="Reason" required hint="At least 5 characters" error={rejectError?.message}>
-          <Input value={rejectReason} maxLength={500} onChange={(event) => setRejectReason(event.target.value)} />
-        </Field>
-      </ConfirmDialog>
-
-      <StockCountExcel locationId={selectedLocation?.id || ''} locationName={selectedLocation?.name || ''} search={search} loadedLotIds={new Set(lots.map((row) => row.lotId))} onApply={(next) => { setCounts((current) => ({ ...current, ...next })); setLotFilter('entered'); setPage(0); }} />
-
-      <section className="grid gap-5 xl:grid-cols-[minmax(0,1.25fr)_minmax(22rem,0.75fr)]">
-        <div className="mp-panel overflow-hidden">
-          <div className="border-b border-[var(--line)] p-5">
-            <div className="flex flex-col justify-between gap-3 lg:flex-row lg:items-end"><div><p className="text-[11px] font-black uppercase tracking-[0.16em] text-[var(--brand-700)]">1 · Define count scope</p><h2 className="mt-1 text-xl font-black text-[var(--ink)]">Exact lots at one stock location</h2><p className="mt-1 text-sm text-[var(--ink-4)]">Search narrows the server result; the list is paged locally for fast entry.</p></div><select aria-label="Location to count" value={selectedLocation?.id || ''} onChange={(event) => setLocationId(event.target.value)} className="h-11 min-w-64 rounded-md border border-[var(--line)] bg-[var(--surface)] px-3 text-sm font-bold text-[var(--ink)]">{locations.map((location) => <option key={location.id} value={location.id}>{location.defaultStockScope ? 'Default · ' : ''}{location.code} · {location.name}</option>)}</select></div>
-            <div className="mt-4 grid gap-2 lg:grid-cols-[minmax(18rem,1fr)_auto]"><label className="flex h-11 items-center rounded-md border border-[var(--line)] bg-[var(--surface)] px-3"><Search className="mr-2 h-4 w-4 text-[var(--ink-4)]"/><input aria-label="Search SKU, item, lot, batch or GRN" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search SKU, item, lot, batch or GRN" className="w-full bg-transparent text-sm outline-none"/></label><div className="flex overflow-x-auto rounded-md border border-[var(--line)] bg-[var(--bg-soft)] p-1">{[['all','All'],['uncounted','Uncounted'],['entered','Entered'],['variance','Variance']].map(([value,label]) => <button key={value} type="button" onClick={() => setLotFilter(value)} className={cn('min-h-9 whitespace-nowrap rounded px-3 text-xs font-black', lotFilter === value ? 'bg-[var(--surface)] text-[var(--brand-700)] shadow-sm' : 'text-[var(--ink-4)]')}>{label}</button>)}</div></div>
-          </div>
-          <div className="grid gap-3 border-b border-[var(--line)] bg-[var(--bg-soft)] p-4 sm:grid-cols-2"><label className="text-xs font-bold text-[var(--ink-4)]">Count purpose<select value={countType} onChange={(event) => { setCountType(event.target.value); if (event.target.value === 'cycle') setPeriodKey(''); }} className="mt-1 h-10 w-full rounded-md border border-[var(--line)] bg-[var(--surface)] px-3 text-sm text-[var(--ink)]"><option value="cycle">Cycle / spot count</option><option value="monthly">Monthly close count</option><option value="year_end">Year-end count</option></select></label><label className="text-xs font-bold text-[var(--ink-4)]">Period key<Input className="mt-1" value={periodKey} onChange={(event) => setPeriodKey(event.target.value)} placeholder={countType === 'year_end' ? '2026-27' : '2026-08'} disabled={countType === 'cycle'} /></label></div>
-          {loading && !lots.length ? <div className="p-5"><QueryLoading label="Loading countable lots..." /></div> : null}
-          <div className="divide-y divide-[var(--line)]">{pageLots.map((row) => { const entered = counts[row.lotId] !== undefined && counts[row.lotId] !== ''; const variance = entered ? Number(counts[row.lotId]) - Number(row.onHand || 0) : 0; return <div key={`${row.lotId}:${row.locationId}`} className={cn('grid gap-3 p-4 transition-colors lg:grid-cols-[minmax(0,1fr)_9rem_auto] lg:items-center', entered ? variance ? 'bg-amber-50/55' : 'bg-emerald-50/35' : 'hover:bg-[var(--bg-soft)]')}><div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><p className="truncate text-sm font-black text-[var(--ink)]">{row.product?.internalCode || row.product?.sku} · {row.product?.name}</p>{entered ? <span className={cn('rounded-full px-2 py-0.5 text-xs font-black uppercase', variance ? 'bg-amber-100 text-amber-800' : 'bg-emerald-100 text-emerald-800')}>{variance ? `Variance ${variance > 0 ? '+' : ''}${variance}` : 'Matches book'}</span> : null}</div><p className="mt-1 text-xs font-medium text-[var(--ink-4)]">Lot {row.lot?.lotNumber} · book {row.onHand} · available {row.available} · hold {row.hold || 0} · damaged {row.damaged}</p></div><Input aria-label={`Counted quantity for ${row.lot?.lotNumber}`} type="number" min={0} value={counts[row.lotId] || ''} onChange={(event) => setCounts((current) => ({ ...current, [row.lotId]: event.target.value }))} placeholder="Counted"/><div className="flex gap-1"><button type="button" onClick={() => setCounts((current) => ({ ...current, [row.lotId]: String(row.onHand || 0) }))} className="min-h-9 rounded-md border border-[var(--line)] bg-[var(--surface)] px-2.5 text-xs font-bold text-[var(--ink-3)] hover:bg-[var(--bg-soft)]">Use book</button><button type="button" onClick={() => setCounts((current) => ({ ...current, [row.lotId]: '0' }))} className="min-h-9 rounded-md border border-[var(--line)] bg-[var(--surface)] px-2.5 text-xs font-bold text-[var(--ink-3)] hover:bg-[var(--bg-soft)]">Zero</button></div></div>; })}{!pageLots.length && !loading ? <div className="p-10 text-center"><Search className="mx-auto h-7 w-7 text-[var(--ink-5)]"/><p className="mt-3 font-black text-[var(--ink)]">No lot matches this scope</p><p className="mt-1 text-sm text-[var(--ink-4)]">Clear the search or choose another entry state.</p></div> : null}</div>
-          <div className="flex items-center justify-between border-t border-[var(--line)] bg-[var(--bg-soft)] p-3"><Button type="button" size="sm" variant="outline" disabled={page === 0} onClick={() => setPage((value) => Math.max(0, value - 1))}><ChevronLeft className="mr-1 h-4 w-4"/>Previous</Button><span className="text-xs font-black uppercase tracking-wider text-[var(--ink-4)]">Page {page + 1} of {pageCount} · {filteredLots.length} lot(s)</span><Button type="button" size="sm" variant="outline" disabled={page + 1 >= pageCount} onClick={() => setPage((value) => value + 1)}>Next<ChevronRight className="ml-1 h-4 w-4"/></Button></div>
+    <div className="space-y-5 pb-10">
+      <PageHeader title="Count stock" description="Count what is really there and give a reason for each difference. Stock changes only when the count is approved." />
+      {error && data ? <QueryErrorBanner error={error} onRetry={() => refetch()} /> : null}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div role="group" aria-label="What to show" className="flex flex-wrap gap-2">
+          {([['count', 'New count'], ['sent', waiting ? `Sent counts, ${waiting} waiting` : 'Sent counts']] as const).map(([value, label]) => (
+            <button key={value} type="button" aria-pressed={view === value} onClick={() => setView(value)} className={cn('min-h-11 rounded-lg border px-4 text-sm font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)]', view === value ? 'border-[var(--brand-600)] bg-[var(--brand-50)] text-[var(--brand-700)]' : 'border-[var(--input-border)] bg-[var(--surface)] text-[var(--ink-2)]')}>{label}</button>
+          ))}
         </div>
+        {lastClose ? <p className="text-[13px] text-[var(--ink-4)]">Last closed: {lastClose.periodKey}</p> : null}
+      </div>
+      {sent ? <p role="status" className="rounded-lg bg-[var(--success-bg)] px-4 py-3 text-sm font-medium text-[var(--success-fg)]">{sent}</p> : null}
 
-        <div className="space-y-5">
-          <div className="mp-panel overflow-hidden xl:sticky xl:top-4">
-            <div className="border-b border-[var(--line)] p-5"><p className="text-[11px] font-black uppercase tracking-[0.16em] text-[var(--brand-700)]">2 · Review this session</p><h2 className="mt-1 text-xl font-black text-[var(--ink)]">{selectedLines.length ? `${selectedLines.length} lot(s) ready` : 'Start entering physical counts'}</h2></div>
-            <div className="grid grid-cols-3 divide-x divide-[var(--line)] border-b border-[var(--line)]"><div className="p-4"><p className="text-xs font-black uppercase text-[var(--ink-4)]">Entered</p><p className="mt-1 text-xl font-black text-[var(--ink)]">{selectedLines.length}</p></div><div className="p-4"><p className="text-xs font-black uppercase text-[var(--ink-4)]">Matched</p><p className="mt-1 text-xl font-black text-emerald-700">{selectedLines.length - varianceLines.length}</p></div><div className="p-4"><p className="text-xs font-black uppercase text-[var(--ink-4)]">Variance</p><p className="mt-1 text-xl font-black text-amber-700">{varianceLines.length}</p></div></div>
-            <div className="max-h-52 overflow-y-auto divide-y divide-[var(--line)] custom-scrollbar">{varianceLines.slice(0, 12).map((line) => { const lot = lots.find((row) => row.lotId === line.lotId); return <div key={line.lotId} className="flex items-center justify-between gap-3 px-4 py-3"><div className="min-w-0"><p className="truncate text-xs font-black text-[var(--ink)]">{lot?.product?.internalCode || lot?.product?.sku}</p><p className="truncate text-xs text-[var(--ink-4)]">{lot?.lot?.lotNumber} · book {line.expectedQuantity}</p></div><span className="shrink-0 rounded-full bg-amber-100 px-2 py-1 text-xs font-black text-amber-800">{line.variance > 0 ? '+' : ''}{line.variance}</span></div>; })}{selectedLines.length && !varianceLines.length ? <div className="p-5 text-center"><CheckCircle2 className="mx-auto h-7 w-7 text-emerald-600"/><p className="mt-2 text-sm font-black text-[var(--ink)]">Entered lines match book stock</p></div> : null}</div>
-            <div className="space-y-3 border-t border-[var(--line)] bg-[var(--bg-soft)] p-5"><label className="block text-xs font-bold text-[var(--ink-4)]">Count evidence / note<textarea value={notes} onChange={(event) => setNotes(event.target.value)} placeholder={varianceLines.length ? 'Required: explain the physical variance or inspection evidence' : 'Optional count note'} className={cn('mt-1 min-h-[82px] w-full rounded-md border bg-[var(--surface)] px-3 py-2 text-sm outline-none', needsVarianceNote ? 'border-amber-400' : 'border-[var(--line)]')} /></label>{needsVarianceNote ? <p className="flex items-start gap-2 text-xs font-bold text-amber-800"><AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0"/>A specific note is required because physical and book quantity differ.</p> : null}<Button className="w-full" onClick={submit} disabled={!selectedLines.length || creating || needsVarianceNote || (countType !== 'cycle' && !periodKey)}><ClipboardCheck className="mr-2 h-4 w-4"/>Submit {selectedLines.length || ''} counted lot(s)</Button><p className="text-center text-xs text-[var(--ink-4)]">Submission records evidence; stock changes only after posting.</p></div>
-          </div>
-        </div>
-      </section>
+      {error && !data ? <div className="mp-panel"><EmptyState title="Could not load the stock" description="Check your connection and try again." action={<Button variant="outline" onClick={() => refetch()}>Try again</Button>} /></div>
+        : loading && !data ? <div className="space-y-3" role="status" aria-label="Loading"><Skeleton className="h-28 w-full" /><Skeleton className="h-96 w-full" /></div>
+        : view === 'sent' ? <SentCounts sessions={sessions} selectedId={selectedId} onSelect={(id) => { setSelectedId(id); setSent(''); }} isOwner={['owner', 'admin'].includes(data?.me?.role)} onChanged={() => refetch()} />
+        : (
+          <>
+            <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_22rem]">
+              <section className="mp-panel overflow-hidden" aria-label="Batches to count">
+                <div className="space-y-4 border-b border-[var(--line)] p-4 sm:p-5">
+                  <div className="grid gap-4 sm:grid-cols-3">
+                    <Field label="Godown"><select className={selectClass} value={location?.id || ''} onChange={(event) => changeLocation(event.target.value)}>{locations.map((row) => <option key={row.id} value={row.id}>{row.name}</option>)}</select></Field>
+                    <Field label="Kind of count"><select className={selectClass} value={countType} onChange={(event) => { setCountType(event.target.value); if (event.target.value === 'cycle') setPeriodKey(''); }}><option value="cycle">Spot count</option><option value="monthly">Month-end count</option><option value="year_end">Year-end count</option></select></Field>
+                    {countType !== 'cycle' ? <Field label={countType === 'monthly' ? 'Month' : 'Year'} required><Input className="h-11" value={periodKey} onChange={(event) => setPeriodKey(event.target.value)} placeholder={countType === 'year_end' ? '2026-27' : '2026-08'} /></Field> : null}
+                  </div>
+                  <label className="relative block"><span className="sr-only">Search the batches</span><Search aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--ink-5)]" /><Input className="h-11 pl-10" value={search} onChange={(event) => { setSearch(event.target.value); setPage(1); }} placeholder="Item, code, batch or receipt number" /></label>
+                  <div role="group" aria-label="Show" className="flex flex-wrap gap-2">
+                    {FILTERS.map(([value, label]) => <button key={value} type="button" aria-pressed={filter === value} onClick={() => { setFilter(value); setPage(1); }} className={cn('min-h-11 rounded-full border px-3.5 text-[13px] font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)]', filter === value ? 'border-[var(--brand-600)] bg-[var(--brand-50)] text-[var(--brand-700)]' : 'border-[var(--line)] text-[var(--ink-3)] hover:bg-[var(--bg-soft)]')}>{label}</button>)}
+                  </div>
+                </div>
+                {sheet.error ? <div className="p-4"><QueryErrorBanner error={sheet.error} onRetry={() => sheet.refetch()} /></div> : null}
+                {shown.length ? (
+                  <ul className="divide-y divide-[var(--line)]">
+                    {shown.slice((at - 1) * PAGE_SIZE, at * PAGE_SIZE).map((row) => (
+                      <CountRow
+                        key={`${row.lotId}:${row.locationId}:${round}`} row={row} line={lines.get(row.lotId)} value={counts[row.lotId]} entry={stones[row.lotId]} sum={sums.get(row.lotId)} limit={limit}
+                        onValue={(value) => { keep(row); setCounts((current) => ({ ...current, [row.lotId]: value })); }}
+                        onEntry={(entry) => { keep(row); if (!entry) forget(row.lotId); setStones((current) => { const next = { ...current }; if (entry) next[row.lotId] = entry; else delete next[row.lotId]; return next; }); }}
+                        ownReason={ownOf(row.lotId)} sharedReason={fits(row.lotId, sharedReason) || ''} onReason={(reason) => setOwnReasons((current) => ({ ...current, [row.lotId]: reason }))}
+                        wastageLabel={wastageLabel} canWriteShade={canWriteShade} onShadeSaved={() => refetch()}
+                      />
+                    ))}
+                  </ul>
+                ) : <EmptyState title={term || filter !== 'all' ? 'Nothing matches' : 'No stock at this godown'} description={term || filter !== 'all' ? 'Clear the search or show all batches.' : 'Choose another godown, or receive stock first.'} action={term || filter !== 'all' ? <Button variant="outline" onClick={() => { setSearch(''); setFilter('all'); }}>Show all</Button> : undefined} />}
+                {shown.length > PAGE_SIZE ? <Pager className="border-t border-[var(--line)] p-3" page={at} pageSize={PAGE_SIZE} total={shown.length} itemLabel="batches" onPageChange={setPage} /> : null}
+                {rows.length >= 500 ? <p className="border-t border-[var(--line)] px-5 py-3 text-[13px] text-[var(--ink-4)]">Only the first 500 batches are listed. Search to find the others.</p> : null}
+              </section>
 
-      <section className="mp-panel overflow-hidden">
-        <div className="flex flex-col justify-between gap-3 border-b border-[var(--line)] p-5 sm:flex-row sm:items-end"><div><p className="text-[11px] font-black uppercase tracking-[0.16em] text-[var(--brand-700)]">3 · Review and post</p><h2 className="mt-1 text-xl font-black text-[var(--ink)]">Count session register</h2><p className="mt-1 text-sm text-[var(--ink-4)]">Select a session to inspect its lot-level expected, counted and variance evidence.</p></div><select aria-label="Show counts" value={sessionFilter} onChange={(event) => setSessionFilter(event.target.value)} className="h-10 rounded-md border border-[var(--line)] bg-[var(--surface)] px-3 text-sm font-bold"><option value="all">All session states</option><option value="draft">Draft</option><option value="submitted">Submitted</option><option value="posted">Posted</option></select></div>
-        <div className="grid min-h-72 lg:grid-cols-[22rem_1fr]"><div className="divide-y divide-[var(--line)] border-r border-[var(--line)]">{filteredSessions.map((session) => <button key={session.id} type="button" onClick={() => setSelectedSessionId(session.id)} className={cn('w-full p-4 text-left hover:bg-[var(--bg-soft)]', selectedSession?.id === session.id && 'bg-[var(--brand-50)]')}><div className="flex items-center justify-between gap-2"><p className="font-black text-[var(--ink)]">{session.countNumber}</p><span className={cn('rounded-full px-2 py-0.5 text-xs font-black uppercase', session.status === 'posted' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800')}>{statusLabel(session.status)}</span></div><p className="mt-1 text-xs text-[var(--ink-4)]">{session.countType?.replace('_', ' ')} · {session.location?.code || 'All locations'} · {session.lines?.length || 0} lines</p></button>)}{!filteredSessions.length ? <p className="p-8 text-center text-sm text-[var(--ink-4)]">No count session matches this state.</p> : null}</div><div className="p-5">{selectedSession ? <><div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-start"><div><p className="text-xs font-black uppercase tracking-wider text-[var(--ink-4)]">{selectedSession.status} session</p><h3 className="mt-1 text-xl font-black text-[var(--ink)]">{selectedSession.countNumber}</h3><p className="mt-1 text-sm text-[var(--ink-4)]">{selectedSession.periodKey || 'Cycle count'} · variance {selectedSession.totalVariance || 0}</p></div>{['draft', 'submitted'].includes(selectedSession.status) ? <div className="flex flex-wrap gap-2"><Button variant="outline" disabled={approving || rejecting} onClick={() => setRejectOpen(true)}>Reject count</Button><Button disabled={approving || rejecting} onClick={() => approve({ variables: { id: selectedSession.id } })}><Check className="mr-2 h-4 w-4"/>Post approved variance</Button></div> : selectedSession.status === 'rejected' ? <span className="inline-flex items-center rounded-full bg-[var(--bg-soft)] px-3 py-1.5 text-xs font-black text-[var(--ink-3)]">Rejected{selectedSession.metadata?.rejectReason ? `: ${selectedSession.metadata.rejectReason}` : ''}</span> : <span className="inline-flex items-center rounded-full bg-emerald-100 px-3 py-1.5 text-xs font-black text-emerald-800"><CheckCircle2 className="mr-1.5 h-4 w-4"/>Posted to ledger</span>}</div><div className="mt-5 overflow-x-auto"><table className="w-full min-w-[620px] text-left text-sm"><thead className="border-y border-[var(--line)] bg-[var(--bg-soft)] text-xs font-black uppercase tracking-wider text-[var(--ink-4)]"><tr><th className="p-3">Product / lot</th><th className="p-3">Expected</th><th className="p-3">Counted</th><th className="p-3">Variance</th></tr></thead><tbody className="divide-y divide-[var(--line)]">{(selectedSession.lines || []).map((line: any) => <tr key={line.id}><td className="p-3"><p className="font-black text-[var(--ink)]">{line.product?.internalCode || line.product?.sku}</p><p className="text-xs text-[var(--ink-4)]">{line.lot?.lotNumber}</p></td><td className="p-3 tabular-nums">{line.expectedQuantity}</td><td className="p-3 font-black tabular-nums">{line.countedQuantity}</td><td className={cn('p-3 font-black tabular-nums', Number(line.variance) ? 'text-amber-700' : 'text-emerald-700')}>{Number(line.variance) > 0 ? '+' : ''}{line.variance}</td></tr>)}</tbody></table></div></> : <div className="grid min-h-56 place-items-center text-center"><div><Eye className="mx-auto h-8 w-8 text-[var(--ink-5)]"/><p className="mt-3 font-black text-[var(--ink)]">Select a count session</p><p className="mt-1 text-sm text-[var(--ink-4)]">Its evidence and posting action will appear here.</p></div></div>}</div></div>
-      </section>
-    </StockControlWorkspace>
+              <section className="mp-panel space-y-4 p-4 sm:p-5 xl:sticky xl:top-4" aria-labelledby="your-count">
+                <div>
+                  <h2 id="your-count" className="text-lg font-semibold text-[var(--ink)]">Your count</h2>
+                  <p className="mt-0.5 text-sm text-[var(--ink-3)]" aria-live="polite">{counted.length ? <>{batches(counted.length)} counted, {counted.length - different.length} {counted.length - different.length === 1 ? 'matches' : 'match'}, {different.length} {different.length === 1 ? 'differs' : 'differ'}{different.length ? ` by ${splitText(gap(false), gap(true))}` : ''}.</> : 'Nothing counted yet. Start with any batch in the list.'}</p>
+                </div>
+                {different.length ? (
+                  <ul className="max-h-56 divide-y divide-[var(--line)] overflow-y-auto border-y border-[var(--line)]">
+                    {different.map(([lotId, line]) => <li key={lotId} className="flex items-start justify-between gap-3 py-2 text-sm"><span className="min-w-0"><span className="block break-words font-medium text-[var(--ink)]">{byLot[lotId].product?.name}</span><span className="block text-[13px] text-[var(--ink-4)]">Batch {byLot[lotId].lot?.lotNumber}{reasonOf(lotId) ? `, ${reasonOf(lotId)}` : ''}</span></span><b className="shrink-0 tabular-nums text-[var(--warning-fg)]">{signed(line.variance, byLot[lotId].product)}</b></li>)}
+                  </ul>
+                ) : null}
+                {different.length > 1 ? (
+                  <div>
+                    <ReasonPicker key={round} use={STOCK_COUNT_REASONS} label={`Same reason for all ${different.length} differences`} required={false} onChange={setSharedReason} />
+                    <p className="mt-2 text-[13px] text-[var(--ink-4)]">A batch with its own reason keeps it.</p>
+                  </div>
+                ) : null}
+                {over.length ? <p className="rounded-lg bg-[var(--warning-bg)] px-4 py-3 text-sm font-medium text-[var(--warning-fg)]">{over.length === 1 ? `${byLot[over[0][0]].product?.name} is` : `${over.length} stone batches are`} above the {limit}% wastage limit. You can send this count, but only the owner or an admin can approve it.</p> : null}
+                <Field label="Note (if needed)"><textarea value={notes} maxLength={1000} onChange={(event) => setNotes(event.target.value)} className="min-h-20 w-full rounded-md border border-[var(--input-border)] bg-[var(--surface)] px-3 py-2 text-sm text-[var(--ink)]" /></Field>
+                {sendError ? <p role="alert" className="rounded-lg bg-[var(--danger-bg)] px-4 py-3 text-sm font-medium text-[var(--danger-fg)]">{sendError}</p> : null}
+                <Button className="h-11 w-full" loading={busy.isBusy('send')} disabled={Boolean(blocked)} onClick={send}>{counted.length ? `Send ${batches(counted.length)} for approval` : 'Send for approval'}</Button>
+                {blocked && counted.length ? <p className="text-[13px] font-medium text-[var(--warning-fg)]">{blocked}</p> : null}
+              </section>
+            </div>
+            <StockCountExcel locationId={location?.id || ''} locationName={location?.name || ''} search={term} loadedLotIds={new Set(Object.keys(byLot))} onApply={fromExcel} />
+          </>
+        )}
+      <nav aria-label="Other stock pages" className="flex flex-wrap gap-x-5 gap-y-1 border-t border-[var(--line)] pt-3">{LINKS.map(([label, href]) => <Link key={href} href={href} className="inline-flex min-h-11 items-center text-sm font-medium text-[var(--brand-700)] underline-offset-2 hover:underline">{label}</Link>)}</nav>
+    </div>
   );
 }

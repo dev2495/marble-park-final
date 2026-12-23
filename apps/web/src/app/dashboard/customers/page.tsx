@@ -12,8 +12,10 @@ import { useUnsavedChanges } from '@/hooks/use-unsaved-changes';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Field } from '@/components/ui/field';
 import { Skeleton } from '@/components/ui/skeleton';
+import { CustomerLink } from '@/components/customers/customer-link';
 import { EditCustomer } from '@/components/customers/edit-customer';
 import { BillingNames } from '@/components/bill-to/billing-names';
+import { ReasonPicker } from '@/components/reasons/reason-picker';
 
 const GET_CUSTOMERS = gql`
   query Customers($search: String, $skip: Float, $take: Float) {
@@ -87,7 +89,7 @@ export default function CustomersPage() {
   // Phone, GST or email already used = the same customer. A same name only warns.
   const blocking = duplicates.filter((dup) => dup.blocking);
   const sameNames = duplicates.filter((dup) => !dup.blocking);
-  const overrideReady = forceCreate && overrideReason.trim().length >= 3;
+  const overrideReady = forceCreate && Boolean(overrideReason);
 
   const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -97,7 +99,7 @@ export default function CustomersPage() {
       return;
     }
     try {
-      const { data: result, errors } = await createCustomer({ variables: { input: { ...formData, forceCreate: blocking.length && forceCreate ? true : undefined, overrideReason: blocking.length && forceCreate ? overrideReason.trim() : undefined } } });
+      const { data: result, errors } = await createCustomer({ variables: { input: { ...formData, forceCreate: blocking.length && forceCreate ? true : undefined, overrideReason: blocking.length && forceCreate ? overrideReason : undefined } } });
       if (errors?.length) {
         setSubmitError(new Error(errors.map((e) => e.message).join(' • ')));
         return;
@@ -168,10 +170,10 @@ export default function CustomersPage() {
                 {canForceCreate ? (
                   <div className="ml-6 flex flex-col gap-2 text-xs font-bold">
                     <label className="flex items-center gap-2">
-                      <input type="checkbox" checked={forceCreate} onChange={(event) => setForceCreate(event.target.checked)} aria-label="Add as a separate customer" />
+                      <input type="checkbox" checked={forceCreate} onChange={(event) => { setForceCreate(event.target.checked); setOverrideReason(''); }} aria-label="Add as a separate customer" />
                       <span>This is a separate customer with the same details (owner/admin)</span>
                     </label>
-                    {forceCreate ? <Input aria-label="Reason for separate customer" placeholder="Reason, e.g. husband and wife share one mobile" value={overrideReason} onChange={(event) => setOverrideReason(event.target.value)} className="max-w-md" /> : null}
+                    {forceCreate ? <ReasonPicker className="font-normal" use="duplicate_customer" label="Why a separate customer?" onChange={setOverrideReason} /> : null}
                   </div>
                 ) : (
                   <p className="ml-6 text-xs font-bold text-amber-800/80">Use the existing customer. Only owners/admins can add a separate customer with the same details.</p>
@@ -207,7 +209,7 @@ export default function CustomersPage() {
             <div className="flex items-start gap-4">
               <div className="grid h-14 w-14 shrink-0 place-items-center rounded-2xl bg-[#18181b] text-lg font-black text-[#ffffff]"><Building2 className="h-6 w-6" /></div>
               <div className="min-w-0 flex-1">
-                <h2 className="truncate text-xl font-semibold text-[#18181b]">{customer.name}</h2>
+                <h2 className="truncate text-xl font-semibold text-[#18181b]"><CustomerLink id={customer.id} name={customer.name} /></h2>
                 <p className="mt-1 truncate text-sm font-bold text-[#52525b]">{customer.architect || 'Retail customer'}</p>
               </div>
               {canEdit && editingId !== customer.id ? <Button type="button" size="sm" variant="outline" aria-label={`Edit ${customer.name}`} disabled={editingId !== null} onClick={() => { setEditingId(customer.id); setSavedNotice(''); }}><Pencil className="mr-1.5 h-3.5 w-3.5" />Edit</Button> : null}

@@ -35,10 +35,14 @@ import { useUnsavedChanges } from "@/hooks/use-unsaved-changes";
 import { Skeleton } from "@/components/ui/skeleton";
 import { StatusPill } from "@/components/ui/status-pill";
 import { ScrollTable } from "@/components/dashboard/scroll-table";
+import { ReasonPicker } from "@/components/reasons/reason-picker";
+import { isStone, splitText, sqftText, tooPrecise } from "@/lib/stone";
 import { ProductPicker, LineEditor, Field, enteredBaseQuantity, linePayload, productLine } from "./_components/grn-lines";
+import { ReceiptFreight } from "./_components/receipt-freight";
 import { ManualGrnDrawer } from "./_components/manual-grn-drawer";
 import { PoRegister } from "./_components/po-register";
 import { ReceiveDrawer } from "./_components/receive-drawer";
+import { exactRupees } from "@/lib/payment-reminder";
 
 const DATA = gql`
   query ProcurementSuite(
@@ -106,7 +110,7 @@ const emptyCommercial = {
   tax: "",
 };
 function money(value: any) {
-  return `₹${Number(value || 0).toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
+  return exactRupees(value);
 }
 function hasPendingPoRate(po: any) {
   return Boolean((po?.lines || []).some(isPendingPoLineRate));
@@ -147,6 +151,12 @@ function inwardDateIso(value: string) {
   return value ? `${value}T12:00:00+05:30` : undefined;
 }
 
+/** A waiting quantity in words: "210.50 sq ft" for stone, the plain number otherwise. */
+const demandText = (row: any, quantity: unknown) => (isStone(row?.product) ? sqftText(quantity) : `${Number(quantity || 0)}`);
+const demandUnit = (row: any) => (isStone(row?.product) ? "" : ` ${row.unit}`);
+/** Pieces in one box; 1 for anything not packed in boxes. */
+const demandPerBox = (row: any) => (isStone(row?.product) ? 1 : Number(row?.product?.piecesPerPack || 1));
+
 /** Base units of a demand still to order (on no PO yet). Older API replies: all still to come. */
 function demandToOrder(row: any): number {
   if (row?.toOrderQuantity !== undefined && row?.toOrderQuantity !== null) return Math.max(0, Number(row.toOrderQuantity || 0));
@@ -171,16 +181,16 @@ function demandQtyProblem(row: any, typed: string | undefined): string | null {
   if (typed === undefined || String(typed).trim() === "") return null;
   const quantity = Number(typed);
   const max = demandToOrder(row);
-  if (!Number.isInteger(quantity) || quantity <= 0) return `${row.sku}: enter a whole quantity above zero.`;
-  if (quantity > max) return `${row.sku}: only ${max} ${row.unit} is still to order.`;
-  const perBox = Number(row.product?.piecesPerPack || 1);
+  if (isStone(row.product) ? !(quantity > 0) || tooPrecise(quantity) : !Number.isInteger(quantity) || quantity <= 0) return isStone(row.product) ? `${row.sku}: enter sq ft above zero, with at most two decimals.` : `${row.sku}: enter a whole quantity above zero.`;
+  if (quantity > max) return `${row.sku}: only ${demandText(row, max)}${demandUnit(row)} is still to order.`;
+  const perBox = demandPerBox(row);
   if (perBox > 1 && quantity < max && quantity % perBox !== 0) return `${row.sku}: order whole boxes (${perBox} ${row.unit} per box).`;
   return null;
 }
 
 /** "= 7 BOX" beside a piece quantity of a boxed tile. */
 function boxesText(row: any, typed: string): string {
-  const perBox = Number(row.product?.piecesPerPack || 1);
+  const perBox = demandPerBox(row);
   const quantity = Number(typed);
   if (!(perBox > 1) || !Number.isFinite(quantity) || quantity <= 0) return "";
   const boxes = Math.floor(quantity / perBox);
@@ -192,15 +202,15 @@ function boxesText(row: any, typed: string): string {
 function demandPartText(row: any): string {
   const parts = (row?.purchaseOrderParts || []) as any[];
   if (!parts.length || !["open", "ordered", "partial_received"].includes(row?.status)) return "";
-  const onPo = parts.map((part: any) => `${part.quantity} on ${part.poNumber || "a PO"}`).join(" · ");
+  const onPo = parts.map((part: any) => `${demandText(row, part.quantity)} on ${part.poNumber || "a PO"}`).join(" · ");
   const toOrder = demandToOrder(row);
-  return toOrder > 0 ? `${onPo} · ${toOrder} still to order` : onPo;
+  return toOrder > 0 ? `${onPo} · ${demandText(row, toOrder)} still to order` : onPo;
 }
 
 /** Goods for this item already coming that no order is waiting for. A warning before buying more. */
 function spareText(row: any): string {
   return ((row?.spareIncoming || []) as any[])
-    .map((part) => `${part.quantity} on ${part.poNumber} (${part.kind === "cancelled_order" ? `${[part.customerName, part.orderNumber].filter(Boolean).join(", ")}, cancelled` : "for stock"})`)
+    .map((part) => `${demandText(row, part.quantity)} on ${part.poNumber} (${part.kind === "cancelled_order" ? `${[part.customerName, part.orderNumber].filter(Boolean).join(", ")}, cancelled` : "for stock"})`)
     .join(" · ");
 }
 
@@ -208,7 +218,7 @@ function spareText(row: any): string {
 function takenOverText(row: any): string {
   if (!["open", "ordered", "partial_received"].includes(row?.status)) return "";
   return ((row?.metadata?.coveredByIncoming || []) as any[])
-    .map((part) => `${part.quantity} from ${part.poNumber}${part.fromOrder ? ` (cancelled ${part.fromOrder})` : ""}`)
+    .map((part) => `${demandText(row, part.quantity)} from ${part.poNumber}${part.fromOrder ? ` (cancelled ${part.fromOrder})` : ""}`)
     .join(" · ");
 }
 
@@ -420,7 +430,7 @@ function ProcurementSuitePage() {
             purchaseDemandId: row.id,
             // Only a part smaller than all still to order is sent; empty or full = the whole of it.
             ...(demandPartQuantity(row, demandQtys[row.id]) !== null
-              ? { quantity: demandPartQuantity(row, demandQtys[row.id]) }
+              ? { [isStone(row.product) ? "sqft" : "quantity"]: demandPartQuantity(row, demandQtys[row.id]) }
               : {}),
             ...(canEnterPoRate && demandCosts[row.id] !== undefined && demandCosts[row.id] !== "" ? {
               enteredUnitCost: Number(demandCosts[row.id]),
@@ -748,7 +758,7 @@ function ProcurementSuitePage() {
                 </div>
                 {!canEnterPoRate ? (
                   <p className="mt-2 text-xs font-semibold text-amber-800">
-                    Purchase rates are private. You can issue the PO without a rate; only authorized users can add or later complete supplier cost.
+                    You can look at this page. Making a purchase order needs the right “Purchase orders” on the Users page.
                   </p>
                 ) : !commercial.vendorId ? (
                   <p className="mt-2 text-xs font-semibold text-amber-800">
@@ -813,13 +823,13 @@ function ProcurementSuitePage() {
                         ) : null}
                       </td>
                       <td className="tabular-nums">
-                        {row.quantity} {row.unit}
+                        {demandText(row, row.quantity)}{demandUnit(row)}
                         <p className="text-xs text-[var(--ink-4)]">
-                          Received {row.receivedQuantity || 0}
+                          Received {demandText(row, row.receivedQuantity)}
                           {Number(row.receivedQuantity || 0) > 0 &&
                           Number(row.stillToComeQuantity || 0) > 0 &&
                           ["open", "ordered", "partial_received"].includes(row.status)
-                            ? ` · ${row.stillToComeQuantity} ${row.onPurchaseOrder ? "still to come" : "still to buy"}`
+                            ? ` · ${demandText(row, row.stillToComeQuantity)} ${row.onPurchaseOrder ? "still to come" : "still to buy"}`
                             : ""}
                         </p>
                         {demandPartText(row) ? (
@@ -842,8 +852,8 @@ function ProcurementSuitePage() {
                             <Input
                               className="h-8 w-24"
                               type="number"
-                              min="1"
-                              step={Number(row.product?.piecesPerPack || 1) > 1 ? Number(row.product.piecesPerPack) : 1}
+                              min={isStone(row.product) ? "0.01" : "1"}
+                              step={isStone(row.product) ? "0.01" : demandPerBox(row)}
                               max={demandToOrder(row)}
                               aria-label={`Quantity to order now for ${row.sku}`}
                               value={demandQtys[row.id] ?? String(demandToOrder(row))}
@@ -852,7 +862,7 @@ function ProcurementSuitePage() {
                               }
                             />
                             <span className="text-xs text-[var(--ink-4)]">
-                              of {demandToOrder(row)} {row.unit}
+                              of {demandText(row, demandToOrder(row))}{demandUnit(row)}
                               {boxesText(row, demandQtys[row.id] ?? String(demandToOrder(row)))}
                             </span>
                           </div>
@@ -890,12 +900,12 @@ function ProcurementSuitePage() {
                             className="w-24"
                             value={demandRateUoms[row.id] || row.product?.purchaseUom || row.product?.baseUom || row.unit || "PC"}
                             onValueChange={(value) => setDemandRateUoms({ ...demandRateUoms, [row.id]: value })}
-                            options={Array.from(new Set([row.product?.purchaseUom, row.product?.baseUom, row.unit].filter(Boolean))).map((uom: any) => ({ value: String(uom), label: String(uom) }))}
+                            options={Array.from(new Set([row.product?.purchaseUom, row.product?.baseUom, row.unit].filter((uom) => uom && uom !== "SQFT100"))).map((uom: any) => ({ value: String(uom), label: uom === "SQFT" ? "sq ft" : String(uom) }))}
                             placeholder="UOM"
                             searchPlaceholder="Find UOM"
                           />
                         </div>
-                        {Number(row.product?.piecesPerPack || 1) > 1 ? (
+                        {demandPerBox(row) > 1 ? (
                           <small className="mt-1 block text-xs text-[var(--ink-4)]">
                             {row.product.piecesPerPack} {row.product.baseUom || "PC"} per {row.product.purchaseUom || "BOX"}
                           </small>
@@ -1054,6 +1064,8 @@ function ProcurementSuitePage() {
                   <p className="mt-1 text-xs text-[var(--ink-4)]">
                     {grn.purchaseOrderId ? (
                       <Link href={`/dashboard/procurement/po/${grn.purchaseOrderId}`} className="font-semibold text-[var(--brand-700)] hover:underline">{grn.poNumber || "Open its PO"}</Link>
+                    ) : grn.metadata?.supplierReturnId ? (
+                      <span className="font-semibold text-[var(--ink-3)]">Replacement for {(data?.me?.effectivePermissions || []).includes("supplier_returns.manage") ? <Link href={`/dashboard/supplier-returns?id=${grn.metadata.supplierReturnId}`} className="text-[var(--brand-700)] hover:underline">{grn.metadata.returnNumber}</Link> : grn.metadata.returnNumber}, not a purchase</span>
                     ) : (
                       <span className="font-semibold text-amber-800 dark:text-amber-200">Manual, no PO</span>
                     )}{" "}·{" "}
@@ -1066,6 +1078,7 @@ function ProcurementSuitePage() {
                       {grn.metadata.corrections.length} audited header correction{grn.metadata.corrections.length === 1 ? "" : "s"}
                     </p>
                   ) : null}
+                  <ReceiptFreight grn={grn} canCorrect={(data?.me?.effectivePermissions || []).includes("goods_receipts.manage")} onChanged={(message) => { setNotice(message); void refetch(); }} />
                 </div>
                 <div className="flex items-center gap-2 self-start">
 <StatusPill tone="success">{grn.status}</StatusPill>
@@ -1148,13 +1161,11 @@ function ProcurementSuitePage() {
                     <Field label="Notes">
                       <Input value={grnCorrection.notes} onChange={(event) => setGrnCorrection({ ...grnCorrection, notes: event.target.value })} />
                     </Field>
-                    <Field label="Correction reason (required)">
-                      <Input value={grnCorrection.reason} onChange={(event) => setGrnCorrection({ ...grnCorrection, reason: event.target.value })} placeholder="What was entered incorrectly?" />
-                    </Field>
                   </div>
+                  <ReasonPicker key={grnCorrection.id} className="mt-4" use="receipt_correct" label="What was wrong?" onChange={(reason) => setGrnCorrection((current: any) => (current ? { ...current, reason } : current))} />
                   <div className="mt-4 flex justify-end gap-2">
                     <Button variant="outline" onClick={() => setGrnCorrection(null)}>Cancel</Button>
-                    <Button disabled={correctState.loading || !grnCorrection.receivedDate || grnCorrection.reason.trim().length < 8} onClick={submitGrnCorrection}>
+                    <Button disabled={correctState.loading || !grnCorrection.receivedDate || !grnCorrection.reason} onClick={submitGrnCorrection}>
                       {correctState.loading ? "Saving…" : "Save audited correction"}
                     </Button>
                   </div>
@@ -1186,10 +1197,10 @@ function ProcurementSuitePage() {
                           <b>{line.product?.internalCode || line.sku}</b> ·{" "}
                           {line.name}
                         </td>
-                        <td>{line.receivedQuantity}</td>
-                        <td>{line.acceptedQuantity}</td>
-                        <td>{line.damagedQuantity}</td>
-                        <td>{line.lot?.lotNumber || line.lotId || "—"}</td>
+                        <td>{demandText(line, line.receivedQuantity)}</td>
+                        <td>{demandText(line, line.acceptedQuantity)}</td>
+                        <td>{demandText(line, line.damagedQuantity)}</td>
+                        <td>{line.lot?.lotNumber || line.lotId || "—"}{line.lot?.shade ? <span className="block text-[13px] text-[var(--ink-3)]">Shade {line.lot.shade}</span> : null}</td>
                         <td>
                           {line.lot?.balances
                             ?.map(
@@ -1325,7 +1336,7 @@ function ProcurementOverview({ summary, loading, onTab }: any) {
     {
       label: "Receiving today",
       value: summary.receiptsToday || 0,
-      detail: `${Number(summary.acceptedUnitsToday || 0).toLocaleString("en-IN")} units accepted`,
+      detail: `${splitText(summary.acceptedUnitsToday, Math.max(0, Number(summary.receivedSqftToday || 0) - Number(summary.damagedSqftToday || 0)))} accepted${Number(summary.replacementReceiptsToday || 0) ? `, and ${summary.replacementReceiptsToday} replaced by suppliers` : ""}`,
       tone: "emerald",
       icon: PackageCheck,
     },
@@ -1363,7 +1374,7 @@ function ProcurementOverview({ summary, loading, onTab }: any) {
     },
     {
       value: summary.damagedUnitsToday || 0,
-      title: "Damaged units received today",
+      title: Number(summary.damagedSqftToday || 0) ? `Damaged units received today, and ${sqftText(summary.damagedSqftToday)} of stone` : "Damaged units received today",
       text: "Review exact GRN and lot line",
       tone: "emerald",
       tab: "history",
@@ -1521,8 +1532,7 @@ function ProcurementOverview({ summary, loading, onTab }: any) {
                   </td>
                   <td>{po.lineCount}</td>
                   <td>
-                    {Number(po.remainingQuantity || 0).toLocaleString("en-IN")}{" "}
-                    pc
+                    {splitText(po.remainingQuantity, po.remainingSqft, "pc")}
                   </td>
                   <td>
                     {po.demandLineCount

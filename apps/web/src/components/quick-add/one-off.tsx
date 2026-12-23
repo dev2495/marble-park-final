@@ -10,6 +10,7 @@ import { AlertTriangle, Loader2, PackagePlus } from 'lucide-react';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { StatusPill } from '@/components/ui/status-pill';
 import { describeApolloError } from '@/lib/apollo-errors';
+import { ReasonPicker } from '@/components/reasons/reason-picker';
 
 export const ONE_OFF_STOCK = gql`query OneOffStock($productIds: [ID!]!) { oneOffStock(productIds: $productIds) }`;
 const MAKE_PRODUCT_REGULAR = gql`mutation MakeProductRegular($id: ID!, $reason: String) { makeProductRegular(id: $id, reason: $reason) { id sku name lifecycle status } }`;
@@ -129,7 +130,7 @@ export function MakeRegularButton({ productId, sku, onDone, className }: { produ
   const confirm = async () => {
     setFailure('');
     try {
-      const product = (await makeRegular({ variables: { id: productId, reason: reason.trim() || 'It does come again' } })).data?.makeProductRegular;
+      const product = (await makeRegular({ variables: { id: productId, reason: reason || undefined } })).data?.makeProductRegular;
       setOpen(false); setReason('');
       onDone(product);
     } catch (err) {
@@ -151,9 +152,7 @@ export function MakeRegularButton({ productId, sku, onDone, className }: { produ
         busy={state.loading}
         onConfirm={confirm}
       >
-        <label className="block text-xs font-semibold text-[var(--ink-3)]">Why (optional)
-          <input value={reason} onChange={(event) => setReason(event.target.value)} placeholder="It does come again" className="mt-1 h-10 w-full rounded-lg border border-[var(--line-strong)] bg-[var(--surface)] px-3 text-sm font-normal text-[var(--ink)]" />
-        </label>
+        <ReasonPicker use="item_regular" label="Why (optional)" required={false} onChange={setReason} />
         {failure ? <p role="alert" className="text-xs font-semibold text-[var(--danger)]">{failure}</p> : null}
       </ConfirmDialog>
     </>

@@ -15,10 +15,9 @@ import { UserAvatar } from '@/components/user-avatar';
 import { useBusyAction } from '@/hooks/use-busy-action';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { EmptyState } from '@/components/ui/empty-state';
-import { Field } from '@/components/ui/field';
 import { Skeleton } from '@/components/ui/skeleton';
 import { StatusPill, type StatusTone } from '@/components/ui/status-pill';
-import { Textarea } from '@/components/ui/textarea';
+import { ReasonPicker } from '@/components/reasons/reason-picker';
 
 // Maps the old colour classes of the status helpers below to the shared status pill.
 const toneOf = (bg: string): StatusTone => (bg.includes('emerald') ? 'success' : bg.includes('amber') ? 'warning' : bg.includes('rose') ? 'danger' : bg.includes('blue') ? 'info' : 'neutral');
@@ -392,12 +391,10 @@ export default function LeadDetailPage() {
         cancelLabel="Keep intent"
         tone="danger"
         busy={cancelTarget ? busyAction.isBusy(`cancel-${cancelTarget}`) : false}
-        confirmDisabled={!cancelReason.trim()}
-        onConfirm={() => cancelTarget ? guarded(`cancel-${cancelTarget}`, async () => { await cancelIntent({ variables: { id: cancelTarget, reason: cancelReason.trim() } }); setCancelTarget(null); setCancelReason(''); }) : undefined}
+        confirmDisabled={!cancelReason}
+        onConfirm={() => cancelTarget ? guarded(`cancel-${cancelTarget}`, async () => { await cancelIntent({ variables: { id: cancelTarget, reason: cancelReason } }); setCancelTarget(null); setCancelReason(''); }) : undefined}
       >
-        <Field label="Reason for cancelling" htmlFor="lead-intent-cancel-reason" required hint="Kept in the intent history.">
-          <Textarea id="lead-intent-cancel-reason" rows={3} value={cancelReason} onChange={(e) => setCancelReason(e.target.value)} placeholder="Why is this intent being cancelled?" />
-        </Field>
+        <ReasonPicker use="request_cancel" label="Why is it cancelled?" onChange={setCancelReason} />
       </ConfirmDialog>
       <ConfirmDialog
         open={Boolean(releaseTarget)}

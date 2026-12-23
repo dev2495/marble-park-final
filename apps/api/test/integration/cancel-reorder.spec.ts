@@ -182,10 +182,10 @@ describe('order cancelled and made again', () => {
     const ACCOUNT = `mutation($input: CustomerPaymentInput!) { recordCustomerPayment(input: $input) }`;
     const account = (extra: any) => admin.gqlRaw(ACCOUNT, { input: { customerId: w.customer.id, paymentMode: 'cash', amount: 5, idempotencyKey: `HT-PA-${stamp()}`, ...extra } });
     expect((await account({ receivedAt: '2099-01-01' })).errors?.[0]?.message).toMatch(/future/);
-    expect((await account({ receivedAt: '2026-11-01' })).errors?.[0]?.message).toMatch(/entered late/);
-    const late = await account({ receivedAt: '2026-11-01', backdateReason: 'Slip found later' });
+    expect((await account({ receivedAt: '2026-11-01' })).errors?.[0]?.message).toMatch(/Cash is always dated today/);
+    const late = await account({ receivedAt: '2026-11-01', paymentMode: 'upi', reference: 'UPI-LATE' });
     expect(late.errors).toBeUndefined();
     const [note] = await notes({ entityId: late.data.recordCustomerPayment.id, type: 'payment_received' });
-    expect(note.message).toContain('Backdated to 2026-11-01: Slip found later');
+    expect(note.message).toContain('Dated 2026-11-01, entered ');
   });
 });

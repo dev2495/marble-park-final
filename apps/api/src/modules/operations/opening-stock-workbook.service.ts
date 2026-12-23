@@ -1,5 +1,7 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import { isAreaStock } from '../common/stock-units';
+import { readQty, readUnit } from '../common/stone-view';
 
 const OPENING_SHEET = 'Opening stock';
 const COUNT_SHEET = 'Stock count';
@@ -20,6 +22,16 @@ const ALIASES: Record<string, string[]> = {
   cost: ['unit cost', 'cost', 'rate', 'purchase rate', 'cost price'],
   lot: ['lot / batch', 'lot', 'batch', 'lot number'],
 };
+
+/** What a cell for this item may hold: sq ft with decimals for stone, whole units for everything else. */
+const quantityRule = (product: any, error: string) => (isAreaStock(product)
+  ? { type: 'decimal', operator: 'greaterThanOrEqual', formulae: [0], allowBlank: true, showErrorMessage: true, errorTitle: 'Sq ft', error: 'Enter sq ft with at most two decimals, or leave it blank.' }
+  : { type: 'whole', operator: 'greaterThanOrEqual', formulae: [0], allowBlank: true, showErrorMessage: true, errorTitle: 'Whole number', error });
+const unitWord = (product: any) => (isAreaStock(product) ? 'Sq ft' : product?.baseUom || 'PC');
+/** A typed quantity that this item can hold; the message says what is wrong with any other. */
+const quantityProblem = (product: any, quantity: number, whole: string) => (isAreaStock(product)
+  ? (quantity < 0 || !Number.isFinite(quantity) || Math.abs(quantity * 100 - Math.round(quantity * 100)) > 1e-6 ? 'enter sq ft with at most two decimals' : '')
+  : (!Number.isInteger(quantity) || quantity < 0 ? whole : ''));
 
 export type CountSheetFilter = { search?: string; categories?: string[]; brands?: string[]; productIds?: string[]; excludeIds?: string[] };
 
@@ -119,14 +131,14 @@ export class OpeningStockWorkbookService {
     workbook.creator = 'Marble Park';
     const sheet = workbook.addWorksheet(OPENING_SHEET, { views: [{ state: 'frozen', ySplit: 3, xSplit: 3 }] });
     this.styleSheet(sheet, `Marble Park · Opening stock count · ${products.length.toLocaleString('en-IN')} products`,
-      'Fill Quantity (whole number, in the stock unit) for items you physically have. Leave it blank for items you do not stock. Unit cost is optional but needed for stock value.', OPENING_HEADERS, [9, 10, 11]);
+      'Fill Quantity (whole number, in the stock unit; sq ft with two decimals for stone) for items you physically have. Leave it blank for items you do not stock. Unit cost is optional but needed for stock value.', OPENING_HEADERS, [9, 10, 11]);
     for (const product of products) {
-      const row = sheet.addRow([product.sku, product.internalCode || '', product.name, product.brand, product.category, product.dimensions, product.finish, product.baseUom || 'PC', null, null, null, null]);
+      const row = sheet.addRow([product.sku, product.internalCode || '', product.name, product.brand, product.category, product.dimensions, product.finish, unitWord(product), null, null, null, null]);
       // Codes stay text so Excel never drops a leading zero.
       row.getCell(1).numFmt = '@';
       row.getCell(2).numFmt = '@';
       [9, 10, 11].forEach((column) => { row.getCell(column).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFFF3BF' } }; });
-      row.getCell(9).dataValidation = { type: 'whole', operator: 'greaterThanOrEqual', formulae: [0], allowBlank: true, showErrorMessage: true, errorTitle: 'Whole number', error: 'Enter a whole quantity, or leave it blank.' };
+      row.getCell(9).dataValidation = quantityRule(product, 'Enter a whole quantity, or leave it blank.');
       row.getCell(10).numFmt = '[$₹-en-IN]#,##0.00';
     }
     [22, 24, 44, 18, 18, 18, 16, 10, 12, 14, 16, 24].forEach((width, index) => { sheet.getColumn(index + 1).width = width; });
@@ -159,11 +171,12 @@ export class OpeningStockWorkbookService {
       'Fill Counted with what is physically there. Leave it blank for lots you did not count. Book qty is what the system holds today.', COUNT_HEADERS, [10]);
     for (const balance of balances) {
       const product = balance.lot.product;
-      const row = sheet.addRow([balance.lot.id, product.sku, product.internalCode || '', product.name, product.brand, balance.lot.lotNumber, location.name, product.baseUom || 'PC', Number(balance.onHand || 0), null, null]);
+      const row = sheet.addRow([balance.lot.id, product.sku, product.internalCode || '', product.name, product.brand, balance.lot.lotNumber, location.name, unitWord(product), readQty(product, balance.onHand), null, null]);
+      if (isAreaStock(product)) [9, 10].forEach((column) => { row.getCell(column).numFmt = '#,##0.00'; });
       row.getCell(2).numFmt = '@';
       row.getCell(3).numFmt = '@';
       row.getCell(10).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFFF3BF' } };
-      row.getCell(10).dataValidation = { type: 'whole', operator: 'greaterThanOrEqual', formulae: [0], allowBlank: true, showErrorMessage: true, errorTitle: 'Whole number', error: 'Enter the counted quantity as a whole number, or leave it blank.' };
+      row.getCell(10).dataValidation = quantityRule(product, 'Enter the counted quantity as a whole number, or leave it blank.');
     }
     [10, 20, 22, 42, 18, 24, 20, 10, 10, 12, 24].forEach((width, index) => { sheet.getColumn(index + 1).width = width; });
     sheet.getColumn(1).hidden = true;
@@ -305,7 +318,8 @@ export class OpeningStockWorkbookService {
       const { product, fixedZero } = find(row);
       if (!product) { errors.push({ row: rowNumber, message: `${label}: not found in Product Master` }); continue; }
       if (product.status !== 'active') { errors.push({ row: rowNumber, message: `${label}: product is not active` }); continue; }
-      if (!Number.isInteger(quantity) || quantity < 0) { errors.push({ row: rowNumber, message: `${label}: quantity must be a whole number` }); continue; }
+      const problem = quantityProblem(product, quantity, 'quantity must be a whole number');
+      if (problem) { errors.push({ row: rowNumber, message: `${label}: ${problem}` }); continue; }
       const cost = row.cost ? this.number(row.cost) : 0;
       if (!Number.isFinite(cost) || cost < 0) { errors.push({ row: rowNumber, message: `${label}: unit cost must be a number, zero or more` }); continue; }
       if (fixedZero) notes.push({ row: rowNumber, message: `${label} matched ${product.sku} (Excel had dropped the leading zero)` });
@@ -313,7 +327,7 @@ export class OpeningStockWorkbookService {
       const key = `${product.id}:${lotCode}`;
       if (seen.has(key)) { errors.push({ row: rowNumber, message: `${label}: appears twice with the same lot (also row ${seen.get(key)})` }); continue; }
       seen.set(key, rowNumber);
-      lines.push({ row: rowNumber, productId: product.id, sku: product.sku, internalCode: product.internalCode, name: product.name, stockUnit: product.baseUom, quantity, unitCost: cost, lotCode, missingName: !String(product.name || '').trim() });
+      lines.push({ row: rowNumber, productId: product.id, sku: product.sku, internalCode: product.internalCode, name: product.name, stockUnit: readUnit(product), baseUom: product.baseUom, quantity, unitCost: cost, lotCode, missingName: !String(product.name || '').trim() });
     }
     // Products already posted as opening stock would be added a second time.
     const postedLines = lines.length ? await (this.prisma as any).openingStockLine.findMany({
@@ -335,7 +349,8 @@ export class OpeningStockWorkbookService {
       zeroRows,
       truncated: lines.length > MAX_OPENING_LINES,
       maxLines: MAX_OPENING_LINES,
-      totalUnits: lines.reduce((sum, line) => sum + line.quantity, 0),
+      totalUnits: lines.filter((line) => !isAreaStock(line)).reduce((sum, line) => sum + line.quantity, 0),
+      totalSqft: Math.round(lines.filter((line) => isAreaStock(line)).reduce((sum, line) => sum + line.quantity, 0) * 100) / 100,
       missingCost: lines.filter((line) => !line.unitCost).length,
       missingName: lines.filter((line) => line.missingName).length,
     };
@@ -345,7 +360,7 @@ export class OpeningStockWorkbookService {
     const rows = await this.readRows(filename, contentBase64, ['sku', 'counted']);
     const balances = await (this.prisma as any).inventoryLotBalance.findMany({
       where: { locationId, lot: { status: 'active' } },
-      include: { lot: { include: { product: { select: { sku: true, internalCode: true } } } } },
+      include: { lot: { include: { product: { select: { sku: true, internalCode: true, baseUom: true } } } } },
     });
     const byLotId = new Map<string, any>(balances.map((balance: any) => [balance.lotId, balance]));
     const byLotNumber = new Map<string, any>(balances.map((balance: any) => [String(balance.lot.lotNumber).toUpperCase(), balance]));
@@ -363,7 +378,6 @@ export class OpeningStockWorkbookService {
       if (!raw) continue;
       const label = row.sku || row.code || row.lot || `row ${rowNumber}`;
       const counted = this.number(raw);
-      if (!Number.isInteger(counted) || counted < 0) { errors.push({ row: rowNumber, message: `${label}: counted must be a whole number, zero or more` }); continue; }
       let balance = row.lotRef ? byLotId.get(row.lotRef) : undefined;
       if (!balance && row.lot) balance = byLotNumber.get(row.lot.toUpperCase());
       if (!balance) {
@@ -373,9 +387,11 @@ export class OpeningStockWorkbookService {
         else if (unique.length > 1) { errors.push({ row: rowNumber, message: `${label}: has ${unique.length} lots here; fill the Lot column to say which` }); continue; }
       }
       if (!balance) { errors.push({ row: rowNumber, message: `${label}: no active lot at this location` }); continue; }
+      const problem = quantityProblem(balance.lot.product, counted, 'counted must be a whole number, zero or more');
+      if (problem) { errors.push({ row: rowNumber, message: `${label}: ${problem}` }); continue; }
       if (seen.has(balance.lotId)) { errors.push({ row: rowNumber, message: `${label}: lot ${balance.lot.lotNumber} appears twice` }); continue; }
       seen.add(balance.lotId);
-      counts.push({ lotId: balance.lotId, counted, book: Number(balance.onHand || 0), sku: balance.lot.product.sku, lot: balance.lot.lotNumber });
+      counts.push({ lotId: balance.lotId, counted, book: readQty(balance.lot.product, balance.onHand), sku: balance.lot.product.sku, lot: balance.lot.lotNumber });
     }
     return {
       counts,

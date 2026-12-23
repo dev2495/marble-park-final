@@ -30,7 +30,7 @@ describe('safe release: private fields and resent deliveries', () => {
   it('sales and dispatch never receive a purchase cost', async () => {
     const COST = 737.31;
     const w = await h.world(admin, { stock: 10, unitCost: COST });
-    await admin.gql(`mutation($input: StockCountInput!) { createStockCountSession(input: $input) }`, { input: { locationId: w.location.id, notes: 'Cost check', lines: JSON.stringify([{ productId: w.product.id, countedQuantity: 9 }]) } });
+    await admin.gql(`mutation($input: StockCountInput!) { createStockCountSession(input: $input) }`, { input: { locationId: w.location.id, notes: 'Cost check', lines: JSON.stringify([{ productId: w.product.id, countedQuantity: 9, reason: 'Counted wrong earlier' }]) } });
     const queries = [
       `query { stockCountSessions(take: 20) }`, `query { goodsReceiptNotes(take: 20) }`, `query { goodsReceiptPage(take: 20) }`,
       `query { stockLocationBalances(productId: "${w.product.id}") }`, `query { stockLedgerEntries(productId: "${w.product.id}") }`, `query { purchaseOrders(take: 20) }`,

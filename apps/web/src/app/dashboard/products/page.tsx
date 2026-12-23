@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { isStone } from '@/lib/stone';
 import { createPortal } from 'react-dom';
 import Link from 'next/link';
 import { useQuery, gql } from '@apollo/client';
@@ -16,7 +17,7 @@ import { CreateShareModal, CustomerLinkPanel, CustomerLinksModal, MAX_SHARE_PROD
 import { MakeRegularButton } from '@/components/quick-add/one-off';
 
 const PRODUCT_FIELDS = `
-  id sku internalCode name category brand finish dimensions unit purchaseUom salesUom
+  id sku internalCode name category brand finish dimensions unit baseUom purchaseUom salesUom
   piecesPerPack coveragePerPack defaultMrpInclusive defaultNrpInclusive priceRateBasis priceUom
   taxClass status media description lifecycle
 `;
@@ -43,6 +44,7 @@ function currency(value?: number) {
 
 function sellingUnit(product: any) {
   const basis = String(product?.priceRateBasis || '').toUpperCase();
+  if (isStone(product)) return 'sq ft';
   const uom = String(product?.priceUom || product?.salesUom || product?.unit || 'PC').toUpperCase();
   return basis === 'PIECE' ? 'PC' : uom;
 }
@@ -81,9 +83,9 @@ function specRows(product: any) {
     ['Finish', product.finish],
     ['Size', product.dimensions],
     ['Sold per', sellingUnit(product)],
-    ['Stock unit', product.purchaseUom && product.purchaseUom !== sellingUnit(product) ? product.purchaseUom : ''],
-    ['Pieces per pack', Number(product.piecesPerPack || 0) > 1 ? String(product.piecesPerPack) : ''],
-    ['Coverage per pack', Number(product.coveragePerPack || 0) > 0 ? `${Number(product.coveragePerPack).toFixed(2)} sq ft` : ''],
+    ['Stock unit', !isStone(product) && product.purchaseUom && product.purchaseUom !== sellingUnit(product) ? product.purchaseUom : ''],
+    ['Pieces per pack', !isStone(product) && Number(product.piecesPerPack || 0) > 1 ? String(product.piecesPerPack) : ''],
+    ['Coverage per pack', !isStone(product) && Number(product.coveragePerPack || 0) > 0 ? `${Number(product.coveragePerPack).toFixed(2)} sq ft` : ''],
     ['GST', String(product.taxClass || '').replace('GST_', '') ? `${String(product.taxClass).replace('GST_', '')}%` : ''],
   ];
   return rows.filter(([, value]) => Boolean(value && String(value).trim()));

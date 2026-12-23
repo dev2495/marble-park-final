@@ -1,5 +1,7 @@
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import { isAreaStock } from '../common/stock-units';
+import { sellingQuantityOf } from '../common/whole-quantity';
 import { QuotesService } from '../quotes/quotes.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { ulid } from 'ulid';
@@ -58,7 +60,8 @@ export class LeadsService {
    */
   /** The list's filter: owner, stage, and a search over title, notes, source and the customer (name or mobile). */
   private leadWhere(args?: { ownerId?: string; stage?: string; search?: string }) {
-    const where: any = {};
+    // Walk-in counter sales share one closed lead that nobody follows up.
+    const where: any = { customer: { is: { isWalkIn: false } } };
     if (args?.ownerId) where.ownerId = args.ownerId;
     if (args?.stage) where.stage = args.stage === 'proposal' ? { in: ['proposal', 'quoted'] } : args.stage;
     const search = String(args?.search || '').trim().slice(0, 80);
@@ -237,11 +240,12 @@ export class LeadsService {
     // An old job or challan without an order number belongs to the quote, and shows only when none of its orders are hidden.
     const visible = (row: any) => (row.salesOrderId ? !hidden.has(row.salesOrderId) : !hidden.size);
     const dispatchJobs = (allJobs as any[]).filter(visible);
-    const challans = (allChallans as any[]).filter(visible);
+    // What the trip cost us is not for the timeline sales read.
+    const challans = (allChallans as any[]).filter(visible).map(({ freightShare: _ours, ...challan }) => challan);
     const orderIds = (salesOrders as any[]).map((order) => order.id).filter(Boolean);
     const challanIds = (challans as any[]).map((challan) => challan.id).filter(Boolean);
     const [paymentReceipts, returnOrders] = await Promise.all([
-      orderIds.length ? this.prisma.paymentReceipt.findMany({ where: { salesOrderId: { in: orderIds } }, orderBy: { receivedAt: 'desc' } }).catch(() => []) : [],
+      orderIds.length ? this.prisma.customerPayment.findMany({ where: { salesOrderId: { in: orderIds }, status: 'posted' }, orderBy: { receivedAt: 'desc' } }) : [],
       orderIds.length || challanIds.length
         ? this.prisma.returnOrder.findMany({
             where: {
@@ -591,6 +595,7 @@ export class LeadsService {
       brand: string;
       finish: string | null;
       unit: string;
+      baseUom: string | null;
       defaultMrpInclusive: any;
       defaultNrpInclusive: any;
       priceRateBasis: string | null;
@@ -605,7 +610,7 @@ export class LeadsService {
         category: true,
         brand: true,
         finish: true,
-        unit: true,
+        unit: true, baseUom: true,
         defaultMrpInclusive: true,
         defaultNrpInclusive: true,
         priceRateBasis: true,
@@ -633,6 +638,7 @@ export class LeadsService {
       });
       const price = Number(row.price || row.sellPrice || product.defaultNrpInclusive || 0);
       if (!Number.isFinite(price) || price < 0) throw new BadRequestException(`${product.sku} has an invalid price`);
+      const qty = isAreaStock(product) ? sellingQuantityOf(row.qty, product, 'SQFT', product.sku) : Math.trunc(row.qty);
       return {
         ...row,
         productId: product.id,
@@ -641,9 +647,10 @@ export class LeadsService {
         category: product.category,
         brand: product.brand,
         finish: product.finish || row.finish || '',
-        unit: row.unit || product.unit || 'PC',
-        qty: Math.trunc(row.qty),
-        quantity: Math.trunc(row.qty),
+        // Stone is asked for in sq ft with two decimals; everything else in whole units.
+        ...(isAreaStock(product) ? { unit: 'SQFT', baseUom: product.baseUom } : { unit: row.unit || product.unit || 'PC' }),
+        qty,
+        quantity: qty,
         price,
         indicativeNrpInclusive: price,
         media: product.media || row.media || {},
@@ -676,7 +683,7 @@ export class LeadsService {
         brand: product.brand,
         finish: product.finish || row.finish || '',
         qty: Number(row.qty || row.quantity || 0),
-        unit: row.unit || product?.unit || 'PC',
+        unit: isAreaStock(product) ? 'SQFT' : row.unit || product?.unit || 'PC',
         mrpInclusive: row.mrpInclusive ?? row.mrp ?? (product.defaultMrpInclusive == null ? null : Number(product.defaultMrpInclusive)),
         nrpMode: row.nrpMode || row.baseDecisionMode || 'FIXED_NRP',
         nrpInput: row.nrpInput ?? row.baseDecisionValue ?? row.nrpInclusive ?? row.price ?? row.sellPrice ?? (product.defaultNrpInclusive == null ? 0 : Number(product.defaultNrpInclusive)),

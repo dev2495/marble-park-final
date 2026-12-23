@@ -152,7 +152,7 @@ async function main() {
     const grn = (await gql(`mutation($input: ManualGoodsReceiptInput!) { createManualGoodsReceipt(input: $input) }`, { input: {
       vendorName: 'Product import lifecycle verification', supplierChallan: `IMP-${suffix}`, locationId: location.id,
       reason: 'Imported SKU inward verification', idempotencyKey: `import-lifecycle-${suffix}`,
-      lines: JSON.stringify([{ productId: tile.id, receivedQuantity: 4, damagedQuantity: 0, enteredUnitCost: 100, rateUom: 'PC', locationId: location.id, location: location.name }]),
+      lines: JSON.stringify([{ productId: tile.id, shadeNotMarked: true, receivedQuantity: 4, damagedQuantity: 0, enteredUnitCost: 100, rateUom: 'PC', locationId: location.id, location: location.name }]),
     } }, token)).createManualGoodsReceipt;
     lifecycle.grnId = grn.id;
     const lots = (await gql(`query($productId: String) { inventoryLots(productId: $productId, status: "active", take: 10) }`, { productId: tile.id }, token)).inventoryLots;

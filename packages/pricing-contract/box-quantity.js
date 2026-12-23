@@ -6,16 +6,26 @@
  * as boxes with the piece count kept beside it so the warehouse can still count:
  *   sold by the box, 380 pc at 10 a box -> "38 Box" (380 pc); 344 pc at 9 -> "39 Box" (never a part box)
  *   sold by the piece, 344 pc at 9 a box -> "38 Box + 2 pc"; 5 pc -> "5 pc"
- * Anything that is not a boxed tile reads exactly as before.
+ * Stone is sold by the sq ft and stocked in hundredths of one (base unit SQFT100), so every slab and
+ * every cut adds up exactly: 21050 -> "210.50 sq ft". It is never rounded to whole anything.
+ * Anything else reads exactly as before.
  * Presentation only: never use this to post, reserve or price stock.
  * The API's stockFactor (apps/api/src/modules/common/stock-units.ts) uses boxFactor.
  */
 
 const PACK_UNITS = ['BOX', 'PACK', 'CARTON'];
+const AREA_BASE = 'SQFT100';
+const AREA_PARTS = 100;
 
-/** Pieces in one selling unit for a boxed tile (base unit PC, sold by BOX/PACK/CARTON), else 1. */
+/** Stone: stocked in hundredths of a sq ft. Takes a product or a line that carries its base unit. */
+function isAreaStock(info) {
+  return Boolean(info) && typeof info === 'object' && String(info.baseUom || info.unit || '').trim().toUpperCase() === AREA_BASE;
+}
+
+/** Base units in one selling unit: pieces for a boxed tile (base unit PC, sold by BOX/PACK/CARTON), 100 for stone, else 1. */
 function boxFactor(product) {
   if (!product) return 1;
+  if (isAreaStock(product)) return AREA_PARTS;
   const base = String(product.baseUom || 'PC').trim().toUpperCase();
   const selling = String(product.unit || product.salesUom || product.purchaseUom || base).trim().toUpperCase();
   if (base !== 'PC' || !PACK_UNITS.includes(selling)) return 1;
@@ -32,7 +42,7 @@ const PIECE_UNITS = ['PC', 'PCS', 'PIECE', 'NOS'];
  *   null    anything else (reads as its own unit, unchanged).
  */
 function tileSoldBy(product) {
-  if (!product) return null;
+  if (!product || isAreaStock(product)) return null;
   if (boxFactor(product) > 1) return 'BOX';
   const base = String(product.baseUom || 'PC').trim().toUpperCase();
   const selling = String(product.unit || product.salesUom || product.purchaseUom || base).trim().toUpperCase();
@@ -57,6 +67,7 @@ function resolveUnits(unitInfo) {
     return { factor, perBox: factor, soldBy: factor > 1 ? 'BOX' : null, selling: 'BOX', base: 'PC' };
   }
   const info = unitInfo || {};
+  if (isAreaStock(info)) return { factor: AREA_PARTS, perBox: 1, soldBy: null, selling: 'SQFT', base: AREA_BASE, area: true };
   if (info.piecesPerUnit != null && info.piecesPerPack == null) {
     const factor = Math.max(1, Math.trunc(Number(info.piecesPerUnit) || 1));
     const base = factor > 1 ? 'PC' : String(info.unit || 'PC').trim().toUpperCase();
@@ -91,6 +102,16 @@ function wholeBoxesUp(pieces, perBox) {
   return Math.max(0, Math.ceil(Math.max(0, Number(pieces || 0)) / Math.max(1, perBox) - 1e-9));
 }
 
+/** "210.50": always two decimals, so a column of areas lines up. */
+function areaText(sqft) {
+  return Number(sqft || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+function areaReading(sqft) {
+  const amount = Math.max(0, Math.round(Number(sqft || 0) * AREA_PARTS) / AREA_PARTS);
+  const label = `${areaText(amount)} sq ft`;
+  return { isBoxed: false, soldBy: null, isArea: true, boxes: amount, loosePieces: 0, partBox: false, pieces: amount, piecesPerBox: 1, label, unitLabel: 'SQFT', piecesLabel: '', fullLabel: label };
+}
+
 /**
  * A base quantity (pieces) for reading.
  * Returns { isBoxed, soldBy, boxes, loosePieces, partBox, pieces, piecesPerBox, label, unitLabel, piecesLabel, fullLabel }.
@@ -99,7 +120,8 @@ function wholeBoxesUp(pieces, perBox) {
  * Both keep piecesLabel "344 pc". Otherwise: boxes is the quantity itself, label "5 PC", piecesLabel "".
  */
 function formatBoxQuantity(baseQty, unitInfo) {
-  const { perBox, soldBy, selling, base } = resolveUnits(unitInfo);
+  const { perBox, soldBy, selling, base, area } = resolveUnits(unitInfo);
+  if (area) return areaReading(Number(baseQty || 0) / AREA_PARTS);
   const quantity = Math.max(0, tidy(baseQty));
   if (!soldBy || perBox <= 1) {
     const unit = base || 'PC';
@@ -123,7 +145,8 @@ function formatBoxQuantity(baseQty, unitInfo) {
 
 /** A selling-unit quantity (boxes for a box-sold tile, pieces for a piece-sold one) for reading: same shape as formatBoxQuantity. */
 function formatSellingQuantity(sellingQty, unitInfo) {
-  const { factor, soldBy, base } = resolveUnits(unitInfo);
+  const { factor, soldBy, base, area } = resolveUnits(unitInfo);
+  if (area) return areaReading(sellingQty);
   if (soldBy === 'BOX') return formatBoxQuantity(Math.round(Math.max(0, Number(sellingQty || 0)) * factor), unitInfo);
   if (soldBy === 'PIECE') return formatBoxQuantity(sellingQty, unitInfo);
   const quantity = Math.max(0, tidy(sellingQty));
@@ -148,4 +171,4 @@ function refusesPartBox(totalPieces, systemPieces, unitInfo) {
   return total % perBox !== 0 && total !== Number(systemPieces || 0);
 }
 
-module.exports = { boxFactor, tileSoldBy, boxReading, wholeBoxesUp, formatBoxQuantity, formatSellingQuantity, refusesPartBox };
+module.exports = { AREA_BASE, AREA_PARTS, isAreaStock, areaText, boxFactor, tileSoldBy, boxReading, wholeBoxesUp, formatBoxQuantity, formatSellingQuantity, refusesPartBox };

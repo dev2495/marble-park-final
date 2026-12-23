@@ -2,11 +2,19 @@
 // receipts, pick lists) is counted in the product's base unit. Orders and
 // quotes count in the product's selling unit. For a tile sold by the BOX and
 // stocked by the PC (base unit PC, N pieces per box) one box is N pieces;
+// stone is sold by the sq ft and stocked in hundredths of one (factor 100), so both are exact;
 // for everything else the two units are the same and the factor is 1.
 
-import { boxFactor, boxReading, formatBoxQuantity, formatSellingQuantity, type BoxQuantity } from '@marble-park/pricing-contract/box-quantity';
+import { AREA_PARTS, areaText, boxFactor, boxReading, formatBoxQuantity, formatSellingQuantity, isAreaStock, type BoxQuantity } from '@marble-park/pricing-contract/box-quantity';
 
 const PACK_UNITS = new Set(['BOX', 'PACK', 'CARTON']);
+
+export { isAreaStock };
+
+/** A selling quantity as it is stored: two decimals for stone, untouched otherwise. Ends float noise such as 0.1 + 0.2. */
+export function tidyQuantity(value: unknown): number {
+  return Math.round((Number(value || 0) || 0) * AREA_PARTS) / AREA_PARTS;
+}
 
 /** Base units in one selling unit (pieces per box for boxed tiles, else 1). Same rule as the screens and PDFs (packages/pricing-contract/box-quantity). */
 export function stockFactor(product: any): number {
@@ -33,8 +41,20 @@ export function boxQuantityFromSelling(product: any, sellingQty: unknown): BoxQu
 }
 
 /** Pieces per box and how the tile is sold, for read-only API payloads (screens and PDFs read boxes from it). */
-export function tileBoxReading(product: any): { piecesPerBox: number; soldBy: 'BOX' | 'PIECE' | null } {
-  return boxReading(product);
+export function tileBoxReading(product: any): { piecesPerBox: number; soldBy: 'BOX' | 'PIECE' | null; baseUom?: string } {
+  // A stone line says so itself, so every screen and PDF that gets the line reads it in sq ft.
+  return isAreaStock(product) ? { ...boxReading(product), baseUom: String(product.baseUom || product.unit).toUpperCase() } : boxReading(product);
+}
+
+/** The unit an item's stock is counted in ("PC", "BOX"), as reports print it beside a base quantity. */
+export function baseUnit(product: any): string {
+  return String(product?.baseUom || product?.unit || 'PC').trim().toUpperCase() || 'PC';
+}
+
+/** One total for rows counted in one unit; empty when the units differ, because their sum means nothing. */
+export function sameUnitTotal(rows: Array<{ quantity: number; unit: string }>): { quantity?: number; unit?: string } {
+  if (new Set(rows.map((row) => row.unit)).size !== 1) return {};
+  return { quantity: rows.reduce((sum, row) => sum + row.quantity, 0), unit: rows[0].unit };
 }
 
 /** Selling-unit quantity (e.g. 38 boxes) to base units (380 pieces). */
@@ -44,11 +64,13 @@ export function toBaseQty(product: any, sellingQty: unknown): number {
 
 /** Base units back to whole selling units, rounding down (15 pc at 10/box is 1 full box). */
 export function toSellingQtyFloor(product: any, baseQty: unknown): number {
+  if (isAreaStock(product)) return Math.max(0, Math.round(Number(baseQty || 0))) / AREA_PARTS;
   return Math.floor(Math.max(0, Number(baseQty || 0)) / stockFactor(product) + 1e-9);
 }
 
 /** Base units back to selling units, rounding up (5 pc short at 10/box is 1 box short). */
 export function toSellingQtyCeil(product: any, baseQty: unknown): number {
+  if (isAreaStock(product)) return Math.max(0, Math.round(Number(baseQty || 0))) / AREA_PARTS;
   return Math.ceil(Math.max(0, Number(baseQty || 0)) / stockFactor(product) - 1e-9);
 }
 
@@ -56,6 +78,7 @@ export function toSellingQtyCeil(product: any, baseQty: unknown): number {
 export function describeBaseQty(product: any, baseQty: unknown): string {
   const factor = stockFactor(product);
   const base = Math.max(0, Number(baseQty || 0));
+  if (isAreaStock(product)) return `${areaText(base / AREA_PARTS)} SQ FT`;
   const baseUnit = String(product?.baseUom || 'PC').toUpperCase();
   if (factor <= 1) return `${base} ${baseUnit}`;
   const boxes = Math.floor(base / factor);
@@ -76,6 +99,7 @@ const SQM_PER_SQFT_FACTOR = 0.09290304;
 export function mrpPerBaseUnit(product: any): number {
   const mrp = Number(product?.defaultMrpInclusive ?? 0) || 0;
   if (!product || mrp <= 0) return 0;
+  if (isAreaStock(product)) return mrp / AREA_PARTS;
   const base = String(product.baseUom || 'PC').trim().toUpperCase();
   const priceUom = String(product.priceUom || product.salesUom || product.unit || base).trim().toUpperCase();
   // Base units in one pack: pieces per pack when stock is counted in pieces, else the pack itself.

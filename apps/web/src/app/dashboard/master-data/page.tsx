@@ -1,5 +1,5 @@
 import Link from 'next/link';
-import { BadgeCheck, BadgeIndianRupee, Building2, Compass, Database, Grid3X3, Layers3, PackagePlus, Palette, Settings, Users } from 'lucide-react';
+import { BadgeCheck, BadgeIndianRupee, Building2, Compass, Database, Grid3X3, Layers3, ListChecks, Mountain, PackagePlus, Palette, Settings, Users } from 'lucide-react';
 
 const modules = [
   ['Product Master','Create and edit SKUs, prices, media galleries, quote-ready descriptions and inventory defaults.','/dashboard/master-data/products',PackagePlus],
@@ -7,9 +7,11 @@ const modules = [
   ['Excel Import Center','Download live master dropdowns, preview every row and bulk-create protected new SKUs with image URLs or embedded worksheet images.','/dashboard/master-data/imports',Database],
   ['Category Master','Control product categories used by Product Master, catalogue filters, quote intent and reports.','/dashboard/master-data/categories',Layers3],
   ['Tiles Master','Search and govern tile design SKUs, showroom display codes, aliases and physical display placement.','/dashboard/master-data/tiles',Grid3X3],
+  ['Stone','Granite, marble and other stone sold by the sq ft: rates, colour, finish, thickness and photo.','/dashboard/master-data/stone',Mountain],
   ['Tile Size Master','Maintain the controlled size dropdown used only by tile SKUs.','/dashboard/master-data/tile-sizes',Grid3X3],
   ['Brand Master','Control dropdown brands and optional quote-logo metadata.','/dashboard/master-data/brands',BadgeCheck],
   ['Finish Master','Control colour/finish dropdowns for all SKUs and imports.','/dashboard/master-data/finishes',Palette],
+  ['Reasons','The lists staff pick from when they cancel, return, correct or explain something.','/dashboard/master-data/reasons',ListChecks],
   ['Vendor Master','Manage suppliers used by procurement, PO and GRN flows.','/dashboard/master-data/vendors',Building2],
   ['Architect Master','Manage consulting architects selected on quotes for PDFs, filters and reports.','/dashboard/master-data/architects',Compass],
   ['Customer Master','Manage customers, sites, designers and legacy architect notes.','/dashboard/customers',Users],

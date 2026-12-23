@@ -6,11 +6,19 @@ import { brandedLabelQrDataUrl } from '../common/branded-label-qr';
 import { parseLabelCode } from '../common/label-code';
 import { tilePricingChoice } from '../common/tile-pricing-unit';
 import { nextDocumentNumber } from '../common/sequence';
+import { withSerializableRetry } from '../common/serializable-retry';
 import { applyLotStockPostingTx, holdsAllFreeStock, syncExcludedLocationHoldsTx } from '../common/lot-stock-posting';
 import { fillBackordersForProductsTx, fillBackordersTx } from '../common/backorder-fill';
 import { PrismaService } from '../prisma/prisma.service';
 import { ReceivablesService } from '../receivables/receivables.service';
-import { stockFactor } from '../common/stock-units';
+import { refuseCreditForWalkIn } from '../common/counter-orders';
+import { baseUnit, isAreaStock, sameUnitTotal, stockFactor, toSellingQtyFloor } from '../common/stock-units';
+import { readQty, readUnit, splitUnits, stockText, stoneView, typedStock, typedStone } from '../common/stone-view';
+import { bought, costReplacementsTx, isReplacement, keepSetAsideTx } from '../supplier-returns/supplier-return-stock';
+import { CUTTING_WASTAGE, movementName } from '../common/stock-movement';
+import { correctionSum, countedSum, isWastage, refuseWastageSurplus, stoneSums, wastageLimit, wastageReason } from './stone-count';
+import { cleanShade, shadeText } from '../common/shade';
+import { readOptionalReason, readReason, saveReasonUse, type Reason } from '../reasons/reasons';
 
 function labelTilePriceUom(product: any) {
   const unit = String(product?.priceUom || (product?.priceRateBasis === 'PIECE' ? 'PC' : 'SQFT')).trim().toUpperCase();
@@ -23,6 +31,17 @@ const LABEL_SIZES: Record<string, { width: number; height: number }> = {
   '75x50_mm': { width: 75, height: 50 },
   '60x45_mm': { width: 60, height: 45 },
 };
+
+/** "12" for goods counted in whole units, "210.50 sq ft" for stone: how a quantity reads in a message. */
+const say = (product: any, quantity: number) => (isAreaStock(product) ? stockText(product, quantity) : String(quantity));
+/** The buying cost of one stock unit from what was typed: stone is typed per sq ft and kept per hundredth of one. */
+const typedCost = (product: any, cost: unknown) => (isAreaStock(product) ? Math.round(Number(cost || 0) * 10000) / 1000000 : Number(cost || 0));
+
+/** The slip a line came on, without its own copy of the lines: those count stock units. */
+const withoutLines = (challan: any) => { if (!challan) return null; const { lines: _lines, ...rest } = challan; return rest; };
+
+/** A reason given now for a change that happens later, when someone approves it. */
+const keptReason = (reason: Reason) => ({ use: reason.use, reasonCodeId: reason.reasonCodeId, label: reason.label, note: reason.note, text: reason.text });
 
 @Injectable()
 export class OperationsService {
@@ -93,15 +112,21 @@ export class OperationsService {
       const qty = Number(row.onHand || 0);
       const value = qty * Number(row.lot?.unitCost || 0);
       const category = row.lot?.product?.category || 'Uncategorised';
-      acc.quantity += qty;
-      acc.reserved += Number(row.reserved || 0);
-      acc.damaged += Number(row.damaged || 0);
+      const stone = isAreaStock(row.lot?.product);
+      // Stone is added in sq ft on its own, never with pieces and boxes.
+      const into = stone ? acc.stone : acc;
+      into.quantity += readQty(row.lot?.product, qty);
+      into.reserved += readQty(row.lot?.product, row.reserved);
+      into.damaged += readQty(row.lot?.product, row.damaged);
       acc.value += value;
-      const bucket = acc.byCategory.get(category) || { category, quantity: 0, value: 0, reserved: 0 };
-      bucket.quantity += qty; bucket.value += value; bucket.reserved += Number(row.reserved || 0);
-      acc.byCategory.set(category, bucket);
+      const key = stone ? `${category} (sq ft)` : category;
+      const bucket = acc.byCategory.get(key) || { category, unit: stone ? 'SQFT' : null, quantity: 0, value: 0, reserved: 0 };
+      bucket.quantity += readQty(row.lot?.product, qty); bucket.value += value; bucket.reserved += readQty(row.lot?.product, row.reserved);
+      acc.byCategory.set(key, bucket);
       return acc;
-    }, { quantity: 0, reserved: 0, damaged: 0, value: 0, byCategory: new Map() });
+    }, { quantity: 0, reserved: 0, damaged: 0, value: 0, stone: { quantity: 0, reserved: 0, damaged: 0 }, byCategory: new Map() });
+    const buying = await this.buyingQuantities(demands as any[], grnLines as any[]);
+    const two = (value: number) => Math.round(value * 100) / 100;
     const daily = new Map<string, any>();
     const bucket = (date: Date) => {
       const key = date.toISOString().slice(0, 10);
@@ -118,12 +143,15 @@ export class OperationsService {
         outstanding: Math.max(0, (ledgerBalances as any[]).reduce((sum, row) => sum + Number(row._sum?.debit || 0) - Number(row._sum?.credit || 0), 0)),
         orderCount: orders.length, invoiceCount: invoices.length,
       },
-      inventory: { quantity: inventory.quantity, reserved: inventory.reserved, available: inventory.quantity - inventory.reserved - inventory.damaged, damaged: inventory.damaged, value: inventory.value },
+      inventory: { quantity: inventory.quantity, reserved: inventory.reserved, available: inventory.quantity - inventory.reserved - inventory.damaged, damaged: inventory.damaged, value: inventory.value,
+        stone: { quantity: two(inventory.stone.quantity), reserved: two(inventory.stone.reserved), damaged: two(inventory.stone.damaged), available: two(inventory.stone.quantity - inventory.stone.reserved - inventory.stone.damaged) } },
       procurement: {
-        backorderQuantity: demands.reduce((sum: number, row: any) => sum + Math.max(0, Number(row.quantity || 0) - Number(row.receivedQuantity || 0)), 0),
+        backorderQuantity: buying.waiting.units,
         openDemandCount: demands.length, openPurchaseOrders: purchaseOrders.length,
-        receivedQuantity: grnLines.reduce((sum: number, row: any) => sum + Number(row.acceptedQuantity || 0), 0),
-        damagedReceivedQuantity: grnLines.reduce((sum: number, row: any) => sum + Number(row.damagedQuantity || 0), 0),
+        receivedQuantity: buying.received.units,
+        damagedReceivedQuantity: buying.damaged.units,
+        replacedQuantity: buying.replaced.units,
+        stone: { backorderQuantity: buying.waiting.sqft, receivedQuantity: buying.received.sqft, damagedReceivedQuantity: buying.damaged.sqft, replacedQuantity: buying.replaced.sqft },
       },
       fulfilment: {
         challans: challans.length, delivered: challans.filter((row: any) => row.status === 'delivered').length,
@@ -132,8 +160,22 @@ export class OperationsService {
       },
       trend: Array.from(daily.values()).sort((a, b) => a.date.localeCompare(b.date)),
       categoryStock: Array.from(inventory.byCategory.values()).sort((a: any, b: any) => b.value - a.value),
-      openPurchaseOrders: purchaseOrders,
+      openPurchaseOrders: stoneView(purchaseOrders),
       periodCloses: closes,
+    };
+  }
+
+  /** Waiting, received and damaged quantities of the report, with stone in sq ft beside the other goods. */
+  private async buyingQuantities(demands: any[], receipts: any[]) {
+    const ids = Array.from(new Set([...demands, ...receipts].map((row) => row.productId).filter(Boolean))) as string[];
+    const stone = ids.length ? new Map((await this.prisma.product.findMany({ where: { id: { in: ids }, baseUom: 'SQFT100' }, select: { id: true, baseUom: true } })).map((row) => [row.id, row])) : new Map();
+    const add = (rows: any[], amount: (row: any) => number) => splitUnits(rows.map((row) => ({ quantity: readQty(stone.get(row.productId), amount(row)), stone: stone.has(row.productId) })));
+    return {
+      waiting: add(demands, (row) => Math.max(0, Number(row.quantity || 0) - Number(row.receivedQuantity || 0))),
+      received: add(bought(receipts), (row) => Number(row.acceptedQuantity || 0)),
+      damaged: add(bought(receipts), (row) => Number(row.damagedQuantity || 0)),
+      // New goods from a supplier for ones sent back: received, but not bought again.
+      replaced: add(receipts.filter(isReplacement), (row) => Number(row.acceptedQuantity || 0)),
     };
   }
 
@@ -256,7 +298,7 @@ export class OperationsService {
     const productIds = Array.from(new Set(rows.map((row: any) => row.productId).filter(Boolean)));
     const products = productIds.length ? await this.prisma.product.findMany({ where: { id: { in: productIds as string[] } } }) : [];
     const productMap = new Map(products.map((product: any) => [product.id, product]));
-    return rows.map((row: any) => ({ ...row, product: row.productId ? productMap.get(row.productId) || null : null }));
+    return rows.map((row: any) => ({ ...row, typeName: movementName(row.type), product: row.productId ? productMap.get(row.productId) || null : null }));
   }
 
   async stockCountSessions(args?: { status?: string; take?: number; recordId?: string }) {
@@ -300,6 +342,10 @@ export class OperationsService {
         : [];
       const lotBalanceMap = new Map((lotBalances as any[]).map((balance) => [balance.lotId, balance]));
       const seen = new Set<string>();
+      const stoneLots = (lotBalances as any[]).filter((balance) => isAreaStock(productMap.get(balance.lot?.productId))).map((balance) => balance.lotId);
+      const sums = await stoneSums(tx, location.id, stoneLots);
+      const limit = stoneLots.length ? await wastageLimit(tx) : 0;
+      let overLimit = 0;
       const countNumber = await nextDocumentNumber(tx, 'stock_count', 'SC', new Date(), {
         existingNumbers: async (prefixForYear) => (await tx.stockCountSession.findMany({
           where: { countNumber: { startsWith: prefixForYear } },
@@ -333,9 +379,16 @@ export class OperationsService {
         if (lotId && (!lotBalance || lotBalance.lot?.productId !== product.id)) {
           throw new BadRequestException(`${product.sku} lot was not found at ${location.code}`);
         }
-        const counted = this.wholeOrZero(row.countedQuantity, `${product.sku} counted quantity`);
+        const { base: counted, slabs } = typedStone(product, row.countedQuantity, `${product.sku} counted quantity`, { zero: true, slabs: row.slabs });
         const expected = Number(lotBalance?.onHand || 0);
         if (!lotId && expected === 0 && counted === 0) continue;
+        const reason = counted === expected ? null : await readReason(tx, 'stock_count', row.reason, {
+          missing: `${product.sku}: the count is ${say(product, counted)} and the system says ${say(product, expected)}. Choose why.`,
+        });
+        refuseWastageSurplus(product, counted - expected, reason);
+        const unitCost = row.unitCost === undefined || row.unitCost === null ? Number(lotBalance?.lot?.unitCost || 0) : typedCost(product, row.unitCost);
+        const sum = lotId && sums.has(lotId) ? countedSum(sums.get(lotId)!, counted, limit) : null;
+        if (sum?.needsOwner) overLimit += 1;
         await tx.stockCountLine.create({
           data: {
             id: ulid(),
@@ -346,12 +399,12 @@ export class OperationsService {
             expectedQuantity: expected,
             countedQuantity: counted,
             variance: counted - expected,
-            unitCost: Number(row.unitCost ?? lotBalance?.lot?.unitCost ?? 0),
-            varianceValue: (counted - expected) * Number(row.unitCost ?? lotBalance?.lot?.unitCost ?? 0),
-            reason: row.reason || '',
+            unitCost,
+            varianceValue: (counted - expected) * unitCost,
+            reason: reason?.text || '',
             status: 'counted',
             updatedAt: new Date(),
-            metadata: { sku: product.sku, name: product.name, lotNumber: lotBalance?.lot?.lotNumber || null },
+            metadata: { sku: product.sku, name: product.name, lotNumber: lotBalance?.lot?.lotNumber || null, ...(reason ? { reasonGiven: keptReason(reason) } : {}), ...(sum ? { stoneSum: sum } : {}), ...(slabs ? { slabs } : {}) },
           },
         });
       }
@@ -363,19 +416,19 @@ export class OperationsService {
           entityType: 'StockCountSession',
           entityId: session.id,
           summary: `Created ${countNumber} with ${lines.length} counted SKU rows`,
-          metadata: { lineCount: lines.length },
+          metadata: { lineCount: lines.length, ...(overLimit ? { stoneOverWastageLimit: overLimit } : {}) },
         },
       });
       return this.decorateStockCount(session.id, tx);
     }, { isolationLevel: 'Serializable', timeout: 20000 });
   }
 
-  async approveStockCountSession(id: string, actorUserId: string) {
+  async approveStockCountSession(id: string, actorUserId: string, actorRole?: string) {
     const first = await (this.prisma as any).stockCountSession.findUnique({ where: { id } });
     if (!first) throw new NotFoundException('Stock count session not found');
     if (first.status === 'posted') return this.decorateStockCount(id);
 
-    return this.prisma.$transaction(async (tx: any) => {
+    return withSerializableRetry(() => this.prisma.$transaction(async (tx: any) => {
       // Read the count again inside the transaction: a second approval or a reject
       // a moment ago must win, and the lines must be the ones being posted.
       const session = await tx.stockCountSession.findUnique({ where: { id } });
@@ -395,15 +448,18 @@ export class OperationsService {
           : null;
         const now = Number(balance?.onHand || 0);
         if (now !== Number(line.expectedQuantity || 0)) {
-          moved.push(`${line.product?.sku || line.productId} (${line.lot?.lotNumber || 'lot'}): ${line.expectedQuantity} when counted, ${now} now`);
+          moved.push(`${line.product?.sku || line.productId} (${line.lot?.lotNumber || 'lot'}): ${say(line.product, line.expectedQuantity)} when counted, ${say(line.product, now)} now`);
         }
       }
       if (moved.length) {
         throw new BadRequestException(`Stock changed after this count was taken, so its differences are out of date: ${moved.slice(0, 5).join('; ')}${moved.length > 5 ? ` and ${moved.length - 5} more` : ''}. Reject this count and count these items again.`);
       }
+      await this.checkStoneShortagesTx(tx, session, lines, actorRole);
       const gainedProductIds: string[] = [];
       for (const line of lines) {
         const variance = Number(line.variance || 0);
+        // Wastage keeps its own name in the ledger; it is still a count difference, never a sale.
+        const wastage = variance < 0 && isAreaStock(line.product) && isWastage((line.metadata as any)?.reasonGiven);
         if (variance > 0) gainedProductIds.push(line.productId);
         let lot = line.lot;
         if (!lot && variance < 0) throw new BadRequestException(`${line.product?.sku || line.productId} needs an exact lot before stock can be reduced`);
@@ -439,7 +495,7 @@ export class OperationsService {
           lotId: lot.id,
           locationId,
           idempotencyKey: `stock-count:${session.id}:${line.id}`,
-          type: 'stock_count',
+          type: wastage ? CUTTING_WASTAGE : 'stock_count',
           direction: variance >= 0 ? 'in' : 'out',
           quantity: Math.abs(variance),
           onHandDelta: variance,
@@ -459,6 +515,9 @@ export class OperationsService {
         await tx.stockCountLine.update({
           where: { id: line.id },
           data: { lotId: lot.id, status: 'posted', adjustmentPosted: true, updatedAt: new Date() },
+        });
+        await saveReasonUse(tx, (line.metadata as any)?.reasonGiven, {
+          entityType: 'StockCountSession', entityId: session.id, actorUserId: session.createdBy || actorUserId, quantity: Math.abs(variance), unit: baseUnit(line.product),
         });
       }
       const approved = await tx.stockCountSession.update({
@@ -487,14 +546,39 @@ export class OperationsService {
       // Stock found in the count goes to waiting orders first.
       await fillBackordersForProductsTx(tx, gainedProductIds, { actorUserId, source: 'stock_count' });
       return this.decorateStockCount(approved.id, tx);
-    }, { isolationLevel: 'Serializable', timeout: 30000 });
+    }, { isolationLevel: 'Serializable', timeout: 30000 }), 3, 'Someone changed this stock at the same moment. Please try again.');
+  }
+
+  /** What should be here for each stone batch at a godown, for the count screen, with the limit staff may waste. */
+  async stoneCountSheet(args: { locationId: string; lotIds?: string[] }) {
+    const location = await this.prisma.stockLocation.findUnique({ where: { id: String(args.locationId || '') } });
+    if (!location) throw new BadRequestException('Choose the godown first.');
+    const lots = await this.prisma.inventoryLot.findMany({
+      where: { status: 'active', product: { baseUom: 'SQFT100' }, balances: { some: { locationId: location.id } }, ...(args.lotIds?.length ? { id: { in: args.lotIds.slice(0, 500) } } : {}) },
+      select: { id: true }, take: 1000,
+    });
+    const sums = await stoneSums(this.prisma, location.id, lots.map((lot) => lot.id));
+    return { limit: await wastageLimit(this.prisma), rows: Array.from(sums.values()) };
+  }
+
+  /** Stone missing beyond the limit in Settings needs the owner, whatever reason was given for it. */
+  private async checkStoneShortagesTx(tx: any, session: any, lines: any[], actorRole?: string) {
+    if (['owner', 'admin'].includes(String(actorRole || ''))) return;
+    const short = lines.filter((line) => line.lotId && Number(line.variance || 0) < 0 && isAreaStock(line.product));
+    if (!short.length) return;
+    const limit = await wastageLimit(tx);
+    for (const line of short) {
+      const sums = await stoneSums(tx, line.locationId || session.locationId, [line.lotId]);
+      const sum = countedSum(sums.get(line.lotId)!, Number(line.countedQuantity || 0), limit);
+      if (sum.needsOwner) throw new BadRequestException(`${line.product?.sku} (${line.lot?.lotNumber}): ${sum.percent}% is missing and the limit is ${limit}%. Only the owner or an admin can approve this count.`);
+    }
   }
 
   /** Throws away a count that should not be posted (wrong items, stock moved since). Nothing moves. */
   async rejectStockCountSession(id: string, reasonInput: string, actorUserId: string) {
-    const reason = String(reasonInput || '').trim();
-    if (reason.length < 5) throw new BadRequestException('Say why this count is being rejected');
     return this.prisma.$transaction(async (tx: any) => {
+      const given = await readReason(tx, 'stock_refused', reasonInput, { min: 5, missing: 'Say why this count is being rejected' });
+      const reason = given.text;
       const session = await tx.stockCountSession.findUnique({ where: { id } });
       if (!session) throw new NotFoundException('Stock count session not found');
       if (session.status === 'rejected') return this.decorateStockCount(id, tx);
@@ -509,6 +593,7 @@ export class OperationsService {
         id: ulid(), actorUserId, action: 'stock_count.reject', entityType: 'StockCountSession', entityId: id,
         summary: `Rejected ${session.countNumber}`, metadata: { reason },
       } });
+      await saveReasonUse(tx, given, { entityType: 'StockCountSession', entityId: id, actorUserId });
       return this.decorateStockCount(id, tx);
     }, { isolationLevel: 'Serializable', timeout: 20000 });
   }
@@ -555,13 +640,14 @@ export class OperationsService {
   }
 
   async correctMissingInventoryLotCost(id: string, unitCost: number, reason: string, actorUserId: string) {
-    const nextCost = Number(unitCost);
-    const correctionReason = String(reason || '').trim();
-    if (!Number.isFinite(nextCost) || nextCost <= 0) throw new BadRequestException('Corrected lot cost must be greater than zero');
-    if (correctionReason.length < 8) throw new BadRequestException('Enter a specific correction reason (at least 8 characters)');
+    const typed = Number(unitCost);
+    if (!Number.isFinite(typed) || typed <= 0) throw new BadRequestException('Corrected lot cost must be greater than zero');
     return this.prisma.$transaction(async (tx: any) => {
+      const given = await readReason(tx, 'cost_fix', reason, { min: 8, missing: 'Enter a specific correction reason (at least 8 characters)' });
+      const correctionReason = given.text;
       const lot = await tx.inventoryLot.findUnique({ where: { id }, include: { product: true } });
       if (!lot) throw new NotFoundException('Inventory lot not found');
+      const nextCost = typedCost(lot.product, typed);
       if (Number(lot.unitCost || 0) > 0) throw new BadRequestException('This lot already has a cost. Use a reviewed accounting correction instead of overwriting it here.');
       const correctedAt = new Date();
       const updated = await tx.inventoryLot.update({
@@ -574,15 +660,51 @@ export class OperationsService {
         },
         include: { product: true, balances: { include: { location: true } } },
       });
+      const replacementLotIds = await costReplacementsTx(tx, [id], nextCost);
       await tx.auditEvent.create({
         data: {
           id: ulid(), actorUserId, action: 'inventory_lot.cost_missing.correct', entityType: 'InventoryLot', entityId: id,
           summary: `Recorded missing lot cost for ${lot.lotNumber}`,
-          metadata: { productId: lot.productId, lotNumber: lot.lotNumber, previousUnitCost: Number(lot.unitCost || 0), correctedUnitCost: nextCost, reason: correctionReason },
+          metadata: { productId: lot.productId, lotNumber: lot.lotNumber, previousUnitCost: Number(lot.unitCost || 0), correctedUnitCost: nextCost, reason: correctionReason, ...(replacementLotIds.length ? { replacementLotIds } : {}) },
         },
       });
+      await saveReasonUse(tx, given, { entityType: 'InventoryLot', entityId: id, actorUserId });
       return updated;
     }, { isolationLevel: 'Serializable', timeout: 15000 });
+  }
+
+  /**
+   * Writes the shade of a tile batch already in stock: old stock nobody has marked, or one typed wrong.
+   * No stock moves. If some of the batch already went to customers the answer says so.
+   */
+  async setLotShade(input: { lotId: string; shade?: string | null; notMarked?: boolean | null }, actorUserId: string) {
+    const shade = cleanShade(input.shade);
+    const shadeNotMarked = input.notMarked === true;
+    if (shade && shadeNotMarked) throw new BadRequestException('Write the shade or choose "No shade on the box", not both.');
+    if (!shade && !shadeNotMarked) throw new BadRequestException('Write the shade from the box, or choose "No shade on the box".');
+    return withSerializableRetry(() => this.prisma.$transaction(async (tx: any) => {
+      const lot = await tx.inventoryLot.findUnique({ where: { id: String(input.lotId || '') }, include: { product: { select: { sku: true, category: true, baseUom: true, unit: true } } } });
+      if (!lot) throw new NotFoundException('This batch was not found. Refresh the page.');
+      if (String(lot.product?.category || '').trim().toLowerCase() !== 'tiles') throw new BadRequestException(`${lot.product?.sku || 'This item'} is not a tile, so it has no shade.`);
+      const sent = await tx.dispatchLine.aggregate({ where: { lotId: lot.id, dispatchedQuantity: { gt: 0 } }, _sum: { dispatchedQuantity: true } });
+      const sentQuantity = Number(sent._sum?.dispatchedQuantity || 0);
+      const changed = cleanShade(lot.shade) !== shade || Boolean(lot.shadeNotMarked) !== shadeNotMarked;
+      const now = new Date();
+      if (changed) {
+        const attributes = lot.attributes && typeof lot.attributes === 'object' && !Array.isArray(lot.attributes) ? lot.attributes : {};
+        // attributes.shade is where older screens and exports read it.
+        await tx.inventoryLot.update({ where: { id: lot.id }, data: { shade, shadeNotMarked, attributes: { ...attributes, shade }, updatedAt: now } });
+        await tx.auditEvent.create({ data: {
+          id: ulid(), actorUserId, action: 'inventory_lot.shade_set', entityType: 'InventoryLot', entityId: lot.id,
+          summary: `${lot.product.sku} batch ${lot.lotNumber}: ${shadeText({ shade, shadeNotMarked })} (was ${shadeText(lot)})${sentQuantity ? '. Some of this batch was already sent' : ''}.`,
+          metadata: { productId: lot.productId, lotNumber: lot.lotNumber, before: { shade: lot.shade || null, shadeNotMarked: Boolean(lot.shadeNotMarked) }, after: { shade, shadeNotMarked }, alreadySent: sentQuantity },
+        } });
+      }
+      return {
+        lotId: lot.id, lotNumber: lot.lotNumber, shade, shadeNotMarked, shadeText: shadeText({ shade, shadeNotMarked }), changed, alreadySent: sentQuantity,
+        message: changed && sentQuantity ? `Saved. ${sentQuantity} ${baseUnit(lot.product).toLowerCase()} of this batch already went to customers. Check any order that still takes more of it.` : 'Saved.',
+      };
+    }, { isolationLevel: 'Serializable', timeout: 15000 }), 3, 'Someone changed this batch at the same moment. Please try again.');
   }
 
   async openingStockSessions(args?: { status?: string; take?: number; recordId?: string }) {
@@ -643,9 +765,9 @@ export class OperationsService {
   }
 
   async cancelOpeningStockSession(id: string, reasonInput: string, actorUserId: string) {
-    const reason = String(reasonInput || '').trim();
-    if (reason.length < 5) throw new BadRequestException('Say why this opening session is being cancelled');
     return this.prisma.$transaction(async (tx: any) => {
+      const given = await readReason(tx, 'opening_stock', reasonInput, { min: 5, missing: 'Say why this opening session is being cancelled' });
+      const reason = given.text;
       const session = await tx.openingStockSession.findUnique({ where: { id } });
       if (!session) throw new NotFoundException('Opening-stock session not found');
       if (session.status === 'cancelled') return session;
@@ -659,6 +781,7 @@ export class OperationsService {
         id: ulid(), actorUserId, action: 'opening_stock.cancel', entityType: 'OpeningStockSession', entityId: id,
         summary: `Cancelled ${session.sessionNumber}`, metadata: { reason },
       } });
+      await saveReasonUse(tx, given, { entityType: 'OpeningStockSession', entityId: id, actorUserId });
       return updated;
     });
   }
@@ -693,12 +816,12 @@ export class OperationsService {
       const identities = new Set<string>();
       for (const [index, row] of lines.entries()) {
         const product = productMap.get(String(row.productId)) as any;
-        const quantity = this.whole(row.quantity, `${product.sku} opening quantity`);
+        const { base: quantity, slabs } = typedStone(product, row.quantity, `${product.sku} opening quantity`, { slabs: row.slabs });
         const lotCode = String(row.lotCode || row.supplierBatch || `OPEN-${index + 1}`).trim().toUpperCase();
         const identity = `${product.id}:${lotCode}`;
         if (identities.has(identity)) throw new BadRequestException(`${product.sku} has a duplicate opening lot code`);
         identities.add(identity);
-        const unitCost = Number(row.unitCost || 0);
+        const unitCost = typedCost(product, row.unitCost);
         if (!Number.isFinite(unitCost) || unitCost < 0) throw new BadRequestException(`${product.sku} unit cost cannot be negative`);
         await tx.openingStockLine.create({
           data: {
@@ -706,7 +829,7 @@ export class OperationsService {
             supplierBatch: row.supplierBatch || null, qualityStatus: row.qualityStatus || 'available', rackBin: row.rackBin || null,
             status: 'counted', metadata: {
               lineNo: index + 1, packCount: Number(row.packCount || 0), labelTemplate: row.labelTemplate || 'stock_pack',
-              attributes: row.attributes || {}, costStatus: unitCost > 0 ? 'captured' : 'incomplete_owner_review_required',
+              ...(slabs ? { slabs } : {}), attributes: row.attributes || {}, costStatus: unitCost > 0 ? 'captured' : 'incomplete_owner_review_required',
             }, updatedAt: new Date(),
           },
         });
@@ -731,11 +854,16 @@ export class OperationsService {
       if (!['draft', 'submitted'].includes(session.status)) throw new BadRequestException(`${session.sessionNumber} cannot be posted from ${session.status}`);
       if (!session.lines.length) throw new BadRequestException('Opening-stock session has no lines');
       const incompleteCostLines = session.lines.filter((line: any) => Number(line.unitCost || 0) <= 0);
-      const submittedOverrideReason = String(ownerOverrideReason || '').trim();
-      const overrideReason = submittedOverrideReason || String((session.metadata as any)?.ownerOverrideReason || '').trim();
-      if (incompleteCostLines.length && overrideReason.length < 12) {
-        throw new BadRequestException(`Opening stock has ${incompleteCostLines.length} line(s) without unit cost. An owner must record a specific cost-incomplete reason before posting.`);
-      }
+      const costMissing = `Opening stock has ${incompleteCostLines.length} line(s) without unit cost. An owner must record a specific cost-incomplete reason before posting.`;
+      const overrideGiven = incompleteCostLines.length
+        ? await readReason(tx, 'opening_stock', ownerOverrideReason || (session.metadata as any)?.ownerOverrideReason, { min: 12, missing: costMissing })
+        : await readOptionalReason(tx, 'opening_stock', ownerOverrideReason);
+      const overrideReason = overrideGiven?.text || '';
+      const submittedOverrideReason = String(ownerOverrideReason || '').trim() ? overrideReason : '';
+      if (incompleteCostLines.length) await saveReasonUse(tx, overrideGiven, {
+        entityType: 'OpeningStockSession', entityId: id, actorUserId,
+        ...sameUnitTotal(incompleteCostLines.map((line: any) => ({ quantity: Number(line.quantity || 0), unit: baseUnit(line.product) }))),
+      });
       if (submittedOverrideReason) {
         await tx.openingStockSession.update({
           where: { id },
@@ -752,6 +880,7 @@ export class OperationsService {
             productId: line.productId, sourceType: 'opening_stock', sourceId: session.id, sourceLineId: line.id,
             supplierBatch: line.supplierBatch || null, qualityStatus: line.qualityStatus || 'available',
             receivedAt: session.effectiveAt, unitCost: Number(line.unitCost || 0), status: 'active',
+            shade: cleanShade(line.metadata?.attributes?.shade), slabs: line.metadata?.slabs || undefined,
             attributes: line.metadata?.attributes || {}, metadata: { openingLineId: line.id, rackBin: line.rackBin || null, costStatus: Number(line.unitCost || 0) > 0 ? 'captured' : 'incomplete_owner_exception', costIncompleteReason: Number(line.unitCost || 0) > 0 ? null : overrideReason },
             createdBy: actorUserId, updatedAt: new Date(),
           },
@@ -815,11 +944,11 @@ export class OperationsService {
           destinationLocationId: destination.id, requestedBy: actorUserId, notes: input.notes || '', metadata: {}, updatedAt: new Date() },
       });
       for (const row of lines) {
-        const lot = await tx.inventoryLot.findUnique({ where: { id: String(row.lotId || '') } });
+        const lot = await tx.inventoryLot.findUnique({ where: { id: String(row.lotId || '') }, include: { product: true } });
         if (!lot) throw new BadRequestException('Every transfer line requires an existing inventory lot');
-        const quantity = this.whole(row.quantity, `${lot.lotNumber} transfer quantity`);
+        const quantity = typedStock(lot.product, row.quantity, `${lot.lotNumber} transfer quantity`);
         const balance = await tx.inventoryLotBalance.findUnique({ where: { lotId_locationId: { lotId: lot.id, locationId: source.id } } });
-        if (!balance || quantity > Number(balance.available || 0)) throw new BadRequestException(`${lot.lotNumber} has only ${balance?.available || 0} available at ${source.code}`);
+        if (!balance || quantity > Number(balance.available || 0)) throw new BadRequestException(`${lot.lotNumber} has only ${say(lot.product, balance?.available || 0)} available at ${source.code}`);
         await tx.stockTransferLine.create({
           data: { id: ulid(), stockTransferId: transfer.id, productId: lot.productId, lotId: lot.id,
             requestedQuantity: quantity, status: 'requested', metadata: {}, updatedAt: new Date() },
@@ -838,6 +967,7 @@ export class OperationsService {
       const transfer = await tx.stockTransfer.findUnique({ where: { id }, include: { lines: { include: { lot: true, product: true } } } });
       if (!transfer) throw new NotFoundException('Stock transfer not found');
       const transit = await this.ensureTransitLocationTx(tx);
+      let cancelReason: Reason | null = null;
       if (normalizedAction === 'approve') {
         if (!['draft', 'submitted'].includes(transfer.status)) throw new BadRequestException(`${transfer.transferNumber} cannot be approved from ${transfer.status}`);
         await tx.stockTransfer.update({ where: { id }, data: { status: 'approved', approvedBy: actorUserId, approvedAt: new Date(), updatedAt: new Date() } });
@@ -866,8 +996,8 @@ export class OperationsService {
         const receivedLines = new Map(this.parseLines(input?.lines).map((row: any) => [String(row.lineId || ''), row]));
         for (const line of transfer.lines) {
           const receivedInput: any = receivedLines.get(line.id) || {};
-          const received = receivedInput.receivedQuantity === undefined ? Number(line.dispatchedQuantity) : this.wholeOrZero(receivedInput.receivedQuantity, 'Received quantity');
-          const damaged = this.wholeOrZero(receivedInput.damagedQuantity || 0, 'Damaged quantity');
+          const received = receivedInput.receivedQuantity === undefined ? Number(line.dispatchedQuantity) : typedStock(line.product, receivedInput.receivedQuantity, 'Received quantity', { zero: true });
+          const damaged = typedStock(line.product, receivedInput.damagedQuantity || 0, 'Damaged quantity', { zero: true });
           if (received + damaged !== Number(line.dispatchedQuantity)) throw new BadRequestException(`${line.lot.lotNumber} received plus damaged must equal dispatched quantity`);
           const transitQuantity = Number(line.dispatchedQuantity);
           // Transfers sent before the in-transit hold existed carry no hold; release only what is held.
@@ -898,10 +1028,15 @@ export class OperationsService {
         await fillBackordersForProductsTx(tx, transfer.lines.map((line: any) => line.productId), { actorUserId, source: 'transfer_receipt' });
       } else {
         if (!['draft', 'submitted', 'approved'].includes(transfer.status)) throw new BadRequestException(`${transfer.transferNumber} cannot be cancelled from ${transfer.status}`);
-        await tx.stockTransfer.update({ where: { id }, data: { status: 'cancelled', metadata: { ...(transfer.metadata || {}), cancelReason: input?.reason || 'Cancelled' }, updatedAt: new Date() } });
+        cancelReason = await readReason(tx, 'transfer_cancel', input?.reason, { missing: 'Choose why this transfer is cancelled.' });
+        await tx.stockTransfer.update({ where: { id }, data: { status: 'cancelled', metadata: { ...(transfer.metadata || {}), cancelReason: cancelReason.text }, updatedAt: new Date() } });
+        await saveReasonUse(tx, cancelReason, {
+          entityType: 'StockTransfer', entityId: id, actorUserId,
+          ...sameUnitTotal(transfer.lines.map((line: any) => ({ quantity: Number(line.requestedQuantity || 0), unit: baseUnit(line.product) }))),
+        });
       }
       await tx.auditEvent.create({ data: { id: ulid(), actorUserId, action: `stock_transfer.${normalizedAction}`, entityType: 'StockTransfer', entityId: id,
-        summary: `${normalizedAction} ${transfer.transferNumber}`, metadata: { reason: input?.reason || null } } });
+        summary: `${normalizedAction} ${transfer.transferNumber}`, metadata: { reason: cancelReason?.text || input?.reason || null } } });
       return tx.stockTransfer.findUnique({ where: { id }, include: { sourceLocation: true, destinationLocation: true, lines: { include: { product: true, lot: true } } } });
     }, { isolationLevel: 'Serializable', timeout: 60000 });
   }
@@ -910,7 +1045,7 @@ export class OperationsService {
     const where: any = {};
     if (args?.status && args.status !== 'all') where.status = args.status;
     return (this.prisma as any).inventoryPeriodClose.findMany({
-      where, include: { snapshots: { take: 20, orderBy: { stockValue: 'desc' } } }, orderBy: { effectiveAt: 'desc' }, take: this.limit(args?.take, 40),
+      where, include: { snapshots: { take: 20, orderBy: { stockValue: 'desc' }, include: { product: true } } }, orderBy: { effectiveAt: 'desc' }, take: this.limit(args?.take, 40),
     });
   }
 
@@ -920,7 +1055,7 @@ export class OperationsService {
     const { periodKey, periodEnd } = this.normalizePeriod(periodType, input.periodKey);
     return this.prisma.$transaction(async (tx: any) => {
       const existing = await tx.inventoryPeriodClose.findUnique({ where: { periodKey } });
-      if (existing?.status === 'closed') return tx.inventoryPeriodClose.findUnique({ where: { id: existing.id }, include: { snapshots: true } });
+      if (existing?.status === 'closed') return tx.inventoryPeriodClose.findUnique({ where: { id: existing.id }, include: { snapshots: { include: { product: true } } } });
       const countSession = input.countSessionId
         ? await tx.stockCountSession.findUnique({ where: { id: input.countSessionId } })
         : await tx.stockCountSession.findFirst({ where: { periodKey, countType: periodType, status: 'posted' }, orderBy: { postedAt: 'desc' } });
@@ -940,7 +1075,7 @@ export class OperationsService {
         await tx.inventoryPeriodClose.update({ where: { id: existing.id }, data: { effectiveAt, countSessionId: countSession.id, updatedAt: new Date() } });
       }
       await tx.inventoryPeriodSnapshot.deleteMany({ where: { inventoryPeriodCloseId: close.id } });
-      const currentBalances = await tx.inventoryLotBalance.findMany({ include: { lot: true } });
+      const currentBalances = await tx.inventoryLotBalance.findMany({ include: { lot: { include: { product: { select: { baseUom: true, unit: true } } } } } });
       // Take back every movement posted after the period ended, so the snapshot is the period-end stock.
       // A movement counts by its business date when it has one (a correction dated inside the
       // period but entered after it ended belongs to the period), else by when it was entered.
@@ -961,11 +1096,14 @@ export class OperationsService {
         return { ...balance, onHand, reserved, damaged, hold, available: Math.max(0, onHand - reserved - damaged - hold) };
       }).filter((balance) => balance.onHand > 0 || new Date(balance.lot?.receivedAt || 0).getTime() <= periodEnd.getTime());
       let totalQuantity = 0;
+      // Stone is closed in sq ft beside the other goods, never added to them.
+      let stoneBase = 0;
       let totalValue = 0;
       for (const balance of balances) {
         const unitCost = Number(balance.lot?.unitCost || 0);
         const stockValue = Number(balance.onHand || 0) * unitCost;
-        totalQuantity += Number(balance.onHand || 0);
+        if (isAreaStock(balance.lot?.product)) stoneBase += Number(balance.onHand || 0);
+        else totalQuantity += Number(balance.onHand || 0);
         totalValue += stockValue;
         await tx.inventoryPeriodSnapshot.create({
           data: { id: ulid(), inventoryPeriodCloseId: close.id, productId: balance.lot.productId, lotId: balance.lotId,
@@ -973,14 +1111,18 @@ export class OperationsService {
             hold: balance.hold, available: balance.available, unitCost, stockValue, metadata: {} },
         });
       }
-      const variance = await tx.stockCountLine.aggregate({ where: { stockCountId: countSession.id }, _sum: { variance: true, varianceValue: true } });
+      const countLines = await tx.stockCountLine.findMany({ where: { stockCountId: countSession.id }, select: { variance: true, varianceValue: true, product: { select: { baseUom: true } } } });
+      const varianceValue = countLines.reduce((sum: number, line: any) => sum + Number(line.varianceValue || 0), 0);
+      const varianceOf = (stone: boolean) => countLines.filter((line: any) => isAreaStock(line.product) === stone).reduce((sum: number, line: any) => sum + Number(line.variance || 0), 0);
+      const kept = existing?.metadata && typeof existing.metadata === 'object' && !Array.isArray(existing.metadata) ? existing.metadata : {};
       const closed = await tx.inventoryPeriodClose.update({
         where: { id: close.id }, data: { status: 'closed', reviewedBy: actorUserId, closedBy: actorUserId, reviewedAt: new Date(), closedAt: new Date(),
-          totalQuantity, totalValue, varianceQuantity: Number(variance._sum.variance || 0), varianceValue: Number(variance._sum.varianceValue || 0), updatedAt: new Date() },
-        include: { snapshots: { take: 50, orderBy: { stockValue: 'desc' } } },
+          totalQuantity, totalValue, varianceQuantity: varianceOf(false), varianceValue,
+          metadata: { ...kept, stoneSqft: stoneBase / 100, stoneVarianceSqft: varianceOf(true) / 100 }, updatedAt: new Date() },
+        include: { snapshots: { take: 50, orderBy: { stockValue: 'desc' }, include: { product: true } } },
       });
       await tx.auditEvent.create({ data: { id: ulid(), actorUserId, action: 'inventory_period.close', entityType: 'InventoryPeriodClose', entityId: close.id,
-        summary: `Closed ${periodKey}`, metadata: { periodType, countSessionId: countSession.id, totalQuantity, totalValue } } });
+        summary: `Closed ${periodKey}`, metadata: { periodType, countSessionId: countSession.id, totalQuantity, stoneSqft: stoneBase / 100, totalValue } } });
       return closed;
     }, { isolationLevel: 'Serializable', timeout: 120000 });
   }
@@ -990,9 +1132,9 @@ export class OperationsService {
    * Owner and admin only (checked in the resolver); always audited with a reason.
    */
   async reopenInventoryPeriod(id: string, reasonInput: string, actorUserId: string) {
-    const reason = String(reasonInput || '').trim();
-    if (reason.length < 8) throw new BadRequestException('Say why this period is being reopened (at least 8 characters)');
     return this.prisma.$transaction(async (tx: any) => {
+      const given = await readReason(tx, 'period_reopen', reasonInput, { min: 8, missing: 'Say why this period is being reopened (at least 8 characters)' });
+      const reason = given.text;
       const close = await tx.inventoryPeriodClose.findUnique({ where: { id } });
       if (!close) throw new NotFoundException('Stock period not found');
       if (close.status !== 'closed') throw new BadRequestException(`${close.periodKey} is not closed`);
@@ -1005,12 +1147,13 @@ export class OperationsService {
           metadata: { ...metadata, reopenings: [...reopenings, { reason, reopenedBy: actorUserId, reopenedAt: new Date().toISOString(), closedAt: close.closedAt, closedBy: close.closedBy }] },
           updatedAt: new Date(),
         },
-        include: { snapshots: { take: 20, orderBy: { stockValue: 'desc' } } },
+        include: { snapshots: { take: 20, orderBy: { stockValue: 'desc' }, include: { product: true } } },
       });
       await tx.auditEvent.create({ data: {
         id: ulid(), actorUserId, action: 'inventory_period.reopen', entityType: 'InventoryPeriodClose', entityId: id,
         summary: `Reopened ${close.periodKey}`, metadata: { reason, closeNumber: close.closeNumber },
       } });
+      await saveReasonUse(tx, given, { entityType: 'InventoryPeriodClose', entityId: id, actorUserId });
       return updated;
     }, { isolationLevel: 'Serializable', timeout: 20000 });
   }
@@ -1067,7 +1210,7 @@ export class OperationsService {
     });
     const ids = orders.map((order: any) => order.id);
     const lines = ids.length ? await (this.prisma as any).returnLine.findMany({ where: { returnOrderId: { in: ids } } }) : [];
-    const byReturn = this.groupBy(lines, 'returnOrderId');
+    const byReturn = this.groupBy(lines.map((line: any) => (line.unit === 'SQFT100' ? { ...line, baseUom: line.unit } : line)), 'returnOrderId');
     return orders.map((order: any) => ({ ...order, lines: byReturn.get(order.id) || [] }));
   }
 
@@ -1122,15 +1265,18 @@ export class OperationsService {
     ]);
     const challanMap = new Map(challans.map((row: any) => [row.id, row] as const));
     const orderMap = new Map(orders.map((row: any) => [row.id, row] as const));
+    const productIds = Array.from(new Set(lines.map((line: any) => line.productId).filter(Boolean))) as string[];
+    const stone = new Map((productIds.length ? await this.prisma.product.findMany({ where: { id: { in: productIds }, baseUom: 'SQFT100' }, select: { id: true, baseUom: true } }) : []).map((row) => [row.id, row.baseUom]));
     return lines.map((line: any) => ({
-      ...line,
+      ...line, ...(stone.has(line.productId) ? { baseUom: stone.get(line.productId), unit: 'SQFT' } : {}),
       returnableQuantity: Math.max(0, Number(line.deliveredQuantity || 0) - Number(line.returnedQuantity || 0)),
-      challan: line.challanId ? challanMap.get(line.challanId) || null : null,
+      challan: withoutLines(line.challanId ? challanMap.get(line.challanId) : null),
       salesOrder: line.salesOrderId ? orderMap.get(line.salesOrderId) || null : null,
     })).filter((line: any) => line.returnableQuantity > 0);
   }
 
-  async createReturnOrder(input: any, actorUserId: string) {
+  /** `outerTx`: a counter sale being undone, saved together with its cancel and refund. */
+  async createReturnOrder(input: any, actorUserId: string, outerTx?: any) {
     const lines = this.parseLines(input.lines);
     if (!lines.length) throw new BadRequestException('Add at least one return line');
     const idempotencyKey = String(input.idempotencyKey || '').trim() || null;
@@ -1138,7 +1284,9 @@ export class OperationsService {
       const existing = await (this.prisma as any).returnOrder.findUnique({ where: { idempotencyKey } });
       if (existing) return (await this.returnOrders({ take: 120 })).find((row: any) => row.id === existing.id) || existing;
     }
-    const created = await this.prisma.$transaction(async (tx: any) => {
+    const saved = <T>(work: (tx: any) => Promise<T>): Promise<T> => (outerTx ? work(outerTx) : withSerializableRetry(() => this.prisma.$transaction(work, { isolationLevel: 'Serializable', timeout: 30000 }), 4, 'Someone was sending or receiving the same goods at that moment. Nothing was saved. Please try again.'));
+    const created = await saved(async (tx: any) => {
+      const reason = await readReason(tx, 'customer_return', input.reason, { missing: 'Choose why the goods came back.' });
       const returnNumber = await nextDocumentNumber(tx, 'return', 'RT', new Date(), {
         existingNumbers: async (prefixForYear) => (await tx.returnOrder.findMany({
           where: { returnNumber: { startsWith: prefixForYear } },
@@ -1159,6 +1307,7 @@ export class OperationsService {
         throw new BadRequestException('This return belongs to a different customer than the one selected. Refresh and pick the item again.');
       }
       const returnCustomerId = returnSalesOrder?.customerId || input.customerId || null;
+      if (Number(input.refundAmount || 0) > 0) refuseCreditForWalkIn(returnCustomerId, input.refundMode);
       const order = await tx.returnOrder.create({
         data: {
           id: ulid(),
@@ -1168,7 +1317,7 @@ export class OperationsService {
           challanId: input.challanId || null,
           customerId: returnCustomerId,
           status: input.receive ? 'received' : 'draft',
-          reason: input.reason || 'Customer return',
+          reason: reason.text,
           refundMode: input.refundMode || null,
           refundAmount: Number(input.refundAmount || 0),
           createdBy: actorUserId,
@@ -1180,7 +1329,6 @@ export class OperationsService {
       let maximumRefundAmount = 0;
       let invoicedRefundAmount = 0;
       for (const [rowIndex, row] of lines.entries()) {
-        const quantity = this.whole(row.quantity, `${row.sku || 'Return'} quantity`);
         const dispatchLine = row.dispatchLineId
           ? await tx.dispatchLine.findUnique({ where: { id: String(row.dispatchLineId) } })
           : null;
@@ -1189,9 +1337,12 @@ export class OperationsService {
         if (input.challanId && dispatchLine?.challanId !== input.challanId) throw new BadRequestException('Return line does not belong to the selected challan');
         if (input.salesOrderId && dispatchLine?.salesOrderId !== input.salesOrderId) throw new BadRequestException('Return line does not belong to the selected sales order');
         const productId = String(row.productId || dispatchLine?.productId || '').trim();
+        const returnProduct = productId ? await tx.product.findUnique({ where: { id: productId } }).catch(() => null) : null;
+        // Stone is typed in sq ft on the returns screen; `quantity` is always base units, like the slip it came on.
+        const quantity = isAreaStock(returnProduct) && row.sqft !== undefined ? typedStock(returnProduct, row.sqft, `${row.sku || 'Return'} quantity`) : this.whole(row.quantity, `${row.sku || 'Return'} quantity`);
         if (dispatchLine) {
           const returnable = Math.max(0, Number(dispatchLine.deliveredQuantity || 0) - Number(dispatchLine.returnedQuantity || 0));
-          if (quantity > returnable) throw new BadRequestException(`${dispatchLine.sku} has only ${returnable} delivered units left to return`);
+          if (quantity > returnable) throw new BadRequestException(`${dispatchLine.sku} has only ${isAreaStock(returnProduct) ? say(returnProduct, returnable) : `${returnable} delivered units`} left to return`);
         }
         const commercialLine = dispatchLine?.salesOrderLineId
           ? await tx.salesOrderLine.findUnique({ where: { id: dispatchLine.salesOrderLineId } })
@@ -1201,9 +1352,10 @@ export class OperationsService {
           : null;
         const sourceCommercialLine = invoiceLine || commercialLine;
         // Returns count base units like the dispatch; an order line counts selling units (boxes).
-        const returnProduct = productId ? await tx.product.findUnique({ where: { id: productId } }).catch(() => null) : null;
         const returnFactor = stockFactor(returnProduct);
-        const sourceCommercialQuantity = Math.max(1, Number(invoiceLine?.quantity || Number(commercialLine?.orderedQuantity || 0) * returnFactor || 1));
+        // A stone invoice line counts sq ft; other invoice lines already count base units.
+        const invoiceParts = invoiceLine && isAreaStock(returnProduct) ? returnFactor : 1;
+        const sourceCommercialQuantity = Math.max(1, Number(invoiceLine?.quantity || 0) * invoiceParts || Number(commercialLine?.orderedQuantity || 0) * returnFactor || 1);
         if (sourceCommercialLine) {
           maximumRefundAmount += Number(sourceCommercialLine.grossLineTotal || commercialLine?.lineTotal || 0) * quantity / sourceCommercialQuantity;
         }
@@ -1225,11 +1377,11 @@ export class OperationsService {
         const selectedAllocations = row.lotId
           ? [{ lotId: String(row.lotId), quantity }]
           : sourceAllocations.map((allocation: any) => {
+              // One batch can be listed more than once: an earlier return is taken off it once, not per row.
               const lotId = String(allocation.lotId || '');
-              return {
-                ...allocation,
-                quantity: Math.max(0, Number(allocation.quantity || 0) - Number(returnedByLot.get(lotId) || 0)),
-              };
+              const before = Math.min(Number(allocation.quantity || 0), Number(returnedByLot.get(lotId) || 0));
+              returnedByLot.set(lotId, Number(returnedByLot.get(lotId) || 0) - before);
+              return { ...allocation, quantity: Number(allocation.quantity || 0) - before };
             });
         let remaining = quantity;
         const postings: any[] = [];
@@ -1262,7 +1414,7 @@ export class OperationsService {
           const holdQuantity = resellQuantity || damagedQuantity ? 0 : posting.quantity;
           const proportional = (field: string) => Math.round((Number(sourceCommercialLine?.[field] || 0) * posting.quantity / sourceCommercialQuantity) * 100) / 100;
           const sourceLot = posting.lotId ? await tx.inventoryLot.findUnique({ where: { id: posting.lotId }, select: { unitCost: true } }) : null;
-          const invoiceCost = Number(invoiceLine?.costSnapshot || 0);
+          const invoiceCost = Number(invoiceLine?.costSnapshot || 0) / invoiceParts;
           const lotCost = Number(sourceLot?.unitCost || 0);
           const costSnapshot = invoiceCost > 0 ? invoiceCost : lotCost > 0 ? lotCost : null;
           const returnLine = await tx.returnLine.create({
@@ -1300,7 +1452,7 @@ export class OperationsService {
               type: resellQuantity ? 'return_available' : damagedQuantity ? 'return_damaged' : 'return_inspection',
               direction: 'in', quantity: posting.quantity, onHandDelta: posting.quantity,
               damagedDelta: damagedQuantity, holdDelta: holdQuantity,
-              reason: `${returnNumber}: ${input.reason || 'Customer return'}`, relatedChallanId: input.challanId || null,
+              reason: `${returnNumber}: ${reason.text}`, relatedChallanId: input.challanId || null,
               createdBy: actorUserId, referenceType: 'ReturnOrder', referenceId: order.id,
               sourceDocumentNo: returnNumber, metadata: { disposition },
             });
@@ -1312,9 +1464,9 @@ export class OperationsService {
           });
           if (dispatchLine.salesOrderLineId) {
             if (returnFactor > 1) {
-              const back = await tx.dispatchLine.aggregate({ where: { salesOrderLineId: dispatchLine.salesOrderLineId }, _sum: { returnedQuantity: true } });
+              const back = await tx.dispatchLine.aggregate({ where: { salesOrderLineId: dispatchLine.salesOrderLineId, status: { not: 'returned' } }, _sum: { returnedQuantity: true } }); // 'returned' rows never reached the customer
               await tx.salesOrderLine.update({
-                where: { id: dispatchLine.salesOrderLineId }, data: { returnedQuantity: Math.floor(Number(back._sum?.returnedQuantity || 0) / returnFactor + 1e-9), updatedAt: new Date() },
+                where: { id: dispatchLine.salesOrderLineId }, data: { returnedQuantity: toSellingQtyFloor(returnProduct, back._sum?.returnedQuantity), updatedAt: new Date() },
               });
             } else {
               await tx.salesOrderLine.update({
@@ -1352,7 +1504,7 @@ export class OperationsService {
             id: ulid(), creditNoteNumber, returnOrderId: order.id,
             salesOrderId: returnSalesOrderId, customerId: returnCustomerId,
             amount: refundAmount, unappliedAmount: refundAmount, refundMode: String(input.refundMode || 'credit_note'),
-            status: 'issued', createdBy: actorUserId, notes: input.reason || 'Customer return',
+            status: 'issued', createdBy: actorUserId, notes: reason.text,
             metadata: { returnNumber, maximumRefundAmount }, updatedAt: new Date(),
           },
         });
@@ -1372,8 +1524,14 @@ export class OperationsService {
           metadata: { lineCount: lines.length },
         },
       });
+      const returned = await tx.returnLine.findMany({ where: { returnOrderId: order.id }, select: { quantity: true, unit: true } });
+      await saveReasonUse(tx, reason, {
+        entityType: 'ReturnOrder', entityId: order.id, actorUserId, amount: refundAmount > 0 ? refundAmount : null,
+        ...sameUnitTotal(returned.map((row: any) => ({ quantity: Number(row.quantity || 0), unit: String(row.unit || 'PC').toUpperCase() }))),
+      });
       return order;
-    }, { isolationLevel: 'Serializable', timeout: 30000 });
+    });
+    if (outerTx) return created;
     return (await this.returnOrders({ take: 120 })).find((row: any) => row.id === created.id) || created;
   }
 
@@ -1428,48 +1586,49 @@ export class OperationsService {
       const reservationBackordered = Number(backorderedByProduct.get(balance.productId) || 0);
       // Order lines count in selling units (boxes); stock and reservations in base units (pieces).
       const unitFactor = stockFactor(balance.product);
-      const salesOrderReserved = Number(orderReservedByProduct.get(balance.productId) || 0) * unitFactor;
-      const salesOrderBackordered = Number(orderBackorderedByProduct.get(balance.productId) || 0) * unitFactor;
+      const salesOrderReserved = Math.round(Number(orderReservedByProduct.get(balance.productId) || 0) * unitFactor);
+      const salesOrderBackordered = Math.round(Number(orderBackorderedByProduct.get(balance.productId) || 0) * unitFactor);
       const ledgerEntries = Number(ledgerCountByProduct.get(balance.productId) || 0);
       const lotLedgerEntries = Number(lotLedgerCountByProduct.get(balance.productId) || 0);
       const issues: any[] = [];
 
+      const amount = (value: unknown) => say(balance.product, Number(value || 0));
       const addIssue = (code: string, severity: 'critical' | 'warning', message: string) => issues.push({ code, severity, message });
       if ([aggregate.onHand, aggregate.available, aggregate.reserved, aggregate.damaged, aggregate.hold].some((value) => value < 0)) {
         addIssue('negative_aggregate_bucket', 'critical', 'Aggregate inventory bucket cannot be negative.');
       }
       if (aggregate.available !== expectedAvailable) {
-        addIssue('available_mismatch', 'critical', `Available should be ${expectedAvailable}, found ${aggregate.available}.`);
+        addIssue('available_mismatch', 'critical', `Available should be ${amount(expectedAvailable)}, found ${amount(aggregate.available)}.`);
       }
       if (location.rowCount === 0 && (aggregate.onHand || aggregate.reserved || aggregate.damaged || aggregate.hold)) {
         addIssue('missing_location_balance', 'critical', 'Aggregate stock exists without a plant/location balance.');
       }
       if (location.rowCount > 0 && Number(location.onHand || 0) !== aggregate.onHand) {
-        addIssue('location_on_hand_mismatch', 'critical', `Location on-hand ${location.onHand} does not match aggregate ${aggregate.onHand}.`);
+        addIssue('location_on_hand_mismatch', 'critical', `Location on-hand ${amount(location.onHand)} does not match aggregate ${amount(aggregate.onHand)}.`);
       }
       if (location.rowCount > 0 && Number(location.reserved || 0) !== aggregate.reserved) {
-        addIssue('location_reserved_mismatch', 'critical', `Location reserved ${location.reserved} does not match aggregate ${aggregate.reserved}.`);
+        addIssue('location_reserved_mismatch', 'critical', `Location reserved ${amount(location.reserved)} does not match aggregate ${amount(aggregate.reserved)}.`);
       }
       if (location.rowCount > 0 && Number(location.damaged || 0) !== aggregate.damaged) {
-        addIssue('location_damaged_mismatch', 'critical', `Location damaged ${location.damaged} does not match aggregate ${aggregate.damaged}.`);
+        addIssue('location_damaged_mismatch', 'critical', `Location damaged ${amount(location.damaged)} does not match aggregate ${amount(aggregate.damaged)}.`);
       }
       for (const bucket of ['onHand', 'reserved', 'damaged', 'hold', 'available'] as const) {
         if (Number(lots[bucket] || 0) !== Number(aggregate[bucket] || 0)) {
-          addIssue(`lot_${bucket}_mismatch`, 'critical', `Lot ${bucket} ${lots[bucket]} does not match aggregate ${aggregate[bucket]}.`);
+          addIssue(`lot_${bucket}_mismatch`, 'critical', `Lot ${bucket} ${amount(lots[bucket])} does not match aggregate ${amount(aggregate[bucket])}.`);
         }
       }
       if (reservationReserved !== aggregate.reserved) {
-        addIssue('reservation_reserved_mismatch', 'critical', `Active reservations total ${reservationReserved}, aggregate reserved is ${aggregate.reserved}.`);
+        addIssue('reservation_reserved_mismatch', 'critical', `Active reservations total ${amount(reservationReserved)}, aggregate reserved is ${amount(aggregate.reserved)}.`);
       }
       if (aggregate.reserved > aggregate.onHand) {
         addIssue('over_reserved', 'critical', 'Reserved quantity is higher than on-hand stock.');
       }
       if (salesOrderReserved > aggregate.reserved) {
-        addIssue('sales_order_reserved_ahead_of_stock', 'warning', `Sales-order rows show ${salesOrderReserved} reserved against ${aggregate.reserved} stock reserved.`);
+        addIssue('sales_order_reserved_ahead_of_stock', 'warning', `Sales-order rows show ${amount(salesOrderReserved)} reserved against ${amount(aggregate.reserved)} stock reserved.`);
       }
       // Order lines round to whole boxes, so allow up to one box of difference.
       if (Math.abs(reservationBackordered - salesOrderBackordered) >= unitFactor) {
-        addIssue('backorder_tracking_mismatch', 'warning', `Backorder reservations ${reservationBackordered}, sales-order backorders ${salesOrderBackordered}.`);
+        addIssue('backorder_tracking_mismatch', 'warning', `Backorder reservations ${amount(reservationBackordered)}, sales-order backorders ${amount(salesOrderBackordered)}.`);
       }
       if (!ledgerEntries && (aggregate.onHand || aggregate.reserved || aggregate.damaged || aggregate.hold)) {
         addIssue('missing_ledger', 'warning', 'Stock exists without ledger entries; check legacy imports or manual migration.');
@@ -1481,6 +1640,7 @@ export class OperationsService {
       const critical = issues.some((issue) => issue.severity === 'critical');
       return {
         productId: balance.productId,
+        baseUom: balance.product?.baseUom || 'PC',
         sku: balance.product?.sku || '',
         name: balance.product?.name || '',
         category: balance.product?.category || '',
@@ -1726,6 +1886,7 @@ export class OperationsService {
         dimensions: instance.product?.dimensions || null,
         lotNumber: instance.lot?.lotNumber || null,
         supplierBatch: instance.lot?.supplierBatch || null,
+        shade: cleanShade(instance.lot?.shade),
         receivedAt: instance.lot?.receivedAt || null,
         sourceDocument: sourceReceipt?.grnNumber || null,
         vendorName: sourceReceipt?.vendorName || null,
@@ -1749,8 +1910,6 @@ export class OperationsService {
   async prepareInternalLabelPrintRun(input: any, actorUserId: string) {
     const copies = this.whole(input.copies ?? 1, 'Copies');
     if (copies > 50) throw new BadRequestException('Copies must be a whole number from 1 to 50');
-    const reason = String(input.reason || '').trim();
-    if (!reason) throw new BadRequestException('A print or reprint reason is required');
     const template = await (this.prisma as any).internalLabelTemplate.findFirst({
       where: { code: String(input.templateCode || '').trim(), status: 'active' }, orderBy: { version: 'desc' },
     });
@@ -1793,6 +1952,12 @@ export class OperationsService {
       }
 
       if (!selected.length) throw new BadRequestException('Select at least one active label');
+      // A first print needs no explaining; printing the same sticker again does.
+      const again = selected.filter((row: any) => Number(row.printCount || 0) > 0).length;
+      const given = again
+        ? await readReason(tx, 'label_print', input.reason, { missing: 'Some of these labels were printed before. Choose why they are printed again.' })
+        : await readOptionalReason(tx, 'label_print', input.reason);
+      const reason = given?.text || 'First print';
       if (selected.length * copies > 1000) throw new BadRequestException('A print run can contain at most 1,000 physical sticker pages. Reduce labels or copies.');
       const subjectTypes = Array.isArray(template.subjectTypes) ? template.subjectTypes.map(String) : [];
       const unsupported = jobs.find((job: any) => subjectTypes.length && !subjectTypes.includes(job.sourceType));
@@ -1809,7 +1974,7 @@ export class OperationsService {
       });
       const run = await tx.internalLabelPrintRun.create({ data: {
         id: ulid(), runNumber, labelJobId: anchorJob.id, templateCode: template.code, templateVersion: template.version,
-        selectedLabelIds: selected.map((row: any) => row.id), copies, status: 'prepared', reason: reason || null,
+        selectedLabelIds: selected.map((row: any) => row.id), copies, status: 'prepared', reason,
         requestedBy: actorUserId,
         metadata: { labelCount: selected.length, jobCount: jobIds.length, jobIds, bulk: jobIds.length > 1, physicalPages: selected.length * copies, ...(adjustableThermal ? { orientation, labelSize } : {}) },
         updatedAt: now,
@@ -1817,8 +1982,9 @@ export class OperationsService {
       await tx.auditEvent.create({ data: {
         id: ulid(), actorUserId, action: 'internal_label.print_prepare', entityType: 'InternalLabelPrintRun', entityId: run.id,
         summary: `Prepared ${runNumber}`,
-        metadata: { labelJobId: anchorJob.id, labelJobIds: jobIds, jobCount: jobIds.length, bulk: jobIds.length > 1, labelCount: selected.length, physicalPages: selected.length * copies, copies, templateCode: template.code, templateVersion: template.version, orientation, labelSize: adjustableThermal ? labelSize : null, reason: reason || null },
+        metadata: { labelJobId: anchorJob.id, labelJobIds: jobIds, jobCount: jobIds.length, bulk: jobIds.length > 1, labelCount: selected.length, physicalPages: selected.length * copies, copies, templateCode: template.code, templateVersion: template.version, orientation, labelSize: adjustableThermal ? labelSize : null, reason },
       } });
+      if (again) await saveReasonUse(tx, given, { entityType: 'InternalLabelPrintRun', entityId: run.id, actorUserId, quantity: again * copies, unit: 'LABEL' });
       return run;
     });
   }
@@ -1892,9 +2058,9 @@ export class OperationsService {
   }
 
   async cancelInternalLabelPrintRun(id: string, reason: string, actorUserId: string) {
-    const cleanReason = String(reason || '').trim();
-    if (!cleanReason) throw new BadRequestException('A cancellation reason is required');
     return this.prisma.$transaction(async (tx: any) => {
+      const given = await readReason(tx, 'label_print', reason, { missing: 'A cancellation reason is required' });
+      const cleanReason = given.text;
       const run = await tx.internalLabelPrintRun.findUnique({ where: { id } });
       if (!run) throw new NotFoundException('Label print run not found');
       if (run.status === 'confirmed') throw new BadRequestException('A confirmed print run cannot be cancelled');
@@ -1906,6 +2072,7 @@ export class OperationsService {
         id: ulid(), actorUserId, action: 'internal_label.print_cancel', entityType: 'InternalLabelPrintRun', entityId: id,
         summary: `Cancelled ${run.runNumber}`, metadata: { ...runMetadata, reason: cleanReason },
       } });
+      await saveReasonUse(tx, given, { entityType: 'InternalLabelPrintRun', entityId: id, actorUserId });
       return updated;
     });
   }
@@ -2016,9 +2183,9 @@ export class OperationsService {
   }
 
   async voidInternalLabel(id: string, reason: string, actorUserId: string) {
-    const normalizedReason = String(reason || '').trim();
-    if (!normalizedReason) throw new BadRequestException('A void reason is required');
     return this.prisma.$transaction(async (tx: any) => {
+      const given = await readReason(tx, 'label_print', reason, { missing: 'A void reason is required' });
+      const normalizedReason = given.text;
       const instance = await tx.internalLabelInstance.findUnique({ where: { id } });
       if (!instance) throw new NotFoundException('Internal label not found');
       if (instance.status === 'void') return instance;
@@ -2031,6 +2198,7 @@ export class OperationsService {
           summary: `Voided ${instance.labelCode}`, metadata: { reason: normalizedReason },
         },
       });
+      await saveReasonUse(tx, given, { entityType: 'InternalLabelInstance', entityId: id, actorUserId, quantity: 1, unit: 'LABEL' });
       return updated;
     });
   }
@@ -2039,21 +2207,21 @@ export class OperationsService {
     const where: any = {};
     if (args?.recordId) where.id = args.recordId;
     if (args?.status && args.status !== 'all') where.status = args.status;
-    return this.prisma.stockAdjustmentApproval.findMany({
+    const rows = await this.prisma.stockAdjustmentApproval.findMany({
       where,
       include: { product: true, lot: true, location: true },
       orderBy: { createdAt: 'desc' },
       take: this.limit(args?.take, 100),
     });
+    // Stone waiting to come off the books: how much of it that is, and if only the owner may approve it.
+    return Promise.all(rows.map(async (row: any) => ({ ...row, stoneSum: row.status === 'pending' ? await correctionSum(this.prisma, row) : null })));
   }
 
   async requestStockAdjustment(input: any, actorUserId: string) {
-    const quantity = this.whole(input.quantity, 'Adjustment quantity');
     const type = String(input.type || '').trim().toLowerCase();
     const allowed = ['increase', 'decrease', 'damage', 'damage_release', 'hold', 'hold_release', 'scrap_damage'];
     if (!allowed.includes(type)) throw new BadRequestException('Unsupported stock adjustment type');
-    const reason = String(input.reason || '').trim();
-    if (reason.length < 5) throw new BadRequestException('Provide a clear adjustment reason');
+    const typed = await readReason(this.prisma, ['damage', 'scrap_damage', 'damage_release'].includes(type) ? 'stock_damage' : 'stock_adjust', input.reason, { min: 5, missing: 'Provide a clear adjustment reason' });
     const [product, lot, location] = await Promise.all([
       this.prisma.product.findUnique({ where: { id: String(input.productId || '') } }),
       this.prisma.inventoryLot.findUnique({ where: { id: String(input.lotId || '') } }),
@@ -2061,37 +2229,40 @@ export class OperationsService {
     ]);
     if (!product || !lot || lot.productId !== product.id) throw new BadRequestException('Select a valid Product Master SKU and its exact lot');
     if (!location || location.status !== 'active') throw new BadRequestException('Select an active stock location');
+    const quantity = typedStock(product, input.quantity, 'Adjustment quantity');
+    const given = (type === 'decrease' && isAreaStock(product) ? await wastageReason(this.prisma, input.reason) : null) || typed;
+    const reason = given.text;
     return this.prisma.$transaction(async (tx: any) => {
       const request = await tx.stockAdjustmentApproval.create({
         data: {
           id: ulid(), productId: product.id, lotId: lot.id, locationId: location.id,
           quantity, type, status: 'pending', reason, requestedBy: actorUserId,
-          referenceId: input.referenceId || null, metadata: input.metadata || {},
+          referenceId: input.referenceId || null, metadata: { ...(input.metadata || {}), reasonGiven: keptReason(given) },
         },
         include: { product: true, lot: true, location: true },
       });
       await tx.auditEvent.create({
         data: {
           id: ulid(), actorUserId, action: 'stock_adjustment.request', entityType: 'StockAdjustmentApproval', entityId: request.id,
-          summary: `Requested ${type} for ${product.sku}`, metadata: { quantity, lotId: lot.id, locationId: location.id, reason },
+          summary: `Requested ${type} for ${product.sku}`, metadata: { quantity: readQty(product, quantity), unit: readUnit(product), lotId: lot.id, locationId: location.id, reason },
         },
       });
       return request;
     });
   }
 
-  async decideStockAdjustment(id: string, action: string, input: any, actorUserId: string) {
+  async decideStockAdjustment(id: string, action: string, input: any, actorUserId: string, actorRole?: string) {
     const normalizedAction = String(action || '').trim().toLowerCase();
     if (!['approve', 'reject'].includes(normalizedAction)) throw new BadRequestException('Adjustment action must be approve or reject');
-    return this.prisma.$transaction(async (tx: any) => {
+    return withSerializableRetry(() => this.prisma.$transaction(async (tx: any) => {
       const request = await tx.stockAdjustmentApproval.findUnique({
         where: { id }, include: { product: true, lot: true, location: true },
       });
       if (!request) throw new NotFoundException('Stock adjustment request not found');
       if (request.status !== 'pending') return request;
       if (normalizedAction === 'reject') {
-        const reason = String(input?.reason || '').trim();
-        if (!reason) throw new BadRequestException('A rejection reason is required');
+        const given = await readReason(tx, 'stock_refused', input?.reason, { missing: 'A rejection reason is required' });
+        const reason = given.text;
         const rejected = await tx.stockAdjustmentApproval.update({
           where: { id }, data: { status: 'rejected', approvedBy: actorUserId, decidedAt: new Date(), metadata: { ...(request.metadata as any), rejectionReason: reason } },
           include: { product: true, lot: true, location: true },
@@ -2099,9 +2270,10 @@ export class OperationsService {
         await tx.auditEvent.create({
           data: {
             id: ulid(), actorUserId, action: 'stock_adjustment.reject', entityType: 'StockAdjustmentApproval', entityId: id,
-            summary: `Rejected ${request.type} for ${request.product.sku}`, metadata: { quantity: Number(request.quantity), requestedBy: request.requestedBy, reason },
+            summary: `Rejected ${request.type} for ${request.product.sku}`, metadata: { quantity: readQty(request.product, request.quantity), unit: readUnit(request.product), requestedBy: request.requestedBy, reason },
           },
         });
+        await saveReasonUse(tx, given, { entityType: 'StockAdjustmentApproval', entityId: id, actorUserId, quantity: Number(request.quantity), unit: baseUnit(request.product) });
         return rejected;
       }
       const quantity = Number(request.quantity);
@@ -2116,13 +2288,23 @@ export class OperationsService {
       };
       const posting = deltas[request.type];
       if (!posting) throw new BadRequestException('Adjustment type is no longer supported');
+      // Stone that leaves the books here is a shortage like one found by a count, with the same limit.
+      const sum = await correctionSum(tx, request);
+      const ownerApproved = ['owner', 'admin'].includes(String(actorRole || ''));
+      if (sum?.needsOwner && !ownerApproved) throw new BadRequestException(`${request.product.sku} (${request.lot?.lotNumber}): ${sum.percent}% is missing and the limit is ${sum.limit}%${sum.lost ? `, with ${sum.lost.toFixed(2)} sq ft already taken off since the last count` : ''}. Only the owner or an admin can approve this correction.`);
+      const wastage = request.type === 'decrease' && sum && isWastage((request.metadata as any)?.reasonGiven);
+      if (Number(posting.damagedDelta) < 0 || Number(posting.holdDelta) < 0) {
+        const place = { lotId: String(request.lotId), locationId: String(request.locationId) };
+        const balance = await tx.inventoryLotBalance.findUnique({ where: { lotId_locationId: place } });
+        await keepSetAsideTx(tx, place, request.product, Number(posting.damagedDelta) < 0 ? { damaged: Number(balance?.damaged || 0) - quantity } : { hold: Number(balance?.hold || 0) - quantity });
+      }
       await applyLotStockPostingTx(tx, {
         productId: request.productId, lotId: String(request.lotId), locationId: String(request.locationId),
-        idempotencyKey: `stock-adjustment:${request.id}:approved`, type: `adjustment_${request.type}`,
+        idempotencyKey: `stock-adjustment:${request.id}:approved`, type: wastage ? CUTTING_WASTAGE : `adjustment_${request.type}`,
         quantity, ...posting, reason: request.reason, createdBy: actorUserId,
         referenceType: 'StockAdjustmentApproval', referenceId: request.id,
         sourceDocumentNo: `ADJ-${request.id.slice(-8).toUpperCase()}`,
-        metadata: { requestedBy: request.requestedBy, approvedBy: actorUserId },
+        metadata: { requestedBy: request.requestedBy, approvedBy: actorUserId, ...(sum && ownerApproved ? { ownerApproved: true } : {}) },
       });
       const approved = await tx.stockAdjustmentApproval.update({
         where: { id }, data: { status: 'approved', approvedBy: actorUserId, decidedAt: new Date() },
@@ -2131,14 +2313,16 @@ export class OperationsService {
       await tx.auditEvent.create({
         data: {
           id: ulid(), actorUserId, action: 'stock_adjustment.approve', entityType: 'StockAdjustmentApproval', entityId: id,
-          summary: `Approved ${request.type} for ${request.product.sku}`, metadata: { quantity, requestedBy: request.requestedBy },
+          summary: `Approved ${request.type} for ${request.product.sku}`, metadata: { quantity: readQty(request.product, quantity), unit: readUnit(request.product), requestedBy: request.requestedBy },
         },
       });
+      // Counted when the stock really changes, in the name of the person who gave the reason.
+      await saveReasonUse(tx, (request.metadata as any)?.reasonGiven, { entityType: 'StockAdjustmentApproval', entityId: id, actorUserId: request.requestedBy, quantity, unit: baseUnit(request.product) });
       if (['increase', 'damage_release', 'hold_release'].includes(request.type)) {
         await fillBackordersTx(tx, request.productId, { actorUserId, source: 'stock_adjustment' });
       }
       return approved;
-    }, { isolationLevel: 'Serializable', timeout: 30000 });
+    }, { isolationLevel: 'Serializable', timeout: 30000 }), 4, 'Someone changed this stock at the same moment. Nothing was saved. Please try again.');
   }
 
   private async ensureDefaultLocationTx(tx: any) {
@@ -2286,7 +2470,8 @@ export class OperationsService {
   }
 
   private async resolveStockLocationTx(tx: any, locationId: string) {
-    const location = await tx.stockLocation.findUnique({ where: { id: locationId } }).catch(() => null);
+    // A database error passes through: a write conflict must reach the retry, not read as a missing godown.
+    const location = locationId ? await tx.stockLocation.findUnique({ where: { id: locationId } }) : null;
     if (!location) throw new BadRequestException('Selected plant / stock location was not found');
     if (location.status !== 'active') throw new BadRequestException('Selected plant / stock location is inactive');
     return location;

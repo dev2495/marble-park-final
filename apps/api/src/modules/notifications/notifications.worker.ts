@@ -5,6 +5,10 @@ import { PrismaService } from '../prisma/prisma.service';
 import { effectivePermissionsForUser } from '../auth/rbac';
 import { computeStockAlertState } from '../inventory/stock-alerts';
 import { sweepSoldOutOneOffs } from '../common/one-off';
+import { cashWork } from '../receivables/cash-work';
+import { PAPERS, PAPER_DAYS, daysUntil, paperWarnings } from '../transport/transport-links';
+import { isAreaStock } from '../common/stock-units';
+import { stockText } from '../common/stone-view';
 
 type Work = {
   title: string; message: string; entityType: string; entityId: string; href: string;
@@ -149,6 +153,7 @@ export class NotificationsWorker implements OnModuleInit, OnModuleDestroy {
           entityType: 'CollectionTask', entityId: r.id, targetUserId: r.ownerId, targetPermission: 'payments.manage', priority: r.priority,
           dueAt: r.dueAt, href: `/dashboard/payments?customerId=${r.customerId}`, actionLabel: 'Open customer account',
         }));
+        await source('paymentRequest', { status: 'waiting' }, null, 'work_cash', r => cashWork(r, now));
         await source('salesInvoice', { status: { notIn: ['void','cancelled','draft'] }, openAmount: { gt: 0 }, dueDate: { lt: now } }, null, 'work_invoice', r => ({
           title: 'Invoice payment overdue', message: `${r.invoiceNumber} · ₹${Number(r.openAmount).toLocaleString('en-IN')} outstanding. Review allocations before contacting the customer.`,
           entityType: 'SalesInvoice', entityId: r.id, targetPermission: 'payments.manage', dueAt: r.dueDate,
@@ -184,6 +189,18 @@ export class NotificationsWorker implements OnModuleInit, OnModuleDestroy {
           entityType: 'DispatchJob', entityId: r.id, targetPermission: 'dispatch.manage', dueAt: r.dueDate,
           href: `/dashboard/dispatch?search=${encodeURIComponent(r.salesOrder?.orderNumber || r.customer.name)}`, actionLabel: 'Review fulfilment',
         }));
+        // One task for each vehicle and paper; it closes by itself once the date is moved on.
+        for (const paper of PAPERS) await source('vehicle', { status: 'active', [paper.field]: { lte: new Date(now.getTime() + (PAPER_DAYS + 1) * 86400000) } }, null, `work_vehicle_${paper.key}`, r => {
+          const warning = paperWarnings(r, now).find(row => row.key === paper.key);
+          return warning ? {
+            title: warning.text, message: `${r.displayNumber}. Renew it, then write the new date on the vehicle.`, entityType: 'Vehicle', entityId: r.id, targetPermission: 'transport.manage',
+            priority: warning.expired ? 'high' : 'normal', dueAt: warning.till, href: `/dashboard/transport?tab=fleet&search=${encodeURIComponent(r.displayNumber)}`, actionLabel: 'Open the vehicle',
+          } : null;
+        });
+        await source('dispatchChallan', { status: 'dispatched', ewayValidTill: { lt: now } }, { customer: true }, 'work_eway', r => (daysUntil(r.ewayValidTill, now)! < 0 ? {
+          title: 'E-way bill ran out on the road', message: `${r.challanNumber} · ${r.customer.name}. The goods are not delivered yet. Extend the e-way bill, or close the slip if they are.`, entityType: 'DispatchChallan', entityId: r.id,
+          targetPermission: 'transport.manage', priority: 'high', dueAt: r.ewayValidTill, href: r.loadId ? `/dashboard/transport/trip/${r.loadId}` : `/dashboard/dispatch?search=${encodeURIComponent(r.challanNumber)}`, actionLabel: 'Open the trip',
+        } : null));
         await source('documentJob', { status: 'failed' }, null, 'work_document', r => ({
           title: 'Document generation needs attention', message: `${r.documentType.replaceAll('_',' ')} failed. Review the source record and try again after correcting the issue.`,
           entityType: 'DocumentJob', entityId: r.id, targetUserId: r.generatedBy, targetRole: 'owner_admin', priority: 'high',
@@ -197,7 +214,7 @@ export class NotificationsWorker implements OnModuleInit, OnModuleDestroy {
           // One-off items are never reordered: no low-stock task for them.
           if (!['warning','critical'].includes(state) || r.product.status !== 'active' || r.product.lifecycle === 'one_off') return null;
           return { title: state === 'critical' ? 'Critical stock shortage' : 'Low stock: review replenishment',
-            message: `${r.product.sku} · ${r.available} available. Review existing inward orders before purchasing.`, entityType: 'Product', entityId: r.productId,
+            message: `${r.product.sku} · ${isAreaStock(r.product) ? stockText(r.product, r.available) : r.available} available. Review existing inward orders before purchasing.`, entityType: 'Product', entityId: r.productId,
             targetPermission: 'procurement.manage', priority: state === 'critical' ? 'high' : 'normal',
             href: `/dashboard/procurement?view=demand&search=${encodeURIComponent(r.product.sku)}`, actionLabel: 'Review replenishment' };
         });

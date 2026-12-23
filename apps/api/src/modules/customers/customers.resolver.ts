@@ -1,5 +1,6 @@
-import { Resolver, Query, Mutation, Args, ID, InputType, Field, ObjectType, Context } from '@nestjs/graphql';
+import { Resolver, Query, Mutation, Args, ID, InputType, Int, Field, ObjectType, Context } from '@nestjs/graphql';
 import { CustomersService } from './customers.service';
+import { CustomerPageService } from './customer-page.service';
 import { GraphqlRequestContext, requireRoles, requireSession } from '../auth/session-context';
 import { PrismaService } from '../prisma/prisma.service';
 import { GraphQLJSON } from 'graphql-scalars';
@@ -150,6 +151,7 @@ export class UpdateCustomerInput {
 export class CustomersResolver {
   constructor(
     private customers: CustomersService,
+    private pages: CustomerPageService,
     private prisma: PrismaService,
   ) {}
 
@@ -168,6 +170,24 @@ export class CustomersResolver {
   async customer(@Args('id', { type: () => ID }) id: string, @Context() ctx: GraphqlRequestContext) {
     await requireSession(this.prisma, ctx);
     return this.customers.findById(id);
+  }
+
+  /** The customer page: details, money still to pay, open orders, quotes, returns. Sales see it for their own customers, with their own work only. */
+  @Query(() => GraphQLJSON)
+  async customerPage(@Args('id', { type: () => ID }) id: string, @Context() ctx: GraphqlRequestContext) {
+    return this.pages.page(id, await requireSession(this.prisma, ctx));
+  }
+
+  /** What happened with a customer, newest first: { rows, next }. Send `next` back as `before` for the page after. */
+  @Query(() => GraphQLJSON)
+  async customerTimeline(
+    @Args('id', { type: () => ID }) id: string,
+    @Context() ctx: GraphqlRequestContext,
+    @Args('kinds', { type: () => [String], nullable: true, description: 'quotes, orders, goods, returns, payments, reminders, notes. Left out: all.' }) kinds?: string[],
+    @Args('before', { type: () => String, nullable: true }) before?: string,
+    @Args('take', { type: () => Int, nullable: true }) take?: number,
+  ) {
+    return this.pages.timeline(id, { kinds, before, take }, await requireSession(this.prisma, ctx));
   }
 
   @Mutation(() => CustomerOutput)

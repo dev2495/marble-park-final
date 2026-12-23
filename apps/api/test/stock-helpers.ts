@@ -130,12 +130,14 @@ export async function transfer(s: Session, o: { from: string; to: string; lotId:
 }
 
 export function transitionTransfer(s: Session, id: string, action: string) {
-  return s.gql(`mutation($id: ID!, $action: String!) { transitionStockTransfer(id: $id, action: $action) }`, { id, action });
+  return s.gql(`mutation($id: ID!, $action: String!, $input: StockTransferTransitionInput) { transitionStockTransfer(id: $id, action: $action, input: $input) }`, {
+    id, action, ...(action === 'cancel' ? { input: { reason: 'Entered by mistake' } } : {}),
+  });
 }
 
-export async function createCount(s: Session, o: { locationId: string; lines: Array<{ productId: string; lotId?: string; countedQuantity: number }>; countType?: string; periodKey?: string }) {
+export async function createCount(s: Session, o: { locationId: string; lines: Array<{ productId: string; lotId?: string; countedQuantity: number; reason?: string }>; countType?: string; periodKey?: string }) {
   return (await s.gql(`mutation($input: StockCountInput!) { createStockCountSession(input: $input) }`, {
-    input: { locationId: o.locationId, countType: o.countType || 'cycle', periodKey: o.periodKey, submit: true, lines: JSON.stringify(o.lines) },
+    input: { locationId: o.locationId, countType: o.countType || 'cycle', periodKey: o.periodKey, submit: true, lines: JSON.stringify(o.lines.map((line) => ({ reason: 'Counted wrong earlier', ...line }))) },
   })).createStockCountSession;
 }
 

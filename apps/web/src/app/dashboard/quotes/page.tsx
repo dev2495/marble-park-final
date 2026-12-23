@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useDebouncedValue } from '@/hooks/use-debounced-value';
 import { useFilterUrl, type FilterValues } from '@/hooks/use-filter-url';
 import { SavedViews } from '@/components/saved-views';
+import { CustomerLink } from '@/components/customers/customer-link';
 import { maskedMobile } from '@/lib/customer-display';
 import { documentParty } from '@marble-park/pricing-contract/document-party';
 import Link from 'next/link';
@@ -176,7 +177,7 @@ export default function QuotesRegisterPage() {
             const expired = expires ? expires.getTime() < Date.now() && !['confirmed', 'won', 'closed'].includes(quote.status) : false;
             return <article key={quote.id} className="grid gap-4 p-5 transition hover:bg-[#fffaf9] lg:grid-cols-[1.25fr_1fr_0.9fr_0.72fr_0.85fr_0.72fr_1fr] lg:items-center">
               <div><div className="flex flex-wrap items-center gap-2"><Link href={`/dashboard/quotes/${quote.id}`} className="text-lg font-black text-[#18181b] hover:text-[#a52b23]">{quote.quoteNumber}</Link><span className={`inline-flex rounded-full px-2 py-1 text-xs font-black uppercase tracking-wider ${quote.quoteType === 'tile' ? 'bg-emerald-50 text-emerald-800' : 'bg-rose-50 text-rose-800'}`}>{quote.quoteType === 'tile' ? 'Tile + Chemical' : 'CP + Sanitary'}</span></div><p className="mt-1 line-clamp-1 text-sm font-semibold text-[#52525b]">{quote.title || quote.projectName || 'Retail quotation'}</p><p className="mt-1 text-xs font-bold uppercase tracking-wider text-[var(--ink-4)]">{commercial.itemCount || 0} lines · {commercial.quantity || 0} units · {dateValue(quote.createdAt)}</p></div>
-              <div><p className="font-bold text-[#18181b]">{documentParty(quote, quote.customer).label}</p><p className="mt-1 line-clamp-1 text-xs font-semibold text-[var(--ink-4)]">{[maskedMobile(quote.customer?.mobile), quote.customer?.city || quote.customer?.siteAddress || 'Site pending'].filter(Boolean).join(' · ')}</p></div>
+              <div><p className="font-bold text-[#18181b]"><CustomerLink id={quote.customer?.id} name={documentParty(quote, quote.customer).label} /></p><p className="mt-1 line-clamp-1 text-xs font-semibold text-[var(--ink-4)]">{[maskedMobile(quote.customer?.mobile), quote.customer?.city || quote.customer?.siteAddress || 'Site pending'].filter(Boolean).join(' · ')}</p></div>
               <div><p className="font-semibold text-[#18181b]">{quote.architectName || quote.architect?.name || '—'}</p><p className="mt-1 text-xs text-[var(--ink-4)]">{quote.owner?.name || 'Unassigned owner'}</p></div>
               <div><StatusPill tone={statusTone(quote.status)} className="capitalize">{String(quote.status || '').replaceAll('_', ' ')}</StatusPill></div>
               <div><p className={`flex items-center gap-1 text-sm font-bold ${expired ? 'text-red-700' : 'text-[#18181b]'}`}><CalendarClock className="h-4 w-4"/>{dateValue(quote.validUntil)}</p><p className="mt-1 text-xs font-bold uppercase tracking-wider text-[var(--ink-4)]">{expired ? 'Expired, review before use' : quote.sentAt ? `Sent ${dateValue(quote.sentAt)}` : 'Not sent'}</p></div>

@@ -1,7 +1,10 @@
+import { SENT_TO_CUSTOMER } from '../common/stock-movement';
 import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { documentParty } from '@marble-park/pricing-contract/document-party';
 import { PrismaService } from '../prisma/prisma.service';
 import { SessionUser, isPrivileged } from '../auth/session-context';
+import { canViewCommercialCost } from '../common/cost-visibility';
+import { loadOrderMargins } from '../transport/order-margin';
 import { stockFactor, tileBoxReading } from '../common/stock-units';
 import { UnitQuantity, formatCount, formatEta, unitLabel, unitsText, waitingDetail } from './order-readings';
 import { LineState, OrderState, fulfilmentStatusOf, lineReading, loadOrderStates, orderTotals } from './order-state';
@@ -36,10 +39,20 @@ const AUDIT_TITLES: Record<string, string> = {
   'order.stock_released': 'Stock released',
   'order.line_reduced': 'Line reduced',
   'order.line_increased': 'Line increased',
+  'order.charges_changed': 'Charges changed',
+  'payment.post': 'Payment recorded',
+  'payment.void': 'Payment cancelled',
+  'payment.correct': 'Payment corrected',
+  'payment.cash_waiting': 'Waiting for the office to confirm',
+  'payment.cash_confirmed': 'Money confirmed',
+  'payment.cash_not_received': 'Money not received',
+  'payment.cash_withdrawn': 'Entry withdrawn',
   'order.bill_to_changed': 'Bill-to changed',
   'order.deliver_complete_changed': 'Deliver-complete changed',
   'order.allocation_rerun': 'Stock allocation re-run',
-  'order.deliver_complete_override': 'Part challan allowed by owner',
+  'order.deliver_complete_override': 'Owner allowed a part to go',
+  'order.mixed_shades_sent': 'Mixed shades sent',
+  'order.batch_swapped': 'Batch changed',
   'sales_order.create': 'Order created',
   'pick_list.create': 'Pick list created',
   'pick_list.start': 'Picking started',
@@ -47,12 +60,16 @@ const AUDIT_TITLES: Record<string, string> = {
   'pick_list.pack': 'Packed',
   'pick_list.complete': 'Pick finished',
   'pick_list.cancel': 'Pick cancelled',
-  'dispatch_challan.create': 'Challan created',
-  'dispatch_challan.transport': 'Transport changed',
-  'dispatch_challan.dispatched': 'Challan sent',
+  'pick_list.freed': 'Pick list closed',
+  'dispatch_challan.create': 'Slip made',
+  'dispatch_challan.transport': 'Vehicle changed',
+  'dispatch_challan.dispatched': 'Goods left',
+  'dispatch_challan.part_delivered': 'Not all delivered',
   'dispatch_challan.delivered': 'Delivered',
   'dispatch_challan.failed_delivery': 'Delivery failed',
-  'dispatch_challan.cancel': 'Challan cancelled',
+  'dispatch_challan.cancel': 'Slip cancelled',
+  'dispatch_challan.papers': 'LR or e-way bill written',
+  'dispatch_load.create': 'Load made',
 };
 
 /** Audit filters for the order's own documents by entity id, using the (entityType, entityId) index. */
@@ -68,6 +85,8 @@ const LEDGER_TITLES: Record<string, string> = {
   release: 'Released',
   dispatch: 'Sent',
   failed_delivery_return: 'Back from failed delivery',
+  part_delivery_return: 'Came back from the customer',
+  part_delivery_damaged: 'Came back from the customer, broken',
   reserve_move_out: 'Moved out to another order',
   reserve_move_in: 'Moved in from another order',
 };
@@ -141,18 +160,17 @@ export class OrderDetailService {
     const dispatchTab = this.dispatchTab(state, pickLists, proofs, returnOrders, returnLines, creditNotes, productById, lineById);
     const supply = await this.supplyTab(state, productById);
     const moneyTab = this.moneyTab(state, payments, legacyReceipts, invoices, creditNotes);
+    const margin = canViewCommercialCost(user) ? (await loadOrderMargins(this.db, [id])).get(id) || null : null;
     const history = await this.timeline(state, { pickLists, reservations, returnOrders, returnLines, payments, invoices, creditNotes, supply, productById, lineById, owner });
 
     const totals = orderTotals(state);
-    const sentTotal = state.lines.reduce((sum, l) => sum + l.sent, 0);
-    const returnedTotal = state.lines.reduce((sum, l) => sum + l.returned, 0);
     const party = documentParty({ billTo: order.billTo }, customer);
     const lines = state.lines.map((l) => this.lineView(l));
     return {
       order: {
         id: order.id, orderNumber: order.orderNumber, status: order.status, quoteId: order.quoteId, leadId: order.leadId,
         paymentMode: order.paymentMode, paymentStatus: order.paymentStatus, paymentTerms: order.paymentTerms,
-        promisedDate: iso(order.promisedDate), advanceAmount: n(order.advanceAmount), totalAmount: n(order.totalAmount),
+        promisedDate: iso(order.promisedDate), advanceAmount: n(order.advanceAmount), totalAmount: n(order.totalAmount), charges: order.charges || [], chargesTotal: n(order.chargesTotal),
         due: state.due, billTo: order.billTo || null, deliverComplete: Boolean(order.deliverComplete), notes: order.notes,
         createdAt: iso(order.createdAt), updatedAt: iso(order.updatedAt), cancellation: order.documents?.cancellation || null,
         pdfUrl: `/api/pdf/order/${order.id}`,
@@ -162,15 +180,15 @@ export class OrderDetailService {
       quote,
       party: { label: party.label, isOtherName: party.isOtherName, billTo: party.billTo, contact: party.contact },
       fulfilmentStatus: fulfilmentStatusOf(state),
-      canCancel: order.status !== 'cancelled' && sentTotal <= returnedTotal,
+      canCancel: order.status !== 'cancelled' && state.lines.every((l) => l.withCustomer <= 0),
       quantities: { ...totals, text: Object.fromEntries(Object.entries(totals).map(([key, list]) => [key, unitsText(list as UnitQuantity[])])) },
       lines,
       dispatch: { ...dispatchTab, failedDeliveries: history.failedDeliveries },
       supply,
-      money: moneyTab,
+      money: { ...moneyTab, margin, seesMargin: canViewCommercialCost(user) },
       timeline: history.entries,
       nextStep: this.nextStepForUser(state, user),
-      canDispatch: this.canDispatch(user), canOpenAccounts: user.effectivePermissions.includes('payments.manage'),
+      canDispatch: this.canDispatch(user), canChangeCharges: order.status !== 'cancelled' && order.channel !== 'counter' && user.effectivePermissions.includes('orders.amend'), canOpenAccounts: user.effectivePermissions.includes('payments.manage'),
     };
   }
 
@@ -218,9 +236,9 @@ export class OrderDetailService {
     if (order.status === 'cancelled') return { ...base, action: 'cancelled', label: 'Cancelled', href: null, tone: 'neutral', waitingText: null, quantity: [] };
 
     const toPick = sumList(state.lines.map((l) => ({ unit: l.line.unit, quantity: l.toPick })));
-    if (toPick.length) return { ...base, action: 'pick', label: `Pick ${unitsText(toPick)}`, href: dispatchHref('pick'), tone: 'primary', waitingText, quantity: toPick };
-    if (totals.toChallan.length) return { ...base, action: 'challan', label: 'Make challan', href: dispatchHref('challan'), tone: 'primary', waitingText, quantity: totals.toChallan };
-    if (totals.awaitingSend.length) return { ...base, action: 'send_challan', label: 'Send challan', href: dispatchHref(), tone: 'primary', waitingText, quantity: totals.awaitingSend };
+    if (toPick.length) return { ...base, action: 'pick', label: `Send ${unitsText(toPick)}`, href: dispatchHref('pick'), tone: 'primary', waitingText, quantity: toPick };
+    if (totals.toChallan.length) return { ...base, action: 'challan', label: 'Make slip', href: dispatchHref('challan'), tone: 'primary', waitingText, quantity: totals.toChallan };
+    if (totals.awaitingSend.length) return { ...base, action: 'send_challan', label: 'Vehicle leaves', href: dispatchHref(), tone: 'primary', waitingText, quantity: totals.awaitingSend };
     if (totals.inTransit.length) return { ...base, action: 'deliver', label: 'Confirm delivery', href: dispatchHref(), tone: 'info', waitingText, quantity: totals.inTransit };
     const failed = sumList(state.lines.map((l) => ({ unit: l.line.unit, quantity: l.failedOut })));
     if (failed.length) return { ...base, action: 'resend', label: 'Fix failed delivery', href: dispatchHref(), tone: 'warning', waitingText, quantity: failed };
@@ -251,7 +269,7 @@ export class OrderDetailService {
       category: line.category, finish: line.finish, area: line.area, status: line.status, isSpecialOrder: !line.productId,
       ...lineReading(l),
       ordered: l.ordered, ready: l.ready, picked: l.picked, toPick: l.toPick, toChallan: l.toChallan, awaitingSend: l.awaitingSend, inTransit: l.inTransit,
-      failedOut: l.failedOut, sent: l.sent, delivered: l.delivered, returned: l.returned, waiting: l.waiting,
+      failedOut: l.failedOut, sent: l.sent, sentText: l.sentText, lowestQuantity: l.lowestQuantity, delivered: l.delivered, returned: l.returned, waiting: l.waiting,
       holds: l.holds,
       picks: l.picks,
       waitingOn: l.supply.map((slice) => ({
@@ -420,7 +438,7 @@ export class OrderDetailService {
     ].sort((a, b) => String(b.receivedAt).localeCompare(String(a.receivedAt)));
     const live = invoices.filter((row) => row.status !== 'void');
     return {
-      orderTotal: n(order.totalAmount), advanceAmount: state.money ? state.money.advance : n(order.advanceAmount), received: state.money ? state.money.received : n(order.advanceAmount), credits: state.money?.credits ?? state.creditNoteTotal, extraPaid: state.money?.extraPaid ?? 0, moneyStatus: state.money?.status ?? null,
+      orderTotal: n(order.totalAmount), chargesTotal: n(order.chargesTotal), advanceAmount: state.money ? state.money.advance : n(order.advanceAmount), received: state.money ? state.money.received : n(order.advanceAmount), credits: state.money?.credits ?? state.creditNoteTotal, extraPaid: state.money?.extraPaid ?? 0, moneyStatus: state.money?.status ?? null,
       invoicedTotal: round(live.reduce((sum, row) => sum + n(row.totalAmount), 0)), openOnInvoices: round(live.reduce((sum, row) => sum + n(row.openAmount), 0)),
       creditNoteTotal: state.creditNoteTotal, due: state.due, paymentMode: order.paymentMode, paymentStatus: order.paymentStatus, paymentTerms: order.paymentTerms,
       receipts,
@@ -463,7 +481,7 @@ export class OrderDetailService {
         where: {
           OR: [
             ...(reservationIds.length ? [{ referenceType: 'Reservation', referenceId: { in: reservationIds } }] : []),
-            ...(challanIds.length ? [{ referenceType: 'DispatchChallan', referenceId: { in: challanIds }, type: { in: ['dispatch', 'failed_delivery_return'] } }] : []),
+            ...(challanIds.length ? [{ referenceType: 'DispatchChallan', referenceId: { in: challanIds }, type: { in: [SENT_TO_CUSTOMER, 'failed_delivery_return', 'part_delivery_return', 'part_delivery_damaged'] } }] : []),
           ],
         },
         include: { lot: { select: { lotNumber: true } }, location: { select: { name: true } } },
@@ -483,7 +501,7 @@ export class OrderDetailService {
     const auditFor = new Set((audits as any[]).map((row) => `${row.entityType}:${row.entityId}:${row.action}`));
     for (const row of audits as any[]) {
       const meta: any = row.metadata && typeof row.metadata === 'object' ? row.metadata : {};
-      const group: TimelineEntry['group'] = row.entityType === 'PickList' || row.entityType === 'DispatchChallan' ? 'dispatch' : String(row.action).startsWith('order.stock') ? 'stock' : 'order';
+      const group: TimelineEntry['group'] = row.entityType === 'PickList' || row.entityType === 'DispatchChallan' ? 'dispatch' : String(row.action).startsWith('order.stock') ? 'stock' : String(row.action).startsWith('payment.') || row.action === 'order.charges_changed' ? 'money' : 'order';
       const quantity = meta.quantity != null && meta.quantity !== '' ? `${formatCount(n(meta.quantity))}${meta.unit ? ` ${meta.unit}` : ''}${meta.sku ? ` · ${meta.sku}` : ''}` : null;
       entries.push({
         id: `audit:${row.id}`, at: new Date(row.createdAt).toISOString(), group, title: AUDIT_TITLES[row.action] || prettyAction(row.action),
@@ -543,10 +561,10 @@ export class OrderDetailService {
       entries.push({ id: `return:${ro.id}`, at: new Date(ro.receivedAt || ro.createdAt).toISOString(), group: 'dispatch', title: 'Goods returned', summary: `${ro.returnNumber}${ro.reason ? `: ${ro.reason}` : ''}`, who: who(ro.createdBy), quantityText: text || null, documentNo: ro.returnNumber });
     }
     for (const row of ctx.payments) {
-      entries.push({ id: `payment:${row.id}`, at: new Date(row.receivedAt).toISOString(), group: 'money', title: row.status === 'void' ? 'Receipt voided' : 'Money received', summary: `${row.receiptNumber}: ${money(n(row.amount))} by ${String(row.paymentMode || '').replaceAll('_', ' ')}`, who: who(row.createdBy), quantityText: money(n(row.amount)), documentNo: row.receiptNumber });
+      entries.push({ id: `payment:${row.id}`, at: new Date(row.receivedAt).toISOString(), group: 'money', title: row.status === 'void' ? 'Payment cancelled' : 'Money received', summary: `${row.receiptNumber}: ${money(n(row.amount))} by ${String(row.paymentMode || '').replaceAll('_', ' ')}`, who: who(row.createdBy), quantityText: money(n(row.amount)), documentNo: row.receiptNumber });
     }
     for (const row of ctx.invoices) {
-      entries.push({ id: `invoice:${row.id}`, at: new Date(row.postedAt || row.issueDate).toISOString(), group: 'money', title: row.status === 'void' ? 'Invoice voided' : 'Invoice issued', summary: `${row.invoiceNumber}: ${money(n(row.totalAmount))}`, who: who(row.createdBy), quantityText: money(n(row.totalAmount)), documentNo: row.invoiceNumber });
+      entries.push({ id: `invoice:${row.id}`, at: new Date(row.postedAt || row.issueDate).toISOString(), group: 'money', title: row.status === 'void' ? 'Invoice cancelled' : 'Invoice issued', summary: `${row.invoiceNumber}: ${money(n(row.totalAmount))}`, who: who(row.createdBy), quantityText: money(n(row.totalAmount)), documentNo: row.invoiceNumber });
     }
     for (const row of ctx.creditNotes) {
       entries.push({ id: `credit:${row.id}`, at: new Date(row.issuedAt).toISOString(), group: 'money', title: 'Credit note', summary: `${row.creditNoteNumber}: ${money(n(row.amount))}`, who: who(row.createdBy), quantityText: money(n(row.amount)), documentNo: row.creditNoteNumber });

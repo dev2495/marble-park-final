@@ -7,6 +7,7 @@ import { gql, useApolloClient, useMutation, useQuery } from '@apollo/client';
 import { BellRing, CheckCircle2, Download, Loader2, Save } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { QueryErrorBanner } from '@/components/query-state';
+import { isStone, sqftText } from '@/lib/stone';
 import { cn } from '@/lib/utils';
 import { useBusyAction } from '@/hooks/use-busy-action';
 import { useUnsavedChanges } from '@/hooks/use-unsaved-changes';
@@ -40,7 +41,7 @@ const UPDATE_ONE = gql`
       criticalStockThreshold
       alertState
       isLowStock
-      product { id sku name brand category }
+      product { id sku name brand category baseUom }
     }
   }
 `;
@@ -77,8 +78,10 @@ function badgeLabel(state: string) {
   return 'Off';
 }
 
-function parseThreshold(value: string) {
-  return Math.max(0, Math.trunc(Number(value || 0)) || 0);
+/** Stone levels are sq ft with two decimals; every other item counts whole units. */
+function parseThreshold(value: string, row?: any) {
+  const level = Math.max(0, Number(value || 0) || 0);
+  return isStone(row?.product) ? Math.round(level * 100) / 100 : Math.trunc(level);
 }
 
 type Draft = { warning: string; critical: string };
@@ -92,14 +95,14 @@ function draftFromRow(row: any): Draft {
 
 function isDirty(row: any, draft?: Draft) {
   if (!draft) return false;
-  return parseThreshold(draft.warning) !== Number(row.lowStockThreshold ?? 0)
-    || parseThreshold(draft.critical) !== Number(row.criticalStockThreshold ?? 0);
+  return parseThreshold(draft.warning, row) !== Number(row.lowStockThreshold ?? 0)
+    || parseThreshold(draft.critical, row) !== Number(row.criticalStockThreshold ?? 0);
 }
 
-function rowError(draft?: Draft) {
+function rowError(draft?: Draft, row?: any) {
   if (!draft) return '';
-  const warning = parseThreshold(draft.warning);
-  const critical = parseThreshold(draft.critical);
+  const warning = parseThreshold(draft.warning, row);
+  const critical = parseThreshold(draft.critical, row);
   if (critical > 0 && warning > 0 && critical > warning) {
     return 'Critical must be ≤ warning';
   }
@@ -243,7 +246,7 @@ export default function StockAlertPolicyPage() {
   const saveRow = (row: any) => runBusy(`row:${row.id}`, () => saveRowInner(row));
   const saveRowInner = async (row: any) => {
     const draft = drafts[row.id] || draftFromRow(row);
-    const validation = rowError(draft);
+    const validation = rowError(draft, row);
     if (validation) {
       setActionError(`${row.product?.sku || 'SKU'}: ${validation}`);
       return;
@@ -256,8 +259,8 @@ export default function StockAlertPolicyPage() {
         variables: {
           id: row.id,
           input: {
-            lowStockThreshold: parseThreshold(draft.warning),
-            criticalStockThreshold: parseThreshold(draft.critical),
+            lowStockThreshold: parseThreshold(draft.warning, row),
+            criticalStockThreshold: parseThreshold(draft.critical, row),
           },
         },
       });
@@ -279,7 +282,7 @@ export default function StockAlertPolicyPage() {
   const saveSelectedInner = async () => {
     if (!selectedIds.length) return;
     for (const id of selectedIds) {
-      const err = rowError(drafts[id]);
+      const err = rowError(drafts[id], rows.find((item) => item.id === id));
       if (err) {
         setActionError(err);
         return;
@@ -290,8 +293,8 @@ export default function StockAlertPolicyPage() {
       const draft = drafts[id] || draftFromRow(row || {});
       return {
         balanceId: id,
-        lowStockThreshold: parseThreshold(draft.warning),
-        criticalStockThreshold: parseThreshold(draft.critical),
+        lowStockThreshold: parseThreshold(draft.warning, row),
+        criticalStockThreshold: parseThreshold(draft.critical, row),
       };
     });
     setActionError('');
@@ -359,7 +362,7 @@ export default function StockAlertPolicyPage() {
           row.product?.name,
           row.product?.brand,
           row.product?.category,
-          row.available,
+          isStone(row.product) ? sqftText(row.available) : row.available,
           draft.warning,
           draft.critical,
           row.alertState,
@@ -565,7 +568,7 @@ export default function StockAlertPolicyPage() {
               {rows.map((row) => {
                 const draft = drafts[row.id] || draftFromRow(row);
                 const dirty = isDirty(row, draft);
-                const validation = rowError(draft);
+                const validation = rowError(draft, row);
                 const highlighted = flashSku && String(row.product?.sku || '') === flashSku;
                 return (
                   <tr
@@ -593,12 +596,13 @@ export default function StockAlertPolicyPage() {
                       {validation ? <div className="mt-1 text-[11px] font-semibold text-[var(--crit-700,#b91c1c)]">{validation}</div> : null}
                     </td>
                     <td className="px-4 py-3.5 align-middle">
-                      <div className="text-lg font-extrabold text-[var(--ink)]">{qty(row.available)}</div>
+                      <div className="text-lg font-extrabold text-[var(--ink)]">{isStone(row.product) ? sqftText(row.available) : qty(row.available)}</div>
                     </td>
                     <td className="px-4 py-3.5 align-middle">
                       <input aria-label="0 = off"
                         type="number"
                         min={0}
+                        step={isStone(row.product) ? '0.01' : 1}
                         value={draft.warning === '0' ? '' : draft.warning}
                         placeholder="0 = off"
                         onChange={(e) => setDrafts((prev) => ({ ...prev, [row.id]: { ...draft, warning: e.target.value } }))}
@@ -609,6 +613,7 @@ export default function StockAlertPolicyPage() {
                       <input aria-label="0 = off"
                         type="number"
                         min={0}
+                        step={isStone(row.product) ? '0.01' : 1}
                         value={draft.critical === '0' ? '' : draft.critical}
                         placeholder="0 = off"
                         onChange={(e) => setDrafts((prev) => ({ ...prev, [row.id]: { ...draft, critical: e.target.value } }))}

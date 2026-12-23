@@ -4,9 +4,9 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useState } from "react";
 import { useMutation, useQuery } from "@apollo/client";
-import { AlertTriangle, ArrowLeft, CalendarClock, CircleDollarSign, Download, History, PackageCheck, Printer, ShoppingBag, Truck, XCircle } from "lucide-react";
+import { AlertTriangle, ArrowLeft, CalendarClock, CircleDollarSign, Download, History, PackageCheck, Printer, ShoppingBag, Truck, Undo2, XCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
+import { ReasonPicker } from "@/components/reasons/reason-picker";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Skeleton } from "@/components/ui/skeleton";
 import { StatusPill } from "@/components/ui/status-pill";
@@ -15,7 +15,7 @@ import { NoAccessState, isAccessRefused } from "@/components/no-access-state";
 import { useBusyAction } from "@/hooks/use-busy-action";
 import { gqlErrorMessage } from "../../_components/gql-error";
 import { ReceiveDrawer } from "../../_components/receive-drawer";
-import { CANCEL_PO, PO_DETAIL, money, poStatus, qtyText, shortDate } from "../../_components/po-shared";
+import { CANCEL_PO, PO_DETAIL, money, poStatus, progressText, qtyText, shortDate } from "../../_components/po-shared";
 
 const HISTORY_WORDS: Record<string, string> = {
   "purchase_order.create": "PO made",
@@ -48,13 +48,12 @@ export default function PurchaseOrderPage() {
   const canSeeValue = ["owner", "admin"].includes(role) || perms.includes("procurement.manage");
   const status = po ? poStatus(po) : null;
   const p = po?.progress || {};
-  const units = p.units || "PC";
 
   async function confirmCancel() {
-    if (reason.trim().length < 3) return setCancelError("Say why, in a few words.");
+    if (!reason) return setCancelError("Choose why it is cancelled.");
     await run("cancel", async () => {
       try {
-        await cancelPo({ variables: { id, reason: reason.trim() } });
+        await cancelPo({ variables: { id, reason } });
         setCancelOpen(false);
         setReason("");
         setNotice(Number(p.received || 0) > 0 ? `${po.poNumber}: what came stays in stock; the rest is cancelled and goes back to the pending list if an order still needs it.` : `${po.poNumber} cancelled. Anything an order still needs is back on the pending list.`);
@@ -100,9 +99,9 @@ export default function PurchaseOrderPage() {
           </header>
 
           <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-            <Tile label="Ordered" value={`${p.ordered || 0} ${units}`} />
-            <Tile label="Received" value={`${p.received || 0} ${units}`} tone="good" />
-            <Tile label={p.cancelled ? "Cancelled" : "Still to come"} value={`${p.cancelled ? p.cancelled : p.stillToCome || 0} ${units}`} tone={p.cancelled ? "muted" : Number(p.stillToCome || 0) > 0 ? "warn" : "good"} sub={p.cancelled && Number(p.stillToCome || 0) > 0 ? `${p.stillToCome} still to come` : undefined} />
+            <Tile label="Ordered" value={progressText(p, "ordered")} />
+            <Tile label="Received" value={progressText(p, "received")} tone="good" />
+            <Tile label={p.cancelled ? "Cancelled" : "Still to come"} value={progressText(p, p.cancelled || p.stone?.cancelled ? "cancelled" : "stillToCome")} tone={p.cancelled ? "muted" : Number(p.stillToCome || 0) > 0 ? "warn" : "good"} sub={p.cancelled && Number(p.stillToCome || 0) > 0 ? `${progressText(p, "stillToCome")} still to come` : undefined} />
             {canSeeValue ? <Tile label="Value" value={Number(po.grandTotal || 0) > 0 ? money(po.grandTotal) : "Rate pending"} tone={Number(po.grandTotal || 0) > 0 ? undefined : "warn"} sub={Number(po.grandTotal || 0) > 0 && po.ratePending ? "Some rates pending" : Number(po.taxAmount || 0) > 0 ? `incl. GST ${money(po.taxAmount)}` : undefined} /> : <Tile label="Items" value={String(po.lines?.length || 0)} />}
           </div>
 
@@ -136,7 +135,7 @@ export default function PurchaseOrderPage() {
                       <td className="px-3 py-3.5 font-semibold tabular-nums text-emerald-700 dark:text-emerald-300">{qtyText(line.receivedQuantity, line)}</td>
                       <td className="px-3 py-3.5 tabular-nums text-[var(--ink-4)]">{Number(line.cancelledQuantity || 0) ? qtyText(line.cancelledQuantity, line) : "—"}</td>
                       <td className="px-3 py-3.5">{Number(line.stillToCome || 0) > 0 ? <span className="rounded-full bg-amber-50 px-2.5 py-1 text-xs font-semibold text-amber-800 dark:bg-amber-500/15 dark:text-amber-200">{qtyText(line.stillToCome, line)}</span> : <span className="rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-200">{Number(line.cancelledQuantity || 0) ? "Closed" : "All in"}</span>}</td>
-                      {canSeeValue ? <td className="px-5 py-3.5 text-xs text-[var(--ink-3)]">{line.ratePending ? <span className="font-semibold text-amber-800 dark:text-amber-200">Pending</span> : `${money(line.enteredUnitCost || line.unitCost)} / ${line.rateUom || line.unit || "PC"}`}</td> : null}
+                      {canSeeValue ? <td className="px-5 py-3.5 text-xs text-[var(--ink-3)]">{line.ratePending ? <span className="font-semibold text-amber-800 dark:text-amber-200">Pending</span> : `${money(line.enteredUnitCost || line.unitCost)} / ${line.rateUom === "SQFT" ? "sq ft" : line.rateUom || line.unit || "PC"}`}</td> : null}
                     </tr>
                   ))}
                 </tbody>
@@ -156,13 +155,13 @@ export default function PurchaseOrderPage() {
                           <p className="font-bold text-[var(--ink)]">{grn.grnNumber}</p>
                           <p className="text-xs text-[var(--ink-4)]">{shortDate(grn.receivedDate)}{grn.receivedByName ? ` · by ${grn.receivedByName}` : ""} · challan {grn.supplierChallan || "—"} · bill {grn.supplierBill || "—"}</p>
                         </div>
-                        <Button asChild size="sm" variant="outline"><Link href={`/dashboard/inventory/labels?grn=${grn.id}`}><Printer className="mr-2 h-3.5 w-3.5" aria-hidden="true" />Labels</Link></Button>
+                        <div className="flex flex-wrap gap-2">{perms.includes("supplier_returns.manage") ? <Button asChild size="sm" variant="outline"><Link href={`/dashboard/supplier-returns?receipt=${grn.id}`}><Undo2 className="mr-2 h-3.5 w-3.5" aria-hidden="true" />Send back to supplier</Link></Button> : null}<Button asChild size="sm" variant="outline"><Link href={`/dashboard/inventory/labels?grn=${grn.id}`}><Printer className="mr-2 h-3.5 w-3.5" aria-hidden="true" />Labels</Link></Button></div>
                       </div>
                       <ul className="mt-2 space-y-1">
                         {(grn.lines || []).map((line: any) => (
                           <li key={line.id} className="flex flex-wrap justify-between gap-x-4 text-sm">
                             <span className="text-[var(--ink-2)]">{line.name}</span>
-                            <span className="tabular-nums text-[var(--ink-3)]">{line.acceptedQuantity} in{Number(line.damagedQuantity || 0) ? ` · ${line.damagedQuantity} damaged` : ""}{line.godown ? ` · ${line.godown}` : ""}{line.lotNumber ? ` · lot ${line.lotNumber}` : ""}</span>
+                            <span className="tabular-nums text-[var(--ink-3)]">{qtyText(line.acceptedQuantity, line)} in{Number(line.damagedQuantity || 0) ? ` · ${qtyText(line.damagedQuantity, line)} damaged` : ""}{line.godown ? ` · ${line.godown}` : ""}{line.lotNumber ? ` · lot ${line.lotNumber}` : ""}</span>
                           </li>
                         ))}
                       </ul>
@@ -202,15 +201,13 @@ export default function PurchaseOrderPage() {
         <DialogContent>
           <DialogHeader>
             <DialogTitle>{Number(p.received || 0) > 0 ? `Cancel what's left on ${po?.poNumber || "this PO"}?` : `Cancel ${po?.poNumber || "this PO"}?`}</DialogTitle>
-            <DialogDescription>{Number(p.received || 0) > 0 ? `${p.received} ${units} already came and stays in stock. The ${p.stillToCome} ${units} still to come is cancelled.` : "Nothing has come yet. The whole PO is cancelled."} Anything an order still needs goes back to the pending list. This cannot be undone.</DialogDescription>
+            <DialogDescription>{Number(p.received || 0) > 0 ? `${progressText(p, "received")} already came and stays in stock. The ${progressText(p, "stillToCome")} still to come is cancelled.` : "Nothing has come yet. The whole PO is cancelled."} Anything an order still needs goes back to the pending list. This cannot be undone.</DialogDescription>
           </DialogHeader>
-          <label className="block text-sm font-semibold text-[var(--ink-2)]">Reason
-            <Input className="mt-1" value={reason} onChange={(e) => { setReason(e.target.value); setCancelError(""); }} placeholder="e.g. Supplier cannot supply" data-autofocus />
-          </label>
-          {cancelError ? <p role="alert" className="mt-2 text-sm font-semibold text-red-700 dark:text-red-300">{cancelError}</p> : null}
+          <ReasonPicker use="po_cancel" label="Why is it cancelled?" onChange={(value) => { setReason(value); setCancelError(""); }} />
+          {cancelError ? <p role="alert" className="mt-2 text-sm font-semibold text-red-700 dark:text-red-300">{cancelError}{/Supplier returns/.test(cancelError) && perms.includes("supplier_returns.manage") ? <> <Link href="/dashboard/supplier-returns?new=receipt" className="underline underline-offset-2">Open Supplier returns</Link></> : null}</p> : null}
           <DialogFooter>
             <Button variant="outline" onClick={() => setCancelOpen(false)} disabled={isBusy("cancel")}>Keep PO</Button>
-            <Button className="bg-red-700 text-white hover:bg-red-800" onClick={confirmCancel} disabled={cancelState.loading || isBusy("cancel")}>{cancelState.loading ? "Cancelling…" : "Cancel it"}</Button>
+            <Button className="bg-red-700 text-white hover:bg-red-800" onClick={confirmCancel} disabled={!reason || cancelState.loading || isBusy("cancel")}>{cancelState.loading ? "Cancelling…" : "Cancel it"}</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

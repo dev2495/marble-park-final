@@ -1,6 +1,7 @@
 import { BadRequestException } from '@nestjs/common';
 import { ulid } from 'ulid';
 import { applyStockPostingTx, lockStockRowTx, wholeDelta } from './stock-posting';
+import { setAsideTx, stillSetAsideTx } from '../supplier-returns/supplier-return-stock';
 
 type Tx = any;
 
@@ -42,7 +43,7 @@ export async function applyLotStockPostingTx(tx: Tx, input: LotStockPostingInput
   const quantity = Math.abs(wholeDelta(input.quantity));
   if (quantity <= 0) throw new BadRequestException('Physical stock posting quantity must be greater than zero');
 
-  const existingPosting = await tx.inventoryLotLedgerEntry.findUnique({ where: { idempotencyKey } }).catch(() => null);
+  const existingPosting = await tx.inventoryLotLedgerEntry.findUnique({ where: { idempotencyKey } });
   if (existingPosting) {
     if (existingPosting.productId !== productId || existingPosting.lotId !== lotId || existingPosting.locationId !== locationId) {
       throw new BadRequestException('Physical stock idempotency key belongs to another stock identity');
@@ -63,7 +64,7 @@ export async function applyLotStockPostingTx(tx: Tx, input: LotStockPostingInput
   if (!location || location.status !== 'active') throw new BadRequestException('Selected stock location is not active');
 
   await lockStockRowTx(tx, 'InventoryLotBalance', { lotId, locationId });
-  const current = await tx.inventoryLotBalance.findUnique({ where: { lotId_locationId: { lotId, locationId } } }).catch(() => null);
+  const current = await tx.inventoryLotBalance.findUnique({ where: { lotId_locationId: { lotId, locationId } } });
   const before = {
     onHand: Number(current?.onHand || 0),
     reserved: Number(current?.reserved || 0),
@@ -76,6 +77,8 @@ export async function applyLotStockPostingTx(tx: Tx, input: LotStockPostingInput
   // (transfer back, write-off) may still use its free quantity.
   const heldLocation = holdsAllFreeStock(location);
   const free = heldLocation ? Math.max(0, before.onHand - before.reserved - before.damaged) : before.available;
+  // Everything at such a godown is on hold, so goods set aside for a supplier are told apart by their return.
+  if (heldLocation && input.requireAvailable && quantity <= free) await stillSetAsideTx(tx, { lotId, locationId }, productId, { hold: free - quantity });
   if (input.requireAvailable && quantity > free) throw new BadRequestException('Cannot post more than the available lot quantity');
   if (input.requireReserved && quantity > before.reserved) throw new BadRequestException('Cannot post more than the reserved lot quantity');
   if (input.requireOnHand && quantity > before.onHand) throw new BadRequestException('Cannot post more than the on-hand lot quantity');
@@ -99,7 +102,10 @@ export async function applyLotStockPostingTx(tx: Tx, input: LotStockPostingInput
     next.hold += excludedLocationHold;
   }
   if (Object.values(next).some((value) => value < 0)) throw new BadRequestException('Physical stock posting would create a negative lot bucket');
-  if (next.reserved + next.damaged + next.hold > next.onHand) {
+  // Fewer pieces than what is set aside: say which return is in the way. Sending the return itself is no conflict.
+  const tooFew = next.reserved + next.damaged + next.hold > next.onHand;
+  if (input.referenceType !== 'SupplierReturn' && deltas.onHand < 0 && (tooFew || heldLocation)) await stillSetAsideTx(tx, { lotId, locationId }, productId, { hold: tooFew ? next.onHand - next.reserved - next.damaged : next.hold, damaged: tooFew ? Math.min(next.damaged, next.onHand - next.reserved) : next.damaged });
+  if (tooFew) {
     throw new BadRequestException('Lot reserved, damaged and held stock cannot exceed lot on-hand stock');
   }
   const available = Math.max(0, next.onHand - next.reserved - next.damaged - next.hold);
@@ -190,6 +196,14 @@ export function holdsAllFreeStock(location: any) {
   return metadata.excludeFromAvailableStock === true;
 }
 
+/** How much of a batch the godown's flag put on hold and has not released yet. */
+export async function flagHeldTx(tx: Tx, lotId: string, locationId: string): Promise<number> {
+  const rows = await tx.$queryRaw`
+    SELECT COALESCE(SUM((metadata->>'excludedLocationHold')::int), 0)::int AS held
+    FROM "InventoryLotLedgerEntry" WHERE "lotId" = ${lotId} AND "locationId" = ${locationId}`;
+  return Math.max(0, Number((rows as any[])[0]?.held || 0));
+}
+
 /**
  * Bring the holds at one location in line with its flag, lot by lot, through the normal
  * posting (so lot, location and product books move together). Flag on: hold the free
@@ -207,11 +221,10 @@ export async function syncExcludedLocationHoldsTx(tx: Tx, locationId: string, ac
     if (held) {
       holdDelta = Math.max(0, Number(balance.onHand) - Number(balance.reserved) - Number(balance.damaged) - Number(balance.hold));
     } else {
-      const rows = await tx.$queryRaw`
-        SELECT COALESCE(SUM((metadata->>'excludedLocationHold')::int), 0)::int AS held
-        FROM "InventoryLotLedgerEntry" WHERE "lotId" = ${balance.lotId} AND "locationId" = ${locationId}`;
-      const flagHeld = Number((rows as any[])[0]?.held || 0);
-      holdDelta = -Math.min(Math.max(0, flagHeld), Number(balance.hold));
+      const flagHeld = await flagHeldTx(tx, balance.lotId, locationId);
+      // Goods set aside for a supplier wait on hold until they are sent or their return is cancelled.
+      const kept = (await setAsideTx(tx, [{ lotId: balance.lotId, locationId }])).get(`${balance.lotId}:${locationId}`)?.hold || 0;
+      holdDelta = -Math.min(flagHeld, Math.max(0, Number(balance.hold) - kept));
     }
     if (!holdDelta || balance.lot?.status !== 'active') continue;
     changes.push({ lotId: balance.lotId, productId: balance.lot.productId, holdDelta });

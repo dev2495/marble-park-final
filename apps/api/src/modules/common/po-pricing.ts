@@ -63,7 +63,9 @@ export function pricePoLines(
 
   const priced = lines.map((line) => {
     const orderedQuantity = Math.max(0, Math.trunc(Number(line.orderedQuantity || 0)));
-    const unitCost = money(line.unitCost);
+    // Not rounded to paise: 151.666667 a piece is Rs 455 a box, and 0.855 a hundredth is Rs 85.50 a sq ft.
+    const unitCost = Math.round((Number(line.unitCost || 0) + Number.EPSILON) * 1000000) / 1000000;
+    if (!Number.isFinite(unitCost)) throw new BadRequestException('Purchase order amounts must be valid numbers');
     if (unitCost < 0) throw new BadRequestException('Unit cost must be zero or greater');
     const lineGross = money(orderedQuantity * unitCost);
     const lineDiscount = money(lineGross * discountPercent / 100);

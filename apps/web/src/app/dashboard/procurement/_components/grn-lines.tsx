@@ -2,9 +2,13 @@
 
 import { useEffect, useState } from "react";
 import { Plus, Search, Trash2 } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import { oneOffGrnPayload } from "@/components/quick-add/one-off-grn";
+import { StoneEntryField } from "@/components/inventory/stone-entry";
+import { entryPayload, entryProblem, entrySqft, isStone, newStoneEntry, sqftText } from "@/lib/stone";
+import { DamageReason, ShadeField, shadeAnswered, shadePayload } from "@/components/inventory/shade-field";
 
 /** Product search and line rows shared by the PO composer and the manual GRN panel. */
 export function ProductPicker({ value, setValue, products, onAdd, inputRef }: any) {
@@ -52,8 +56,7 @@ export function ProductPicker({ value, setValue, products, onAdd, inputRef }: an
               <span>
                 <b>{p.internalCode || p.sku}</b> · {p.name}
                 <small className="block text-[var(--ink-4)]">
-                  {p.sku} · {p.category} · {p.piecesPerPack || 1} pc/
-                  {p.purchaseUom || p.unit}
+                  {p.sku} · {p.category} · {isStone(p) ? "sq ft" : `${p.piecesPerPack || 1} pc/${p.purchaseUom || p.unit}`}
                 </small>
               </span>
               <Plus className="h-4 w-4" />
@@ -64,12 +67,15 @@ export function ProductPicker({ value, setValue, products, onAdd, inputRef }: an
     </div>
   );
 }
-export function LineEditor({ rows, setRows, mode, canViewCost }: any) {
+/** One item can have a row for each shade, so a row is known by its own id when it has one. */
+const rowId = (row: any) => row.rowId || row.productId;
+
+export function LineEditor({ rows, setRows, mode, canViewCost, asked = false }: any) {
   return rows.length ? (
     <div className="mt-4 space-y-3">
       {rows.map((row: any) => (
         <div
-          key={row.productId}
+          key={rowId(row)}
           className="rounded-md border border-[var(--line)] p-3"
         >
           <div className="flex items-start justify-between">
@@ -78,7 +84,7 @@ export function LineEditor({ rows, setRows, mode, canViewCost }: any) {
                 {row.internalCode || row.sku} · {row.name}
               </b>
               <p className="text-xs text-[var(--ink-4)]">
-                {row.category} · {row.piecesPerPack} pc/{row.purchaseUom}
+                {row.category} · {isStone(row) ? `${sqftText(entrySqft(row.stone))} entered` : `${row.piecesPerPack} pc/${row.purchaseUom}`}
               </p>
             </div>
             <button
@@ -86,7 +92,7 @@ export function LineEditor({ rows, setRows, mode, canViewCost }: any) {
               aria-label={`Remove ${row.sku}`}
               onClick={() =>
                 setRows((all: any[]) =>
-                  all.filter((x) => x.productId !== row.productId),
+                  all.filter((x) => rowId(x) !== rowId(row)),
                 )
               }
               className="p-2 text-red-700"
@@ -94,8 +100,18 @@ export function LineEditor({ rows, setRows, mode, canViewCost }: any) {
               <Trash2 className="h-4 w-4" />
             </button>
           </div>
+          {isStone(row) ? (
+            <div className="mt-3">
+              <StoneEntryField
+                name={row.name}
+                value={row.stone}
+                missing={asked && Boolean(entryProblem(row.stone))}
+                onChange={(stone) => updateRows(setRows, rowId(row), { stone })}
+              />
+            </div>
+          ) : null}
           <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
-            {String(row.category).toLowerCase() === "tiles" ? (
+            {isStone(row) ? null : String(row.category).toLowerCase() === "tiles" ? (
               <>
                 <Field label="Boxes">
                   <Input
@@ -103,7 +119,7 @@ export function LineEditor({ rows, setRows, mode, canViewCost }: any) {
                     min="0"
                     value={row.boxes}
                     onChange={(e) =>
-                      updateRows(setRows, row.productId, {
+                      updateRows(setRows, rowId(row), {
                         boxes: e.target.value,
                       })
                     }
@@ -118,7 +134,7 @@ export function LineEditor({ rows, setRows, mode, canViewCost }: any) {
                     disabled={!row.allowLoose}
                     value={row.loosePieces}
                     onChange={(e) =>
-                      updateRows(setRows, row.productId, {
+                      updateRows(setRows, rowId(row), {
                         loosePieces: e.target.value,
                       })
                     }
@@ -134,7 +150,7 @@ export function LineEditor({ rows, setRows, mode, canViewCost }: any) {
                   min="1"
                   value={row.quantity}
                   onChange={(e) =>
-                    updateRows(setRows, row.productId, {
+                    updateRows(setRows, rowId(row), {
                       quantity: e.target.value,
                     })
                   }
@@ -145,14 +161,14 @@ export function LineEditor({ rows, setRows, mode, canViewCost }: any) {
             )}
             {canViewCost ? (
               <>
-                <Field label={mode === "manual" ? "Inward supplier rate ₹" : "PO supplier rate ₹ (optional)"}>
+                <Field label={isStone(row) ? `Supplier rate ₹ per sq ft${mode === "manual" ? "" : " (optional)"}` : mode === "manual" ? "Inward supplier rate ₹" : "PO supplier rate ₹ (optional)"}>
                   <Input
                     type="number"
                     min="0.0001"
                     step="0.01"
                     value={row.enteredUnitCost}
                     onChange={(e) =>
-                      updateRows(setRows, row.productId, {
+                      updateRows(setRows, rowId(row), {
                         enteredUnitCost: e.target.value,
                       })
                     }
@@ -160,10 +176,10 @@ export function LineEditor({ rows, setRows, mode, canViewCost }: any) {
                     data-needs-value={mode === "manual" ? true : undefined}
                   />
                 </Field>
-                <Field label="Rate UOM">
+                {isStone(row) ? null : <Field label="Rate UOM">
                   <SearchableSelect
                     value={row.rateUom || row.purchaseUom || row.baseUom || "PC"}
-                    onValueChange={(value) => updateRows(setRows, row.productId, { rateUom: value })}
+                    onValueChange={(value) => updateRows(setRows, rowId(row), { rateUom: value })}
                     options={Array.from(new Set([row.purchaseUom, row.baseUom].filter(Boolean))).map((uom: any) => ({
                       value: String(uom),
                       label: String(uom),
@@ -174,29 +190,32 @@ export function LineEditor({ rows, setRows, mode, canViewCost }: any) {
                     placeholder="Select rate UOM"
                     searchPlaceholder="Search UOM"
                   />
-                </Field>
+                </Field>}
               </>
             ) : null}
             {mode === "manual" ? (
               <>
-                <Field label="Damaged pc">
+                <Field label={isStone(row) ? "Damaged sq ft" : "Damaged pieces"}>
                   <Input
                     type="number"
                     min="0"
+                    step={isStone(row) ? "0.01" : undefined}
                     value={row.damagedQuantity}
                     onChange={(e) =>
-                      updateRows(setRows, row.productId, {
+                      updateRows(setRows, rowId(row), {
                         damagedQuantity: e.target.value,
+                        ...(Number(e.target.value) > 0 ? {} : { damageReason: "" }),
                       })
                     }
                     placeholder="0"
                   />
                 </Field>
-                <Field label="Batch / shade">
+                <Field label={isStone(row) ? "Block or lot number" : "Batch number"}>
                   <Input
+                    placeholder="Optional"
                     value={row.supplierBatch}
                     onChange={(e) =>
-                      updateRows(setRows, row.productId, {
+                      updateRows(setRows, rowId(row), {
                         supplierBatch: e.target.value,
                       })
                     }
@@ -207,22 +226,19 @@ export function LineEditor({ rows, setRows, mode, canViewCost }: any) {
           </div>
           {mode === "manual" &&
           String(row.category).toLowerCase() === "tiles" ? (
-            <div className="mt-2 grid grid-cols-3 gap-2">
-              <Field label="Shade">
-                <Input
-                  value={row.shade}
-                  onChange={(e) =>
-                    updateRows(setRows, row.productId, {
-                      shade: e.target.value,
-                    })
-                  }
+            <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3">
+              <div className="col-span-2 sm:col-span-1">
+                <ShadeField
+                  value={row}
+                  missing={asked && !shadeAnswered(row)}
+                  onChange={(answer) => updateRows(setRows, rowId(row), answer)}
                 />
-              </Field>
+              </div>
               <Field label="Caliber">
                 <Input
                   value={row.caliber}
                   onChange={(e) =>
-                    updateRows(setRows, row.productId, {
+                    updateRows(setRows, rowId(row), {
                       caliber: e.target.value,
                     })
                   }
@@ -232,7 +248,7 @@ export function LineEditor({ rows, setRows, mode, canViewCost }: any) {
                 <Input
                   value={row.grade}
                   onChange={(e) =>
-                    updateRows(setRows, row.productId, {
+                    updateRows(setRows, rowId(row), {
                       grade: e.target.value,
                     })
                   }
@@ -240,17 +256,51 @@ export function LineEditor({ rows, setRows, mode, canViewCost }: any) {
               </Field>
             </div>
           ) : null}
+          {mode === "manual" ? (
+            <DamageReason
+              damaged={row.damagedQuantity}
+              onChange={(damageReason) => updateRows(setRows, rowId(row), { damageReason })}
+            />
+          ) : null}
+          {mode === "manual" && (isStone(row) || String(row.category).toLowerCase() === "tiles") ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="mt-2 min-h-11"
+              onClick={() => setRows((all: any[]) => all.flatMap((x) => (rowId(x) === rowId(row) ? [x, anotherShade(x)] : [x])))}
+            >
+              <Plus className="mr-1.5 h-4 w-4" aria-hidden="true" />
+              {isStone(row) ? "Another block or lot came" : "Came in another shade"}
+            </Button>
+          ) : null}
         </div>
       ))}
     </div>
   ) : null;
 }
+/** The same item again, for the part that came in another shade or from another block. It becomes its own batch. */
+function anotherShade(row: any) {
+  return { ...row, rowId: `${row.productId}:${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, boxes: "", loosePieces: "", damagedQuantity: "", damageReason: "", supplierBatch: "", shade: "", shadeNotMarked: false, ...(isStone(row) ? { stone: newStoneEntry() } : {}) };
+}
+/** What a manual receipt row still needs, in words, or nothing. The server asks the same. */
+export function receiptRowProblem(row: any): string {
+  const name = row.name || row.sku;
+  if (isStone(row) && entryProblem(row.stone)) return `${name}: ${entryProblem(row.stone)}`;
+  if (enteredBaseQuantity(row) <= 0) return `${name}: enter the quantity that came.`;
+  if (String(row.category || "").toLowerCase() === "tiles" && !shadeAnswered(row)) return `${name}: write the shade from the box, or tick "No shade on the box".`;
+  if (Number(row.damagedQuantity || 0) > enteredBaseQuantity(row)) return `${name}: damaged cannot be more than received.`;
+  if (Number(row.damagedQuantity || 0) > 0 && !row.damageReason) return `${name}: choose why ${row.damagedQuantity} came damaged.`;
+  return "";
+}
 export function updateRows(setRows: any, id: string, patch: any) {
   setRows((rows: any[]) =>
-    rows.map((row) => (row.productId === id ? { ...row, ...patch } : row)),
+    rows.map((row) => (rowId(row) === id ? { ...row, ...patch } : row)),
   );
 }
+/** What was entered, in stock units; sq ft for stone. */
 export function enteredBaseQuantity(line: any) {
+  if (isStone(line)) return entrySqft(line.stone);
   return String(line.category || "").toLowerCase() === "tiles"
     ? Number(line.boxes || 0) * Math.max(1, Number(line.piecesPerPack || 1)) +
         Number(line.loosePieces || 0)
@@ -258,7 +308,7 @@ export function enteredBaseQuantity(line: any) {
 }
 export function Field({ label, children }: any) {
   return (
-    <label className="block text-xs font-semibold uppercase tracking-wider text-[var(--ink-4)]">
+    <label className="block text-[13px] font-medium text-[var(--ink-3)]">
       {label}
       <div className="mt-1">{children}</div>
     </label>
@@ -280,11 +330,14 @@ export function productLine(product: any) {
     boxes: "",
     loosePieces: "",
     quantity: "1",
+    ...(isStone(product) ? { stone: newStoneEntry() } : {}),
     enteredUnitCost: "",
     rateUom: product.purchaseUom || product.unit || "PC",
     damagedQuantity: "",
     supplierBatch: "",
     shade: "",
+    shadeNotMarked: false,
+    damageReason: "",
     caliber: "",
     grade: "",
   };
@@ -299,6 +352,14 @@ export function linePayload(line: any, canEnterRate: boolean) {
     enteredUnitCost: Number(line.enteredUnitCost),
     rateUom: line.rateUom || line.purchaseUom || line.baseUom || "PC",
   } : {};
+  if (isStone(line)) return {
+    productId: line.productId,
+    ...entryPayload(line.stone),
+    ...cost,
+    damagedQuantity: Number(line.damagedQuantity || 0),
+    damageReason: line.damageReason || undefined,
+    supplierBatch: line.supplierBatch || undefined,
+  };
   return tile
     ? {
         productId: line.productId,
@@ -308,7 +369,8 @@ export function linePayload(line: any, canEnterRate: boolean) {
         ...cost,
         damagedQuantity: Number(line.damagedQuantity || 0),
         supplierBatch: line.supplierBatch || undefined,
-        shade: line.shade || undefined,
+        ...shadePayload(line),
+        damageReason: line.damageReason || undefined,
         caliber: line.caliber || undefined,
         grade: line.grade || undefined,
       }
@@ -318,6 +380,7 @@ export function linePayload(line: any, canEnterRate: boolean) {
         receivedQuantity: Number(line.quantity || 0),
         ...cost,
         damagedQuantity: Number(line.damagedQuantity || 0),
+        damageReason: line.damageReason || undefined,
         supplierBatch: line.supplierBatch || undefined,
       };
 }

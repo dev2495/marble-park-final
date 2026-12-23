@@ -3,6 +3,7 @@
 // Product Master MRP -> NRP (% off MRP or set NRP) -> optional special ->
 // quote discount -> GST on top. Only the screen around it changed.
 import { draftNumber, priceQuoteDraft, retailLadder, type DiscountMode } from '@/lib/quote-pricing';
+import { isStone, tooPrecise } from '@/lib/stone';
 import { tilePriceBasis, tilePriceUom, tilePricingCoverage, tilePricingQuantity, tileStockUnitGeometry } from '@/lib/tile-rate';
 
 export type QuoteType = 'tile' | 'cp_sanitary';
@@ -33,7 +34,8 @@ export function productImage(media: any) {
 }
 
 export function quoteTypeForProduct(product: any): QuoteType {
-  return ['tiles', 'chemicals'].includes(String(product?.category || '').trim().toLowerCase()) ? 'tile' : 'cp_sanitary';
+  // Tiles, chemicals and stone go together on a tile quote.
+  return isStone(product) || ['tiles', 'chemicals'].includes(String(product?.category || '').trim().toLowerCase()) ? 'tile' : 'cp_sanitary';
 }
 export function isTileLine(line: any) {
   return String(line?.category || '').toLowerCase() === 'tiles';
@@ -115,6 +117,8 @@ export function lineFromProduct(product: any, area: string): Line {
     pricingCoveragePerPack,
     piecesPerPack: geometry.piecesPerUnit,
     inventoryUom,
+    // Stone says so itself: it is sold by the sq ft with two decimals, and never rounded up to boxes.
+    ...(isStone(product) ? { baseUom: product.baseUom, piecesPerPack: 1 } : {}),
     pricingUom,
     rateBasis,
     priceRateBasis: rateBasis,
@@ -237,7 +241,8 @@ export function lineIssues(line: Line, row: any, quoteType: QuoteType): LineIssu
   if (quoteTypeForProduct(line) !== quoteType) issues.push({ key: 'family', message: quoteType === 'tile' ? 'Belongs in a CP & Sanitary quote' : 'Belongs in a Tile & Chemical quote', blocking: true });
   const tileArea = isTileLine(line) && pricingBasis(line) === 'AREA';
   if (tileArea && Number(line.coveragePerPack || 0) <= 0) issues.push({ key: 'coverage', message: 'Box coverage missing in Tile Master', blocking: true });
-  if (draftNumber(line.qty ?? line.quantity) <= 0) issues.push({ key: 'qty', message: tileArea ? 'Enter area' : isTileLine(line) && pricingBasis(line) === 'PIECE' ? 'Enter pieces' : 'Enter quantity', blocking: true });
+  if (draftNumber(line.qty ?? line.quantity) <= 0) issues.push({ key: 'qty', message: tileArea || isStone(line) ? 'Enter area' : isTileLine(line) && pricingBasis(line) === 'PIECE' ? 'Enter pieces' : 'Enter quantity', blocking: true });
+  else if (isStone(line)) { if (tooPrecise(draftNumber(line.qty ?? line.quantity))) issues.push({ key: 'qty', message: 'Enter sq ft with at most two decimals.', blocking: true }); }
   // Quantities are stored whole; the server refuses a fraction, so say it here first (gaps lane).
   else if (!tileArea && !Number.isInteger(draftNumber(isTileLine(line) && pricingBasis(line) === 'PIECE' && line.requestedPieces ? line.requestedPieces : line.qty ?? line.quantity))) {
     issues.push({ key: 'qty', message: `Whole numbers only. This item is counted in whole ${wholeUnitWord(isTileLine(line) && pricingBasis(line) === 'PIECE' ? 'PC' : line.inventoryUom || line.unit)}.`, blocking: true });
@@ -386,8 +391,9 @@ export function prepareLegacyLine(line: any, product: any) {
     rateBasis: basis,
     pricingUom: isTile ? tileUom : String(product?.priceUom || line.pricingUom || (basis === 'PIECE' ? 'PC' : product?.salesUom || product?.unit || line.unit || 'BOX')).toUpperCase(),
     inventoryUom: String(product?.purchaseUom || line.inventoryUom || line.purchaseUom || line.unit || 'BOX').toUpperCase(),
-    piecesPerPack,
-    pcsPerBox: piecesPerPack,
+    ...(isStone(product) ? { baseUom: product.baseUom } : {}),
+    piecesPerPack: isStone(product) ? 1 : piecesPerPack,
+    pcsPerBox: isStone(product) ? 1 : piecesPerPack,
     coveragePerPack,
     pricingCoveragePerPack,
     nrpMode: 'FIXED_NRP',

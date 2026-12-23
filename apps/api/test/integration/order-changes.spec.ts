@@ -162,7 +162,7 @@ describe('order changes: move, release, reduce, deliver complete', () => {
       input: { salesOrderId: a.id, locationId: w.location.id, lines: JSON.stringify((await h.prisma.lotReservation.findMany({ where: { salesOrderLineId: from, status: 'reserved' } })).map((r) => ({ salesOrderLineId: from, lotId: r.lotId, locationId: r.locationId, quantity: 230 }))) },
     });
     const picked = await move(manager, { quantity: 30 });
-    expect(picked.errors?.[0]?.message).toMatch(/^27 Box can move\. 23 Box are on pick PK\/.+; cancel that pick first\.$/);
+    expect(picked.errors?.[0]?.message).toMatch(/^27 Box can move\. 23 Box are being loaded \(PK\/.+\)\. Cancel that slip on the Dispatch page first\.$/);
     expect((await move(manager, { toSalesOrderLineId: (await lineOf(other.id)).id })).errors?.[0]?.message).toContain('same item');
     expect((await move(sales, {})).errors?.[0]?.message).toContain('restricted');
     expect((await move(manager, { reason: '   ' })).errors?.[0]?.message).toContain('Enter why');
@@ -354,8 +354,8 @@ describe('order changes: move, release, reduce, deliver complete', () => {
     await w.receiveGoods({ qty: 200, productId: tile.id, unitCost: 30 });
     await w.receiveGoods({ qty: 200, productId: tile.id, unitCost: 30 });
     const lots = await h.prisma.inventoryLot.findMany({ where: { productId: tile.id }, orderBy: { receivedAt: 'asc' } });
-    await h.prisma.inventoryLot.update({ where: { id: lots[0].id }, data: { attributes: { shade: 'A' } } });
-    await h.prisma.inventoryLot.update({ where: { id: lots[1].id }, data: { attributes: { shade: 'B' } } });
+    await h.prisma.inventoryLot.update({ where: { id: lots[0].id }, data: { shade: 'A', shadeNotMarked: false } });
+    await h.prisma.inventoryLot.update({ where: { id: lots[1].id }, data: { shade: 'B', shadeNotMarked: false } });
     const so = await order(w, [tileLine(w, tile, 30)]);
     const warnings = (await admin.gql(`query($id: ID!) { orderBatchWarnings(salesOrderId: $id) }`, { id: so.id })).orderBatchWarnings;
     expect(warnings).toHaveLength(1);
@@ -369,7 +369,7 @@ describe('order changes: move, release, reduce, deliver complete', () => {
     await t('complete');
     const job = (await h.prisma.dispatchJob.findUnique({ where: { salesOrderId: so.id } }))!;
     const challan = (await admin.gql(`mutation($input: CreateChallanInput!) { createChallan(input: $input) { id batchWarnings } }`, {
-      input: { jobId: job.id, salesOrderId: so.id, pickListId: pick.id, driverName: 'Harness driver', driverPhone: '9000000001', vehicleNo: 'GJ-00-HT', packages: 1 },
+      input: { jobId: job.id, salesOrderId: so.id, pickListId: pick.id, driverName: 'Harness driver', driverPhone: '9000000001', vehicleNo: 'GJ-00-HT', packages: 1, mixedShadeReason: 'Customer saw both and agreed' },
     })).createChallan;
     expect(challan.batchWarnings).toHaveLength(1);
     expect(challan.batchWarnings[0].lotCount).toBe(2);

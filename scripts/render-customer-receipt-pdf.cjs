@@ -15,7 +15,7 @@ async function main() {
   const receivedFrom = party.isOtherName ? `${party.billTo.name} (${party.contact.name})` : (party.contact.name || 'Customer');
   const c1 = { width: '42%', fontSize: 8 }, c2 = { width: '30%', fontSize: 8 }, c3 = { width: '28%', fontSize: 8, textAlign: 'right' };
   const document = e(Document, null, e(Page, { size: 'A4', style: s.page },
-    e(View, { style: s.rule }), header(e, settings, payment.status === 'void' ? 'VOID RECEIPT' : 'PAYMENT RECEIPT', payment.receiptNumber, requestUrl),
+    e(View, { style: s.rule }), header(e, settings, payment.status === 'void' ? 'CANCELLED RECEIPT' : 'PAYMENT RECEIPT', payment.receiptNumber, requestUrl),
     e(View, { style: s.panels },
       e(View, { style: s.panel }, e(Text, { style: s.label }, 'Received from'), e(Text, { style: s.value }, receivedFrom), party.isOtherName && party.billTo.gstin ? e(Text, { style: s.small }, `GSTIN ${party.billTo.gstin}`) : null, e(Text, { style: s.small }, payment.customer?.mobile || ''), e(Text, { style: s.small }, payment.customer?.siteAddress || '')),
       e(View, { style: s.panel }, e(Text, { style: s.label }, 'Payment detail'), e(Text, { style: s.value }, money(payment.amount)), e(Text, { style: s.small }, `${String(payment.paymentMode || '').toUpperCase()} · ${payment.moneyAccount || 'bank'}`), e(Text, { style: s.small }, `Received: ${date(payment.receivedAt)}`), payment.reference ? e(Text, { style: s.small }, `Ref: ${payment.reference}`) : null),

@@ -4,6 +4,7 @@ import { useMemo, useState } from 'react';
 import Link from 'next/link';
 import { gql, useQuery } from '@apollo/client';
 import { AlertTriangle, Banknote, CalendarCheck, CalendarClock, ChevronRight, IndianRupee, MessageCircle, Phone, Receipt, Search, Truck, WalletCards } from 'lucide-react';
+import { CustomerLink } from '@/components/customers/customer-link';
 import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -11,7 +12,7 @@ import { StatusPill, type StatusTone } from '@/components/ui/status-pill';
 import { QueryErrorBanner } from '@/components/query-state';
 import { NoAccessState, isAccessRefused } from '@/components/no-access-state';
 import { useDebouncedValue } from '@/hooks/use-debounced-value';
-import { STAGE_LABEL, dayLabel, daysAgo, indiaToday, rupees } from '@/lib/payment-reminder';
+import { STAGE_LABEL, dayLabel, daysAgo, exactRupees, indiaToday, rupees } from '@/lib/payment-reminder';
 import { PromiseDialog, RecordPaymentDialog, ReminderDialog, type CashTarget } from './cash-money-dialogs';
 
 // Cash orders that still owe money: the working list on the order book ("Payment due") and on
@@ -58,7 +59,7 @@ export function CashDueBoard({ variant }: { variant: 'orders' | 'collections' })
   const owners: any[] = board?.owners || [];
   const filtered = stage !== 'all' || ownerId || minDays || debounced;
   const today = indiaToday();
-  const target = (row: any): CashTarget => ({ salesOrderId: row.salesOrderId, orderNumber: row.orderNumber, customer: row.customer, billToLabel: row.billToLabel, whatsappNumber: row.whatsappNumber, bill: row.bill, received: row.received, credits: row.credits, balance: row.balance });
+  const target = (row: any): CashTarget => ({ salesOrderId: row.salesOrderId, orderNumber: row.orderNumber, customer: row.customer, billToLabel: row.billToLabel, whatsappNumber: row.whatsappNumber, bill: row.bill, received: row.received, credits: row.credits, balance: row.balance, chargesTotal: row.chargesTotal, cashWaiting: row.cashWaiting });
   const refresh = async () => { await refetch(); };
 
   const tiles = useMemo(() => [
@@ -120,7 +121,7 @@ export function CashDueBoard({ variant }: { variant: 'orders' | 'collections' })
               <li key={row.salesOrderId} className="grid gap-3 px-5 py-4 lg:grid-cols-[1.25fr_0.9fr_0.8fr_1fr_auto] lg:items-center">
                 <div className="min-w-0">
                   <Link href={`/dashboard/orders/${row.salesOrderId}?tab=money`} className="text-base font-black text-[var(--ink)] hover:underline">{row.orderNumber}</Link>
-                  <p className="mt-0.5 truncate text-sm font-bold text-[var(--ink-2)]">{row.billToLabel || row.customer?.name || 'Customer'}</p>
+                  <p className="mt-0.5 truncate text-sm font-bold text-[var(--ink-2)]"><CustomerLink id={row.customer?.id} name={row.billToLabel || row.customer?.name} /></p>
                   <p className="text-xs font-semibold text-[var(--ink-4)]">{[row.customer?.mobile, row.customer?.city, row.owner?.name ? `Sales: ${row.owner.name}` : null].filter(Boolean).join(' · ')}</p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2 lg:block">
@@ -130,6 +131,7 @@ export function CashDueBoard({ variant }: { variant: 'orders' | 'collections' })
                 <div className="lg:text-right">
                   <p className="text-xl font-black tabular-nums text-[var(--danger-fg)]">{rupees(row.balance)}</p>
                   <p className="text-xs font-semibold tabular-nums text-[var(--ink-4)]">of {rupees(row.bill)} · paid {rupees(row.received)}</p>
+                  {Number(row.cashWaiting) > 0 ? <p className="text-[13px] font-semibold tabular-nums text-[var(--warning-fg)]">{exactRupees(row.cashWaiting)} waiting for the office</p> : null}
                 </div>
                 <div className="space-y-0.5 text-xs font-semibold">
                   <p className={row.lastReminder ? 'text-[var(--ink-3)]' : 'text-[var(--ink-5)]'}>{row.lastReminder ? <><MessageCircle className="mr-1 inline h-3.5 w-3.5" aria-hidden="true" />Reminded {daysAgo(row.lastReminder.at)}{row.lastReminder.by ? ` by ${row.lastReminder.by}` : ''}{row.reminderCount > 1 ? ` · ${row.reminderCount} times` : ''}</> : 'Not reminded yet'}</p>
@@ -150,7 +152,7 @@ export function CashDueBoard({ variant }: { variant: 'orders' | 'collections' })
         {board && Number(board.total) > rows.length ? <p className="border-t border-[var(--line)] px-5 py-3 text-xs font-semibold text-[var(--ink-4)]"><AlertTriangle className="mr-1 inline h-3.5 w-3.5" aria-hidden="true" />Showing the first {rows.length} of {board.total}. Use search or filters to narrow the list.</p> : null}
       </div>
 
-      <RecordPaymentDialog target={paying} onClose={() => setPaying(null)} onDone={async (result) => { setNotice(`Receipt ${result?.payment?.receiptNumber} saved for ${result?.order?.orderNumber}. ${Number(result?.order?.balance || 0) > 0 ? `${rupees(result.order.balance)} still due.` : 'Fully paid.'}`); await refresh(); }} />
+      <RecordPaymentDialog target={paying} onClose={() => setPaying(null)} onDone={async (result) => { setNotice(!result?.payment ? `${exactRupees(result?.request?.amount)} for ${result?.order?.orderNumber} was sent to the office to confirm.` : `Receipt ${result.payment.receiptNumber} saved for ${result?.order?.orderNumber}. ${Number(result?.order?.balance || 0) > 0 ? `${rupees(result.order.balance)} still due.` : 'Fully paid.'}`); await refresh(); }} />
       <ReminderDialog target={reminding} onClose={() => setReminding(null)} onDone={async () => { setNotice('Reminder logged.'); await refresh(); }} />
       <PromiseDialog target={promising} onClose={() => setPromising(null)} onDone={async () => { setNotice('Promise to pay saved.'); await refresh(); }} />
     </section>

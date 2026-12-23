@@ -2,137 +2,136 @@
 
 import Link from 'next/link';
 import { gql, useMutation, useQuery } from '@apollo/client';
-import { CheckCircle2, ClipboardCheck, ShieldAlert } from 'lucide-react';
-import { Button } from '@/components/ui/button';
+import { BadgeIndianRupee } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import { Button } from '@/components/ui/button';
+import { CustomerLink } from '@/components/customers/customer-link';
 import { QueryErrorBanner } from '@/components/query-state';
+import { NoAccessState } from '@/components/no-access-state';
 import { useBusyAction } from '@/hooks/use-busy-action';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { EmptyState } from '@/components/ui/empty-state';
+import { PageHeader } from '@/components/ui/page-header';
 import { Pager } from '@/components/ui/pager';
-import { Field } from '@/components/ui/field';
 import { Skeleton } from '@/components/ui/skeleton';
-import { Textarea } from '@/components/ui/textarea';
+import { ReasonPicker } from '@/components/reasons/reason-picker';
+import { CashWaitingSection } from '@/components/cash-orders/cash-waiting';
 
+// Things that wait for a yes: cash to confirm (anyone with "Confirm cash received") and quotes priced
+// below the lowest rate (owner, admin, or someone given "Price approvals"). Each person sees their part.
+
+const APPROVER = gql`query ApprovalsViewer { me { id role effectivePermissions permissionOverrides } }`;
 const APPROVALS = gql`
   query OwnerApprovals($skip: Float, $take: Float) {
     quotePage(status: "pending_approval", sort: "oldest", skip: $skip, take: $take)
   }
 `;
 const APPROVE_QUOTE = gql`mutation ApproveQuote($id: ID!, $note: String) { approveQuote(id: $id, note: $note) { id status approvalStatus } }`;
-const APPROVER = gql`query ApprovalsViewer { me { id role permissionOverrides } }`;
 const REJECT_QUOTE = gql`mutation RejectQuote($id: ID!, $note: String!) { rejectQuote(id: $id, note: $note) { id status approvalStatus } }`;
 
-function total(lines: any[]) {
-  return (Array.isArray(lines) ? lines : []).reduce((sum, line) => sum + Number(line.qty || line.quantity || 0) * Number(line.price || line.sellPrice || 0), 0);
-}
-function money(value: number) { return `₹${Math.round(value || 0).toLocaleString('en-IN')}`; }
+function money(value: unknown) { return `₹${Math.round(Number(value || 0)).toLocaleString('en-IN')}`; }
 
 export default function ApprovalsPage() {
-  // Every pending quote, oldest waiting first, 25 a page (this used to stop at the newest 50).
+  const viewer = useQuery(APPROVER, { fetchPolicy: 'cache-and-network' });
+  const me = viewer.data?.me;
+  const rights: string[] = me?.effectivePermissions || [];
+  const confirmsCash = rights.includes('payments.confirm_cash');
+  // Same rule as the server: owner and admin decide prices, or someone given "Price approvals" by hand.
+  // A sales manager holds the right by role and sees the list, but the owner decides.
+  const override = (me?.permissionOverrides || {})['approvals.manage'];
+  const decidesPrices = override === true || (override !== false && ['admin', 'owner'].includes(String(me?.role || '')));
+  const seesPrices = decidesPrices || rights.includes('approvals.manage');
+
+  if (!me) {
+    return (
+      <div className="space-y-5 pb-10">
+        <PageHeader title="Approvals" />
+        {viewer.error ? <QueryErrorBanner error={viewer.error} onRetry={() => viewer.refetch()} /> : <div role="status" aria-label="Loading approvals" className="space-y-3"><Skeleton className="h-24 w-full" /><Skeleton className="h-24 w-full" /></div>}
+      </div>
+    );
+  }
+  if (!confirmsCash && !seesPrices) return <NoAccessState area="approvals" pageTitle="Approvals" />;
+  return (
+    <div className="space-y-6 pb-10">
+      <PageHeader title="Approvals" description={confirmsCash && seesPrices ? 'Cash to confirm, and quotes priced below the lowest rate.' : confirmsCash ? 'Cash taken by sales counts only after you confirm you have it.' : 'Quotes priced below the lowest rate.'} />
+      {confirmsCash ? <CashWaitingSection /> : null}
+      {seesPrices ? <PriceApprovals canDecide={decidesPrices} /> : null}
+    </div>
+  );
+}
+
+/** Every quote waiting for a price decision, oldest first. */
+function PriceApprovals({ canDecide }: { canDecide: boolean }) {
   const [page, setPage] = useState(1);
   const pageSize = 25;
   const { data, loading, error, refetch } = useQuery(APPROVALS, { variables: { skip: (page - 1) * pageSize, take: pageSize }, fetchPolicy: 'cache-and-network' });
-  const [approveQuote, { error: approveQuoteError }] = useMutation(APPROVE_QUOTE, { onCompleted: () => refetch() });
-  // Approving is final for the owner desk, so it is confirmed, with an optional note, and runs once.
-  const busyAction = useBusyAction();
-  const [target, setTarget] = useState<any>(null);
-  const [note, setNote] = useState('');
-  const quotes = data?.quotePage?.rows || [];
-  const pendingTotal = Number(data?.quotePage?.total ?? quotes.length);
+  const [approveQuote, approving] = useMutation(APPROVE_QUOTE);
+  const [rejectQuote, rejecting] = useMutation(REJECT_QUOTE);
+  const busy = useBusyAction();
+  const [target, setTarget] = useState<{ kind: 'approve' | 'refuse'; quote: any } | null>(null);
+  const [reason, setReason] = useState('');
+  const quotes: any[] = data?.quotePage?.rows || [];
+  const total = Number(data?.quotePage?.total ?? quotes.length);
   // Deciding the last quote on a later page: step back to a page that still has some.
   useEffect(() => { if (data && !quotes.length && page > 1) setPage((current) => Math.max(1, current - 1)); }, [data, quotes.length, page]);
-  // Same rule as the API: owner and admin decide, or someone given "Price approvals" by hand.
-  // Others (for example a sales manager) see the pending list only.
-  const viewer = useQuery(APPROVER, { fetchPolicy: 'cache-first' });
-  const me = viewer.data?.me;
-  const approvalOverride = (me?.permissionOverrides || {})['approvals.manage'];
-  const canDecide = approvalOverride === true || (approvalOverride !== false && ['admin', 'owner'].includes(String(me?.role || '')));
-  // Turning a price down sends the quote back to its sales person with the owner's note.
-  const [rejectQuote, { error: rejectQuoteError }] = useMutation(REJECT_QUOTE, { onCompleted: () => refetch() });
-  const [rejectTarget, setRejectTarget] = useState<any>(null);
-  const [rejectNote, setRejectNote] = useState('');
+  const open = (kind: 'approve' | 'refuse', quote: any) => { approving.reset(); rejecting.reset(); setReason(''); setTarget({ kind, quote }); };
+  const approve = target?.kind === 'approve';
+  const failure = approving.error || rejecting.error;
+  const decide = () => target ? void busy.run('decide', async () => {
+    if (approve) await approveQuote({ variables: { id: target.quote.id, note: reason || null } });
+    else await rejectQuote({ variables: { id: target.quote.id, note: reason } });
+    setTarget(null);
+    await refetch();
+  }).catch(() => undefined) : undefined;
 
   return (
-    <div className="space-y-6 pb-10">
-      {error ? <QueryErrorBanner error={error} onRetry={() => refetch()} /> : null}
-      {approveQuoteError ? <QueryErrorBanner error={approveQuoteError} /> : null}
-      {rejectQuoteError ? <QueryErrorBanner error={rejectQuoteError} /> : null}
-
-      <section className="mp-page-header">
-        <div className="contents">
-          <div className="min-w-0">
-            <p className="mp-eyebrow">Owner / admin approval desk</p>
-            <h1 className="mp-page-title">Only real exception approvals live here.</h1>
-            <p className="mp-page-sub">
-              Normal quote-to-sales-order confirmation does not need owner approval. This desk is reserved for quotes that the pricing rules explicitly flag. Excel imports and image uploads now apply through Product Master with audit history instead of owner approval queues.
-            </p>
-          </div>
-          <Button asChild variant="outline"><Link href="/dashboard/audit">Open audit log</Link></Button>
+    <section className="overflow-hidden rounded-xl border border-[var(--line)] bg-[var(--surface)]" aria-labelledby="price-approvals">
+      <header className="flex flex-wrap items-baseline justify-between gap-2 border-b border-[var(--line)] px-4 py-3">
+        <div className="min-w-0">
+          <h2 id="price-approvals" className="text-lg font-semibold text-[var(--ink)]">Quotes below the lowest rate</h2>
+          <p className="text-sm text-[var(--ink-4)]">{canDecide ? 'Approve the price, or send the quote back to its salesperson.' : 'The owner decides these.'}</p>
         </div>
-      </section>
-
-      <section className="grid gap-4 md:grid-cols-3">
-        <div className="mp-card rounded-r5 p-5"><p className="text-xs font-medium uppercase tracking-widest text-[var(--ink-4)]">Pending quote approvals</p><p className="mt-2 font-display text-4xl font-bold text-[var(--ink)]">{loading && !data ? '...' : pendingTotal.toLocaleString('en-IN')}</p></div>
-        <div className="mp-card rounded-r5 p-5"><p className="text-xs font-medium uppercase tracking-widest text-[var(--ink-4)]">Excel import approvals</p><p className="mt-2 font-display text-4xl font-bold text-[var(--ink)]">Removed</p></div>
-        <div className="mp-card rounded-r5 p-5"><p className="text-xs font-medium uppercase tracking-widest text-[var(--ink-4)]">Image review approvals</p><p className="mt-2 font-display text-4xl font-bold text-[var(--ink)]">Removed</p></div>
-      </section>
-
-      {loading && !data ? <div role="status" aria-label="Loading approvals" className="space-y-3"><Skeleton className="h-24 w-full" /><Skeleton className="h-24 w-full" /></div> : null}
-      {!loading && !error && !quotes.length ? (
-        <EmptyState icon={ShieldAlert} className="mp-card rounded-r5" title="No approvals pending" description="When pricing policy flags a quote, it will appear here for owner/admin decision." />
-      ) : null}
-
-      <section className="space-y-3">
-        {quotes.map((quote: any) => (
-          <article key={quote.id} className="mp-card grid gap-4 rounded-r5 p-5 lg:grid-cols-[1fr_0.7fr_0.55fr_auto] lg:items-center">
-            <div>
-              <Link href={`/dashboard/quotes/${quote.id}`} className="text-xl font-semibold text-[var(--ink)] hover:underline">{quote.quoteNumber}</Link>
-              <p className="mt-1 text-sm font-medium text-[var(--ink-4)]">{quote.title || quote.projectName || 'Retail quotation'}</p>
-              {quote.approval?.availabilityIssues?.length > 0 ? <p className="mt-2 rounded-2xl bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-800">Availability warning: {quote.approval.availabilityIssues.length} short item(s)</p> : null}
+        {total ? <p className="text-sm font-semibold tabular-nums text-[var(--ink-2)]">{total.toLocaleString('en-IN')} waiting</p> : null}
+      </header>
+      {error ? <div className="p-4"><QueryErrorBanner error={error} onRetry={() => refetch()} /></div> : null}
+      {loading && !data ? <div role="status" aria-label="Loading quotes" className="space-y-3 p-4"><Skeleton className="h-16 w-full" /><Skeleton className="h-16 w-full" /></div> : null}
+      {data && !quotes.length ? <EmptyState icon={BadgeIndianRupee} title="No quote is waiting" description="A quote priced below the lowest rate shows here before it can go to the customer." /> : null}
+      <ul className="divide-y divide-[var(--line)]">
+        {quotes.map((quote) => (
+          <li key={quote.id} className="grid gap-3 px-4 py-4 sm:grid-cols-[1fr_auto] sm:items-center lg:grid-cols-[1fr_auto_auto] lg:gap-6">
+            <div className="min-w-0">
+              <Link href={`/dashboard/quotes/${quote.id}`} className="break-words text-base font-semibold text-[var(--brand-700)] hover:underline">{quote.quoteNumber}</Link>
+              <p className="break-words text-sm font-medium text-[var(--ink)]"><CustomerLink id={quote.customer?.id} name={quote.customer?.name} /></p>
+              <p className="text-sm text-[var(--ink-4)]">Sales: {quote.owner?.name || 'nobody yet'}{quote.projectName ? `. ${quote.projectName}` : ''}</p>
+              {quote.approval?.availabilityIssues?.length > 0 ? <p className="mt-1 text-sm text-[var(--warning-fg)]">{quote.approval.availabilityIssues.length === 1 ? '1 item is' : `${quote.approval.availabilityIssues.length} items are`} short in stock</p> : null}
             </div>
-            <div><p className="font-semibold text-[var(--ink)]">{quote.customer?.name || 'Customer'}</p><p className="text-xs text-[var(--ink-4)]">Owner: {quote.owner?.name || 'Unassigned'}</p></div>
-            <div className="text-right"><p className="text-2xl font-semibold text-[var(--ink)]">{money(Number(quote.commercialTotal ?? total(quote.lines)))}</p><p className="text-xs font-semibold uppercase tracking-wider text-[var(--brand-700)]">Discount {quote.discountPercent || 0}%</p></div>
-            {!canDecide ? <p className="text-xs font-medium text-[var(--ink-4)]">Waiting for the owner to decide.</p> : <div className="flex flex-wrap gap-2">
-              <Button className="min-h-11" disabled={busyAction.isBusy()} loading={busyAction.isBusy(`approve-${quote.id}`)} onClick={() => { setNote(''); setTarget(quote); }}><CheckCircle2 className="mr-2 h-4 w-4" /> Approve quote</Button>
-              <Button variant="outline" className="min-h-11" disabled={busyAction.isBusy()} loading={busyAction.isBusy(`reject-${quote.id}`)} onClick={() => { setRejectNote(''); setRejectTarget(quote); }}>Turn down price</Button>
-            </div>}
-          </article>
+            <div className="sm:text-right"><p className="text-xl font-semibold tabular-nums text-[var(--ink)]">{money(quote.commercialTotal)}</p><p className="text-sm text-[var(--ink-4)]">{Number(quote.discountPercent) > 0 ? `${quote.discountPercent}% off the whole quote` : 'No discount on the whole quote'}</p></div>
+            {canDecide ? <div className="flex flex-wrap gap-2 sm:col-span-2 lg:col-span-1">
+              <Button className="min-h-11" onClick={() => open('approve', quote)}>Approve price</Button>
+              <Button variant="outline" className="min-h-11" onClick={() => open('refuse', quote)}>Refuse price</Button>
+            </div> : null}
+          </li>
         ))}
-        {pendingTotal > pageSize ? <div className="mp-card rounded-r5 px-5"><Pager page={page} pageSize={pageSize} total={pendingTotal} onPageChange={setPage} itemLabel="pending approvals" /></div> : null}
-      </section>
+      </ul>
+      {total > pageSize ? <div className="border-t border-[var(--line)] px-4"><Pager page={page} pageSize={pageSize} total={total} onPageChange={setPage} itemLabel="quotes" /></div> : null}
 
       <ConfirmDialog
         open={Boolean(target)}
-        onOpenChange={(open) => { if (!open) setTarget(null); }}
-        title={`Approve ${target?.quoteNumber || 'this quote'}?`}
-        description={`${target?.customer?.name || 'The customer'}'s quote goes ahead with the discount it was priced at (${target?.discountPercent || 0}%).`}
-        confirmLabel="Approve quote"
+        onOpenChange={(next) => { if (!next) setTarget(null); }}
+        title={target ? `${approve ? 'Approve' : 'Refuse'} the price on ${target.quote.quoteNumber}?` : ''}
+        description={approve ? `${target?.quote.customer?.name || 'The customer'}'s quote goes ahead at ${money(target?.quote.commercialTotal)}.` : 'The quote goes back to its salesperson with your reason. If the new price is still below the lowest rate, it comes back here.'}
+        confirmLabel={approve ? 'Approve price' : 'Refuse price'}
         cancelLabel="Not yet"
-        busy={target ? busyAction.isBusy(`approve-${target.id}`) : false}
-        onConfirm={() => target ? void busyAction.run(`approve-${target.id}`, async () => { await approveQuote({ variables: { id: target.id, note: note.trim() || 'Approved from owner approval desk' } }); setTarget(null); }).catch(() => setTarget(null)) : undefined}
+        tone={approve ? 'default' : 'danger'}
+        busy={busy.isBusy('decide')}
+        confirmDisabled={!approve && !reason}
+        onConfirm={decide}
       >
-        <Field label="Note (optional)" htmlFor="approval-note" hint="Kept with the approval.">
-          <Textarea id="approval-note" rows={2} value={note} onChange={(event) => setNote(event.target.value)} placeholder="Why this price is fine" />
-        </Field>
+        <div className="space-y-3">
+          {target ? <ReasonPicker key={`${target.kind}-${target.quote.id}`} use={approve ? 'price_approved' : 'price_refused'} label={approve ? 'Reason, if you want to keep one' : 'Reason for the salesperson'} required={!approve} onChange={setReason} /> : null}
+          {failure ? <QueryErrorBanner error={failure} /> : null}
+        </div>
       </ConfirmDialog>
-
-      <ConfirmDialog
-        open={Boolean(rejectTarget)}
-        onOpenChange={(open) => { if (!open) setRejectTarget(null); }}
-        title={`Turn down the price on ${rejectTarget?.quoteNumber || 'this quote'}?`}
-        description="The quote goes back to its sales person as a draft with your note. When they save a new price it comes back here if it is still below the floor rate."
-        confirmLabel="Turn down price"
-        cancelLabel="Not yet"
-        tone="danger"
-        busy={rejectTarget ? busyAction.isBusy(`reject-${rejectTarget.id}`) : false}
-        confirmDisabled={!rejectNote.trim()}
-        onConfirm={() => rejectTarget ? void busyAction.run(`reject-${rejectTarget.id}`, async () => { await rejectQuote({ variables: { id: rejectTarget.id, note: rejectNote.trim() } }); setRejectTarget(null); }).catch(() => setRejectTarget(null)) : undefined}
-      >
-        <Field label="Note for the sales person" htmlFor="reject-note" hint="Required. Say what price you would accept." required>
-          <Textarea id="reject-note" rows={2} value={rejectNote} onChange={(event) => setRejectNote(event.target.value)} placeholder="For example: keep the special rate at or above the floor" />
-        </Field>
-      </ConfirmDialog>
-    </div>
+    </section>
   );
 }

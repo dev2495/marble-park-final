@@ -34,6 +34,7 @@ import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { hasImage, isInheritedFromDesign, mediaUrls, thumbnailUrl, toMedia } from "@/lib/media";
 import { uploadCompressedImage } from "@/lib/image-upload";
 import { TileImageStudio } from "./image-studio";
+import { ReasonPicker } from "@/components/reasons/reason-picker";
 
 const WORKSPACE = gql`
   query TileWorkspace(
@@ -599,7 +600,7 @@ export default function TileWorkspacePage() {
           priceRateBasis: variant.priceUom === "PC" ? "PIECE" : "AREA",
           priceUom: variant.priceUom,
           mrpSource: variant.defaultMrpInclusive !== "" ? variant.mrpSource : undefined,
-          mrpChangeReason: pricingChanged ? variant.mrpChangeReason.trim() : undefined,
+          mrpChangeReason: pricingChanged ? variant.mrpChangeReason : undefined,
           pricingEffectiveFrom: variant.pricingEffectiveFrom || undefined,
           status: variant.status,
           alias: variant.alias || undefined,
@@ -1750,7 +1751,7 @@ export default function TileWorkspacePage() {
                 </label>
                 <label className="block text-xs font-semibold text-[var(--ink-4)]">MRP source<select className="mt-1 h-10 w-full rounded-md border border-[var(--line)] bg-white px-2" value={variant.mrpSource} onChange={(e) => setVariant({ ...variant, mrpSource: e.target.value })}><option value="MANUAL">Verified manually</option><option value="PACKAGE">Printed package</option><option value="BRAND_LIST">Brand price list</option></select></label>
                 <label className="block text-xs font-semibold text-[var(--ink-4)]">Effective from<Input className="mt-1" type="date" value={variant.pricingEffectiveFrom} onChange={(e) => setVariant({ ...variant, pricingEffectiveFrom: e.target.value })}/></label>
-                {variant.id && (variant.originalPriceUom !== variant.priceUom || (variant.originalMrp !== "" && Math.abs(Number(variant.defaultMrpInclusive) - Number(variant.originalMrp)) > 0.0001)) ? <label className="block text-xs font-semibold text-[#9f342d] sm:col-span-2">Price change reason *<Input className="mt-1" value={variant.mrpChangeReason} onChange={(e) => setVariant({ ...variant, mrpChangeReason: e.target.value })} placeholder="Example: Brand list changed to per sq metre"/><span className="mt-1 block text-xs font-medium text-[var(--ink-4)]">The old and new MRP and rate unit, user and effective date will be added to this tile SKU history.</span></label> : null}
+                {variant.id && (variant.originalPriceUom !== variant.priceUom || (variant.originalMrp !== "" && Math.abs(Number(variant.defaultMrpInclusive) - Number(variant.originalMrp)) > 0.0001)) ? <div className="space-y-1.5 sm:col-span-2"><ReasonPicker key={variant.id} use="price_change" label="Why is the price or unit changing?" onChange={(mrpChangeReason) => setVariant((current: any) => ({ ...current, mrpChangeReason }))} /><p className="text-[13px] leading-5 text-[var(--ink-4)]">Kept with the old and new price in this tile's price history.</p></div> : null}
                 </div>
               </div>
               <label className="block text-xs font-semibold text-[var(--ink-4)]">
@@ -1776,7 +1777,7 @@ export default function TileWorkspacePage() {
                   !variant.tileSizeId ||
                   !variant.finish ||
                   Number(variant.defaultMrpInclusive) <= 0 ||
-                  (variant.id && (variant.originalPriceUom !== variant.priceUom || (variant.originalMrp !== "" && Math.abs(Number(variant.defaultMrpInclusive) - Number(variant.originalMrp)) > 0.0001)) && variant.mrpChangeReason.trim().length < 3)
+                  (variant.id && (variant.originalPriceUom !== variant.priceUom || (variant.originalMrp !== "" && Math.abs(Number(variant.defaultMrpInclusive) - Number(variant.originalMrp)) > 0.0001)) && !variant.mrpChangeReason)
                 }
               >
                 {variantState.loading ? "Saving…" : "Save and clear variant"}

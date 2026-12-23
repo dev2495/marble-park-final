@@ -4,6 +4,7 @@ const INVENTORY_COST_KEYS = new Set([
   'capturedCost', 'margin', 'marginPercent', 'grossMargin',
   'stockValue', 'totalValue', 'varianceValue', 'inventoryValue', 'activePurchaseOrderValue',
   'openCommitment', 'commitment',
+  'freightUnitCost', 'freightAmount', 'freightCost', 'freightShare',
   'enteredRate', 'poUnitCost', 'poNetUnitCost', 'poEnteredRate', 'normalizedBaseUnitCost', 'netBaseUnitCost', 'preDiscountBaseUnitCost',
 ]);
 

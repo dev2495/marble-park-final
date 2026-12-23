@@ -1,15 +1,22 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
+import { bought, isReplacement } from '../supplier-returns/supplier-return-stock';
 import { PrismaService } from '../prisma/prisma.service';
 import { stockStatus, stockThreshold } from '../common/stock-status';
-import { mrpPerBaseUnit } from '../common/stock-units';
+import { isAreaStock, mrpPerBaseUnit } from '../common/stock-units';
+import { splitUnits } from '../common/stone-view';
+import { areaText } from '@marble-park/pricing-contract/box-quantity';
 import { isQuoteConfirmed, isQuoteDraft, isQuoteSent, quoteValue } from './quote-value';
 import { receivablePosition } from '../receivables/receivable-position';
-import { loadSentDue } from '../receivables/sent-due';
+import { loadSentDue, sentValueOf } from '../receivables/sent-due';
 import { documentParty } from '@marble-park/pricing-contract/document-party';
 import { BACK_FROM_CUSTOMER, SENT_TO_CUSTOMER } from '../common/stock-movement';
+import { reasonsReport } from './reasons-report';
+import { stoneWastageReport } from './stone-wastage';
+import { transportReport } from '../transport/transport-report';
 
-export type ReportFilters = { preset?: string; from?: string; to?: string; brand?: string; category?: string; ownerId?: string; locationId?: string; tab?: string; days?: string; search?: string; status?: string; due?: string };
-type Viewer = { id: string; role: string; canCost: boolean };
+export type ReportFilters = { preset?: string; from?: string; to?: string; brand?: string; category?: string; ownerId?: string; locationId?: string; tab?: string; days?: string; search?: string; status?: string; due?: string; use?: string; reason?: string };
+/** canMoney: may see sales or finance figures. canFreight: may see what transport costs. Asked only by reports open to people who may not. */
+type Viewer = { id: string; role: string; canCost: boolean; canMoney?: boolean; canFreight?: boolean };
 type Range = { from: Date; to: Date; prevFrom: Date; prevTo: Date; days: number; label: string };
 
 export const DATA_SINCE = '1 Nov 2026';
@@ -19,6 +26,10 @@ export const REPORT_PERMISSIONS: Record<string, string[]> = {
   'orders-invoices': ['reports.executive', 'reports.finance'], 'credit-orders': ['reports.executive', 'reports.finance'], 'stock-value': ['reports.inventory', 'reports.executive'], 'dead-stock': ['reports.inventory', 'reports.executive'],
   'not-asked': ['reports.inventory', 'reports.executive'],
   movers: ['reports.inventory', 'reports.executive'], 'open-orders': ['reports.procurement', 'reports.executive'], 'data-health': ['reports.inventory', 'reports.executive'],
+  reasons: ['reports.view', 'reports.audit'],
+  'stone-wastage': ['reports.inventory', 'reports.executive'],
+  // What we pay for transport is for people who look after it, not for every report reader.
+  transport: ['transport.manage'],
 };
 
 const DAY = 86400000;
@@ -39,6 +50,15 @@ export function inr(value: number) {
   return `₹${Math.round(value).toLocaleString('en-IN')}`;
 }
 const units = (value: number) => Math.round(value).toLocaleString('en-IN');
+/** "1,200 units", with stone beside it in sq ft when there is some: the two are never added. */
+const amounts = (count: number, sqft = 0, word = 'units') => [count || !sqft ? `${units(count)} ${word}` : '', sqft ? `${areaText(sqft)} sq ft of stone` : ''].filter(Boolean).join(' and ');
+/** Reads a stock figure in sq ft for stone. */
+const parts = (product: any) => (isAreaStock(product) ? 100 : 1);
+const unitWord = (item: any) => (isAreaStock(item) ? 'sq ft' : String(item.baseUom || 'PC').toLowerCase());
+/** Units and sq ft on hand of report rows, apart. */
+const onHandOf = (rows: any[]): [number, number] => { const both = splitUnits(rows.map((row) => ({ quantity: n(row.onHand), stone: Boolean(row.stone) }))); return [both.units, both.sqft]; };
+const REPLACED = 'Replaced by supplier';
+const STONE_COL = { key: 'sqft', label: 'Stone sq ft', kind: 'num' };
 const pct = (value: number | null, digits = 0) => (value == null ? '—' : `${(value * 100).toFixed(digits)}%`);
 const delta = (current: number, previous: number | null) => (previous == null || previous === 0 ? null : round((current - previous) / Math.abs(previous)));
 const top = <T,>(rows: T[], size: number) => rows.slice(0, size);
@@ -151,7 +171,7 @@ export class OwnerReportsService {
     const [products, balances, lotRows, sold30, lastSent, policies, samples]: any[] = await Promise.all([
       this.prisma.product.findMany({ where: { status: 'active' }, select: { id: true, sku: true, internalCode: true, name: true, brand: true, category: true, finish: true, dimensions: true, defaultMrpInclusive: true, media: true, tileDesignMaster: { select: { name: true } }, baseUom: true, unit: true, salesUom: true, priceUom: true, piecesPerPack: true, coveragePerPack: true, lifecycle: true } }),
       this.prisma.inventoryBalance.findMany({ select: { productId: true, lowStockThreshold: true, reorderPoint: true } }),
-      (this.prisma as any).inventoryLotBalance.findMany({ where: { lot: { status: 'active' }, ...(filters.locationId ? { locationId: filters.locationId } : {}) }, include: { lot: { select: { id: true, productId: true, lotNumber: true, unitCost: true, receivedAt: true, sourceType: true } }, location: { select: { id: true, name: true, code: true } } } }),
+      (this.prisma as any).inventoryLotBalance.findMany({ where: { lot: { status: 'active' }, ...(filters.locationId ? { locationId: filters.locationId } : {}) }, include: { lot: { select: { id: true, productId: true, lotNumber: true, unitCost: true, receivedAt: true, sourceType: true, metadata: true } }, location: { select: { id: true, name: true, code: true } } } }),
       // Goods that went to customers, less what came back. Godown transfers, count corrections and display pieces are not sales.
       (this.prisma as any).inventoryLotLedgerEntry.groupBy({ by: ['productId', 'type'], where: { type: { in: [SENT_TO_CUSTOMER, ...BACK_FROM_CUSTOMER] }, createdAt: { gte: since30 }, ...godown }, _sum: { quantity: true } }),
       (this.prisma as any).inventoryLotLedgerEntry.groupBy({ by: ['productId'], where: { type: SENT_TO_CUSTOMER, referenceId: { notIn: failed.map((row) => row.referenceId) } }, _max: { createdAt: true } }),
@@ -164,24 +184,25 @@ export class OwnerReportsService {
     const stock = new Map<string, any>();
     products.forEach((product: any) => stock.set(product.id, {
       // Stock is counted in base units (pieces for boxed tiles); MRP is per price unit (box, sq ft...). Value per stock unit, GST included.
-      ...product, code: product.internalCode || product.sku, mrp: round(mrpPerBaseUnit(product) * 10000) / 10000, onHand: 0, available: 0, reserved: 0, hold: 0, damaged: 0, valueCost: 0, costedUnits: 0, missingCost: 0, firstReceived: null, lastReceived: null, lots: [], everStocked: false, out30: 0, lastOut: null,
+      ...product, code: product.internalCode || product.sku, mrp: round(mrpPerBaseUnit(product) * parts(product) * 10000) / 10000, stone: isAreaStock(product), onHand: 0, available: 0, reserved: 0, hold: 0, damaged: 0, valueCost: 0, costedUnits: 0, missingCost: 0, firstReceived: null, lastReceived: null, lots: [], everStocked: false, out30: 0, lastOut: null,
     }));
     lotRows.forEach((row: any) => {
       const item = stock.get(row.lot.productId); if (!item) return;
-      const qty = n(row.onHand); const cost = n(row.lot.unitCost);
-      item.everStocked = true; item.onHand += qty; item.available += n(row.available); item.reserved += n(row.reserved); item.hold += n(row.hold); item.damaged += n(row.damaged);
+      // Stone is read in sq ft from here on, with its rates per sq ft.
+      const each = parts(item); const qty = n(row.onHand) / each; const cost = n(row.lot.unitCost) * each;
+      item.everStocked = true; item.onHand += qty; item.available += n(row.available) / each; item.reserved += n(row.reserved) / each; item.hold += n(row.hold) / each; item.damaged += n(row.damaged) / each;
       item.valueCost += qty * cost; if (cost > 0) item.costedUnits += qty; else item.missingCost += qty;
       const received = new Date(row.lot.receivedAt); if (!item.firstReceived || received < item.firstReceived) item.firstReceived = received;
       if (qty > 0 && (!item.lastReceived || received > item.lastReceived)) item.lastReceived = received;
       item.lots.push({ ...row.lot, qty, location: row.location?.name || '', cost });
     });
-    sold30.forEach((row: any) => { const item = stock.get(row.productId); if (item) item.out30 += (row.type === SENT_TO_CUSTOMER ? 1 : -1) * Math.abs(n(row._sum.quantity)); });
-    stock.forEach((item) => { item.out30 = Math.max(0, item.out30); }); // goods sent earlier and returned this month
+    sold30.forEach((row: any) => { const item = stock.get(row.productId); if (item) item.out30 += (row.type === SENT_TO_CUSTOMER ? 1 : -1) * Math.abs(n(row._sum.quantity)) / parts(item); });
+    stock.forEach((item) => { item.out30 = Math.max(0, item.out30); if (item.stone) for (const key of ['onHand', 'available', 'reserved', 'hold', 'damaged', 'costedUnits', 'missingCost', 'out30']) item[key] = round(item[key]); }); // goods sent earlier and returned this month
     lastSent.forEach((row: any) => { const item = stock.get(row.productId); if (item && row._max.createdAt) item.lastOut = new Date(row._max.createdAt); });
     const brand = String(filters.brand || ''); const category = String(filters.category || '');
     const items = Array.from(stock.values()).filter((item) => (!brand || item.brand === brand) && (!category || item.category === category)).map((item) => {
       const balance = balanceBy.get(item.id);
-      const threshold = stockThreshold(item.category, balance?.lowStockThreshold, Math.max(n(balance?.reorderPoint), policyBy.get(item.id) || 0));
+      const threshold = stockThreshold(item.category, balance?.lowStockThreshold, Math.max(n(balance?.reorderPoint), policyBy.get(item.id) || 0)) / parts(item);
       const status = stockStatus({ everStocked: item.everStocked, onHand: item.onHand, available: item.available, threshold, lifecycle: item.lifecycle });
       const avgDay = item.out30 / 30;
       const since = item.lastOut || item.firstReceived;
@@ -194,19 +215,22 @@ export class OwnerReportsService {
   }
 
   private stockTotals(stocked: any[], canCost: boolean) {
-    const unitsOnHand = stocked.reduce((total, item) => total + item.onHand, 0);
-    const costed = stocked.reduce((total, item) => total + item.costedUnits, 0);
+    // Stone in sq ft is a second figure beside pieces and boxes.
+    const split = (key: string) => splitUnits(stocked.map((item) => ({ quantity: n(item[key]), stone: item.stone })));
+    const onHand = split('onHand'); const withCost = split('costedUnits'); const hold = split('hold'); const damaged = split('damaged');
+    const unitsOnHand = onHand.units; const costed = withCost.units;
     return {
+      sqft: onHand.sqft, missingSqft: round(onHand.sqft - withCost.sqft), heldSqft: round(hold.sqft + damaged.sqft),
       units: unitsOnHand, skus: stocked.length, mrp: stocked.reduce((total, item) => total + item.valueMrp, 0), cost: canCost ? stocked.reduce((total, item) => total + n(item.valueCost), 0) : null,
-      costed, missingUnits: unitsOnHand - costed, missingItems: stocked.filter((item) => item.missingCost > 0).length, coverage: unitsOnHand ? costed / unitsOnHand : null,
-      noMrpItems: stocked.filter((item) => item.mrp <= 0).length, noMrpUnits: stocked.filter((item) => item.mrp <= 0).reduce((total, item) => total + item.onHand, 0),
-      held: stocked.reduce((total, item) => total + item.hold + item.damaged, 0),
+      costed, missingUnits: unitsOnHand - costed, missingItems: stocked.filter((item) => item.missingCost > 0).length, coverage: unitsOnHand ? costed / unitsOnHand : onHand.sqft ? withCost.sqft / onHand.sqft : null,
+      noMrpItems: stocked.filter((item) => item.mrp <= 0).length, noMrpUnits: stocked.filter((item) => item.mrp <= 0 && !item.stone).reduce((total, item) => total + item.onHand, 0),
+      held: hold.units + damaged.units,
     };
   }
 
   private costNotice(totals: any) {
-    if (totals.cost == null || !totals.missingUnits) return [];
-    return [{ level: 'partial', text: totals.costed ? `${units(totals.missingUnits)} units in ${units(totals.missingItems)} items have no cost, so stock at cost is partial.` : `No costs recorded yet on ${units(totals.units)} units, so stock at cost shows ₹0. MRP figures are shown instead.`, href: '/dashboard/inventory?stockState=missing_cost', action: 'Enter lot costs' }];
+    if (totals.cost == null || !(totals.missingUnits || totals.missingSqft)) return [];
+    return [{ level: 'partial', text: totals.cost > 0 || totals.costed ? `${amounts(totals.missingUnits, totals.missingSqft)} in ${units(totals.missingItems)} items have no cost, so stock at cost is partial.` : `No costs recorded yet on ${amounts(totals.units, totals.sqft)}, so stock at cost shows ₹0. MRP figures are shown instead.`, href: '/dashboard/inventory?stockState=missing_cost', action: 'Enter lot costs' }];
   }
 
   // ---- Options ----
@@ -226,6 +250,9 @@ export class OwnerReportsService {
       'sales-quotes': () => this.salesQuotes(filters, viewer), salespeople: () => this.salespeople(filters, viewer), architects: () => this.architects(filters, viewer), 'walk-ins': () => this.walkIns(filters, viewer),
       'demand-gap': () => this.demandGap(filters, viewer), 'orders-invoices': () => this.ordersInvoices(filters, viewer), 'credit-orders': () => this.creditOrders(filters, viewer), 'stock-value': () => this.stockValue(filters, viewer), 'dead-stock': () => this.deadStock(filters, viewer), 'not-asked': () => this.notAsked(filters, viewer),
       movers: () => this.movers(filters, viewer), 'open-orders': () => this.openOrders(filters, viewer), 'data-health': () => this.dataHealth(filters, viewer),
+      transport: () => transportReport(this.prisma, this.range(filters), filters),
+      'stone-wastage': () => stoneWastageReport(this.prisma, this.range(filters), filters, viewer.canCost),
+      reasons: () => reasonsReport(this.prisma, this.range(filters), filters, { money: Boolean(viewer.canMoney), cost: viewer.canCost, freight: Boolean(viewer.canFreight) }),
     };
     if (!handlers[kind]) throw new BadRequestException('Unknown report');
     const result = await handlers[kind]();
@@ -364,7 +391,7 @@ export class OwnerReportsService {
     scans.forEach((scan: any) => { const row = bump(scan.productId); row.scans += n(scan.scanCount); const when = new Date(scan.updatedAt); if (!row.last || when > row.last) row.last = when; });
     stats.forEach((stat: any) => { if (map.has(stat.productId)) map.get(stat.productId).views = n(stat.views); });
     const byId = new Map<string, any>(stock.items.map((item: any) => [item.id, item]));
-    return Array.from(map.entries()).map(([id, row]) => { const item = byId.get(id); if (!item) return null; return { id, sku: item.code, name: String(item.name || '').trim() || item.code, brand: item.brand, cat: item.category, status: item.status, available: item.available, qQty: row.qty, quotes: row.quotes.size, scans: row.scans, views: row.views, qVal: round(row.value), last: dateLabel(row.last), score: Math.round(row.qty * 3 + row.scans + row.views * 0.2), href: `/dashboard/products?product=${id}` }; }).filter(Boolean).sort((a: any, b: any) => b.score - a.score) as any[];
+    return Array.from(map.entries()).map(([id, row]) => { const item = byId.get(id); if (!item) return null; return { id, sku: item.code, name: String(item.name || '').trim() || item.code, brand: item.brand, cat: item.category, status: item.status, available: item.available, unit: item.stone ? 'sq ft' : '', qQty: round(row.qty), quotes: row.quotes.size, scans: row.scans, views: row.views, qVal: round(row.value), last: dateLabel(row.last), score: Math.round(row.qty * 3 + row.scans + row.views * 0.2), href: `/dashboard/products?product=${id}` }; }).filter(Boolean).sort((a: any, b: any) => b.score - a.score) as any[];
   }
 
   private async demandGap(filters: ReportFilters, viewer: Viewer) {
@@ -384,18 +411,18 @@ export class OwnerReportsService {
         { key: 'top', type: 'hbar', title: 'Most asked for, and where it stands', sub: 'Score = quoted quantity ×3 + scans + views ×0.2', kind: 'num', rowH: 32, rows: top(rows, 12).map((r) => ({ label: r.name, v: r.score, color: r.status === 'Ran out' ? 'c5' : r.status === 'Running low' ? 'c3' : r.status === 'Catalogue only' ? 'c6' : 'c2' })), legend: [{ name: 'In stock', color: 'c2' }, { name: 'Running low', color: 'c3' }, { name: 'Ran out', color: 'c5' }, { name: 'Never stocked', color: 'c6' }] },
         { key: 'brand', type: 'hbar', title: 'Unstocked demand by brand', sub: 'Quoted value', kind: 'inr', rows: top(groupSum(gap, (r) => r.brand, (r) => r.qVal), 10) },
       ],
-      table: { title: 'Products asked for', exportName: 'demand-gap', columns: [{ key: 'name', label: 'Product', sub: 'brand' }, { key: 'sku', label: 'Code', mono: true }, { key: 'cat', label: 'Category' }, { key: 'status', label: 'Stock', kind: 'chip' }, { key: 'available', label: 'Available', kind: 'num' }, { key: 'qQty', label: 'Quoted qty', kind: 'num' }, { key: 'quotes', label: 'Quotes', kind: 'num' }, { key: 'scans', label: 'Scans', kind: 'num' }, { key: 'views', label: 'Views', kind: 'num' }, { key: 'qVal', label: 'Quoted ₹', kind: 'inr' }, { key: 'last', label: 'Last asked' }], rows },
+      table: { title: 'Products asked for', exportName: 'demand-gap', columns: [{ key: 'name', label: 'Product', sub: 'brand' }, { key: 'sku', label: 'Code', mono: true }, { key: 'cat', label: 'Category' }, { key: 'status', label: 'Stock', kind: 'chip' }, { key: 'available', label: 'Available', kind: 'num' }, ...(rows.some((row) => row.unit) ? [{ key: 'unit', label: 'Unit' }] : []), { key: 'qQty', label: 'Quoted qty', kind: 'num' }, { key: 'quotes', label: 'Quotes', kind: 'num' }, { key: 'scans', label: 'Scans', kind: 'num' }, { key: 'views', label: 'Views', kind: 'num' }, { key: 'qVal', label: 'Quoted ₹', kind: 'inr' }, { key: 'last', label: 'Last asked' }], rows },
     };
   }
 
   private async ordersInvoices(filters: ReportFilters, viewer: Viewer) {
     const range = this.range(filters);
     const where = { gte: range.from, lt: range.to };
-    const [orders, invoices, payments, grns, confirmed, openInvoices, sentDue]: any[] = await Promise.all([
+    const [orders, invoices, payments, receipts, confirmed, openInvoices, sentDue]: any[] = await Promise.all([
       this.prisma.salesOrder.findMany({ where: { createdAt: where, status: { not: 'cancelled' } }, include: { customer: { select: { name: true } }, owner: { select: { name: true } } }, orderBy: { createdAt: 'desc' }, take: 3000 } as any),
       this.prisma.salesInvoice.findMany({ where: { issueDate: where, voidedAt: null }, orderBy: { issueDate: 'desc' }, take: 3000 } as any),
       this.prisma.customerPayment.findMany({ where: { receivedAt: where, voidedAt: null }, select: { amount: true, receivedAt: true } } as any),
-      (this.prisma as any).goodsReceiptNote.findMany({ where: { createdAt: where }, select: { id: true, grnNumber: true, vendorName: true, createdAt: true, lines: { select: { acceptedQuantity: true, unitCost: true } } } }).catch(() => []),
+      (this.prisma as any).goodsReceiptNote.findMany({ where: { createdAt: where }, select: { id: true, grnNumber: true, vendorName: true, createdAt: true, metadata: true, lines: { select: { acceptedQuantity: true, unitCost: true } } } }).catch(() => []),
       this.loadQuotes(range.from, range.to, filters, viewer),
       receivablePosition(this.prisma),
       loadSentDue(this.prisma),
@@ -404,6 +431,8 @@ export class OwnerReportsService {
     const refunded = n(refunds._sum?.debit);
     const sum = (rows: any[], key: string) => rows.reduce((t, r) => t + n(r[key]), 0);
     const a = this.salesAgg(confirmed);
+    // New goods for ones sent back were paid for once already.
+    const grns: any[] = bought(receipts); const replacements = receipts.length - grns.length;
     const received = viewer.canCost ? grns.reduce((t: number, grn: any) => t + (grn.lines || []).reduce((x: number, line: any) => x + n(line.acceptedQuantity) * n(line.unitCost), 0), 0) : null;
     const buckets = this.buckets(range);
     const inB = (b: any, value: any) => new Date(value).getTime() >= b.from && new Date(value).getTime() < b.to;
@@ -413,7 +442,7 @@ export class OwnerReportsService {
       kpis: [
         { key: 'conf', label: 'Confirmed quotes', value: a.conf, format: 'inr', sub: `${a.confN} quotes, before GST`, href: '/dashboard/reports/sales-quotes' }, { key: 'orders', label: 'Orders booked', value: sum(orders, 'totalAmount'), format: 'inr', sub: `${orders.length} orders` },
         { key: 'inv', label: 'Invoiced', value: sum(invoices, 'totalAmount'), format: 'inr', sub: `${invoices.length} invoices` }, { key: 'paid', label: 'Payments received', value: round(sum(payments, 'amount') - refunded), format: 'inr', sub: refunded > 0 ? `${payments.length} receipts, less ${inr(refunded)} refunded in cash` : `${payments.length} receipts` },
-        { key: 'due', label: 'Still to collect', value: sentDue.total, format: 'inr', sub: `goods sent and not paid for, billed or not${openInvoices.receivable > 0 ? ` · ${inr(openInvoices.receivable)} of it on invoices` : ''}` }, ...(received == null ? [] : [{ key: 'grn', label: 'Purchases received', value: received, format: 'inr', sub: `${grns.length} GRNs at cost` }]),
+        { key: 'due', label: 'Still to collect', value: sentDue.total, format: 'inr', sub: `goods sent and not paid for, billed or not${openInvoices.receivable > 0 ? ` · ${inr(openInvoices.receivable)} of it on invoices` : ''}` }, ...(received == null ? [] : [{ key: 'grn', label: 'Purchases received', value: received, format: 'inr', sub: `${grns.length} GRNs at cost${replacements ? `, without ${replacements} replaced by suppliers` : ''}` }]),
       ],
       charts: [
         { key: 'flow', type: 'bars', span: 2, title: 'Sales flow, by day', sub: 'Confirmed quotes, orders and invoices, with GST', kind: 'inr', cats: buckets.map((b) => b.label), series: [{ name: 'Confirmed quotes', color: 'c4', data: buckets.map((b) => round(confirmed.filter((q: any) => this.isConfirmed(q) && inB(b, q.when)).reduce((t: number, q: any) => t + q.total, 0))) }, { name: 'Orders', color: 'c1', data: buckets.map((b) => round(orders.filter((o: any) => inB(b, o.createdAt)).reduce((t: number, o: any) => t + n(o.totalAmount), 0))) }, { name: 'Invoiced', color: 'c2', data: buckets.map((b) => round(invoices.filter((i: any) => inB(b, i.issueDate)).reduce((t: number, i: any) => t + n(i.totalAmount), 0))) }] },
@@ -429,16 +458,18 @@ export class OwnerReportsService {
     const tab = filters.tab || 'brand';
     const tabs = [['brand', 'Brand'], ['category', 'Category'], ['matrix', 'Brand × Category'], ['tile', 'Tile design & size'], ['age', 'Age'], ['top', 'Top items'], ['hold', 'Hold / Damaged'], ['source', 'Source'], ['location', 'Location']].map(([id, label]) => ({ id, label }));
     const costCols = viewer.canCost ? [{ key: 'cost', label: 'Value at cost', kind: 'inr' }, { key: 'cov', label: 'Costs entered', kind: 'pct' }] : [];
+    const stoneCol = stocked.some((item: any) => item.stone) ? [STONE_COL] : [];
+    const unitCol = stoneCol.length ? [{ key: 'unit', label: 'Unit' }] : [];
     const group = (key: (item: any) => string) => {
       const map = new Map<string, any>();
-      stocked.forEach((item: any) => { const name = key(item) || 'Unassigned'; const row = map.get(name) || { name, skus: 0, units: 0, mrp: 0, cost: 0, costed: 0 }; row.skus += 1; row.units += item.onHand; row.mrp += item.valueMrp; row.cost += n(item.valueCost); row.costed += item.costedUnits; map.set(name, row); });
-      return Array.from(map.values()).map((row) => ({ ...row, mrp: round(row.mrp), cost: viewer.canCost ? round(row.cost) : null, cov: row.units ? row.costed / row.units : null, share: t.mrp ? row.mrp / t.mrp : 0 })).sort((a, b) => b.mrp - a.mrp);
+      stocked.forEach((item: any) => { const name = key(item) || 'Unassigned'; const row = map.get(name) || { name, skus: 0, units: 0, sqft: 0, mrp: 0, cost: 0, costed: 0, costedSqft: 0 }; row.skus += 1; if (item.stone) { row.sqft += item.onHand; row.costedSqft += item.costedUnits; } else { row.units += item.onHand; row.costed += item.costedUnits; } row.mrp += item.valueMrp; row.cost += n(item.valueCost); map.set(name, row); });
+      return Array.from(map.values()).map(({ costedSqft, ...row }) => ({ ...row, sqft: round(row.sqft), mrp: round(row.mrp), cost: viewer.canCost ? round(row.cost) : null, cov: row.units ? row.costed / row.units : row.sqft ? costedSqft / row.sqft : null, share: t.mrp ? row.mrp / t.mrp : 0 })).sort((a, b) => b.mrp - a.mrp);
     };
     let charts: any[] = []; let table: any = null;
     const byDim = (label: string, key: (item: any) => string, param: string) => {
       const rows = group(key).map((row) => ({ ...row, href: `/dashboard/inventory?${param}=${encodeURIComponent(row.name)}` }));
       charts = [{ key: 'bar', type: 'hbar', span: 2, title: `Stock at MRP by ${label.toLowerCase()}`, sub: viewer.canCost ? 'Cost appears as the light bar once lot costs are entered' : '', kind: 'inr', ghost: viewer.canCost ? 'Cost' : undefined, rowH: 36, rows: top(rows, 14).map((row) => ({ label: row.name, v: row.mrp, g: row.cost || 0 })) }, { key: 'share', type: 'donut', title: 'Share of value', sub: 'At MRP', slices: [...top(rows, 5).map((row) => ({ label: row.name, v: row.mrp })), { label: 'Others', v: rows.slice(5).reduce((s, r) => s + r.mrp, 0) }].filter((s) => s.v > 0), center: [inr(t.mrp), 'at MRP'] }];
-      table = { title: `By ${label.toLowerCase()}`, exportName: `stock-by-${label.toLowerCase()}`, columns: [{ key: 'name', label }, { key: 'skus', label: 'Items', kind: 'num' }, { key: 'units', label: 'Units', kind: 'num' }, { key: 'mrp', label: 'Value at MRP', kind: 'inr' }, ...costCols, { key: 'share', label: 'Share', kind: 'pct', d: 1 }], rows };
+      table = { title: `By ${label.toLowerCase()}`, exportName: `stock-by-${label.toLowerCase()}`, columns: [{ key: 'name', label }, { key: 'skus', label: 'Items', kind: 'num' }, { key: 'units', label: 'Units', kind: 'num' }, ...stoneCol, { key: 'mrp', label: 'Value at MRP', kind: 'inr' }, ...costCols, { key: 'share', label: 'Share', kind: 'pct', d: 1 }], rows };
     };
     if (tab === 'brand') byDim('Brand', (item) => item.brand, 'brand');
     else if (tab === 'category') byDim('Category', (item) => item.category, 'category');
@@ -446,7 +477,7 @@ export class OwnerReportsService {
       const brands = top(group((item) => item.brand), 10).map((row) => row.name); const cats = top(group((item) => item.category), 8).map((row) => row.name);
       const cells = brands.map((b) => cats.map((c) => round(stocked.filter((item: any) => item.brand === b && item.category === c).reduce((s: number, item: any) => s + item.valueMrp, 0))));
       charts = [{ key: 'heat', type: 'heatmap', span: 'full', title: 'Where the money sits', sub: 'Value at MRP · tap a cell to open that stock', rows: brands, cols: cats, cells }];
-      table = { title: 'Brand and category', exportName: 'stock-brand-category', columns: [{ key: 'brand', label: 'Brand' }, { key: 'category', label: 'Category' }, { key: 'skus', label: 'Items', kind: 'num' }, { key: 'units', label: 'Units', kind: 'num' }, { key: 'mrp', label: 'Value at MRP', kind: 'inr' }, ...costCols], rows: group((item) => `${item.brand}|||${item.category}`).map((row) => { const [brand, category] = row.name.split('|||'); return { ...row, brand, category, href: `/dashboard/inventory?brand=${encodeURIComponent(brand)}&category=${encodeURIComponent(category)}` }; }) };
+      table = { title: 'Brand and category', exportName: 'stock-brand-category', columns: [{ key: 'brand', label: 'Brand' }, { key: 'category', label: 'Category' }, { key: 'skus', label: 'Items', kind: 'num' }, { key: 'units', label: 'Units', kind: 'num' }, ...stoneCol, { key: 'mrp', label: 'Value at MRP', kind: 'inr' }, ...costCols], rows: group((item) => `${item.brand}|||${item.category}`).map((row) => { const [brand, category] = row.name.split('|||'); return { ...row, brand, category, href: `/dashboard/inventory?brand=${encodeURIComponent(brand)}&category=${encodeURIComponent(category)}` }; }) };
     } else if (tab === 'tile') {
       const tiles = stocked.filter((item: any) => String(item.category).toLowerCase() === 'tiles');
       const rows = group((item) => (String(item.category).toLowerCase() === 'tiles' ? `${item.tileDesignMaster?.name || item.name} · ${item.dimensions || 'no size'}` : '')).filter((row) => row.name !== 'Unassigned');
@@ -455,34 +486,34 @@ export class OwnerReportsService {
     } else if (tab === 'age') {
       const bands: Array<[string, number, number]> = [['0–30 days', 0, 30], ['31–90 days', 31, 90], ['91–180 days', 91, 180], ['181–365 days', 181, 365], ['Over a year', 366, 99999]];
       const lots = stocked.flatMap((item: any) => item.lots.filter((lot: any) => lot.qty > 0).map((lot: any) => ({ ...lot, item, age: Math.floor((Date.now() - new Date(lot.receivedAt).getTime()) / DAY) })));
-      const rows = bands.map(([name, min, max]) => { const inBand = lots.filter((lot: any) => lot.age >= min && lot.age <= max); return { name, lots: inBand.length, units: inBand.reduce((s: number, l: any) => s + l.qty, 0), mrp: round(inBand.reduce((s: number, l: any) => s + l.qty * l.item.mrp, 0)), cost: viewer.canCost ? round(inBand.reduce((s: number, l: any) => s + l.qty * l.cost, 0)) : null }; });
+      const rows = bands.map(([name, min, max]) => { const inBand = lots.filter((lot: any) => lot.age >= min && lot.age <= max); return { name, lots: inBand.length, units: inBand.filter((l: any) => !l.item.stone).reduce((s: number, l: any) => s + l.qty, 0), sqft: round(inBand.filter((l: any) => l.item.stone).reduce((s: number, l: any) => s + l.qty, 0)), mrp: round(inBand.reduce((s: number, l: any) => s + l.qty * l.item.mrp, 0)), cost: viewer.canCost ? round(inBand.reduce((s: number, l: any) => s + l.qty * l.cost, 0)) : null }; });
       charts = [{ key: 'age', type: 'bars', span: 'full', title: 'Stock value by age of lot', sub: 'Counted from the date each lot was received', kind: 'inr', cats: rows.map((r) => r.name), series: [{ name: 'At MRP', color: 'c1', data: rows.map((r) => r.mrp) }] }];
-      table = { title: 'By age', exportName: 'stock-by-age', columns: [{ key: 'name', label: 'Age' }, { key: 'lots', label: 'Lots', kind: 'num' }, { key: 'units', label: 'Units', kind: 'num' }, { key: 'mrp', label: 'Value at MRP', kind: 'inr' }, ...(viewer.canCost ? [{ key: 'cost', label: 'Value at cost', kind: 'inr' }] : [])], rows };
+      table = { title: 'By age', exportName: 'stock-by-age', columns: [{ key: 'name', label: 'Age' }, { key: 'lots', label: 'Lots', kind: 'num' }, { key: 'units', label: 'Units', kind: 'num' }, ...stoneCol, { key: 'mrp', label: 'Value at MRP', kind: 'inr' }, ...(viewer.canCost ? [{ key: 'cost', label: 'Value at cost', kind: 'inr' }] : [])], rows };
     } else if (tab === 'top') {
       let cumulative = 0;
-      const rows = top([...stocked].sort((a: any, b: any) => b.valueMrp - a.valueMrp), 100).map((item: any) => { cumulative += item.valueMrp; return { id: item.id, sku: item.code, name: String(item.name || '').trim() || item.code, brand: item.brand, cat: item.category, onHand: item.onHand, mrp: item.mrp, valueMrp: round(item.valueMrp), cost: item.valueCost, cum: t.mrp ? cumulative / t.mrp : 0, href: `/dashboard/products?product=${item.id}` }; });
+      const rows = top([...stocked].sort((a: any, b: any) => b.valueMrp - a.valueMrp), 100).map((item: any) => { cumulative += item.valueMrp; return { id: item.id, sku: item.code, name: String(item.name || '').trim() || item.code, brand: item.brand, cat: item.category, onHand: item.onHand, unit: unitWord(item), mrp: item.mrp, valueMrp: round(item.valueMrp), cost: item.valueCost, cum: t.mrp ? cumulative / t.mrp : 0, href: `/dashboard/products?product=${item.id}` }; });
       charts = [{ key: 'top', type: 'hbar', span: 'full', title: 'Top 15 items by value at MRP', kind: 'inr', rowH: 30, rows: top(rows, 15).map((r) => ({ label: r.name, v: r.valueMrp })) }];
-      table = { title: 'Top 100 items', exportName: 'top-items-by-value', columns: [{ key: 'sku', label: 'Code', mono: true }, { key: 'name', label: 'Product', sub: 'brand' }, { key: 'cat', label: 'Category' }, { key: 'onHand', label: 'On hand', kind: 'num' }, { key: 'mrp', label: 'MRP per stock unit', kind: 'inr' }, { key: 'valueMrp', label: 'Value at MRP', kind: 'inr' }, ...(viewer.canCost ? [{ key: 'cost', label: 'At cost', kind: 'inr' }] : []), { key: 'cum', label: 'Cumulative', kind: 'pct' }], rows };
+      table = { title: 'Top 100 items', exportName: 'top-items-by-value', columns: [{ key: 'sku', label: 'Code', mono: true }, { key: 'name', label: 'Product', sub: 'brand' }, { key: 'cat', label: 'Category' }, { key: 'onHand', label: 'On hand', kind: 'num' }, ...unitCol, { key: 'mrp', label: 'MRP per stock unit', kind: 'inr' }, { key: 'valueMrp', label: 'Value at MRP', kind: 'inr' }, ...(viewer.canCost ? [{ key: 'cost', label: 'At cost', kind: 'inr' }] : []), { key: 'cum', label: 'Cumulative', kind: 'pct' }], rows };
     } else if (tab === 'hold') {
-      const rows = stocked.filter((item: any) => item.hold + item.damaged > 0).map((item: any) => ({ id: item.id, sku: item.code, name: item.name || item.code, brand: item.brand, hold: item.hold, damaged: item.damaged, mrp: item.mrp, tied: round((item.hold + item.damaged) * item.mrp), href: `/dashboard/products?product=${item.id}` }));
-      table = { title: 'Held and damaged', exportName: 'hold-damaged', empty: 'Nothing is on hold or damaged.', columns: [{ key: 'sku', label: 'Code', mono: true }, { key: 'name', label: 'Product', sub: 'brand' }, { key: 'hold', label: 'On hold', kind: 'num' }, { key: 'damaged', label: 'Damaged', kind: 'num' }, { key: 'mrp', label: 'MRP per stock unit', kind: 'inr' }, { key: 'tied', label: 'Value tied up', kind: 'inr' }], rows };
+      const rows = stocked.filter((item: any) => item.hold + item.damaged > 0).map((item: any) => ({ id: item.id, sku: item.code, name: item.name || item.code, brand: item.brand, hold: item.hold, damaged: item.damaged, unit: unitWord(item), mrp: item.mrp, tied: round((item.hold + item.damaged) * item.mrp), href: `/dashboard/products?product=${item.id}` }));
+      table = { title: 'Held and damaged', exportName: 'hold-damaged', empty: 'Nothing is on hold or damaged.', columns: [{ key: 'sku', label: 'Code', mono: true }, { key: 'name', label: 'Product', sub: 'brand' }, { key: 'hold', label: 'On hold', kind: 'num' }, { key: 'damaged', label: 'Damaged', kind: 'num' }, ...unitCol, { key: 'mrp', label: 'MRP per stock unit', kind: 'inr' }, { key: 'tied', label: 'Value tied up', kind: 'inr' }], rows };
     } else if (tab === 'source') {
-      const lots = stocked.flatMap((item: any) => item.lots.filter((lot: any) => lot.qty > 0).map((lot: any) => ({ source: lot.sourceType === 'opening_stock' ? 'Opening stock' : lot.sourceType === 'manual_grn' ? 'Manual GRN' : 'GRN', units: lot.qty, mrp: lot.qty * item.mrp })));
-      const rows = ['Opening stock', 'GRN', 'Manual GRN'].map((name) => { const list = lots.filter((lot: any) => lot.source === name); return { name, lots: list.length, units: list.reduce((s: number, l: any) => s + l.units, 0), mrp: round(list.reduce((s: number, l: any) => s + l.mrp, 0)) }; });
+      const lots = stocked.flatMap((item: any) => item.lots.filter((lot: any) => lot.qty > 0).map((lot: any) => ({ source: lot.sourceType === 'opening_stock' ? 'Opening stock' : isReplacement(lot) ? REPLACED : lot.sourceType === 'manual_grn' ? 'Manual GRN' : 'GRN', units: item.stone ? 0 : lot.qty, sqft: item.stone ? lot.qty : 0, mrp: lot.qty * item.mrp })));
+      const rows = ['Opening stock', 'GRN', 'Manual GRN', ...(lots.some((lot: any) => lot.source === REPLACED) ? [REPLACED] : [])].map((name) => { const list = lots.filter((lot: any) => lot.source === name); return { name, lots: list.length, units: list.reduce((s: number, l: any) => s + l.units, 0), sqft: round(list.reduce((s: number, l: any) => s + l.sqft, 0)), mrp: round(list.reduce((s: number, l: any) => s + l.mrp, 0)) }; });
       charts = [{ key: 'donut', type: 'donut', title: 'Where stock came from', sub: 'By units', kind: 'num', slices: rows.filter((r) => r.units).map((r) => ({ label: r.name, v: r.units })), center: [units(t.units), 'units'] }, { key: 'bar', type: 'bars', title: 'Value at MRP by source', kind: 'inr', cats: rows.map((r) => r.name), series: [{ name: 'At MRP', color: 'c1', data: rows.map((r) => r.mrp) }], span: 'even' }];
-      table = { title: 'By source', exportName: 'stock-by-source', columns: [{ key: 'name', label: 'Source' }, { key: 'lots', label: 'Lots', kind: 'num' }, { key: 'units', label: 'Units', kind: 'num' }, { key: 'mrp', label: 'Value at MRP', kind: 'inr' }], rows };
+      table = { title: 'By source', exportName: 'stock-by-source', columns: [{ key: 'name', label: 'Source' }, { key: 'lots', label: 'Lots', kind: 'num' }, { key: 'units', label: 'Units', kind: 'num' }, ...stoneCol, { key: 'mrp', label: 'Value at MRP', kind: 'inr' }], rows };
     } else if (tab === 'location') {
       const map = new Map<string, any>();
-      stocked.forEach((item: any) => item.lots.forEach((lot: any) => { const key = `${lot.location}|||${item.category}`; const row = map.get(key) || { loc: lot.location, cat: item.category, units: 0, mrp: 0, cost: 0 }; row.units += lot.qty; row.mrp += lot.qty * item.mrp; row.cost += lot.qty * lot.cost; map.set(key, row); }));
-      table = { title: 'By location and category', exportName: 'stock-by-location', columns: [{ key: 'loc', label: 'Location' }, { key: 'cat', label: 'Category' }, { key: 'units', label: 'Units', kind: 'num' }, { key: 'mrp', label: 'Value at MRP', kind: 'inr' }, ...(viewer.canCost ? [{ key: 'cost', label: 'At cost', kind: 'inr' }] : [])], rows: Array.from(map.values()).map((row) => ({ ...row, mrp: round(row.mrp), cost: viewer.canCost ? round(row.cost) : null })).sort((a, b) => b.mrp - a.mrp) };
+      stocked.forEach((item: any) => item.lots.forEach((lot: any) => { const key = `${lot.location}|||${item.category}`; const row = map.get(key) || { loc: lot.location, cat: item.category, units: 0, sqft: 0, mrp: 0, cost: 0 }; if (item.stone) row.sqft = round(row.sqft + lot.qty); else row.units += lot.qty; row.mrp += lot.qty * item.mrp; row.cost += lot.qty * lot.cost; map.set(key, row); }));
+      table = { title: 'By location and category', exportName: 'stock-by-location', columns: [{ key: 'loc', label: 'Location' }, { key: 'cat', label: 'Category' }, { key: 'units', label: 'Units', kind: 'num' }, ...stoneCol, { key: 'mrp', label: 'Value at MRP', kind: 'inr' }, ...(viewer.canCost ? [{ key: 'cost', label: 'At cost', kind: 'inr' }] : [])], rows: Array.from(map.values()).map((row) => ({ ...row, mrp: round(row.mrp), cost: viewer.canCost ? round(row.cost) : null })).sort((a, b) => b.mrp - a.mrp) };
     }
     return {
       tabs, tab, notices: this.costNotice(t),
       empty: stocked.length ? null : { title: 'No stock posted yet', body: 'Post opening stock or receive a GRN and values appear here.', href: '/dashboard/inventory/opening-stock', action: 'Open Opening Stock' },
       kpis: [
-        { key: 'units', label: 'Units on hand', value: t.units, format: 'num', sub: `${units(t.skus)} items in stock` }, { key: 'mrp', label: 'Stock at MRP', value: t.mrp, format: 'inr', sub: t.noMrpItems ? `GST included · ${units(t.noMrpItems)} items have no MRP` : 'GST included' },
-        ...(viewer.canCost ? [{ key: 'cost', label: 'Stock at cost', value: t.cost, format: 'inr', sub: `Costs entered for ${pct(t.coverage)} of units`, warn: t.missingUnits > 0 }] : []),
-        { key: 'cat', label: 'Catalogue only', value: items.filter((item: any) => item.status === 'Catalogue only').length, format: 'num', sub: 'never stocked · no alerts' }, { key: 'held', label: 'Held / damaged', value: t.held, format: 'num', sub: 'units not saleable' },
+        { key: 'units', label: 'Units on hand', value: t.units, format: 'num', sub: `${t.sqft ? `and ${areaText(t.sqft)} sq ft of stone · ` : ''}${units(t.skus)} items in stock` }, { key: 'mrp', label: 'Stock at MRP', value: t.mrp, format: 'inr', sub: t.noMrpItems ? `GST included · ${units(t.noMrpItems)} items have no MRP` : 'GST included' },
+        ...(viewer.canCost ? [{ key: 'cost', label: 'Stock at cost', value: t.cost, format: 'inr', sub: `Costs entered for ${pct(t.coverage)} of units`, warn: t.missingUnits > 0 || t.missingSqft > 0 }] : []),
+        { key: 'cat', label: 'Catalogue only', value: items.filter((item: any) => item.status === 'Catalogue only').length, format: 'num', sub: 'never stocked · no alerts' }, { key: 'held', label: 'Held / damaged', value: t.held, format: 'num', sub: t.heldSqft ? `units not saleable, and ${areaText(t.heldSqft)} sq ft of stone` : 'units not saleable' },
       ],
       charts, table: table || undefined,
     };
@@ -497,7 +528,7 @@ export class OwnerReportsService {
     const history = Math.floor((Date.now() - first) / DAY);
     const young = history < 90;
     const list = stocked.filter((item: any) => (young ? !item.lastOut : (item.idle || 0) >= 90));
-    const rows = list.map((item: any) => { const d = demandBy.get(item.id); const asked = (d?.quotes || 0) + (d?.scans || 0); return { id: item.id, sku: item.code, name: String(item.name || '').trim() || item.code, brand: item.brand, cat: item.category, onHand: item.onHand, idle: item.idle, lastOut: item.lastOut ? dateLabel(item.lastOut) : 'Never', valueMrp: round(item.valueMrp), cost: item.valueCost, quotes: d?.quotes || 0, scans: d?.scans || 0, action: item.isSample ? 'Display piece' : asked ? 'Promote (being asked for)' : 'Watch', href: `/dashboard/products?product=${item.id}` }; }).sort((a: any, b: any) => b.valueMrp - a.valueMrp);
+    const rows = list.map((item: any) => { const d = demandBy.get(item.id); const asked = (d?.quotes || 0) + (d?.scans || 0); return { id: item.id, sku: item.code, name: String(item.name || '').trim() || item.code, brand: item.brand, cat: item.category, onHand: item.onHand, unit: unitWord(item), stone: item.stone, idle: item.idle, lastOut: item.lastOut ? dateLabel(item.lastOut) : 'Never', valueMrp: round(item.valueMrp), cost: item.valueCost, quotes: d?.quotes || 0, scans: d?.scans || 0, action: item.isSample ? 'Display piece' : asked ? 'Promote (being asked for)' : 'Watch', href: `/dashboard/products?product=${item.id}` }; }).sort((a: any, b: any) => b.valueMrp - a.valueMrp);
     const total = this.stockTotals(stocked, viewer.canCost); const value = rows.reduce((s: number, r: any) => s + r.valueMrp, 0);
     const bands: Array<[string, number, number]> = young ? [['Since opening', 0, 99999]] : [['90–180 days', 90, 180], ['181–365 days', 181, 365], ['Over a year', 366, 99999]];
     const cats = top(groupSum(rows, (r: any) => r.cat, (r: any) => r.valueMrp), 4).map((c) => c.label);
@@ -505,14 +536,14 @@ export class OwnerReportsService {
       notices: young ? [{ level: 'info', text: `Nothing can be called dead yet: tracking started ${history} days ago. Showing items with no stock going out since they arrived. The 90, 180 and 365-day bands fill in over time.` }] : [],
       empty: rows.length ? null : { title: 'No idle stock', body: 'Every stocked item has moved recently.' },
       kpis: [
-        { key: 'mrp', label: young ? 'Not moved since opening' : 'Not moved in 90+ days', value: value, format: 'inr', sub: 'at MRP' }, ...(viewer.canCost ? [{ key: 'cost', label: 'At cost', value: rows.reduce((s: number, r: any) => s + n(r.cost), 0), format: 'inr', sub: `Costs entered for ${pct(total.coverage)} of units`, warn: total.missingUnits > 0 }] : []),
-        { key: 'n', label: 'Items', value: rows.length, format: 'num', sub: `${units(rows.reduce((s: number, r: any) => s + r.onHand, 0))} units` }, { key: 'share', label: 'Share of stock', value: total.mrp ? value / total.mrp : null, format: 'pct', sub: 'by value at MRP' }, { key: 'asked', label: 'Asked for anyway', value: rows.filter((r: any) => r.quotes + r.scans > 0).length, format: 'num', sub: 'promote these first' },
+        { key: 'mrp', label: young ? 'Not moved since opening' : 'Not moved in 90+ days', value: value, format: 'inr', sub: 'at MRP' }, ...(viewer.canCost ? [{ key: 'cost', label: 'At cost', value: rows.reduce((s: number, r: any) => s + n(r.cost), 0), format: 'inr', sub: `Costs entered for ${pct(total.coverage)} of units`, warn: total.missingUnits > 0 || total.missingSqft > 0 }] : []),
+        { key: 'n', label: 'Items', value: rows.length, format: 'num', sub: amounts(...onHandOf(rows)) }, { key: 'share', label: 'Share of stock', value: total.mrp ? value / total.mrp : null, format: 'pct', sub: 'by value at MRP' }, { key: 'asked', label: 'Asked for anyway', value: rows.filter((r: any) => r.quotes + r.scans > 0).length, format: 'num', sub: 'promote these first' },
       ],
       charts: [
         { key: 'bands', type: 'bars', title: 'Value by how long it has sat', sub: 'Stacked by category', kind: 'inr', stacked: true, cats: bands.map((b) => b[0]), series: cats.map((cat, i) => ({ name: cat, color: `c${i + 1}`, data: bands.map(([, min, max]) => round(rows.filter((r: any) => r.cat === cat && (r.idle || 0) >= min && (r.idle || 0) <= max).reduce((s: number, r: any) => s + r.valueMrp, 0))) })) },
         { key: 'brand', type: 'hbar', title: 'By brand', sub: 'Value at MRP not moved', kind: 'inr', rows: top(groupSum(rows, (r: any) => r.brand, (r: any) => r.valueMrp), 10) },
       ],
-      table: { title: 'Items not moved', exportName: 'dead-stock', columns: [{ key: 'sku', label: 'Code', mono: true }, { key: 'name', label: 'Product', sub: 'brand' }, { key: 'cat', label: 'Category' }, { key: 'onHand', label: 'On hand', kind: 'num' }, { key: 'idle', label: 'Days idle', kind: 'num' }, { key: 'lastOut', label: 'Last out' }, { key: 'valueMrp', label: 'Value at MRP', kind: 'inr' }, ...(viewer.canCost ? [{ key: 'cost', label: 'At cost', kind: 'inr' }] : []), { key: 'quotes', label: 'Quotes 90d', kind: 'num' }, { key: 'scans', label: 'Scans', kind: 'num' }, { key: 'action', label: 'Suggested' }], rows },
+      table: { title: 'Items not moved', exportName: 'dead-stock', columns: [{ key: 'sku', label: 'Code', mono: true }, { key: 'name', label: 'Product', sub: 'brand' }, { key: 'cat', label: 'Category' }, { key: 'onHand', label: 'On hand', kind: 'num' }, ...(rows.some((row: any) => row.stone) ? [{ key: 'unit', label: 'Unit' }] : []), { key: 'idle', label: 'Days idle', kind: 'num' }, { key: 'lastOut', label: 'Last out' }, { key: 'valueMrp', label: 'Value at MRP', kind: 'inr' }, ...(viewer.canCost ? [{ key: 'cost', label: 'At cost', kind: 'inr' }] : []), { key: 'quotes', label: 'Quotes 90d', kind: 'num' }, { key: 'scans', label: 'Scans', kind: 'num' }, { key: 'action', label: 'Suggested' }], rows },
     };
   }
 
@@ -568,7 +599,7 @@ export class OwnerReportsService {
       const suggestion = oneOff ? 'Clear it: one-off, will not be restocked' : !item.isSample ? 'Put a piece on display' : (inStock || 0) > 90 ? 'Promote / offer to architects' : 'Watch';
       return {
         id: item.id, sku: item.code, name: String(item.name || '').trim() || item.code, brand: item.brand, cat: item.category, kind: oneOff ? 'One-off' : 'Regular', oneOff, size: item.dimensions || '',
-        onHand: item.onHand, available: item.available, valueMrp: round(item.valueMrp), cost: item.valueCost,
+        onHand: item.onHand, available: item.available, unit: unitWord(item), stone: item.stone, valueMrp: round(item.valueMrp), cost: item.valueCost,
         lastAsked: asked ? dateLabel(asked.when) : 'Never', how: asked ? asked.how : 'No quote, intent, order or scan', notAsked: asked ? age(asked.when) : null,
         lastReceived: item.lastReceived ? dateLabel(item.lastReceived) : '', inStock, lastOut: item.lastOut ? dateLabel(item.lastOut) : 'Never',
         display: item.isSample ? 'Yes' : 'No', suggestion, href: `/dashboard/products?product=${item.id}`,
@@ -590,9 +621,9 @@ export class OwnerReportsService {
       notices,
       empty: rows.length ? null : { title: `Everything in stock was asked for in the last ${days} days`, body: 'Try a shorter period, or check again later.' },
       kpis: [
-        { key: 'n', label: `Not asked in ${days} days`, value: rows.length, format: 'num', sub: `${units(rows.reduce((sum: number, row: any) => sum + row.onHand, 0))} units in stock` },
+        { key: 'n', label: `Not asked in ${days} days`, value: rows.length, format: 'num', sub: `${amounts(...onHandOf(rows))} in stock` },
         { key: 'mrp', label: 'Value at MRP', value, format: 'inr', sub: 'tied up, GST included' },
-        ...(viewer.canCost ? [{ key: 'cost', label: 'At cost', value: rows.reduce((sum: number, row: any) => sum + n(row.cost), 0), format: 'inr', sub: `Costs entered for ${pct(total.coverage)} of units`, warn: total.missingUnits > 0 }] : []),
+        ...(viewer.canCost ? [{ key: 'cost', label: 'At cost', value: rows.reduce((sum: number, row: any) => sum + n(row.cost), 0), format: 'inr', sub: `Costs entered for ${pct(total.coverage)} of units`, warn: total.missingUnits > 0 || total.missingSqft > 0 }] : []),
         { key: 'share', label: 'Share of stock', value: total.mrp ? value / total.mrp : null, format: 'pct', sub: 'by value at MRP' },
         { key: 'never', label: 'Never asked', value: never.length, format: 'num', sub: 'no request on record' },
       ],
@@ -604,7 +635,7 @@ export class OwnerReportsService {
         title: `In stock, not asked for in ${days} days`, exportName: `not-asked-${days}-days`,
         columns: [
           { key: 'sku', label: 'Code', mono: true }, { key: 'name', label: 'Product', sub: 'brand' }, { key: 'cat', label: 'Category' }, { key: 'kind', label: 'Item', kind: 'chip' }, { key: 'size', label: 'Size' },
-          { key: 'onHand', label: 'On hand', kind: 'num' }, { key: 'available', label: 'Available', kind: 'num' }, { key: 'valueMrp', label: 'Value at MRP', kind: 'inr' }, ...(viewer.canCost ? [{ key: 'cost', label: 'At cost', kind: 'inr' }] : []),
+          { key: 'onHand', label: 'On hand', kind: 'num' }, { key: 'available', label: 'Available', kind: 'num' }, ...(rows.some((row: any) => row.stone) ? [{ key: 'unit', label: 'Unit' }] : []), { key: 'valueMrp', label: 'Value at MRP', kind: 'inr' }, ...(viewer.canCost ? [{ key: 'cost', label: 'At cost', kind: 'inr' }] : []),
           { key: 'lastAsked', label: 'Last asked', sub: 'how' }, { key: 'notAsked', label: 'Days not asked', kind: 'num' }, { key: 'lastReceived', label: 'Last received' }, { key: 'inStock', label: 'Days in stock', kind: 'num' },
           { key: 'lastOut', label: 'Last went out' }, { key: 'display', label: 'On display' }, { key: 'suggestion', label: 'Suggested' },
         ],
@@ -618,25 +649,26 @@ export class OwnerReportsService {
     const openLines: any[] = await (this.prisma as any).purchaseOrderLine.findMany({ where: { purchaseOrder: { status: { in: ['ordered', 'sent', 'partial_received'] } } }, select: { productId: true, orderedQuantity: true, receivedQuantity: true, cancelledQuantity: true } });
     const onOrder = new Map<string, number>();
     openLines.forEach((line) => { if (line.productId) onOrder.set(line.productId, (onOrder.get(line.productId) || 0) + Math.max(0, n(line.orderedQuantity) - n(line.receivedQuantity) - n(line.cancelledQuantity))); });
-    const shaped = items.filter((item: any) => item.status !== 'Catalogue only').map((item: any) => { const open = onOrder.get(item.id) || 0; return { id: item.id, sku: item.code, name: String(item.name || '').trim() || item.code, brand: item.brand, cat: item.category, status: item.status, available: item.available, out30: item.out30, cover: item.cover, threshold: item.threshold, open, suggest: Math.max(0, Math.ceil(item.avgDay * 30 + item.threshold - item.available - open)), lastOut: item.lastOut ? dateLabel(item.lastOut) : 'None yet', href: `/dashboard/products?product=${item.id}` }; });
+    const shaped = items.filter((item: any) => item.status !== 'Catalogue only').map((item: any) => { const open = (onOrder.get(item.id) || 0) / parts(item); return { stone: item.stone, unit: unitWord(item), id: item.id, sku: item.code, name: String(item.name || '').trim() || item.code, brand: item.brand, cat: item.category, status: item.status, available: item.available, out30: item.out30, cover: item.cover, threshold: item.threshold, open, suggest: Math.max(0, Math.ceil(item.avgDay * 30 + item.threshold - item.available - open)), lastOut: item.lastOut ? dateLabel(item.lastOut) : 'None yet', href: `/dashboard/products?product=${item.id}` }; });
     const low = shaped.filter((row: any) => row.status === 'Running low'); const out = shaped.filter((row: any) => row.status === 'Ran out'); const fast = shaped.filter((row: any) => row.out30 > 0).sort((a: any, b: any) => b.out30 - a.out30);
     const sets: Record<string, any[]> = { low, out, fast: top(fast, 100), reorder: shaped.filter((row: any) => row.suggest > 0 && (row.out30 > 0 || row.status !== 'Healthy')).sort((a: any, b: any) => b.suggest - a.suggest) };
     const tab = filters.tab && sets[filters.tab] ? filters.tab : 'low';
     const bands: Array<[string, (c: number | null) => boolean]> = [['Under 7 days', (c) => c != null && c < 7], ['7–14 days', (c) => c != null && c >= 7 && c <= 14], ['15–30 days', (c) => c != null && c > 14 && c <= 30], ['31–60 days', (c) => c != null && c > 30 && c <= 60], ['Over 60 days', (c) => c != null && c > 60], ['No movement', (c) => c == null]];
     const moving = fast.filter((row: any) => row.cover != null);
+    const stoneOut = round(shaped.filter((row: any) => row.stone).reduce((sum: number, row: any) => sum + row.out30, 0));
     const catalogue = items.filter((item: any) => item.status === 'Catalogue only').length;
     return {
       tabs: [{ id: 'low', label: `Running low`, count: low.length }, { id: 'out', label: 'Ran out', count: out.length }, { id: 'fast', label: 'Fast movers', count: fast.length }, { id: 'reorder', label: 'Reorder suggestions', count: sets.reorder.length }], tab,
       notices: fast.length ? [] : [{ level: 'info', text: 'No stock has gone to a customer in 30 days, so speed and days of stock left are not available. Running low uses each item’s own threshold or its category default.' }],
       kpis: [
-        { key: 'out', label: 'Units out (30 days)', value: shaped.reduce((s: number, r: any) => s + r.out30, 0), format: 'num', sub: 'sent to customers, less returns' }, { key: 'low', label: 'Running low', value: low.length, format: 'num', sub: 'below own threshold', warn: low.length > 0 }, { key: 'out2', label: 'Ran out', value: out.length, format: 'num', sub: 'had stock, now 0', warn: out.length > 0 },
+        { key: 'out', label: 'Units out (30 days)', value: shaped.filter((r: any) => !r.stone).reduce((s: number, r: any) => s + r.out30, 0), format: 'num', sub: stoneOut ? `and ${areaText(stoneOut)} sq ft of stone, less returns` : 'sent to customers, less returns' }, { key: 'low', label: 'Running low', value: low.length, format: 'num', sub: 'below own threshold', warn: low.length > 0 }, { key: 'out2', label: 'Ran out', value: out.length, format: 'num', sub: 'had stock, now 0', warn: out.length > 0 },
         { key: 'cover', label: 'Days of stock left', value: moving.length ? Math.round(moving.reduce((s: number, r: any) => s + r.cover, 0) / moving.length) : null, format: 'num', sub: 'average, moving items' }, { key: 'cat', label: 'Catalogue only', value: catalogue, format: 'num', sub: 'never stocked · no alerts' },
       ],
       charts: [
-        { key: 'fast', type: 'hbar', title: 'Fastest movers', sub: 'Units out in 30 days · label shows days of stock left', kind: 'num', rowH: 32, rows: top(fast, 12).map((r: any) => ({ label: r.name, v: r.out30, vl: `${r.out30} · ${r.cover == null ? '—' : `${r.cover} d left`}`, color: r.cover != null && r.cover < 15 ? 'c3' : 'c2' })) },
+        { key: 'fast', type: 'hbar', title: 'Fastest movers', sub: 'Units out in 30 days · label shows days of stock left', kind: 'num', rowH: 32, rows: top(fast, 12).map((r: any) => ({ label: r.name, v: r.out30, vl: `${r.stone ? `${areaText(r.out30)} sq ft` : r.out30} · ${r.cover == null ? '—' : `${r.cover} d left`}`, color: r.cover != null && r.cover < 15 ? 'c3' : 'c2' })) },
         { key: 'cover', type: 'bars', title: 'Days of stock left', sub: 'Number of stocked items in each band', kind: 'num', cats: bands.map((b) => b[0]), series: [{ name: 'Items', color: 'c4', data: bands.map(([, test]) => stocked.filter((item: any) => test(item.cover)).length) }] },
       ],
-      table: { title: { low: 'Running low', out: 'Ran out', fast: 'Fast movers', reorder: 'Reorder suggestions' }[tab], exportName: `stock-${tab}`, empty: 'Nothing here right now.', columns: [{ key: 'sku', label: 'Code', mono: true }, { key: 'name', label: 'Product', sub: 'brand' }, { key: 'cat', label: 'Category' }, { key: 'status', label: 'Status', kind: 'chip' }, { key: 'available', label: 'Available', kind: 'num' }, { key: 'out30', label: 'Out 30 d', kind: 'num' }, { key: 'cover', label: 'Days left', kind: 'num' }, { key: 'threshold', label: 'Threshold', kind: 'num' }, { key: 'open', label: 'On order', kind: 'num' }, { key: 'suggest', label: 'Suggested order', kind: 'num' }, { key: 'lastOut', label: 'Last out' }], rows: sets[tab] },
+      table: { title: { low: 'Running low', out: 'Ran out', fast: 'Fast movers', reorder: 'Reorder suggestions' }[tab], exportName: `stock-${tab}`, empty: 'Nothing here right now.', columns: [{ key: 'sku', label: 'Code', mono: true }, { key: 'name', label: 'Product', sub: 'brand' }, { key: 'cat', label: 'Category' }, { key: 'status', label: 'Status', kind: 'chip' }, { key: 'available', label: 'Available', kind: 'num' }, ...(sets[tab].some((row: any) => row.stone) ? [{ key: 'unit', label: 'Unit' }] : []), { key: 'out30', label: 'Out 30 d', kind: 'num' }, { key: 'cover', label: 'Days left', kind: 'num' }, { key: 'threshold', label: 'Threshold', kind: 'num' }, { key: 'open', label: 'On order', kind: 'num' }, { key: 'suggest', label: 'Suggested order', kind: 'num' }, { key: 'lastOut', label: 'Last out' }], rows: sets[tab] },
     };
   }
 
@@ -644,24 +676,28 @@ export class OwnerReportsService {
     const orders: any[] = await this.prisma.purchaseOrder.findMany({ where: { status: { in: ['ordered', 'sent', 'partial_received', 'draft'] } }, include: { lines: true }, orderBy: { createdAt: 'desc' }, take: 2000 } as any);
     const today = Date.now();
     const rows = orders.filter((po) => po.status !== 'draft').map((po) => {
-      const pendingLines = po.lines.map((line: any) => ({ qty: Math.max(0, n(line.orderedQuantity) - n(line.receivedQuantity) - n(line.cancelledQuantity)), cost: n(line.netUnitCost || line.unitCost) }));
-      const pending = pendingLines.reduce((s: number, l: any) => s + l.qty, 0); const expected = po.expectedDate ? new Date(po.expectedDate) : null; const late = expected ? Math.floor((today - expected.getTime()) / DAY) : null;
-      return { id: po.id, number: po.poNumber, vendor: po.vendorName, on: dateLabel(po.orderedAt || po.createdAt), exp: dateLabel(expected) || 'No date', late: late != null && late > 0 ? late : 0, expected, lines: po.lines.length, oq: po.lines.reduce((s: number, l: any) => s + n(l.orderedQuantity), 0), rq: po.lines.reduce((s: number, l: any) => s + n(l.receivedQuantity), 0), pq: pending, val: viewer.canCost ? round(pendingLines.reduce((s: number, l: any) => s + l.qty * l.cost, 0)) : null, status: late != null && late > 0 ? 'Overdue' : 'Due', href: `/dashboard/procurement/po/${po.id}` };
-    }).filter((row) => row.pq > 0).sort((a, b) => b.late - a.late);
+      const pendingLines = po.lines.map((line: any) => ({ qty: Math.max(0, n(line.orderedQuantity) - n(line.receivedQuantity) - n(line.cancelledQuantity)), cost: n(line.netUnitCost || line.unitCost), stone: isAreaStock(line) }));
+      const both = (key: (line: any) => number) => splitUnits(po.lines.map((line: any) => ({ quantity: key(line) / parts(line), stone: isAreaStock(line) })));
+      const left = splitUnits(pendingLines.map((l: any) => ({ quantity: l.qty / (l.stone ? 100 : 1), stone: l.stone }))); const pending = left.units; const orderedOf = both((l) => n(l.orderedQuantity)); const receivedOf = both((l) => n(l.receivedQuantity));
+      const expected = po.expectedDate ? new Date(po.expectedDate) : null; const late = expected ? Math.floor((today - expected.getTime()) / DAY) : null;
+      return { id: po.id, number: po.poNumber, vendor: po.vendorName, on: dateLabel(po.orderedAt || po.createdAt), exp: dateLabel(expected) || 'No date', late: late != null && late > 0 ? late : 0, expected, lines: po.lines.length, oq: orderedOf.units, rq: receivedOf.units, pq: pending, soq: orderedOf.sqft, srq: receivedOf.sqft, spq: left.sqft, val: viewer.canCost ? round(pendingLines.reduce((s: number, l: any) => s + l.qty * l.cost, 0)) : null, status: late != null && late > 0 ? 'Overdue' : 'Due', href: `/dashboard/procurement/po/${po.id}` };
+    }).filter((row) => row.pq > 0 || row.spq > 0).sort((a, b) => b.late - a.late);
+    const stoneCols = rows.some((row) => row.soq > 0) ? [{ key: 'soq', label: 'Stone ordered (sq ft)', kind: 'num' }, { key: 'srq', label: 'Stone received (sq ft)', kind: 'num' }, { key: 'spq', label: 'Stone pending (sq ft)', kind: 'num' }] : [];
     const overdue = rows.filter((row) => row.status === 'Overdue'); const week = rows.filter((row) => row.expected && row.status === 'Due' && row.expected.getTime() <= today + 7 * DAY);
-    const sumV = (list: any[]) => list.reduce((s, r) => s + n(r.val), 0); const ordered = rows.reduce((s, r) => s + r.oq, 0); const received = rows.reduce((s, r) => s + r.rq, 0);
+    const sumV = (list: any[]) => list.reduce((s, r) => s + n(r.val), 0); // A share of what was ordered: units and sq ft each count by their own share when a PO has both.
+    const hasUnits = rows.some((r) => r.oq > 0); const ordered = rows.reduce((s, r) => s + (hasUnits ? r.oq : r.soq), 0); const received = rows.reduce((s, r) => s + (hasUnits ? r.rq : r.srq), 0);
     const when: Array<[string, (r: any) => boolean]> = [['Overdue', (r) => r.status === 'Overdue'], ['This week', (r) => r.expected && r.status === 'Due' && r.expected.getTime() <= today + 7 * DAY], ['Next week', (r) => r.expected && r.expected.getTime() > today + 7 * DAY && r.expected.getTime() <= today + 14 * DAY], ['Later', (r) => r.expected && r.expected.getTime() > today + 14 * DAY], ['No date', (r) => !r.expected]];
     return {
       empty: rows.length ? null : { title: 'Nothing is on order', body: 'Raise a purchase order and receive it with a GRN. Pending quantities and overdue vendors appear here, and lot costs fill in from the GRN.', href: '/dashboard/procurement', action: 'Open Procurement' },
       kpis: [
-        { key: 'open', label: 'Open orders', value: rows.length, format: 'num', sub: viewer.canCost ? `${inr(sumV(rows))} pending` : `${units(rows.reduce((s, r) => s + r.pq, 0))} units pending` }, { key: 'over', label: 'Overdue', value: overdue.length, format: 'num', sub: viewer.canCost ? inr(sumV(overdue)) : '', warn: overdue.length > 0 },
+        { key: 'open', label: 'Open orders', value: rows.length, format: 'num', sub: viewer.canCost ? `${inr(sumV(rows))} pending` : `${amounts(rows.reduce((s, r) => s + r.pq, 0), round(rows.reduce((s, r) => s + r.spq, 0)))} pending` }, { key: 'over', label: 'Overdue', value: overdue.length, format: 'num', sub: viewer.canCost ? inr(sumV(overdue)) : '', warn: overdue.length > 0 },
         { key: 'week', label: 'Due this week', value: week.length, format: 'num', sub: viewer.canCost ? inr(sumV(week)) : '' }, { key: 'recv', label: 'Received so far', value: ordered ? received / ordered : null, format: 'pct', sub: 'of quantity on open orders' },
       ],
       charts: [
         { key: 'vendor', type: 'hbar', title: viewer.canCost ? 'Pending value by vendor' : 'Pending units by vendor', kind: viewer.canCost ? 'inr' : 'num', rowH: 40, rows: top(groupSum(rows, (r) => r.vendor, (r) => (viewer.canCost ? n(r.val) : r.pq)), 10) },
         { key: 'when', type: 'bars', title: 'When it should arrive', sub: viewer.canCost ? 'Pending value' : 'Pending units', kind: viewer.canCost ? 'inr' : 'num', cats: when.map((w) => w[0]), series: [{ name: 'Pending', color: 'c4', data: when.map(([, test]) => rows.filter(test).reduce((s, r) => s + (viewer.canCost ? n(r.val) : r.pq), 0)) }] },
       ],
-      table: { title: 'Open purchase orders', exportName: 'open-purchase-orders', columns: [{ key: 'number', label: 'PO', mono: true }, { key: 'vendor', label: 'Vendor' }, { key: 'on', label: 'Ordered on' }, { key: 'exp', label: 'Expected' }, { key: 'late', label: 'Days late', kind: 'num' }, { key: 'lines', label: 'Lines', kind: 'num' }, { key: 'oq', label: 'Ordered', kind: 'num' }, { key: 'rq', label: 'Received', kind: 'num' }, { key: 'pq', label: 'Pending', kind: 'num' }, ...(viewer.canCost ? [{ key: 'val', label: 'Pending ₹', kind: 'inr' }] : []), { key: 'status', label: 'Status', kind: 'chip' }], rows: rows.map(({ expected: _expected, ...row }) => row) },
+      table: { title: 'Open purchase orders', exportName: 'open-purchase-orders', columns: [{ key: 'number', label: 'PO', mono: true }, { key: 'vendor', label: 'Vendor' }, { key: 'on', label: 'Ordered on' }, { key: 'exp', label: 'Expected' }, { key: 'late', label: 'Days late', kind: 'num' }, { key: 'lines', label: 'Lines', kind: 'num' }, { key: 'oq', label: 'Ordered', kind: 'num' }, { key: 'rq', label: 'Received', kind: 'num' }, { key: 'pq', label: 'Pending', kind: 'num' }, ...stoneCols, ...(viewer.canCost ? [{ key: 'val', label: 'Pending ₹', kind: 'inr' }] : []), { key: 'status', label: 'Status', kind: 'chip' }], rows: rows.map(({ expected: _expected, ...row }) => row) },
     };
   }
 
@@ -670,15 +706,15 @@ export class OwnerReportsService {
     const [incomplete, waiting, customers]: any[] = await Promise.all([
       this.prisma.quote.findMany({ where: { status: 'incomplete_pricing', supersededByQuoteId: null }, select: { id: true, quoteNumber: true, title: true, customer: { select: { name: true } } }, take: 500 } as any),
       (this.prisma as any).openingStockSession.findMany({ where: { status: { in: ['draft', 'submitted'] } }, select: { id: true, sessionNumber: true, lines: { select: { id: true } } } }),
-      this.prisma.customer.findMany({ where: { mobile: '' }, select: { id: true, name: true, city: true }, take: 500 }),
+      this.prisma.customer.findMany({ where: { mobile: '', isWalkIn: false }, select: { id: true, name: true, city: true }, take: 500 }),
     ]);
-    const item = (row: any, missing: string, impact: string, href: string) => ({ id: row.id, sku: row.code, name: String(row.name || '').trim() || '(no name)', brand: row.brand, cat: row.category, onHand: row.onHand, missing, impact, href });
+    const item = (row: any, missing: string, impact: string, href: string) => ({ id: row.id, sku: row.code, name: String(row.name || '').trim() || '(no name)', brand: row.brand, cat: row.category, onHand: row.onHand, unit: row.onHand && row.stone ? 'sq ft' : '', missing, impact, href });
     const noName = items.filter((row: any) => !String(row.name || '').trim()).sort((a: any, b: any) => b.onHand - a.onHand);
     const noPhoto = items.filter((row: any) => !row.photo).sort((a: any, b: any) => b.onHand - a.onHand);
     const dupes = items.filter((row: any) => row.category === 'Faucets & Showers');
     const checks: Array<{ id: string; label: string; count: number; sev: string; note: string; rows: any[]; blocks?: boolean }> = [
       { id: 'no-mrp', label: 'Stocked without MRP', count: stocked.filter((r: any) => r.mrp <= 0).length, sev: 'Blocking', note: 'Left out of stock value', rows: stocked.filter((r: any) => r.mrp <= 0).map((r: any) => item(r, 'MRP', 'Left out of stock value', '/dashboard/master-data/pricing-readiness?tab=missing')) },
-      ...(viewer.canCost ? [{ id: 'no-cost', label: 'Items without cost', count: stocked.filter((r: any) => r.missingCost > 0).length, sev: 'Blocking', note: 'Stock at cost is understated', rows: stocked.filter((r: any) => r.missingCost > 0).map((r: any) => item(r, 'Lot cost', `${units(r.missingCost)} units valued at ₹0`, '/dashboard/inventory?stockState=missing_cost')) }] : []),
+      ...(viewer.canCost ? [{ id: 'no-cost', label: 'Items without cost', count: stocked.filter((r: any) => r.missingCost > 0).length, sev: 'Blocking', note: 'Stock at cost is understated', rows: stocked.filter((r: any) => r.missingCost > 0).map((r: any) => item(r, 'Lot cost', `${r.stone ? `${areaText(r.missingCost)} sq ft` : `${units(r.missingCost)} units`} valued at ₹0`, '/dashboard/inventory?stockState=missing_cost')) }] : []),
       { id: 'no-name', label: 'No product name', count: noName.length, sev: 'Warning', note: 'Shows only a code on quotes', rows: noName.slice(0, 2000).map((r: any) => item(r, 'Name', 'Shows only a code', '/dashboard/master-data/products')) },
       { id: 'no-photo', label: 'Missing photo', count: noPhoto.length, sev: 'Warning', note: 'Blank in catalogue and customer pages', rows: noPhoto.slice(0, 2000).map((r: any) => item(r, 'Photo', 'Blank in catalogue', String(r.category).toLowerCase() === 'tiles' ? '/dashboard/master-data/tiles' : '/dashboard/master-data/products')) },
       { id: 'dup-category', label: 'Duplicate category', count: dupes.length, sev: 'Warning', note: '“Faucets & Showers” and “Faucets” are counted separately', rows: dupes.map((r: any) => item(r, 'Category merge', 'Totals split in two', '/dashboard/master-data/products')) },
@@ -696,7 +732,7 @@ export class OwnerReportsService {
         { key: 'complete', label: 'Stocked items complete', value: complete, format: 'pct', sub: 'MRP, name and photo' },
       ],
       charts: [{ key: 'issues', type: 'hbar', span: 'full', title: 'Open issues by check', sub: 'Records affected', kind: 'num', rowH: 34, rows: checks.map((c) => ({ label: c.label, v: c.count, color: c.sev === 'Blocking' ? 'c5' : c.sev === 'Warning' ? 'c3' : 'c4' })), legend: [{ name: 'Blocking', color: 'c5' }, { name: 'Warning', color: 'c3' }, { name: 'Info', color: 'c4' }] }],
-      table: { title: current.label, exportName: `fix-list-${current.id}`, empty: 'Nothing to fix here.', columns: [{ key: 'sku', label: 'Code', mono: true }, { key: 'name', label: 'Name' }, { key: 'brand', label: 'Brand' }, { key: 'cat', label: 'Category' }, { key: 'onHand', label: 'On hand', kind: 'num' }, { key: 'missing', label: 'What is missing' }, { key: 'impact', label: 'Impact' }], rows: current.rows },
+      table: { title: current.label, exportName: `fix-list-${current.id}`, empty: 'Nothing to fix here.', columns: [{ key: 'sku', label: 'Code', mono: true }, { key: 'name', label: 'Name' }, { key: 'brand', label: 'Brand' }, { key: 'cat', label: 'Category' }, { key: 'onHand', label: 'On hand', kind: 'num' }, ...(current.rows.some((row: any) => row.unit) ? [{ key: 'unit', label: 'Unit' }] : []), { key: 'missing', label: 'What is missing' }, { key: 'impact', label: 'Impact' }], rows: current.rows },
     };
   }
 
@@ -725,7 +761,7 @@ export class OwnerReportsService {
     const fetched: any[] = await this.prisma.salesOrder.findMany({
       where,
       select: {
-        id: true, orderNumber: true, createdAt: true, status: true, paymentTerms: true, totalAmount: true, billTo: true, customerId: true,
+        id: true, orderNumber: true, createdAt: true, status: true, paymentTerms: true, totalAmount: true, chargesTotal: true, billTo: true, customerId: true,
         customer: { select: { id: true, name: true, mobile: true, gstNo: true, siteAddress: true, city: true, state: true } },
         owner: { select: { id: true, name: true } },
         lineItems: { select: { orderedQuantity: true, dispatchedQuantity: true, deliveredQuantity: true, lineTotal: true } },
@@ -755,12 +791,10 @@ export class OwnerReportsService {
       const value = round(n(order.totalAmount));
       // Sent and delivered read from the order lines (selling units), like the order book.
       const lines = (order.lineItems || []).filter((line: any) => n(line.orderedQuantity) > 0);
-      const ordered = lines.reduce((s: number, l: any) => s + n(l.orderedQuantity), 0);
-      const sent = lines.reduce((s: number, l: any) => s + Math.min(n(l.dispatchedQuantity), n(l.orderedQuantity)), 0);
-      const deliveredQty = lines.reduce((s: number, l: any) => s + Math.min(n(l.deliveredQuantity), n(l.orderedQuantity)), 0);
-      const lineValue = lines.reduce((s: number, l: any) => s + n(l.lineTotal), 0);
-      const sentLineValue = lines.reduce((s: number, l: any) => s + n(l.lineTotal) * Math.min(1, n(l.dispatchedQuantity) / n(l.orderedQuantity)), 0);
-      const sentValue = lineValue > 0 ? round(value * (sentLineValue / lineValue)) : 0;
+      const ordered = round(lines.reduce((s: number, l: any) => s + n(l.orderedQuantity), 0));
+      const sent = round(lines.reduce((s: number, l: any) => s + Math.min(n(l.dispatchedQuantity), n(l.orderedQuantity)), 0));
+      const deliveredQty = round(lines.reduce((s: number, l: any) => s + Math.min(n(l.deliveredQuantity), n(l.orderedQuantity)), 0));
+      const sentValue = sentValueOf(order, lines);
       const dispatch = order.status === 'cancelled' ? 'Cancelled' : ordered <= 0 || sent <= 0 ? 'Not sent' : deliveredQty >= ordered ? 'Delivered' : sent >= ordered ? 'Sent' : 'Part sent';
       const mine = invoicesBy.get(order.id) || [];
       const open = mine.filter((invoice: any) => ACTIVE_INVOICE.includes(invoice.status) && n(invoice.openAmount) > 0);
@@ -852,7 +886,7 @@ export class OwnerReportsService {
     used.forEach(([label, value]) => { const row = sheet.addRow([label, value]); row.getCell(1).font = { bold: true, color: { argb: 'FF555555' } }; });
     sheet.addRow([]);
     const total = (key: string) => round(rows.reduce((t: number, r: any) => t + n(r[key]), 0));
-    const sums: Record<string, number> = { 'Order value': total('value'), 'Sent value': total('sentValue'), Invoiced: total('invoiced'), Received: total('received'), Outstanding: total('outstanding'), Overdue: total('overdueAmount') };
+    const sums: Record<string, number> = { 'Order value': total('value'), 'Sent value': total('sentValue'), Invoiced: total('invoiced'), Received: total('received'), 'Due on goods sent': total('sentDue'), Outstanding: total('outstanding'), Overdue: total('overdueAmount') };
     const totalsRow = sheet.addRow(columns.map((column, index) => (index === 0 ? `Total · ${rows.length} order${rows.length === 1 ? '' : 's'}` : sums[column.label] ?? null)));
     totalsRow.font = { bold: true };
     totalsRow.eachCell((cell: any) => { cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF3ECE6' } }; });
@@ -911,7 +945,7 @@ export class OwnerReportsService {
       ].filter((item) => item.n > 0),
       kpis: [
         { key: 'quoted', label: `Quoted ${range.label}`, value: a.sent, format: 'inr', sub: `${a.sentN} quotes`, delta: delta(a.sent, p.sent), href: `${R}/sales-quotes` }, { key: 'conf', label: 'Confirmed quotes', value: a.conf, format: 'inr', sub: `${a.confN} of ${a.sentN} sent · ${pct(a.conv)} converted`, delta: delta(a.conf, p.conf), href: `${R}/sales-quotes` },
-        { key: 'mrp', label: 'Stock at MRP', value: t.mrp, format: 'inr', sub: `${units(t.skus)} items · ${units(t.units)} units`, href: `${R}/stock-value` }, ...(viewer.canCost ? [{ key: 'cost', label: 'Stock at cost', value: t.cost, format: 'inr', sub: `Costs entered for ${pct(t.coverage)}${t.missingItems ? ` · ${units(t.missingItems)} items missing` : ''}`, warn: t.missingUnits > 0, href: '/dashboard/inventory?stockState=missing_cost' }] : []),
+        { key: 'mrp', label: 'Stock at MRP', value: t.mrp, format: 'inr', sub: `${units(t.skus)} items · ${amounts(t.units, t.sqft)}`, href: `${R}/stock-value` }, ...(viewer.canCost ? [{ key: 'cost', label: 'Stock at cost', value: t.cost, format: 'inr', sub: `Costs entered for ${pct(t.coverage)}${t.missingItems ? ` · ${units(t.missingItems)} items missing` : ''}`, warn: t.missingUnits > 0 || t.missingSqft > 0, href: '/dashboard/inventory?stockState=missing_cost' }] : []),
         { key: 'walk', label: 'Walk-ins today', value: walkToday, format: 'num', sub: `${visits.length} ${range.label} · ${open} waiting`, href: `${R}/walk-ins` }, { key: 'disc', label: 'Discount given', value: a.given, format: 'inr', sub: `average ${pct(a.disc, 1)} below MRP`, href: `${R}/salespeople` },
       ],
       moreKpis: [

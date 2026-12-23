@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
+import { isStone, sqftText } from '@/lib/stone';
 import { Check, Layers3, PackageCheck, Search, Sparkles, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { ProductImageFrame } from '@/components/product-image-frame';
@@ -107,7 +108,7 @@ export function ScanProductSelector({
           <ProductImageFrame src={imageOf(scanned)} alt={scanned?.name || 'Scanned item'} className="aspect-[4/3] w-full rounded-lg"/>
           <div className="mt-3 flex items-center gap-2"><span className="rounded bg-emerald-700 px-2 py-1 text-xs font-bold uppercase tracking-wider text-white">Physically scanned</span>{existing.has(scanned?.id) ? <span className="text-xs font-bold text-emerald-800">Already added</span> : null}</div>
           <p className="mt-2 font-bold text-emerald-950">{productSize(scanned)}</p>
-          <p className="mt-1 text-xs text-emerald-800">{scanned?.finish || 'Finish not recorded'} · {scanned?.purchaseUom || scanned?.unit || 'PC'}</p>
+          <p className="mt-1 text-xs text-emerald-800">{scanned?.finish || 'Finish not recorded'} · {isStone(scanned) ? 'sold by the sq ft' : scanned?.purchaseUom || scanned?.unit || 'PC'}</p>
         </article>
 
         <div className="min-w-0">
@@ -122,7 +123,7 @@ export function ScanProductSelector({
               const available = Number(product.available ?? product.balances?.available ?? 0);
               return <button key={product.id} type="button" aria-pressed={checked} onClick={() => toggle(product.id)} className={`group flex min-w-0 items-center gap-3 rounded-xl border p-3 text-left transition ${checked ? 'border-emerald-500 bg-emerald-50 ring-2 ring-emerald-500/10' : 'border-[var(--line)] hover:border-emerald-300 hover:bg-emerald-50/40'}`}>
                 <ProductImageFrame src={imageOf(product)} alt={product.name} className="h-14 w-14 shrink-0 rounded-lg"/>
-                <span className="min-w-0 flex-1"><span className="block truncate text-sm font-bold text-[var(--ink)]">{productSize(product)}</span><span className="mt-0.5 block truncate text-[11px] text-[var(--ink-4)]">{product.finish || 'Finish pending'} · {product.internalCode || product.sku}</span><span className={`mt-1 inline-flex items-center gap-1 text-xs font-bold ${available > 0 ? 'text-emerald-700' : 'text-amber-700'}`}><PackageCheck className="h-3 w-3"/>{available > 0 ? `${available} available` : 'Quoteable · no stock'}</span>{existing.has(product.id) ? <span className="ml-2 text-xs font-bold text-blue-700">Already added</span> : null}</span>
+                <span className="min-w-0 flex-1"><span className="block truncate text-sm font-bold text-[var(--ink)]">{productSize(product)}</span><span className="mt-0.5 block truncate text-[11px] text-[var(--ink-4)]">{product.finish || 'Finish pending'} · {product.internalCode || product.sku}</span><span className={`mt-1 inline-flex items-center gap-1 text-xs font-bold ${available > 0 ? 'text-emerald-700' : 'text-amber-700'}`}><PackageCheck className="h-3 w-3"/>{available > 0 ? `${isStone(product) ? sqftText(available) : available} available` : 'Quoteable · no stock'}</span>{existing.has(product.id) ? <span className="ml-2 text-xs font-bold text-blue-700">Already added</span> : null}</span>
                 <span className={`grid h-6 w-6 shrink-0 place-items-center rounded-full border ${checked ? 'border-emerald-600 bg-emerald-600 text-white' : 'border-[var(--line)] text-transparent'}`}><Check className="h-3.5 w-3.5"/></span>
               </button>;
             })}

@@ -6,12 +6,15 @@ import { gql, useMutation, useQuery } from "@apollo/client";
 import { ArrowLeft, CheckCircle2, ChevronLeft, ChevronRight, CircleDollarSign, Clock3, Search, ShieldCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { ReasonPicker } from "@/components/reasons/reason-picker";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import { QueryErrorBanner } from "@/components/query-state";
+import { isStone, sqftText } from "@/lib/stone";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { useUnsavedChanges } from "@/hooks/use-unsaved-changes";
 import { useBusyAction } from "@/hooks/use-busy-action";
 import { Skeleton } from "@/components/ui/skeleton";
+import { exactRupees } from "@/lib/payment-reminder";
 
 const DATA = gql`
   query PurchaseOrderCostReadiness($search: String, $skip: Int) {
@@ -27,7 +30,7 @@ const COMPLETE = gql`
 `;
 
 function money(value: unknown) {
-  return `₹${Number(value || 0).toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
+  return exactRupees(value);
 }
 
 export default function PurchaseOrderCostReadinessPage() {
@@ -36,13 +39,14 @@ export default function PurchaseOrderCostReadinessPage() {
   const [page, setPage] = useState(0);
   const [selectedId, setSelectedId] = useState("");
   const [rates, setRates] = useState<Record<string, { enteredUnitCost: string; rateUom: string }>>({});
-  const [reason, setReason] = useState("Supplier rate received after inward");
+  const [reason, setReason] = useState("");
   const [notice, setNotice] = useState("");
   const debounced = useDebouncedValue(search, 250);
   const formRef = useRef<HTMLDivElement>(null);
   const { isBusy, run } = useBusyAction();
   function pickOrder(id: string) {
     setSelectedId(id);
+    setReason("");
     // On a phone or tablet the form sits below the list, so bring it into view and focus its first field.
     if (typeof window !== "undefined" && window.matchMedia("(max-width: 1279px)").matches) {
       window.setTimeout(() => {
@@ -93,7 +97,7 @@ export default function PurchaseOrderCostReadinessPage() {
       variables: {
         input: {
           purchaseOrderId: selected.id,
-          reason: reason.trim(),
+          reason,
           lines: JSON.stringify((selected.missingLines || []).filter((line: any) => Number(rates[line.id]?.enteredUnitCost || 0) > 0).map((line: any) => ({
             purchaseOrderLineId: line.id,
             enteredUnitCost: Number(rates[line.id].enteredUnitCost),
@@ -168,16 +172,16 @@ export default function PurchaseOrderCostReadinessPage() {
               <div className="mt-4 flex gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950"><Clock3 className="mt-0.5 h-5 w-5 shrink-0" /><p><b>Quantity is already safe.</b> Enter only the supplier rates available today. Received rows will update their GRN, lot and previously empty invoice cost snapshots through an audited, zero-quantity cost-finalization event.</p></div>
               <div className="mt-4 space-y-3">
                 {(selected.missingLines || []).map((line: any) => {
-                  const uoms = Array.from(new Set([line.product?.purchaseUom, line.product?.baseUom, line.rateUom, line.unit].filter(Boolean)));
+                  const uoms = Array.from(new Set([line.product?.purchaseUom, line.product?.baseUom, line.rateUom, line.unit].filter((uom) => uom && uom !== "SQFT100")));
                   return <div key={line.id} className="grid gap-3 rounded-xl border border-[var(--line)] bg-[var(--bg-soft)]/45 p-4 md:grid-cols-[1fr_150px_150px] md:items-end">
-                    <div><b className="text-sm">{line.product?.internalCode || line.sku} · {line.name}</b><p className="mt-1 text-xs text-[var(--ink-4)]">Ordered {line.orderedQuantity} {line.unit} · received {Number(line.receivedQuantity || 0)} · {Number(line.product?.piecesPerPack || 1)} {line.product?.baseUom || "PC"}/{line.product?.purchaseUom || line.rateUom || line.unit}</p><span className={`mt-2 inline-flex rounded-full px-2 py-1 text-xs font-bold ${Number(line.receivedQuantity || 0) > 0 ? "bg-amber-100 text-amber-800" : "bg-slate-100 text-slate-700"}`}>{Number(line.receivedQuantity || 0) > 0 ? "RECEIVED · COST PENDING" : "AWAITING INWARD · COST PENDING"}</span></div>
+                    <div><b className="text-sm">{line.product?.internalCode || line.sku} · {line.name}</b><p className="mt-1 text-xs text-[var(--ink-4)]">Ordered {isStone(line.product) ? sqftText(line.orderedQuantity) : `${line.orderedQuantity} ${line.unit}`} · received {isStone(line.product) ? sqftText(line.receivedQuantity) : `${Number(line.receivedQuantity || 0)} · ${Number(line.product?.piecesPerPack || 1)} ${line.product?.baseUom || "PC"}/${line.product?.purchaseUom || line.rateUom || line.unit}`}</p><span className={`mt-2 inline-flex rounded-full px-2 py-1 text-xs font-bold ${Number(line.receivedQuantity || 0) > 0 ? "bg-amber-100 text-amber-800" : "bg-slate-100 text-slate-700"}`}>{Number(line.receivedQuantity || 0) > 0 ? "RECEIVED · COST PENDING" : "AWAITING INWARD · COST PENDING"}</span></div>
                     <label className="text-xs font-bold uppercase tracking-wider text-[var(--ink-4)]">Supplier rate ₹<Input className="mt-1" type="number" min="0.0001" step="0.01" value={rates[line.id]?.enteredUnitCost || ""} onChange={(event) => setRates({ ...rates, [line.id]: { ...(rates[line.id] || { rateUom: String(uoms[0] || "PC") }), enteredUnitCost: event.target.value } })} placeholder="Enter rate ₹" data-needs-value /></label>
-                    <label className="text-xs font-bold uppercase tracking-wider text-[var(--ink-4)]">Rate UOM<SearchableSelect className="mt-1" value={rates[line.id]?.rateUom || String(uoms[0] || "PC")} onValueChange={(value) => setRates({ ...rates, [line.id]: { ...(rates[line.id] || { enteredUnitCost: "" }), rateUom: value } })} options={uoms.map((uom: any) => ({ value: String(uom), label: String(uom), description: String(uom) === String(line.product?.purchaseUom) && Number(line.product?.piecesPerPack || 1) > 1 ? `${line.product.piecesPerPack} ${line.product.baseUom || "PC"} per ${uom}` : "Base stock unit" }))} placeholder="UOM" searchPlaceholder="Search UOM" /></label>
+                    <label className="text-xs font-bold uppercase tracking-wider text-[var(--ink-4)]">Rate UOM<SearchableSelect className="mt-1" value={rates[line.id]?.rateUom || String(uoms[0] || "PC")} onValueChange={(value) => setRates({ ...rates, [line.id]: { ...(rates[line.id] || { enteredUnitCost: "" }), rateUom: value } })} options={uoms.map((uom: any) => ({ value: String(uom), label: uom === "SQFT" ? "sq ft" : String(uom), description: isStone(line.product) ? "Rate for one sq ft" : String(uom) === String(line.product?.purchaseUom) && Number(line.product?.piecesPerPack || 1) > 1 ? `${line.product.piecesPerPack} ${line.product.baseUom || "PC"} per ${uom}` : "Base stock unit" }))} placeholder="UOM" searchPlaceholder="Search UOM" /></label>
                   </div>;
                 })}
               </div>
-              <label className="mt-4 block text-xs font-bold uppercase tracking-wider text-[var(--ink-4)]">Audit reason<Input className="mt-1" aria-required="true" value={reason} onChange={(event) => setReason(event.target.value)} /></label>
-              <Button className="mt-4 w-full" disabled={!ready || reason.trim().length < 3 || completeState.loading || isBusy("complete-costs")} onClick={submit}><ShieldCheck className="mr-2 h-4 w-4" />{completeState.loading ? "Saving verified cost snapshots…" : "Save selected verified costs"}</Button>
+              <ReasonPicker key={selected.id} className="mt-4" use="cost_fix" label="Why is the rate added now?" suggested="Supplier bill came later" onChange={setReason} />
+              <Button className="mt-4 w-full" disabled={!ready || !reason || completeState.loading || isBusy("complete-costs")} onClick={submit}><ShieldCheck className="mr-2 h-4 w-4" />{completeState.loading ? "Saving verified cost snapshots…" : "Save selected verified costs"}</Button>
               <p className="mt-3 text-xs leading-5 text-[var(--ink-4)]">Supplier rate is entered before GST. The saved PO discount is applied automatically; the resulting pre-tax net base-unit cost completes any linked GRN and lot without changing stock quantities.</p>
             </>
           ) : <div className="grid min-h-[28rem] place-items-center text-center"><div><CircleDollarSign className="mx-auto h-9 w-9 text-[var(--ink-4)]" /><b className="mt-3 block">Choose a cost-pending PO</b><p className="mt-1 text-sm text-[var(--ink-4)]">Its received and not-yet-received missing-cost lines will load here.</p></div></div>}

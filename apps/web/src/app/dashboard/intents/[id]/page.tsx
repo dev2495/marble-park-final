@@ -1,6 +1,7 @@
 "use client";
 
 import { gql, useApolloClient, useMutation, useQuery } from "@apollo/client";
+import { isStone } from "@/lib/stone";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -30,10 +31,9 @@ import { useBusyAction } from "@/hooks/use-busy-action";
 import { useUnsavedChanges } from "@/hooks/use-unsaved-changes";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { EmptyState } from "@/components/ui/empty-state";
-import { Field } from "@/components/ui/field";
 import { Skeleton } from "@/components/ui/skeleton";
 import { StatusPill } from "@/components/ui/status-pill";
-import { Textarea } from "@/components/ui/textarea";
+import { ReasonPicker } from "@/components/reasons/reason-picker";
 
 const INTENT = gql`
   query Intent($id: ID!) {
@@ -122,6 +122,8 @@ type Row = {
   piecesPerPack?: number;
   requestedArea?: number;
   wastagePercent?: number;
+  /** Set for stone: asked for in sq ft with two decimals, never rounded up to boxes. */
+  baseUom?: string;
 };
 
 const AREA_SUGGESTIONS = [
@@ -177,7 +179,7 @@ function money(n: number) {
 
 function isAreaPriced(row: Row) {
   return (
-    ["SQFT", "SQM", "M2"].includes(
+    !isStone(row) && ["SQFT", "SQM", "M2"].includes(
       String(row.pricingUom || "").toUpperCase(),
     ) && Number(row.coveragePerPack || 0) > 0
   );
@@ -186,7 +188,7 @@ function isAreaPriced(row: Row) {
 function rowPricingQuantity(row: Row) {
   if (isAreaPriced(row))
     return Number(row.qty || 0) * Number(row.coveragePerPack || 0);
-  if (row.rateBasis === "PIECE")
+  if (row.rateBasis === "PIECE" && !isStone(row))
     return Number(row.qty || 0) * Number(row.piecesPerPack || 1);
   return Number(row.qty || 0);
 }
@@ -269,6 +271,7 @@ export default function IntentDetailPage() {
         coveragePerPack: Number(r.coveragePerPack || 0),
         piecesPerPack: Number(r.piecesPerPack || r.pcsPerBox || 1),
         requestedArea: Number(r.requestedArea || 0),
+        baseUom: r.baseUom,
         // Wastage is no longer counted on intents.
         wastagePercent: 0,
       }),
@@ -367,7 +370,7 @@ export default function IntentDetailPage() {
     const map = new Map<string, { qty: number; rooms: string[]; unit: string }>();
     for (const row of rows) {
       if (!row.productId) continue;
-      const entry = map.get(row.productId) || { qty: 0, rooms: [], unit: String(row.unit || "PC") };
+      const entry = map.get(row.productId) || { qty: 0, rooms: [], unit: isStone(row) ? "sq ft" : String(row.unit || "PC") };
       entry.qty += Number(row.qty || 0);
       entry.rooms.push(String(row.area || "General Selection"));
       map.set(row.productId, entry);
@@ -487,6 +490,7 @@ export default function IntentDetailPage() {
         piecesPerPack: String(product.category || "").toLowerCase() === "tiles" ? tileStockUnitGeometry(product).piecesPerUnit : Number(product.piecesPerPack || 1),
         requestedArea: 0,
         wastagePercent: 0,
+        baseUom: isStone(product) ? product.baseUom : undefined,
       }];
     });
     setDirty(true);
@@ -535,7 +539,7 @@ export default function IntentDetailPage() {
     await generate({ variables: { intentId: id, note: "Generated from intent editor" } });
   });
   const doCancel = () => guarded("cancel", async () => {
-    await cancelIntent({ variables: { id, reason: cancelReason.trim() } });
+    await cancelIntent({ variables: { id, reason: cancelReason } });
     setConfirm("");
     setCancelReason("");
   });
@@ -810,7 +814,7 @@ export default function IntentDetailPage() {
                         </div>
                         <div>
                           <label htmlFor={`intent-qty-${flatIdx}`} className="text-xs font-bold uppercase tracking-widest text-[var(--ink-5)]">
-                            Qty
+                            {isStone(row) ? "Sq ft" : "Qty"}
                           </label>
                           {isAreaPriced(row) ? (
                             <div className="space-y-1">
@@ -836,9 +840,10 @@ export default function IntentDetailPage() {
                             <Input
                               id={`intent-qty-${flatIdx}`}
                               type="number"
-                              min="1"
+                              min={isStone(row) ? "0.01" : "1"}
+                              step={isStone(row) ? "0.01" : "1"}
                               data-needs-value
-                              placeholder="Enter qty"
+                              placeholder={isStone(row) ? "Enter sq ft" : "Enter qty"}
                               value={emptyWhenZero(row.qty)}
                               onChange={(e) =>
                                 updateRow(flatIdx, {
@@ -1017,12 +1022,10 @@ export default function IntentDetailPage() {
         cancelLabel="Keep intent"
         tone="danger"
         busy={busyAction.isBusy("cancel")}
-        confirmDisabled={!cancelReason.trim()}
+        confirmDisabled={!cancelReason}
         onConfirm={doCancel}
       >
-        <Field label="Reason for cancelling" htmlFor="intent-cancel-reason" required hint="Kept in the intent history.">
-          <Textarea id="intent-cancel-reason" rows={3} value={cancelReason} onChange={(e) => setCancelReason(e.target.value)} placeholder="Why is this intent being cancelled?" />
-        </Field>
+        <ReasonPicker use="request_cancel" label="Why is it cancelled?" onChange={setCancelReason} />
       </ConfirmDialog>
       <ConfirmDialog
         open={confirm === "release"}

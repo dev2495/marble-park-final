@@ -48,6 +48,24 @@ export interface Session {
   gqlRaw(query: string, variables?: Record<string, any>): Promise<{ data: any; errors?: any[]; status: number }>;
 }
 
+/**
+ * Receiving asks two questions the older specs are not about: the shade of a tile and why pieces came
+ * damaged. A row that does not mention them gets the plain answers here ("No shade on the box", "Broken in
+ * transit"). A spec about shades or damage sends `shade`, `shadeNotMarked` or `damageReason` itself, even
+ * as '' to test the refusal, and is left alone.
+ */
+function answerReceivingQuestions(query: string, variables: Record<string, any>): Record<string, any> {
+  if (!/\b(receivePurchaseOrder|createManualGoodsReceipt)\(/.test(query) || typeof variables.input?.lines !== 'string') return variables;
+  const rows = JSON.parse(variables.input.lines);
+  if (!Array.isArray(rows)) return variables;
+  const answered = rows.map((row: any) => ({
+    ...(row.shade === undefined && row.shadeNotMarked === undefined ? { shadeNotMarked: true } : {}),
+    ...(Number(row.damagedQuantity) > 0 && row.damageReason === undefined ? { damageReason: 'Broken in transit' } : {}),
+    ...row,
+  }));
+  return { ...variables, input: { ...variables.input, lines: JSON.stringify(answered) } };
+}
+
 export class Harness {
   prisma!: PrismaClient;
   app!: INestApplication;
@@ -92,7 +110,7 @@ export class Harness {
     const token: string = login.data.login.token;
     const server = this.app.getHttpServer();
     const raw = async (query: string, variables: Record<string, any> = {}) => {
-      const res = await request(server).post('/graphql').set('authorization', `Bearer ${token}`).send({ query, variables });
+      const res = await request(server).post('/graphql').set('authorization', `Bearer ${token}`).send({ query, variables: answerReceivingQuestions(query, variables) });
       return { data: res.body?.data, errors: res.body?.errors as any[] | undefined, status: res.status };
     };
     const session: Session = {
@@ -272,14 +290,15 @@ export class World {
 
   async receipt(o: { amount: number; salesOrderId?: string; salesInvoiceId?: string; mode?: string }) {
     return (await this.s.gql(`mutation($input: CustomerPaymentInput!) { recordCustomerPayment(input: $input) }`, {
-      input: { customerId: this.customer.id, salesOrderId: o.salesOrderId, salesInvoiceId: o.salesInvoiceId, paymentMode: o.mode || 'upi', amount: o.amount, autoAllocate: true, idempotencyKey: `HT-PAY-${stamp()}` },
+      input: { customerId: this.customer.id, salesOrderId: o.salesOrderId, salesInvoiceId: o.salesInvoiceId, paymentMode: o.mode || 'upi', reference: o.mode === 'cash' ? undefined : `HT-REF-${stamp()}`, amount: o.amount, autoAllocate: true, idempotencyKey: `HT-PAY-${stamp()}` },
     })).recordCustomerPayment;
   }
 
   /** Customer return of dispatched goods. */
   async returnGoods(o: { challanId: string; salesOrderId: string; qty: number; refundAmount?: number; refundMode?: string }) {
-    const line = await this.prisma.dispatchLine.findFirst({ where: { challanId: o.challanId } });
-    if (!line) throw new Error('Challan has no dispatch line');
+    // What the customer kept; after a part delivery the slip also has a row for what came back.
+    const line = await this.prisma.dispatchLine.findFirst({ where: { challanId: o.challanId, status: 'delivered' } });
+    if (!line) throw new Error('Challan has no delivered line');
     return (await this.s.gql(`mutation($input: ReturnOrderInput!) { createReturnOrder(input: $input) }`, {
       input: {
         salesOrderId: o.salesOrderId, challanId: o.challanId, customerId: this.customer.id, locationId: this.location.id, reason: 'Harness return',

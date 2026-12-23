@@ -6,7 +6,7 @@ import {
   Bath, Building2, Check, CheckCircle2, FileText, Globe2,
   ImagePlus, Landmark, LifeBuoy, Loader2, MapPin, Pencil, PlusCircle, Save, ShieldCheck, SlidersHorizontal,
   Upload, Warehouse, BellRing, Layers3, LockKeyhole,
-  QrCode,
+  QrCode, Truck,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -76,6 +76,11 @@ const defaults = {
   documentNumberingPeriod: 'calendar',
   invoiceGstSplitEnabled: false,
   quoteExpiryEnabled: false,
+  confirmSalesNonCash: false,
+  mixedShadeOwnerOnly: false,
+  showBalanceOnSlip: true,
+  ewayReminderValue: 50000,
+  stoneWastageLimit: 5,
   approvalDiscountThreshold: 15,
   quoteBrandSelectionMode: 'all',
   quoteBrandIds: [],
@@ -247,6 +252,11 @@ export default function SettingsPage() {
           documentNumberingPeriod: form.documentNumberingPeriod === 'financial' ? 'financial' : 'calendar',
           invoiceGstSplitEnabled: form.invoiceGstSplitEnabled === true,
           quoteExpiryEnabled: form.quoteExpiryEnabled === true,
+          confirmSalesNonCash: form.confirmSalesNonCash === true,
+          mixedShadeOwnerOnly: form.mixedShadeOwnerOnly === true,
+          showBalanceOnSlip: form.showBalanceOnSlip !== false,
+          ewayReminderValue: Number(form.ewayReminderValue ?? 50000),
+          stoneWastageLimit: Number(form.stoneWastageLimit ?? 5),
           approvalDiscountThreshold: Number(form.approvalDiscountThreshold || defaults.approvalDiscountThreshold),
           quoteBrandSelectionMode: form.quoteBrandSelectionMode || 'all',
           quoteBrandIds: Array.isArray(form.quoteBrandIds) ? form.quoteBrandIds : [],
@@ -511,6 +521,34 @@ export default function SettingsPage() {
         </div>
 
         <div className="mp-panel p-5 lg:p-6 xl:col-span-2">
+          <div className="flex items-center gap-3"><div className="grid h-11 w-11 place-items-center rounded-r3 bg-[var(--brand-50)] text-[var(--brand-700)]"><Truck className="h-5 w-5" /></div><div><h2 className="text-2xl font-semibold tracking-tight text-[var(--ink)]">Payments, dispatch and stone</h2><p className="text-sm text-[var(--ink-4)]">Cash taken by sales always waits until the office confirms it.</p></div></div>
+          <div className="mt-5 grid gap-4 md:grid-cols-3">
+            <label className="flex items-start gap-3 rounded-md border border-[var(--line)] p-4">
+              <input type="checkbox" className="mt-1 h-5 w-5 accent-[#9d2a24]" checked={form.confirmSalesNonCash === true} onChange={(e) => setForm({ ...form, confirmSalesNonCash: e.target.checked })} />
+              <span><span className="block font-semibold text-[var(--ink)]">Office also confirms UPI, NEFT, cheque and card</span><span className="block text-xs leading-5 text-[var(--ink-4)]">When a salesperson enters one of these, it waits for the office like cash does. Off means it counts at once.</span></span>
+            </label>
+            <label className="flex items-start gap-3 rounded-md border border-[var(--line)] p-4">
+              <input type="checkbox" className="mt-1 h-5 w-5 accent-[#9d2a24]" checked={form.mixedShadeOwnerOnly === true} onChange={(e) => setForm({ ...form, mixedShadeOwnerOnly: e.target.checked })} />
+              <span><span className="block font-semibold text-[var(--ink)]">Only an owner can send mixed shades</span><span className="block text-xs leading-5 text-[var(--ink-4)]">When two shades of one item go to a customer, staff must ask an owner or admin. Off means staff choose a reason and send.</span></span>
+            </label>
+            <label className="flex items-start gap-3 rounded-md border border-[var(--line)] p-4">
+              <input type="checkbox" className="mt-1 h-5 w-5 accent-[#9d2a24]" checked={form.showBalanceOnSlip !== false} onChange={(e) => setForm({ ...form, showBalanceOnSlip: e.target.checked })} />
+              <span><span className="block font-semibold text-[var(--ink)]">Print the money still to pay on the dispatch slip</span><span className="block text-xs leading-5 text-[var(--ink-4)]">Helps the driver collect it. Turn off if the amount should not be seen on the slip.</span></span>
+            </label>
+            <label className="block rounded-md border border-[var(--line)] p-4">
+              <span className="block font-semibold text-[var(--ink)]">Remind about an e-way bill above (₹)</span>
+              <Input type="number" min={0} step={1000} value={form.ewayReminderValue ?? ''} onChange={(e) => setForm({ ...form, ewayReminderValue: e.target.value })} className="mt-2 h-11" />
+              <span className="mt-2 block text-xs leading-5 text-[var(--ink-4)]">Shown on a slip whose goods are worth more and that has no e-way bill number. 0 turns it off. Ask your accountant for the right figure.</span>
+            </label>
+            <label className="block rounded-md border border-[var(--line)] p-4">
+              <span className="block font-semibold text-[var(--ink)]">Stone wastage allowed (%)</span>
+              <Input type="number" min={0} max={100} step={0.5} value={form.stoneWastageLimit ?? ''} onChange={(e) => setForm({ ...form, stoneWastageLimit: e.target.value })} className="mt-2 h-11" />
+              <span className="mt-2 block text-xs leading-5 text-[var(--ink-4)]">When a count finds less stone than this allows, an owner must approve it.</span>
+            </label>
+          </div>
+        </div>
+
+        <div className="mp-panel p-5 lg:p-6 xl:col-span-2">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-3">
               <div className="grid h-11 w-11 place-items-center rounded-r3 bg-sky-50 text-sky-800"><QrCode className="h-5 w-5" /></div>
@@ -649,7 +687,7 @@ export default function SettingsPage() {
               </div>
             </div>
           </div>
-          <div className="grid gap-3 p-4 lg:grid-cols-2">
+          <div className="grid grid-cols-1 gap-3 p-4 lg:grid-cols-2">
             {locations.map((location) => (
               <button
                 key={location.id}

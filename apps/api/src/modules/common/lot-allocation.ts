@@ -1,6 +1,7 @@
 import { BadRequestException } from '@nestjs/common';
 import { ulid } from 'ulid';
 import { applyLotStockPostingTx } from './lot-stock-posting';
+import { cleanShade } from './shade';
 
 /**
  * A location whose stock may be promised to an order. Stock in transit between
@@ -35,6 +36,36 @@ export async function reservableLotQuantityTx(tx: any, productId: string): Promi
   return Math.max(0, Number(result?._sum?.available || 0));
 }
 
+/**
+ * The order batches are taken in, so one line gets one shade when that is possible. `balances` come
+ * oldest first. A shade the line already holds (or was sent) goes first; then one shade that covers
+ * everything still needed, the one with the oldest stock; else oldest first across shades. Batches
+ * with no shade written count as one group, so an item without shades keeps its plain oldest-first order.
+ */
+async function oneShadeFirstTx(tx: any, balances: any[], quantity: number, salesOrderLineId: string, alsoHeld: any[] = []): Promise<any[]> {
+  const groups = new Map<string, any[]>();
+  for (const row of balances) {
+    const shade = cleanShade(row.lot?.shade) || '';
+    groups.set(shade, [...(groups.get(shade) || []), row]);
+  }
+  if (groups.size < 2) return balances;
+  const free = (rows: any[]) => rows.reduce((sum, row) => sum + Number(row.available || 0), 0);
+  // Groups keep the order of their oldest batch.
+  const covering = (rows: any[][], need: number) => rows.find((group) => free(group) >= need);
+
+  const held = await tx.lotReservation.findMany({
+    where: { salesOrderLineId, status: { in: ['reserved', 'dispatched'] } }, select: { lot: { select: { shade: true } } },
+  });
+  const heldShades = new Set([...held, ...alsoHeld].map((row: any) => cleanShade(row.lot?.shade) || ''));
+  const same = Array.from(groups.entries()).filter(([shade]) => heldShades.has(shade)).map(([, rows]) => rows);
+  const sameEnough = covering(same, quantity);
+  if (sameEnough) return sameEnough;
+  const first = balances.filter((row) => same.some((group) => group.includes(row)));
+  const others = Array.from(groups.values()).filter((group) => !same.includes(group));
+  const rest = covering(others, quantity - free(first)) || balances.filter((row) => !first.includes(row));
+  return [...first, ...rest];
+}
+
 export async function reserveAvailableLotsTx(tx: any, args: {
   reservationId: string;
   salesOrderLineId: string;
@@ -43,6 +74,8 @@ export async function reserveAvailableLotsTx(tx: any, args: {
   actorUserId: string;
   quoteId?: string | null;
   orderNumber: string;
+  /** Batches in the seller's hand (a counter sale): exactly these are held first; only what is left over follows the usual choice. */
+  batches?: Array<{ lotId: string; quantity: number }>;
 }) {
   const quantity = Math.trunc(Number(args.quantity || 0));
   if (quantity <= 0) return [];
@@ -60,11 +93,33 @@ export async function reserveAvailableLotsTx(tx: any, args: {
   const available = balances.reduce((sum: number, row: any) => sum + Number(row.available || 0), 0);
   if (available < quantity) throw new BadRequestException(`Only ${available} units remain available for lot allocation`);
 
+  // What to take from each batch and place, worked out before anything is posted: one posting for each.
+  const plan = new Map<any, number>();
+  const take = (rows: any[], wanted: number) => {
+    let left = wanted;
+    for (const row of rows) {
+      const quantityHere = Math.min(left, Number(row.available || 0) - (plan.get(row) || 0));
+      if (quantityHere <= 0) continue;
+      plan.set(row, (plan.get(row) || 0) + quantityHere);
+      left -= quantityHere;
+    }
+    return left;
+  };
   let remaining = quantity;
+  for (const batch of args.batches || []) {
+    if (take(balances.filter((row: any) => row.lotId === batch.lotId), batch.quantity) > 0) throw new BadRequestException('A chosen batch does not have that much free any more. Nothing was saved. Check the batch and try again.');
+    remaining -= batch.quantity;
+  }
+  if (remaining < 0) throw new BadRequestException('The batches add up to more than the quantity. Nothing was saved.');
+  if (remaining > 0) {
+    const chosen = Array.from(plan.keys());
+    // The batches in hand are counted as held, so the rest keeps to their shade when it can.
+    const rest = balances.map((row: any) => ({ ...row, available: Number(row.available || 0) - (plan.get(row) || 0) })).filter((row: any) => row.available > 0);
+    const order = await oneShadeFirstTx(tx, rest, remaining, args.salesOrderLineId, chosen);
+    take(order.map((row: any) => balances.find((own: any) => own.lotId === row.lotId && own.locationId === row.locationId)), remaining);
+  }
   const allocations: any[] = [];
-  for (const balance of balances) {
-    if (remaining <= 0) break;
-    const allocated = Math.min(remaining, Number(balance.available || 0));
+  for (const [balance, allocated] of plan) {
     await applyLotStockPostingTx(tx, {
       productId: args.productId, lotId: balance.lotId, locationId: balance.locationId,
       idempotencyKey: `reservation:${args.reservationId}:${balance.lotId}:${balance.locationId}:reserve`,
@@ -82,9 +137,22 @@ export async function reserveAvailableLotsTx(tx: any, args: {
       },
     });
     allocations.push(allocation);
-    remaining -= allocated;
   }
   return allocations;
+}
+
+/**
+ * One entry per batch and godown. An order line can hold one batch in several pieces, so what was sent
+ * may list it more than once; stock postings are keyed by batch, and a second one would be skipped as a repeat.
+ */
+export function mergeBatches<T extends { lotId?: any; locationId?: any; quantity?: any }>(rows: T[]): T[] {
+  const merged = new Map<string, T>();
+  for (const row of rows || []) {
+    const key = `${row.lotId}:${row.locationId}`;
+    const same = merged.get(key);
+    merged.set(key, { ...(same || row), quantity: Number(same?.quantity || 0) + Number(row.quantity || 0) });
+  }
+  return Array.from(merged.values());
 }
 
 export async function releaseReservedLotsTx(tx: any, args: {

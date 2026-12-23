@@ -18,10 +18,13 @@ import { useUnsavedChanges } from '@/hooks/use-unsaved-changes';
 import { Skeleton } from '@/components/ui/skeleton';
 import { StatusPill } from '@/components/ui/status-pill';
 import { HeldForList } from '../orders/_components/held-for';
+import { ReasonPicker } from '@/components/reasons/reason-picker';
+import { isStone, splitText, sqftText, stockNumber } from '@/lib/stone';
+import { LotShade, SHADE_RIGHTS, isTileProduct } from '@/components/inventory/lot-shade';
 
 const ME = gql`
   query InventoryPageMe {
-    me { id role }
+    me { id role effectivePermissions }
   }
 `;
 
@@ -49,7 +52,7 @@ const GET_LOW_STOCK = gql`
       lowStockThreshold
       reorderPoint
       isLowStock
-      product { id sku name brand category defaultNrpInclusive media }
+      product { id sku name brand category defaultNrpInclusive media baseUom unit }
       updatedAt
     }
   }
@@ -73,6 +76,9 @@ const stockFilters = [
   ['data_exception', 'Data exceptions'],
   ['missing_cost', 'Missing cost'],
 ];
+
+/** Stock of one item: "210.50 sq ft" for stone, the number otherwise. */
+const amount = (row: any, value: unknown) => (isStone(row.product) ? sqftText(value) : qty(Number(value || 0)));
 
 function money(value: number) {
   return `₹${Math.round(Number(value || 0)).toLocaleString('en-IN')}`;
@@ -118,6 +124,8 @@ export default function InventoryPage() {
   const canConfigureAlerts = meData?.me?.role === 'admin' || meData?.me?.role === 'owner';
   const canViewCost = ['admin', 'owner'].includes(meData?.me?.role || '');
   const canCorrectCost = canViewCost;
+  const canSendBack = (meData?.me?.effectivePermissions || []).includes('supplier_returns.manage');
+  const canWriteShade = SHADE_RIGHTS.some((right) => (meData?.me?.effectivePermissions || []).includes(right));
 
   const towerVariables = useMemo(() => ({
     search: deferredSearch || undefined,
@@ -184,16 +192,20 @@ export default function InventoryPage() {
       setExporting(false);
     }
     const cells = (value: unknown) => `"${String(value ?? '').replaceAll('"', '""')}"`;
-    const csv = [['SKU','Product','Brand','Category','On hand','Available','Reserved','Hold','Damaged','Cost value','Retail value'], ...allRows.map((row: any) => [row.product?.sku,row.product?.name,row.product?.brand,row.product?.category,row.onHand,row.available,row.reserved,row.hold,row.damaged,row.onHandValue,row.retailValue])].map((line) => line.map(cells).join(',')).join('\n');
+    const csv = [['SKU','Product','Brand','Category','Unit','On hand','Available','Reserved','Hold','Damaged','Cost value','Retail value'], ...allRows.map((row: any) => [row.product?.sku,row.product?.name,row.product?.brand,row.product?.category,isStone(row.product) ? 'sq ft' : row.product?.baseUom || row.product?.unit || 'PC',row.onHand,row.available,row.reserved,row.hold,row.damaged,row.onHandValue,row.retailValue])].map((line) => line.map(cells).join(',')).join('\n');
     const link = document.createElement('a'); link.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' })); link.download = 'marble-park-inventory-view.csv'; link.click(); URL.revokeObjectURL(link.href);
   };
 
+  // Stone is counted in sq ft beside the units, never added to them.
+  const stone = summary.stone || {};
+  const andStone = (value: unknown) => (Number(value || 0) ? ` · and ${sqftText(value)} of stone` : '');
+  const missingCost = Number(summary.missingCostUnits || 0) > 0 || Number(stone.missingCost || 0) > 0;
   const stats = [
-    [CircleDollarSign, 'Stock at cost', canViewCost ? money(summary.onHandValue) : 'Owner only', Number(summary.missingCostUnits || 0) ? `${qty(summary.costedUnits)} costed units · ${qty(summary.missingCostUnits)} units in ${qty(summary.zeroCostOnHand)} items have no cost` : 'every on-hand unit is costed', Number(summary.missingCostUnits || 0) ? 'text-amber-700' : 'text-emerald-700', Number(summary.missingCostUnits || 0) ? 'missing_cost' : ''],
-    [PackageCheck, 'Stock at MRP', money(summary.mrpValue), Number(summary.mrpMissingUnits || 0) ? `GST included · ${qty(summary.mrpMissingUnits)} units in ${qty(summary.mrpMissingProducts)} items have no MRP` : 'GST included · all stocked items priced', 'text-indigo-700', ''],
-    [Boxes, 'Available units', qty(summary.available), 'ready to reserve or sell', 'text-emerald-700', 'available'],
-    [Warehouse, 'Reserved units', qty(summary.reserved), 'held for open orders', 'text-blue-700', 'reserved'],
-    [PackagePlus, 'Inbound units', qty(summary.inbound), 'ordered and not received', 'text-cyan-700', ''],
+    [CircleDollarSign, 'Stock at cost', canViewCost ? money(summary.onHandValue) : 'Owner only', missingCost ? `${qty(summary.costedUnits)} costed units · ${splitText(summary.missingCostUnits, stone.missingCost)} in ${qty(summary.zeroCostOnHand)} items have no cost` : 'every on-hand unit is costed', missingCost ? 'text-amber-700' : 'text-emerald-700', missingCost ? 'missing_cost' : ''],
+    [PackageCheck, 'Stock at MRP', money(summary.mrpValue), Number(summary.mrpMissingUnits || 0) || Number(stone.mrpMissing || 0) ? `GST included · ${splitText(summary.mrpMissingUnits, stone.mrpMissing)} in ${qty(summary.mrpMissingProducts)} items have no MRP` : 'GST included · all stocked items priced', 'text-indigo-700', ''],
+    [Boxes, 'Available units', qty(summary.available), `ready to reserve or sell${andStone(stone.available)}`, 'text-emerald-700', 'available'],
+    [Warehouse, 'Reserved units', qty(summary.reserved), `held for open orders${andStone(stone.reserved)}`, 'text-blue-700', 'reserved'],
+    [PackagePlus, 'Inbound units', qty(summary.inbound), `ordered and not received${andStone(stone.inbound)}`, 'text-cyan-700', ''],
     [PackageOpen, 'Out of stock', qty(summary.outOfStock), 'balances needing action', 'text-amber-700', 'out_of_stock'],
     [AlertTriangle, 'Low-stock SKUs', qty(summary.lowStock), 'at or below threshold', 'text-red-700', 'low_stock'],
     [AlertTriangle, 'Items missing cost', qty(summary.zeroCostOnHand), Number(summary.zeroCostOnHand || 0) ? 'tap to list them · record cost per lot' : 'nothing missing', Number(summary.zeroCostOnHand || 0) ? 'text-rose-700' : 'text-emerald-700', 'missing_cost'],
@@ -248,7 +260,7 @@ export default function InventoryPage() {
             <table className="mp-table-skin w-full min-w-[760px] text-left">
               <thead className="text-xs font-medium uppercase tracking-widest text-red-800/80"><tr><th className="px-3 py-2">Product</th><th className="px-3 py-2 text-center">Available</th><th className="px-3 py-2 text-center">Threshold</th><th className="px-3 py-2 text-center">Reorder point</th><th className="px-3 py-2 text-right">Updated</th></tr></thead>
               <tbody className="divide-y divide-red-200/60">
-                {lowStockRows.map((row: any) => <tr key={row.id} className="text-sm"><td className="px-3 py-2"><div className="font-semibold text-[var(--ink)]">{row.product?.name}</div><div className="text-xs font-medium uppercase tracking-wider text-[var(--ink-4)]">{row.product?.sku} · {row.product?.brand}</div></td><td className="px-3 py-2 text-center"><span className="rounded-full bg-red-200/80 px-3 py-1 text-sm font-black text-red-900 dark:bg-red-500/25 dark:text-red-200">{qty(row.available)}</span></td><td className="px-3 py-2 text-center font-black text-blue-800">{qty(row.lowStockThreshold)}</td><td className="px-3 py-2 text-center font-black text-blue-800">{row.reorderPoint == null ? '—' : qty(row.reorderPoint)}</td><td className="px-3 py-2 text-right text-xs font-bold text-[var(--ink-4)]">{row.updatedAt ? new Date(row.updatedAt).toLocaleDateString('en-IN') : '—'}</td></tr>)}
+                {lowStockRows.map((row: any) => <tr key={row.id} className="text-sm"><td className="px-3 py-2"><div className="font-semibold text-[var(--ink)]">{row.product?.name}</div><div className="text-xs font-medium uppercase tracking-wider text-[var(--ink-4)]">{row.product?.sku} · {row.product?.brand}</div></td><td className="px-3 py-2 text-center"><span className="rounded-full bg-red-200/80 px-3 py-1 text-sm font-black text-red-900 dark:bg-red-500/25 dark:text-red-200">{amount(row, row.available)}</span></td><td className="px-3 py-2 text-center font-black text-blue-800">{amount(row, row.lowStockThreshold)}</td><td className="px-3 py-2 text-center font-black text-blue-800">{row.reorderPoint == null ? '—' : amount(row, row.reorderPoint)}</td><td className="px-3 py-2 text-right text-xs font-bold text-[var(--ink-4)]">{row.updatedAt ? new Date(row.updatedAt).toLocaleDateString('en-IN') : '—'}</td></tr>)}
               </tbody>
             </table>
           </div>
@@ -287,11 +299,11 @@ export default function InventoryPage() {
           {!loading && !compositeError && !rows.length ? <div className="p-12 text-center"><Boxes className="mx-auto h-8 w-8 text-[var(--brand-600)]" /><p className="mt-3 font-black text-[var(--ink)]">No inventory balances match this view.</p><p className="mt-1 text-sm font-semibold text-[var(--ink-4)]">Clear a filter or add the first Product Master SKU.</p></div> : null}
           {rows.map((row: any) => <article key={row.id} className="p-5">
             <div className="grid gap-4 lg:grid-cols-[1.5fr_0.85fr_0.65fr_0.65fr_0.65fr_0.9fr_0.9fr] lg:items-center">
-            <div className="flex min-w-0 items-center gap-3"><ProductImageFrame src={productImage(row.product)} alt={row.product?.name || 'Product'} className="h-14 w-14 shrink-0 rounded-2xl" imageClassName="p-1" /><div className="min-w-0"><p className="truncate text-sm font-black text-[var(--ink)]">{row.product?.name || 'Unnamed product'}</p><p className="truncate text-xs font-bold uppercase tracking-wider text-[var(--ink-4)]">{row.product?.sku || 'No SKU'} · {row.product?.brand || 'Unbranded'}</p><p className="mt-1 text-xs font-semibold text-[var(--ink-5)]">{row.product?.category || 'Uncategorised'} · {row.product?.unit || 'PC'}</p></div></div>
+            <div className="flex min-w-0 items-center gap-3"><ProductImageFrame src={productImage(row.product)} alt={row.product?.name || 'Product'} className="h-14 w-14 shrink-0 rounded-2xl" imageClassName="p-1" /><div className="min-w-0"><p className="truncate text-sm font-black text-[var(--ink)]">{row.product?.name || 'Unnamed product'}</p><p className="truncate text-xs font-bold uppercase tracking-wider text-[var(--ink-4)]">{row.product?.sku || 'No SKU'} · {row.product?.brand || 'Unbranded'}</p><p className="mt-1 text-xs font-semibold text-[var(--ink-5)]">{row.product?.category || 'Uncategorised'} · {isStone(row.product) ? 'sq ft' : row.product?.unit || 'PC'}</p></div></div>
             <div><StatusPill tone={row.stockState === 'available' ? 'success' : row.stockState === 'reserved' ? 'info' : row.stockState === 'low_stock' ? 'warning' : row.stockState === 'not_stocked' ? 'neutral' : 'danger'}>{row.stockState === 'not_stocked' ? 'Never stocked' : label(row.stockState)}</StatusPill><p className="mt-2 text-xs font-bold uppercase tracking-wider text-[var(--ink-5)]">Updated {row.updatedAt ? new Date(row.updatedAt).toLocaleDateString('en-IN') : '—'}</p></div>
-            <div className="text-left lg:text-center"><span className="text-lg font-black text-[var(--ink)]">{qty(row.onHand)}</span><p className="text-xs font-bold uppercase text-[var(--ink-5)]">units</p></div>
-            <div className="text-left lg:text-center"><span className="text-lg font-black text-emerald-700">{qty(row.available)}</span><p className="text-xs font-bold uppercase text-[var(--ink-5)]">ready</p></div>
-            <div className="text-left lg:text-center"><span className="text-lg font-black text-blue-700">{qty(row.reserved)}</span><p className="text-xs font-bold uppercase text-[var(--ink-5)]">held</p></div>
+            <div className="text-left lg:text-center"><span className="text-lg font-black text-[var(--ink)]">{stockNumber(row.onHand, row.product)}</span><p className="text-xs font-bold uppercase text-[var(--ink-5)]">{isStone(row.product) ? 'sq ft' : 'units'}</p></div>
+            <div className="text-left lg:text-center"><span className="text-lg font-black text-emerald-700">{stockNumber(row.available, row.product)}</span><p className="text-xs font-bold uppercase text-[var(--ink-5)]">ready</p></div>
+            <div className="text-left lg:text-center"><span className="text-lg font-black text-blue-700">{stockNumber(row.reserved, row.product)}</span><p className="text-xs font-bold uppercase text-[var(--ink-5)]">held</p></div>
             <div className="text-left lg:text-right"><p className="text-sm font-black text-[var(--ink)]">{money(row.onHandValue)}</p><p className="text-xs font-bold uppercase tracking-wider text-[var(--ink-5)]">cost basis</p></div>
             <div className="text-left lg:text-right"><p className="text-sm font-black text-[var(--ink)]">{money(row.retailValue)}</p><p className="text-xs font-bold uppercase tracking-wider text-[var(--ink-5)]">list-rate basis</p></div>
             </div>
@@ -299,7 +311,7 @@ export default function InventoryPage() {
               <div className="flex flex-wrap gap-2">{(row.completenessCodes || []).map((code: string) => <span key={code} className="rounded-lg bg-amber-50 px-2 py-1 text-xs font-black text-amber-900">{label(code)}</span>)}</div>
               <button type="button" aria-expanded={Boolean(expanded[row.id])} onClick={() => setExpanded((current) => ({ ...current, [row.id]: !current[row.id] }))} className="inline-flex items-center text-xs font-black uppercase text-[var(--brand-700)]">{row.lots?.length || 0} lot(s)<ChevronDown className={`ml-1 h-4 w-4 transition ${expanded[row.id] ? 'rotate-180' : ''}`} /></button>
             </div>
-            {expanded[row.id] ? <div className="mt-3 grid gap-2 md:grid-cols-2 xl:grid-cols-3">{(row.lots || []).map((lot: any) => <div key={lot.id} className="rounded-xl border border-[var(--line)] bg-[var(--muted)] p-3"><div className="flex justify-between gap-2"><p className="text-xs font-black text-[var(--ink)]">{lot.lotNumber}</p><span className="text-xs font-black uppercase text-[var(--ink-4)]">{statusLabel(lot.qualityStatus)}</span></div><p className="mt-1 text-xs font-semibold text-[var(--ink-5)]">Received {lot.receivedAt ? new Date(lot.receivedAt).toLocaleDateString('en-IN') : '—'}{canViewCost ? ` · Cost ${money(lot.unitCost)}` : ''}</p>{(lot.locations || []).map((place: any) => <div key={place.id} className="mt-2 flex justify-between border-t border-[var(--line)] pt-2 text-xs"><span className="font-bold">{place.locationName || place.locationCode}</span><span className="font-black">{qty(place.available)} available · {qty(place.reserved)} reserved</span></div>)}{Number(lot.unitCost || 0) <= 0 && canCorrectCost ? (costEditorLotId === lot.id ? <div className="mt-3 space-y-2 border-t border-amber-200 pt-3"><input aria-label="Corrected unit cost" type="number" min="0.01" step="0.01" value={costCorrection.unitCost} onChange={(event) => setCostCorrection({ ...costCorrection, unitCost: event.target.value })} placeholder="Verified unit cost ₹" data-needs-value className="h-9 w-full rounded-lg border border-amber-300 bg-white px-3 text-xs"/><input aria-label="Cost correction reason" value={costCorrection.reason} onChange={(event) => setCostCorrection({ ...costCorrection, reason: event.target.value })} placeholder="Source document / correction reason" className="h-9 w-full rounded-lg border border-amber-300 bg-white px-3 text-xs"/><div className="flex gap-2"><button type="button" disabled={costCorrectionState.loading || isBusy('lot-cost') || Number(costCorrection.unitCost) <= 0 || costCorrection.reason.trim().length < 8} onClick={() => void runBusy('lot-cost', () => correctMissingCost({ variables: { id: lot.id, unitCost: Number(costCorrection.unitCost), reason: costCorrection.reason.trim() } }))} className="rounded-lg bg-amber-800 px-3 py-2 text-xs font-black uppercase text-white disabled:opacity-40">Save verified cost</button><button type="button" onClick={() => setCostEditorLotId('')} className="text-xs font-black uppercase text-[var(--ink-4)]">Cancel</button></div></div> : <button type="button" onClick={() => { setCostEditorLotId(lot.id); setCostCorrection({ unitCost: '', reason: '' }); }} className="mt-3 text-xs font-black uppercase text-amber-800 underline">Record missing cost</button>) : null}</div>)}</div> : null}
+            {expanded[row.id] ? <div className="mt-3 grid gap-2 md:grid-cols-2 xl:grid-cols-3">{(row.lots || []).map((lot: any) => <div key={lot.id} className="rounded-xl border border-[var(--line)] bg-[var(--muted)] p-3"><div className="flex justify-between gap-2"><p className="text-xs font-black text-[var(--ink)]">{lot.lotNumber}</p><span className="text-xs font-black uppercase text-[var(--ink-4)]">{statusLabel(lot.qualityStatus)}</span></div><p className="mt-1 text-xs font-semibold text-[var(--ink-5)]">Received {lot.receivedAt ? new Date(lot.receivedAt).toLocaleDateString('en-IN') : '—'}{canViewCost ? ` · Cost ${isStone(row.product) ? `₹${Number(lot.unitCost || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 })} per sq ft` : money(lot.unitCost)}` : ''}</p>{isTileProduct(row.product) ? <LotShade lot={lot} canEdit={canWriteShade} onSaved={() => refetch()} /> : null}{(lot.locations || []).map((place: any) => <div key={place.id} className="mt-2 flex justify-between border-t border-[var(--line)] pt-2 text-xs"><span className="font-bold">{place.locationName || place.locationCode}</span><span className="font-black">{amount(row, place.available)} available · {amount(row, place.reserved)} reserved{Number(place.hold) ? ` · ${amount(row, place.hold)} on hold` : ''}{Number(place.damaged) ? ` · ${amount(row, place.damaged)} damaged` : ''}</span></div>)}{canSendBack && (lot.locations || []).some((place: any) => Number(place.available) + Number(place.hold) + Number(place.damaged) > 0) ? <Link href={`/dashboard/supplier-returns?lot=${lot.id}`} aria-label={`Send batch ${lot.lotNumber} back to the supplier`} className="mt-1 mr-4 inline-flex min-h-11 items-center text-[13px] font-semibold text-[var(--brand-700)] underline underline-offset-2">Send back to supplier</Link> : null}{Number(lot.unitCost || 0) <= 0 && canCorrectCost ? (costEditorLotId === lot.id ? <div className="mt-3 space-y-2 border-t border-amber-200 pt-3"><input aria-label="Corrected unit cost" type="number" min="0.01" step="0.01" value={costCorrection.unitCost} onChange={(event) => setCostCorrection({ ...costCorrection, unitCost: event.target.value })} placeholder={isStone(row.product) ? 'Cost per sq ft ₹' : 'Verified unit cost ₹'} data-needs-value className="h-9 w-full rounded-lg border border-amber-300 bg-white px-3 text-xs"/><ReasonPicker use="cost_fix" label="Why is the cost added now?" onChange={(reason) => setCostCorrection((current) => ({ ...current, reason }))} /><div className="flex gap-2"><button type="button" disabled={costCorrectionState.loading || isBusy('lot-cost') || Number(costCorrection.unitCost) <= 0 || !costCorrection.reason} onClick={() => void runBusy('lot-cost', () => correctMissingCost({ variables: { id: lot.id, unitCost: Number(costCorrection.unitCost), reason: costCorrection.reason } }))} className="rounded-lg bg-amber-800 px-3 py-2 text-xs font-black uppercase text-white disabled:opacity-40">Save verified cost</button><button type="button" onClick={() => setCostEditorLotId('')} className="text-xs font-black uppercase text-[var(--ink-4)]">Cancel</button></div></div> : <button type="button" onClick={() => { setCostEditorLotId(lot.id); setCostCorrection({ unitCost: '', reason: '' }); }} className="mt-3 text-xs font-black uppercase text-amber-800 underline">Record missing cost</button>) : null}</div>)}</div> : null}
             {expanded[row.id] && Number(row.reserved || 0) > 0 ? <HeldForList productId={row.product?.id || row.productId} /> : null}
           </article>)}
         </div>
