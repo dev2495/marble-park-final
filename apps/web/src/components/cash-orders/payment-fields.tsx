@@ -37,10 +37,10 @@ export function paymentOutcome(rules: PaymentRules | null, mode: string) {
   return 'The date, amount and reference can be corrected later. Every change is kept.';
 }
 
-export function paymentButton(rules: PaymentRules | null, mode: string, amount: number) {
+export function paymentButton(rules: PaymentRules | null, mode: string, amount: number, what = 'payment') {
   const value = amount > 0 ? ` ${exactRupees(amount)}` : '';
   if (paymentWaits(rules, mode)) return `Send${value} to the office to confirm`;
-  return mode === 'cash' ? `I have the cash, save${value}` : `Save payment${value}`;
+  return mode === 'cash' ? `I have the cash, save${value}` : `Save ${what}${value}`;
 }
 
 /** The first thing wrong with the form, or ''. */
@@ -102,12 +102,12 @@ export function PaymentFields({ value, onChange, without, amountLabel = 'Amount 
  * An advance typed while an order is being made. Only the amount is asked first; how it was paid, the
  * day and the reference follow once there is an amount, with what will happen to it.
  */
-export function AdvanceFields({ value, onChange, rules, max, disabled }: { value: PaymentDraft; onChange: (next: PaymentDraft) => void; rules: PaymentRules | null; max: number; disabled?: boolean }) {
+export function AdvanceFields({ value, onChange, rules, max, disabled, label = 'Advance received now (₹)' }: { label?: string; value: PaymentDraft; onChange: (next: PaymentDraft) => void; rules: PaymentRules | null; max: number; disabled?: boolean }) {
   const amount = Number(value.amount || 0);
   if (rules && !rules.canRecord) return <p className="rounded-lg bg-[var(--bg-soft)] px-3 py-2 text-sm text-[var(--ink-3)]">You can make the order without an advance. Someone who may record payments can enter it later.</p>;
   return (
     <fieldset disabled={disabled} className="min-w-0 stack-4">
-      <Field label="Advance received now (₹)" hint="Leave it empty if nothing was paid." error={amount > max + 0.001 ? `More than the order total (${exactRupees(max)}).` : undefined}>
+      <Field label={label} hint="Leave it empty if nothing was paid." error={amount > max + 0.001 ? `More than what is left to pay (${exactRupees(max)}).` : undefined}>
         <Input type="number" inputMode="decimal" min={0} step="0.01" value={value.amount} onChange={(event) => onChange({ ...value, amount: event.target.value })} className="h-11 tabular-nums" />
       </Field>
       {amount > 0 ? <>

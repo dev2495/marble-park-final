@@ -107,7 +107,13 @@ export class ReceivablesResolver {
     const payment = await this.receivables.customerPayment(id);
     if (!hasPermission(user, 'payments.manage') && !hasPermission(user, 'payments.confirm_cash')) {
       const order = payment.salesOrderId ? await this.prisma.salesOrder.findUnique({ where: { id: payment.salesOrderId }, select: { ownerId: true } }) : null;
-      if (order?.ownerId !== user.id) throw new ForbiddenException('This receipt is restricted');
+      // An advance has no order yet: whoever took it may print its receipt.
+      const taken = !payment.salesOrderId && [payment.createdBy, (payment.metadata as any)?.cashRequest?.takenBy].includes(user.id);
+      if (order?.ownerId !== user.id && !taken) throw new ForbiddenException('This receipt is restricted');
+      // Where the rest of the money went is told only when all of it is on this person's own orders.
+      const used = (payment.story?.orderIds || []) as Array<string | null>;
+      const own = used.length ? await this.prisma.salesOrder.count({ where: { id: { in: used.filter(Boolean) as string[] }, ownerId: user.id } }) : 0;
+      if (own !== used.length) return { ...payment, story: null };
     }
     return payment;
   }

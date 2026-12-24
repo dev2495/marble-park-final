@@ -95,15 +95,16 @@ export async function loadSentDue(db: any, scope: { customerId?: string; salesOr
   return { total: total / 100, orderCount, byCustomer };
 }
 
-/** Paise the shop holds for each customer that no order needs. */
-export async function loadHeldMoney(db: any, customerIds: string[]): Promise<Map<string, number>> {
+/** Paise the shop holds for each customer that no order needs. `receiptsOnly` leaves out credit for returned goods: what an order can use as an advance. */
+export async function loadHeldMoney(db: any, customerIds: string[], receiptsOnly = false): Promise<Map<string, number>> {
   const held = new Map<string, number>();
   if (!customerIds.length) return held;
   const add = (id: string, value: number) => { if (value > 0) held.set(id, (held.get(id) || 0) + value); };
-  const [receipts, notes]: any[] = await Promise.all([
+  const [receipts, allNotes]: any[] = await Promise.all([
     db.customerPayment.findMany({ where: { customerId: { in: customerIds }, status: 'posted', unappliedAmount: { gt: 0 } }, select: { customerId: true, salesOrderId: true, unappliedAmount: true } }),
     db.creditNote.findMany({ where: { customerId: { in: customerIds }, status: 'issued', unappliedAmount: { gt: 0 } }, select: { customerId: true, salesOrderId: true, unappliedAmount: true } }),
   ]);
+  const notes: any[] = receiptsOnly ? [] : allNotes;
   // Extra paid on a live order always sits in a receipt or a credit note with money left, so these are all the orders to read.
   const orderIds = Array.from(new Set([...receipts, ...notes].map((row: any) => row.salesOrderId).filter(Boolean))) as string[];
   const orders: any[] = orderIds.length ? await db.salesOrder.findMany({ where: { id: { in: orderIds } }, select: { id: true, customerId: true, status: true } }) : [];
@@ -113,7 +114,10 @@ export async function loadHeldMoney(db: any, customerIds: string[]): Promise<Map
   for (let start = 0; start < live.length; start += CHUNK) {
     const chunk = live.slice(start, start + CHUNK);
     const money = await loadOrderMoney(db, chunk.map((row) => row.id));
-    for (const order of chunk) add(order.customerId, paise(money.get(order.id)?.extraPaid));
+    for (const order of chunk) {
+      const extra = paise(money.get(order.id)?.extraPaid);
+      add(order.customerId, receiptsOnly ? Math.min(extra, receipts.filter((row: any) => row.salesOrderId === order.id).reduce((sum: number, row: any) => sum + paise(row.unappliedAmount), 0)) : extra);
+    }
   }
   return held;
 }

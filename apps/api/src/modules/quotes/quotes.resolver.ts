@@ -298,6 +298,9 @@ export class CreateSalesOrderInput {
   @Field(() => String, { nullable: true, description: 'The day the advance came (yyyy-mm-dd), up to today. Cash is always today.' })
   advanceReceivedAt?: string;
 
+  @Field(() => Number, { nullable: true, description: 'How much of the money the customer already left with the shop to count for this order. Refused if they no longer have that much.' })
+  useAdvance?: number;
+
   @Field(() => String, { nullable: true, description: 'Bill-to of the order as JSON. Left out: copied from the quote. "null" or empty name: the customer.' })
   billTo?: string;
 
@@ -326,6 +329,7 @@ export class CreateDirectSalesOrderInput {
   @Field({ nullable: true, description: 'How the advance was paid: cash (default), upi, neft, rtgs, card, cheque, bank_transfer, other.' }) advancePaymentMode?: string;
   @Field({ nullable: true, description: 'Cheque number or UPI / UTR number of the advance. Needed for those modes.' }) advanceReference?: string;
   @Field({ nullable: true, description: 'The day the advance came (yyyy-mm-dd), up to today. Cash is always today.' }) advanceReceivedAt?: string;
+  @Field(() => Number, { nullable: true, description: 'How much of the money the customer already left with the shop to count for this order. Refused if they no longer have that much.' }) useAdvance?: number;
   @Field({ nullable: true, description: 'JSON [{ kind: freight | loading | unloading | other, label, amount }], GST already in. Added to the order total.' }) charges?: string;
   @Field({ nullable: true, description: 'Who the order is made out to, as JSON. Null = the customer.' }) billTo?: string;
   @Field(() => Boolean, { nullable: true, description: 'Deliver complete only: part challans are refused unless an owner overrides.' }) deliverComplete?: boolean;

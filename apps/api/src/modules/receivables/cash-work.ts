@@ -14,7 +14,7 @@ export function cashWork(request: { id: string; amount: unknown; paymentMode: st
   const amount = `₹${Number(request.amount).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
   return {
     title: `${request.paymentMode === 'cash' ? 'Cash' : 'Payment'} to confirm: ${amount}`,
-    message: `${amount} from ${meta.customerName || 'a customer'}${meta.orderNumber ? ` for ${meta.orderNumber}` : ''}, entered by ${meta.requestedByName || 'a colleague'}. ${late ? 'It is still waiting. ' : ''}It does not count as paid until you confirm you have it.`,
+    message: `${amount} from ${meta.customerName || 'a customer'}${meta.orderNumber ? ` for ${meta.orderNumber}` : meta.source === 'customer_advance' ? ' as an advance' : ''}, entered by ${meta.requestedByName || 'a colleague'}. ${late ? 'It is still waiting. ' : ''}It does not count as paid until you confirm you have it.`,
     entityType: 'PaymentRequest', entityId: request.id, targetPermission: CONFIRM_RIGHT, priority: late ? 'high' : 'normal',
     href: '/dashboard/approvals', actionLabel: 'Confirm or refuse',
   };

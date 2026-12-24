@@ -311,6 +311,8 @@ export class CustomersService {
 
   async delete(id: string, actorUserId = 'system') {
     const customer = await this.findById(id);
+    const [paid, waiting] = await Promise.all([this.prisma.customerPayment.count({ where: { customerId: id } }), this.prisma.paymentRequest.count({ where: { customerId: id } })]);
+    if (paid || waiting) throw new BadRequestException(`${customer.name} has payments, so the customer cannot be deleted.`);
     const result = await this.prisma.customer.delete({ where: { id } });
     await this.audit.record({
       actorUserId,

@@ -74,6 +74,12 @@ export function whatsappHref(number: string | null | undefined, text: string) {
   return `https://wa.me/${digits.length >= 12 ? digits : ''}?text=${encodeURIComponent(text)}`;
 }
 
+/** An Indian mobile as WhatsApp takes it, or null. */
+export function whatsappNumber(mobile: unknown) {
+  const digits = String(mobile || '').replace(/\D/g, '').slice(-10);
+  return /^[6-9]\d{9}$/.test(digits) ? `91${digits}` : null;
+}
+
 export type ReminderFacts = { customerName?: string | null; orderNumber: string; bill: number; chargesTotal?: number; received: number; credits?: number; balance: number; payBy?: string | null };
 
 /** The polite reminder. Plain words, numbers in ₹, signed by the shop. */
@@ -109,6 +115,19 @@ export function receiptMessage(facts: ReceiptFacts) {
     `Thank you. We have received ${rupees(facts.amount)}${facts.mode ? ` by ${modeLabel(facts.mode)}` : ''}${facts.receivedAt ? ` on ${dayLabel(facts.receivedAt)}` : ''} for your order ${facts.orderNumber}.`,
     `Receipt no: ${facts.receiptNumber}${facts.reference ? ` (ref ${facts.reference})` : ''}`,
     facts.balance > 0 ? `Balance due: ${rupees(facts.balance)}` : 'Your order is now fully paid.',
+    '',
+    'Marble Park',
+  ].join('\n');
+}
+
+export function advanceMessage(facts: { customerName?: string | null; receiptNumber: string; amount: number; mode?: string | null; reference?: string | null; receivedAt?: string | null; held: number }) {
+  const name = String(facts.customerName || '').trim();
+  return [
+    `Namaste${name ? ` ${name}` : ''},`,
+    '',
+    `Thank you. We have received an advance of ${exactRupees(facts.amount)}${facts.mode ? ` by ${modeLabel(facts.mode)}` : ''}${facts.receivedAt ? ` on ${dayLabel(facts.receivedAt)}` : ''}.`,
+    `Receipt no: ${facts.receiptNumber}${facts.reference ? ` (ref ${facts.reference})` : ''}`,
+    `Your advance with us: ${exactRupees(facts.held)}. We will use it on your order.`,
     '',
     'Marble Park',
   ].join('\n');

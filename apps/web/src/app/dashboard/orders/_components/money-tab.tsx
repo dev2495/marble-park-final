@@ -10,6 +10,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { StatusPill } from '@/components/ui/status-pill';
 import { QueryErrorBanner } from '@/components/query-state';
 import { PromiseDialog, RecordPaymentDialog, ReminderDialog, type CashTarget } from '@/components/cash-orders/cash-money-dialogs';
+import { PutBackDialog, UseAdvanceDialog, type UseTarget } from '@/components/cash-orders/customer-advance';
 import { CashWaitingBlock } from '@/components/cash-orders/cash-waiting';
 import { CorrectPaymentDialog, PaymentHistory } from '@/components/cash-orders/correct-payment';
 import { STAGE_LABEL, dayLabel, daysAgo, exactRupees, indiaToday, momentLabel, modeLabel, receiptMessage, rupees, whatsappHref } from '@/lib/payment-reminder';
@@ -94,6 +95,8 @@ function OrderPayments({ orderId, isCash, canOpenAccounts, onChanged }: { orderI
   const [paying, setPaying] = useState<CashTarget | null>(null);
   const [reminding, setReminding] = useState<CashTarget | null>(null);
   const [promising, setPromising] = useState<CashTarget | null>(null);
+  const [using, setUsing] = useState<UseTarget | null>(null);
+  const [puttingBack, setPuttingBack] = useState<any>(null);
   const [notice, setNotice] = useState('');
   const om = data?.orderMoney;
 
@@ -106,6 +109,8 @@ function OrderPayments({ orderId, isCash, canOpenAccounts, onChanged }: { orderI
 
   const target: CashTarget = { salesOrderId: om.salesOrderId, orderNumber: om.orderNumber, customer: om.customer, billToLabel: om.billToLabel, whatsappNumber: om.whatsappNumber, bill: om.bill, received: om.received, credits: om.credits, balance: om.balance, chargesTotal: om.chargesTotal, cashWaiting: (om.cashWaiting || []).reduce((sum: number, row: any) => sum + Number(row.amount || 0), 0) };
   const due = Number(om.balance) > 0;
+  const advance = om.advanceHeld;
+  const canUseAdvance = Number(advance?.available) > 0 && Number(om.balance) > Number(target.cashWaiting || 0);
   const cancelled = om.status === 'cancelled';
   const refresh = async () => { await Promise.all([refetch(), onChanged?.()]); };
   const promiseLate = om.promise?.promisedOn && om.promise.promisedOn < indiaToday();
@@ -151,6 +156,13 @@ function OrderPayments({ orderId, isCash, canOpenAccounts, onChanged }: { orderI
         </div>
       </section>
 
+      {due && canUseAdvance ? (
+        <section aria-label="Advance with us" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--success-border)]/40 bg-[var(--success-bg)] px-4 py-3">
+          <p className="min-w-0 text-sm text-[var(--ink-2)]">{om.customer?.name || 'The customer'} has <b className="tabular-nums text-[var(--ink)]">{exactRupees(advance.available)}</b> of advance with us that this order can use.</p>
+          <Button type="button" className="h-11 max-sm:w-full" onClick={() => setUsing({ salesOrderId: om.salesOrderId, orderNumber: om.orderNumber, balance: Number(om.balance), waiting: target.cashWaiting })}>Use advance</Button>
+        </section>
+      ) : null}
+
       <WaitingMoney money={om} onChanged={refresh} />
 
       <Block title="Ledger" hint="Every rupee for this order, oldest first. The last balance is what is still to pay.">
@@ -175,6 +187,7 @@ function OrderPayments({ orderId, isCash, canOpenAccounts, onChanged }: { orderI
                     <span className="order-4 hidden text-right font-bold tabular-nums text-[var(--ink-3)] md:block">{rupees(row.balance)}</span>
                     <span className="order-5 col-span-2 flex flex-wrap justify-end gap-1 md:col-span-1 md:w-24">
                       {row.correctable ? <button type="button" onClick={() => setCorrecting(row)} className="min-h-11 w-full rounded-lg border border-[var(--line)] px-2 text-[13px] font-semibold text-[var(--ink-2)] hover:bg-[var(--bg-soft)]" aria-label={`Correct payment ${row.receiptNumber}`}>Correct</button> : null}
+                      {row.canPutBack ? <button type="button" onClick={() => setPuttingBack(row)} className="min-h-11 w-full rounded-lg border border-[var(--line)] px-2 text-[13px] font-semibold text-[var(--ink-2)] hover:bg-[var(--bg-soft)]" aria-label={`Take ${exactRupees(row.amount)} of advance off this order`}>Put back</button> : null}
                       {row.paymentId ? <a href={`/api/pdf/receipt/${row.paymentId}`} target="_blank" rel="noreferrer" title="Receipt PDF" aria-label={`Receipt PDF ${row.receiptNumber}`} className="grid h-11 w-11 place-items-center rounded-lg border border-[var(--line)] text-[var(--ink-3)] hover:bg-[var(--bg-soft)]"><FileText className="h-4 w-4" aria-hidden="true" /></a> : null}
                       {shareText ? <a href={whatsappHref(om.whatsappNumber, shareText)} target="_blank" rel="noreferrer" title="Share receipt on WhatsApp" aria-label={`Share receipt ${row.receiptNumber} on WhatsApp`} className="grid h-11 w-11 place-items-center rounded-lg border border-[var(--line)] text-[#1f8f4e] hover:bg-[var(--bg-soft)]"><Share2 className="h-4 w-4" aria-hidden="true" /></a> : null}
                     </span>
@@ -194,6 +207,8 @@ function OrderPayments({ orderId, isCash, canOpenAccounts, onChanged }: { orderI
       </Block>
 
       <RecordPaymentDialog target={paying} onClose={() => setPaying(null)} onDone={async (result) => { setNotice(!result?.payment ? `${exactRupees(result?.request?.amount)} was sent to the office to confirm.` : `Receipt ${result.payment.receiptNumber} saved. ${Number(result?.order?.balance || 0) > 0 ? `${rupees(result.order.balance)} still due.` : 'The order is fully paid.'}`); await refresh(); }} />
+      <UseAdvanceDialog target={using} held={advance} onClose={() => setUsing(null)} onDone={async (message) => { setNotice(message); await refresh(); }} />
+      <PutBackDialog row={puttingBack} orderNumber={om.orderNumber} onClose={() => setPuttingBack(null)} onDone={async (message) => { setNotice(message); await refresh(); }} />
       <CorrectPaymentDialog payment={correcting?.correctable || null} changes={correcting?.changes} onClose={() => setCorrecting(null)} onDone={async () => { setNotice('Payment corrected. The balance follows.'); await refresh(); }} />
       <ReminderDialog target={reminding} onClose={() => setReminding(null)} onDone={async () => { setNotice('Reminder logged on this order.'); await refresh(); }} />
       <PromiseDialog target={promising} onClose={() => setPromising(null)} onDone={async () => { setNotice('Promise to pay saved.'); await refresh(); }} />

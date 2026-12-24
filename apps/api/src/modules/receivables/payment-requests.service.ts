@@ -220,7 +220,7 @@ export class PaymentRequestsService {
         await tx.notification.create({ data: {
           id: ulid(), title: `${cash ? 'Cash' : 'Payment'} confirmed: ${rupees(amount / 100)}`, type: 'cash_confirmed', entityType: 'PaymentRequest', entityId: id, targetUserId: request.requestedBy,
           message: `The office has the ${this.word(row)} from ${meta.customerName || 'the customer'}${order ? ` for ${order.orderNumber}` : ''}. Receipt ${receipts}.`,
-          href: order ? `/dashboard/orders/${order.id}?tab=money` : '/dashboard/orders', metadata: { salesOrderId: request.salesOrderId, paymentId: payment.id },
+          href: order ? `/dashboard/orders/${order.id}?tab=money` : `/dashboard/customers/${request.customerId}`, metadata: { salesOrderId: request.salesOrderId, paymentId: payment.id },
         } });
       }
       return { row, payment, accountPayment: forOrder ? forAccount : null };
@@ -247,7 +247,7 @@ export class PaymentRequestsService {
       await tx.notification.create({ data: {
         id: ulid(), title: `Not received: ${rupees(Number(request.amount))}`, type: 'cash_not_received', entityType: 'PaymentRequest', entityId: id, targetUserId: request.requestedBy,
         message: `The office did not receive the ${this.word(request)} from ${meta.customerName || 'the customer'}${meta.orderNumber ? ` for ${meta.orderNumber}` : ''}. ${reason.text}.`,
-        href: request.salesOrderId ? `/dashboard/orders/${request.salesOrderId}?tab=money` : '/dashboard/orders', metadata: { salesOrderId: request.salesOrderId, reason: reason.text },
+        href: request.salesOrderId ? `/dashboard/orders/${request.salesOrderId}?tab=money` : `/dashboard/customers/${request.customerId}`, metadata: { salesOrderId: request.salesOrderId, reason: reason.text },
       } });
       return updated;
     }, { isolationLevel: 'Serializable', timeout: 20000 }));

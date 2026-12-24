@@ -47,7 +47,7 @@ describe('customer page', () => {
     expect(got.openOrders.rows[0]).toMatchObject({ id: d.theirs.id, ready: true, waiting: false });
     expect(got.quotes.count).toBe(2);
     expect(got.returns.count).toBe(1);
-    expect(got.can).toEqual({ quote: true, payOnOrder: true, payOnAccount: true, statement: true, edit: true });
+    expect(got.can).toEqual({ quote: true, payOnOrder: true, payOnAccount: true, takeAdvance: true, refund: true, statement: true, edit: true });
     expect(got.customer).toMatchObject({ name: d.w.customer.name, walkIn: false });
     expect(got.sees).toEqual({ ownOnly: false, quotes: true, account: true });
   });

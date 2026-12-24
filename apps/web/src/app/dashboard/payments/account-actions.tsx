@@ -1,19 +1,14 @@
 'use client';
 
-// Money lane: cancel an invoice or a receipt (with a reason), and a customer
-// statement that adds up (opening balance, date range, every entry paged).
+// Money lane: cancel an invoice or a receipt (with a reason), and what the shop holds for a customer.
 
 import { gql } from '@/lib/gql';
 import { useMutation } from '@apollo/client/react';
-import { useQuery } from '@/hooks/use-query';
 import Link from 'next/link';
 import { useState } from 'react';
-import { FileText } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
-import { Input } from '@/components/ui/input';
-import { Pager } from '@/components/ui/pager';
-import { QueryErrorBanner, QueryLoading } from '@/components/query-state';
+import { QueryErrorBanner } from '@/components/query-state';
 import { ReasonPicker } from '@/components/reasons/reason-picker';
 
 const VOID_INVOICE = gql`
@@ -22,12 +17,6 @@ const VOID_INVOICE = gql`
 
 const VOID_RECEIPT = gql`
   mutation VoidCustomerPayment($id: ID!, $reason: String) { voidCustomerPayment(id: $id, reason: $reason) }
-`;
-
-const STATEMENT = gql`
-  query CustomerStatementDesk($customerId: ID!, $from: String, $to: String, $skip: Int, $take: Int) {
-    customerStatement(customerId: $customerId, from: $from, to: $to, skip: $skip, take: $take)
-  }
 `;
 
 const money = (value: number | string | undefined | null) => new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 2 }).format(Number(value || 0));
@@ -124,9 +113,9 @@ export function SpareMoney({ account, canRefund, onDone }: { account: any; canRe
   const actionsFor = (row: any): SpareAction[] => [
     ...(targetsFor(row).length ? ['order' as const] : []),
     ...(row.kind === 'cancelled' && !walkIn ? ['account' as const] : []),
-    ...(canRefund && row.kind !== 'account' ? ['refund' as const] : []),
+    ...(canRefund ? ['refund' as const] : []),
   ];
-  const rows: any[] = (account?.spareReceipts || []).filter((row: any) => row.kind !== 'account' || actionsFor(row).length);
+  const rows: any[] = account?.spareReceipts || [];
   const [target, setTarget] = useState<{ kind: SpareAction; row: any } | null>(null);
   const [reason, setReason] = useState('');
   const [mode, setMode] = useState('cash');
@@ -157,14 +146,14 @@ export function SpareMoney({ account, canRefund, onDone }: { account: any; canRe
       // shown in the dialog
     }
   }
-  const why = (row: any) => row.kind === 'cancelled' ? `order cancelled${row.cancelReason ? `: ${row.cancelReason}` : ''}` : row.kind === 'extra' ? 'paid above the order\'s bill' : 'kept on the account';
+  const why = (row: any) => row.kind === 'cancelled' ? `order cancelled${row.cancelReason ? `: ${row.cancelReason}` : ''}` : row.kind === 'extra' ? 'paid above the order\'s bill' : 'no order yet';
   const words: Record<SpareAction, { button: string; title: string; text: string; confirm: string }> = {
-    refund: { button: 'Refund', title: `Refund ${money(amount)} to the customer?`, text: `Records that this money from ${target?.row.receiptNumber} was paid back to the customer. It shows as money going out this month.`, confirm: 'Record refund' },
+    refund: { button: 'Pay back', title: `Pay back ${money(amount)}?`, text: `Records that this money from ${target?.row.receiptNumber} was paid back to the customer. It shows as money going out this month.`, confirm: 'Record it as paid back' },
     account: { button: 'Move to account', title: `Move ${money(amount)} to the customer's account?`, text: `The money from ${target?.row.receiptNumber} is no longer tied to order ${target?.row.orderNumber}. It pays the oldest open bill now, and any rest is used on the next bill.`, confirm: 'Move to account' },
-    order: { button: 'Use on another order', title: chosen ? `Use ${money(amount)} on ${chosen.orderNumber}?` : 'Use this money on another order', text: chosen && amount < Number(target?.row.spare) ? `${chosen.orderNumber} needs only ${money(amount)}. The other ${money(Number(target?.row.spare) - amount)} stays where it is.` : `Takes the money from ${target?.row.receiptNumber} and counts it as received for the order you choose.`, confirm: 'Use on this order' },
+    order: { button: 'Use advance', title: chosen ? `Use ${money(amount)} on ${chosen.orderNumber}?` : 'Use this money on an order', text: chosen && amount < Number(target?.row.spare) ? `${chosen.orderNumber} needs only ${money(amount)}. The other ${money(Number(target?.row.spare) - amount)} stays where it is.` : `Takes the money from ${target?.row.receiptNumber} and counts it as received for the order you choose.`, confirm: 'Use on this order' },
   };
   return <section className="overflow-hidden rounded-lg border border-amber-200">
-    <div className="border-b border-amber-200 bg-amber-50 px-4 py-3"><h3 className="font-bold text-[var(--ink)]">Money not needed by its order</h3><p className="mt-1 text-xs text-[var(--ink-3)]">The customer has paid this, but no order is using it. Use it on another order, or pay it back.</p></div>
+    <div className="border-b border-amber-200 bg-amber-50 px-4 py-3"><h3 className="font-bold text-[var(--ink)]">Advance with us</h3><p className="mt-1 text-xs text-[var(--ink-3)]">Paid by the customer and not needed by any order. It is offered on their next order.</p></div>
     <div className="divide-y divide-[var(--line)]">{rows.map((row) => <div key={row.paymentId} className="flex flex-wrap items-center justify-between gap-3 p-4">
       <div className="min-w-0"><p className="font-bold text-[var(--ink)]">{row.receiptNumber}{row.salesOrderId ? <> · order <Link href={`/dashboard/orders/${row.salesOrderId}`} className="text-[var(--brand-700)] hover:underline">{row.orderNumber}</Link></> : null}</p><p className="mt-1 text-xs text-[var(--ink-4)]">{String(row.paymentMode || '').replaceAll('_', ' ').toUpperCase()} · received {date(row.receivedAt)} · {why(row)}</p></div>
       <div className="flex flex-wrap items-center gap-2"><p className="font-bold tabular-nums text-[var(--ink)]">{money(row.spare)}</p>
@@ -204,46 +193,5 @@ export function SentUnpaidOrders({ account }: { account: any }) {
       <div className="min-w-0"><p className="font-bold"><Link href={`/dashboard/orders/${row.salesOrderId}?tab=money`} className="text-[var(--brand-700)] hover:underline">{row.orderNumber}</Link></p><p className="mt-1 text-xs text-[var(--ink-4)]">{row.paymentMode === 'credit' ? 'Credit order' : 'Cash order'} · {date(row.createdAt)} · sent {money(row.sentValue)}{row.fullySent ? '' : ' so far'} · received {money(row.received)}</p></div>
       <p className="font-bold tabular-nums text-[var(--danger-fg)]">{money(row.due)}</p>
     </div>)}{!rows.length ? <p className="p-6 text-center text-sm text-[var(--ink-4)]">Nothing is due on goods already sent.</p> : null}</div>
-  </section>;
-}
-
-/** Statement with a date range: opening balance, every entry with a running balance, closing balance. */
-export function StatementSection({ customerId }: { customerId: string }) {
-  const [from, setFrom] = useState('');
-  const [to, setTo] = useState('');
-  const [page, setPage] = useState(1);
-  const pageSize = 50;
-  const { data, loading, error, refetch } = useQuery(STATEMENT, {
-    variables: { customerId, from: from || null, to: to || null, skip: (page - 1) * pageSize, take: pageSize },
-    fetchPolicy: 'cache-and-network',
-  });
-  const statement = data?.customerStatement;
-  const query = new URLSearchParams();
-  if (from) query.set('from', from);
-  if (to) query.set('to', to);
-  const pdfHref = `/api/pdf/customer-statement/${customerId}${query.toString() ? `?${query}` : ''}`;
-  return <section className="overflow-hidden rounded-lg border border-[var(--line)]">
-    <div className="flex flex-wrap items-end justify-between gap-3 border-b border-[var(--line)] bg-[var(--bg-soft)] px-4 py-3">
-      <div><h3 className="font-bold text-[var(--ink)]">Statement</h3><p className="mt-1 text-xs text-[var(--ink-4)]">Invoices and receipts only. Orders not billed here are in the Monthly tab. Leave the dates empty for the whole account.</p></div>
-      <div className="flex flex-wrap items-end gap-2">
-        <label className="text-xs font-semibold text-[var(--ink-3)]">From<Input className="mt-1 h-9" type="date" value={from} onChange={(event) => { setFrom(event.target.value); setPage(1); }} /></label>
-        <label className="text-xs font-semibold text-[var(--ink-3)]">To<Input className="mt-1 h-9" type="date" value={to} onChange={(event) => { setTo(event.target.value); setPage(1); }} /></label>
-        <a href={pdfHref} target="_blank" rel="noreferrer"><Button type="button" variant="outline"><FileText className="mr-2 h-4 w-4" />Statement PDF</Button></a>
-      </div>
-    </div>
-    {error ? <div className="p-3"><QueryErrorBanner error={error} onRetry={() => refetch()} /></div> : null}
-    {loading && !statement ? <div className="p-4"><QueryLoading label="Loading statement..." /></div> : null}
-    {statement ? <>
-      <div className="grid gap-px bg-[var(--line)] sm:grid-cols-4">{[
-        ['Opening balance', statement.openingBalance], ['Debits', statement.totalDebit], ['Credits', statement.totalCredit], ['Closing balance', statement.closingBalance],
-      ].map(([label, value]) => <div key={String(label)} className="bg-[var(--surface)] px-4 py-3"><p className="text-xs font-bold uppercase tracking-[0.1em] text-[var(--ink-4)]">{label}</p><p className="mt-1 font-bold tabular-nums text-[var(--ink)]">{money(Number(value || 0))}</p></div>)}</div>
-      <div className="max-h-80 overflow-auto"><table className="mp-table-skin w-full min-w-[680px] text-sm"><thead className="sticky top-0 bg-[var(--surface)] text-left text-xs font-bold uppercase tracking-[0.1em] text-[var(--ink-4)]"><tr><th scope="col" className="px-4 py-3">Date</th><th scope="col" className="px-4 py-3">Document</th><th scope="col" className="px-4 py-3">Narration</th><th scope="col" className="px-4 py-3 text-right">Debit</th><th scope="col" className="px-4 py-3 text-right">Credit</th><th scope="col" className="px-4 py-3 text-right">Balance</th></tr></thead>
-        <tbody className="divide-y divide-[var(--line)]">
-          <tr className="bg-[var(--bg-soft)]"><td className="px-4 py-2 text-[var(--ink-4)]" colSpan={5}>{page === 1 ? 'Opening balance' : 'Brought forward'}</td><td className="px-4 py-2 text-right font-semibold tabular-nums">{money(statement.pageOpeningBalance)}</td></tr>
-          {(statement.entries || []).map((entry: any) => <tr key={entry.id}><td className="px-4 py-3 text-[var(--ink-4)]">{date(entry.effectiveAt)}</td><td className="px-4 py-3 text-xs font-bold uppercase text-[var(--ink-3)]">{entry.sourceLabel}</td><td className="px-4 py-3 text-[var(--ink-2)]">{entry.narration}</td><td className="px-4 py-3 text-right font-semibold tabular-nums">{Number(entry.debit) ? money(entry.debit) : '-'}</td><td className="px-4 py-3 text-right font-semibold tabular-nums text-emerald-700">{Number(entry.credit) ? money(entry.credit) : '-'}</td><td className="px-4 py-3 text-right tabular-nums">{money(entry.runningBalance)}</td></tr>)}
-          {!(statement.entries || []).length ? <tr><td colSpan={6} className="px-4 py-6 text-center text-[var(--ink-4)]">No entries in these dates.</td></tr> : null}
-        </tbody></table></div>
-      <div className="border-t border-[var(--line)] px-4"><Pager page={page} pageSize={pageSize} total={Number(statement.total || 0)} onPageChange={setPage} itemLabel="entries" /></div>
-    </> : null}
   </section>;
 }

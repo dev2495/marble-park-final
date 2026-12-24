@@ -81,7 +81,7 @@ export function CustomerMonth({ search, onOpen }: { search: string; onOpen: (cus
         ['Ordered', money(totals.ordered), `${Number(totals.orders || 0).toLocaleString('en-IN')} order${totals.orders === 1 ? '' : 's'}, with GST`],
         ['Received', money(totals.received), Number(totals.refunded) > 0 ? `After ${money(totals.refunded)} paid back` : 'All payment modes'],
         ['Customers owe at month end', money(totals.owed), view.isCurrent ? `${money(totals.sentDue)} of it on goods already sent` : 'Includes orders not sent yet'],
-        ['Advances held at month end', money(totals.held), 'Paid by customers, not used yet'],
+        ['Paid ahead at month end', money(totals.held), 'By customers who paid more than all their orders'],
       ].map(([label, value, note]) => <div key={label} className="bg-[var(--surface)] p-4"><p className="text-[11px] font-bold uppercase tracking-[0.12em] text-[var(--ink-3)]">{label}</p><p className="mt-1 text-xl font-bold tabular-nums text-[var(--ink)]">{value}</p><p className="mt-1 text-xs text-[var(--ink-3)]">{note}</p></div>)}</div>
 
       <div className="overflow-hidden rounded-lg border border-[var(--line)] bg-[var(--surface)]">

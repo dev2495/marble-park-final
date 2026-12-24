@@ -21,7 +21,7 @@ const FILTERS: Array<[string, string]> = [['', 'Everything'], ['quotes', 'Quotes
 const TITLES: Record<string, string> = {
   quote: 'Quote made', quote_sent: 'Quote sent', order: 'Order placed', counter_sale: 'Counter sale', order_cancelled: 'Order cancelled',
   sent: 'Goods sent', delivered: 'Goods delivered', collected: 'Goods collected', return: 'Goods came back',
-  payment: 'Payment received', payment_cancelled: 'Payment cancelled', refund: 'Money given back', payment_waiting: 'Waiting for the office', payment_not_received: 'Not received by the office',
+  payment: 'Payment received', advance: 'Advance received', advance_used: 'Advance used', payment_cancelled: 'Payment cancelled', refund: 'Money given back', payment_waiting: 'Waiting for the office', payment_not_received: 'Not received by the office',
   reminder: 'Payment reminder', promise: 'Promise to pay', follow_up: 'Follow-up set', collection: 'Collection follow-up', follow_up_done: 'Follow-up done', salesperson_changed: 'Salesperson changed',
 };
 /** Quotes that ended without an order, or wait for a price, say so. */

@@ -122,7 +122,7 @@ export function CustomerPicker({ open, onClose, onPick }: { open: boolean; onClo
       <div className="stack-4">
         <div className="relative">
           <Search className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-[var(--ink-4)]" />
-          <input aria-label="Search customers" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search name, mobile or city" className={cn(inputClass, 'pl-9')} />
+          <input aria-label="Search customers" data-autofocus value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search name, mobile or city" className={cn(inputClass, 'pl-9')} />
         </div>
         <div className="max-h-56 stack-1 overflow-y-auto">
           {loading ? <p className="flex items-center gap-2 text-xs text-[var(--ink-4)]"><Loader2 className="h-3.5 w-3.5 animate-spin" /> Searching…</p> : null}
@@ -184,7 +184,7 @@ export function ArchitectPicker({ open, onClose, architects, currentId, onPick, 
   return (
     <Modal open={open} onClose={onClose} title="Consulting architect" subtitle="Linking an architect prints their name on the quote and enables the architect picture bundle.">
       <div className="stack-4">
-        <input aria-label="Search architects" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search architect or firm" className={inputClass} />
+        <input aria-label="Search architects" data-autofocus value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search architect or firm" className={inputClass} />
         <div className="max-h-56 stack-1 overflow-y-auto">
           {rows.map((architect: any) => (
             <button key={architect.id} type="button" onClick={() => onPick(architect)} className={cn('flex w-full items-center justify-between gap-3 rounded-lg border px-3 py-2 text-left hover:border-[var(--brand-400)]', architect.id === currentId ? 'border-[var(--brand-500)] bg-[var(--brand-50)]' : 'border-[var(--line)]')}>

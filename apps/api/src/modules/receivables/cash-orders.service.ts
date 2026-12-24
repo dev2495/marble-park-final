@@ -10,6 +10,7 @@ import { withSerializableRetry } from '../common/serializable-retry';
 import { ADVANCE_KEY_PREFIX, loadOrderMoney, resyncCashPaymentStatuses, type OrderMoney } from './order-money';
 import { ReceivablesService, correctionRefusal, refundEntries } from './receivables.service';
 import { PaymentRequestsService } from './payment-requests.service';
+import { CustomerAdvancesService, canPutBack } from './customer-advances.service';
 import { dayText, indiaDay, paymentDate, paymentMode, paymentReference } from './payment-date';
 
 // Cash orders: the customer pays the shop for the order (advance, then the rest), unlike
@@ -47,7 +48,7 @@ function indiaMonthStart(now = new Date()) {
 @Injectable()
 export class CashOrdersService implements OnApplicationBootstrap {
   private readonly logger = new Logger(CashOrdersService.name);
-  constructor(private prisma: PrismaService, private audit: AuditService, private receivables: ReceivablesService, private requests: PaymentRequestsService) {}
+  constructor(private prisma: PrismaService, private audit: AuditService, private receivables: ReceivablesService, private requests: PaymentRequestsService, private advances: CustomerAdvancesService) {}
 
   /**
    * At every API start, re-check each live cash order's stored paymentStatus against its money
@@ -153,7 +154,7 @@ export class CashOrdersService implements OnApplicationBootstrap {
     const ownSet = new Set(ownIds);
     const outsideIds = Array.from(new Set((onOrderInvoices as any[]).filter((row) => !ownSet.has(row.sourceId)).map((row) => row.sourceId))) as string[];
     const outside: any[] = outsideIds.length ? await this.prisma.customerPayment.findMany({ where: { id: { in: outsideIds } } }) : [];
-    const people = Array.from(new Set([...(ownPayments as any[]), ...outside].flatMap((row) => [row.createdBy, row.voidedBy, ...refundEntries(row).map((refund) => refund.paidBy)]).concat((creditNotes as any[]).map((row) => row.createdBy)).filter(Boolean))) as string[];
+    const people = Array.from(new Set([...(ownPayments as any[]), ...outside].flatMap((row) => [row.createdBy, row.voidedBy, row.metadata?.movedToOrder?.by, row.metadata?.splitFrom?.by, ...refundEntries(row).map((refund) => refund.paidBy)]).concat((creditNotes as any[]).map((row) => row.createdBy)).filter(Boolean))) as string[];
     const users: any[] = people.length ? await this.prisma.user.findMany({ where: { id: { in: people } }, select: { id: true, name: true } }) : [];
     const nameOf = new Map(users.map((row) => [row.id, row.name]));
 
@@ -165,7 +166,7 @@ export class CashOrdersService implements OnApplicationBootstrap {
       ? { id: payment.id, receiptNumber: payment.receiptNumber, amount: Number(payment.amount), paymentMode: payment.paymentMode, reference: payment.reference, notes: payment.notes, receivedAt: iso(payment.receivedAt), updatedAt: iso(payment.updatedAt) }
       : null);
 
-    type Row = { changes?: any[]; correctable?: any; id: string; at: string; kind: string; title: string; detail: string; amount: number; effect: number; by: string | null; paymentId?: string | null; receiptNumber?: string | null; paymentMode?: string | null; reference?: string | null; status?: string; posted?: string };
+    type Row = { canPutBack?: boolean; changes?: any[]; correctable?: any; id: string; at: string; kind: string; title: string; detail: string; amount: number; effect: number; by: string | null; paymentId?: string | null; receiptNumber?: string | null; paymentMode?: string | null; reference?: string | null; status?: string; posted?: string };
     const rows: Row[] = [];
     rows.push({ id: `bill:${order.id}`, at: iso(order.createdAt)!, kind: 'bill', title: 'Order value', detail: [order.orderNumber, 'with GST', money.chargesTotal > 0 ? `${(order.charges as any[] || []).map((row) => `${row.label} ₹${Number(row.amount).toLocaleString('en-IN')}`).join(', ')} included` : null].filter(Boolean).join(' · '), amount: Number(order.totalAmount || 0), effect: paise(order.totalAmount), by: owner?.name || null });
     if (money.returnedBeforeInvoice > 0) {
@@ -178,14 +179,16 @@ export class CashOrdersService implements OnApplicationBootstrap {
       const isAdvance = String(payment.idempotencyKey || '') === `${ADVANCE_KEY_PREFIX}${order.id}`;
       const meta = (payment.metadata || {}) as any;
       const waited = meta.cashRequest;
-      const base = { changes: changesOf(payment.id), correctable: correctable(payment), paymentId: payment.id, receiptNumber: payment.receiptNumber, paymentMode: payment.paymentMode, reference: payment.reference || null, by: nameOf.get(payment.createdBy) || null, posted: iso(payment.createdAt)! };
-      const title = isAdvance ? 'Advance received' : meta.splitFrom ? 'Payment moved from another order' : 'Payment received';
+      // An advance the customer had left with the shop, now counted for this order.
+      const use = meta.splitFrom?.advanceUse ? { ...meta.splitFrom, from: meta.splitFrom.receiptNumber } : meta.movedToOrder?.advanceUse ? meta.movedToOrder : null;
+      const base = { canPutBack: mayCorrect && order.status !== 'cancelled' && canPutBack(payment), changes: changesOf(payment.id), correctable: correctable(payment), paymentId: payment.id, receiptNumber: payment.receiptNumber, paymentMode: payment.paymentMode, reference: payment.reference || null, by: nameOf.get(use?.by || payment.createdBy) || null, posted: iso(payment.createdAt)! };
+      const title = isAdvance ? 'Advance received' : use ? 'Advance used' : meta.splitFrom ? 'Payment moved from another order' : 'Payment received';
       if (payment.status === 'void') {
-        rows.push({ id: `pay:${payment.id}`, at: iso(payment.receivedAt)!, kind: 'void', title: `${title} (cancelled)`, detail: `${payment.receiptNumber}${meta.voidReason ? ` · ${meta.voidReason}` : ''}`, amount: Number(payment.amount || 0), effect: 0, status: 'void', ...base });
+        rows.push({ id: `pay:${payment.id}`, at: iso(payment.receivedAt)!, kind: 'void', title: meta.putBack ? 'Advance put back' : `${title} (cancelled)`, detail: `${payment.receiptNumber}${meta.voidReason ? ` · ${meta.voidReason}` : ''}`, amount: Number(payment.amount || 0), effect: 0, status: 'void', ...base });
         continue;
       }
       const counted = paise(payment.amount) - (elsewhereBy.get(payment.id) || 0);
-      rows.push({ id: `pay:${payment.id}`, at: iso(payment.receivedAt)!, kind: isAdvance ? 'advance' : 'payment', title, detail: [payment.receiptNumber, payment.notes && !isAdvance ? payment.notes : null, waited ? `Taken by ${waited.takenByName || 'a colleague'} on ${indiaDay(waited.takenAt)}, confirmed by the office` : null, meta.backdated ? `Entered ${indiaDay(payment.createdAt)}${meta.backdated.reason ? `: ${meta.backdated.reason}` : ''}` : null].filter(Boolean).join(' · '), amount: counted / 100, effect: -counted, status: 'posted', ...base });
+      rows.push({ id: `pay:${payment.id}`, at: iso(payment.receivedAt)!, kind: isAdvance ? 'advance' : 'payment', title, detail: [payment.receiptNumber, use ? `Counted for this order on ${new Date(use.at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' })}${use.from ? `, from receipt ${use.from}` : ''}` : payment.notes && !isAdvance ? payment.notes : null, waited ? `Taken by ${waited.takenByName || 'a colleague'} on ${indiaDay(waited.takenAt)}, confirmed by the office` : null, meta.backdated ? `Entered ${indiaDay(payment.createdAt)}${meta.backdated.reason ? `: ${meta.backdated.reason}` : ''}` : null].filter(Boolean).join(' · '), amount: counted / 100, effect: -counted, status: 'posted', ...base });
       if (elsewhereBy.get(payment.id)) rows.push({ id: `moved:${payment.id}`, at: iso(payment.updatedAt)!, kind: 'note', title: 'Part used on another order', detail: `${payment.receiptNumber}: ${(elsewhereBy.get(payment.id)! / 100).toFixed(2)} applied to another order's invoice`, amount: 0, effect: 0, by: null });
       // An advance shows no notes, so a part moved away gets its own line.
       if (isAdvance) (Array.isArray(meta.splits) ? meta.splits : []).filter((row: any) => !row.returned).forEach((row: any) => rows.push({ id: `split:${row.paymentId}`, at: row.at || iso(payment.updatedAt)!, kind: 'note', title: 'Part moved to another order', detail: `${Number(row.amount).toFixed(2)} of ${payment.receiptNumber} moved to ${row.toOrderNumber || 'the customer account'} as ${row.receiptNumber}`, amount: 0, effect: 0, by: null }));
@@ -221,6 +224,8 @@ export class CashOrdersService implements OnApplicationBootstrap {
     const [stage, follow] = await Promise.all([this.stages([order.id]), this.followUps([order.id])]);
     const st = stage.get(order.id)!;
     const party = documentParty(order, customer);
+    const canRecordPayment = hasPermission(user, 'payments.record') && order.status !== 'cancelled';
+    const held = canRecordPayment && money.balance > 0 ? await this.advances.held(order.customerId) : null;
     return {
       salesOrderId: order.id, orderNumber: order.orderNumber, paymentMode: order.paymentMode, paymentStatus: order.paymentStatus, paymentTerms: order.paymentTerms || '',
       status: order.status, createdAt: iso(order.createdAt),
@@ -230,7 +235,9 @@ export class CashOrdersService implements OnApplicationBootstrap {
       stage: st.stage, firstDispatchedAt: iso(st.firstDispatchedAt), deliveredAt: iso(st.deliveredAt),
       ledger, ledgerBalance: running / 100,
       lastReminder: follow.get(order.id)?.lastReminder || null, reminderCount: follow.get(order.id)?.reminderCount || 0, promise: follow.get(order.id)?.promise || null,
-      canRecordPayment: hasPermission(user, 'payments.record') && order.status !== 'cancelled',
+      canRecordPayment,
+      // Money the customer left with the shop that this order could use.
+      advanceHeld: held ? { available: held.available, waiting: held.waiting } : null,
       // Money entered but not confirmed: shown, never counted. Refused money stays in sight for whoever entered it.
       cashWaiting: requests.filter((row) => row.status === 'waiting'), cashNotReceived: requests.filter((row) => row.status === 'not_received'),
       canRemind: REMINDER_ROLES.includes(user.role) && order.status !== 'cancelled',
@@ -377,6 +384,32 @@ export class CashOrdersService implements OnApplicationBootstrap {
       request: request && !payment ? { id: request.id, status: request.status, amount: Number(request.amount) } : null,
       order: await this.orderMoney(input.salesOrderId, user),
     };
+  }
+
+  /** The customer's advance counted for an order that is already made. Never more than the order still needs. */
+  async useAdvanceOnOrder(input: { salesOrderId: string; amount: number; idempotencyKey: string }, user: SessionUser) {
+    const key = String(input.idempotencyKey || '').trim();
+    if (key.length < 8) throw new BadRequestException('Missing payment key. Close the form and try again.');
+    const amount = money2(Number(input.amount || 0));
+    if (!Number.isFinite(amount) || amount <= 0) throw new BadRequestException('Enter how much of the advance to use.');
+    await withSerializableRetry(() => this.prisma.$transaction(async (tx) => {
+      const order = await this.orderFor(input.salesOrderId, user, tx);
+      const again = await tx.auditEvent.findFirst({ where: { action: 'payment.advance_used', entityType: 'SalesOrder', entityId: order.id, metadata: { path: ['idempotencyKey'], equals: key } } });
+      if (again) {
+        const before = Number((again.metadata as any)?.amount || 0);
+        if (paise(before) !== paise(amount)) throw new BadRequestException(`₹${before.toLocaleString('en-IN')} of the advance was already used with this form. Close it and open it again to use more.`);
+        return;
+      }
+      if (order.status === 'cancelled') throw new BadRequestException(`${order.orderNumber} is cancelled. Nothing is due on it.`);
+      const money = (await loadOrderMoney(tx, [order.id])).get(order.id)!;
+      const waiting = await this.requests.waitingOnOrderTx(tx, order.id);
+      if (paise(amount) + paise(waiting) > paise(money.balance)) {
+        throw new BadRequestException(money.balance <= 0 ? `${order.orderNumber} is already paid in full.` : `${order.orderNumber} needs only ₹${Math.max(0, money2(money.balance - waiting)).toLocaleString('en-IN')} more${waiting ? ` (₹${waiting.toLocaleString('en-IN')} is waiting for the office)` : ''}.`);
+      }
+      const parts = await this.advances.useTx(tx, { customerId: order.customerId, order: { id: order.id, orderNumber: order.orderNumber }, amount }, user.id);
+      await this.advances.usedAuditTx(tx, order, amount, parts, user.id, key);
+    }, { isolationLevel: 'Serializable', timeout: 30000 }));
+    return this.orderMoney(input.salesOrderId, user);
   }
 
   /** An order follow-up (reminder or promise) as an audit event, written once per key. */

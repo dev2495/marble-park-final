@@ -32,9 +32,9 @@ const word = (row: any) => (row.paymentMode === 'cash' ? 'cash' : row.paymentMod
 /** What happens to money the order no longer needs, or ''. */
 function overText(row: any) {
   if (!(Number(row.overOrder) > 0) || !row.order) return '';
-  if (row.orderCancelled) return `${row.order.orderNumber} was cancelled after this was entered. If you confirm it, the money is kept on the customer's account.`;
-  if (!(Number(row.orderBalance) > 0)) return `${row.order.orderNumber} is already paid. If you confirm it, the money is kept on the customer's account.`;
-  return `${row.order.orderNumber} now needs only ${exactRupees(row.orderBalance)}. The other ${exactRupees(row.overOrder)} is kept on the customer's account.`;
+  if (row.orderCancelled) return `${row.order.orderNumber} was cancelled after this was entered. If you confirm it, the money is kept as their advance.`;
+  if (!(Number(row.orderBalance) > 0)) return `${row.order.orderNumber} is already paid. If you confirm it, the money is kept as their advance.`;
+  return `${row.order.orderNumber} now needs only ${exactRupees(row.orderBalance)}. The other ${exactRupees(row.overOrder)} is kept as their advance.`;
 }
 
 export function CashWaitingRows({ rows, onChanged, showOrder = true }: { rows: any[]; onChanged: () => void | Promise<unknown>; showOrder?: boolean }) {
@@ -77,7 +77,7 @@ export function CashWaitingRows({ rows, onChanged, showOrder = true }: { rows: a
   const amount = row ? exactRupees(row.amount) : '';
   const words = {
     confirm: { title: `Do you have ${amount}?`, text: row?.paymentMode === 'cash' ? 'Count the cash first. The receipt is made now and dated today. It cannot be changed later, only cancelled by an owner.' : `Check that the money has come in. The receipt is made now, dated ${dayLabel(row?.receivedAt)}.`, button: `Yes, confirm ${amount}` },
-    refuse: { title: `${amount} was not received?`, text: `${row?.requestedBy?.name || 'The person who entered it'} is told, with your reason. The customer keeps owing this money.`, button: 'Not received' },
+    refuse: { title: `${amount} was not received?`, text: `${row?.requestedBy?.name || 'The person who entered it'} is told, with your reason. ${row?.order ? 'The customer keeps owing this money.' : 'It is not added to the customer\'s advance.'}`, button: 'Not received' },
     withdraw: { title: `Withdraw your entry of ${amount}?`, text: 'Use this when it was entered by mistake. The office will no longer be asked to confirm it.', button: 'Withdraw entry' },
   }[action?.kind || 'confirm'];
 
@@ -103,7 +103,7 @@ export function CashWaitingRows({ rows, onChanged, showOrder = true }: { rows: a
                   {showOrder ? <span className="min-w-0 break-words">from <CustomerLink id={item.customer?.id} name={item.customer?.name || 'customer'} /></span> : null}
                 </p>
                 <p className="mt-0.5 text-sm text-[var(--ink-3)]">
-                  {showOrder ? (item.order ? <>For <Link href={`/dashboard/orders/${item.order.id}?tab=money`} className="font-semibold text-[var(--brand-700)] hover:underline">{item.order.orderNumber}</Link>. </> : 'For the customer\'s account. ') : null}
+                  {showOrder ? (item.order ? <>For <Link href={`/dashboard/orders/${item.order.id}?tab=money`} className="font-semibold text-[var(--brand-700)] hover:underline">{item.order.orderNumber}</Link>. </> : 'An advance, no order yet. ') : null}
                   Taken by {item.requestedBy?.name || 'a colleague'} {momentLabel(item.requestedAt)}.
                   {item.receivedAt ? ` Came on ${dayLabel(item.receivedAt)}.` : ''}{item.reference ? ` Ref ${item.reference}.` : ''}
                 </p>

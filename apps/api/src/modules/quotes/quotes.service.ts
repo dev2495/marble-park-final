@@ -31,6 +31,7 @@ import { ACTIVE_DEMAND_STATUSES, demandNotOnPoQuantity, demandOnPurchaseOrder, s
 import { addToUnits, loadWaitingSupply, unitLabel, unitsText, waitingDetail, type UnitQuantity } from '../fulfilment/order-readings';
 import { takeStockForNewOrderTx } from '../fulfilment/order-changes.service';
 import { loadOrderMoney } from '../receivables/order-money';
+import { CustomerAdvancesService } from '../receivables/customer-advances.service';
 import { PaymentRequestsService } from '../receivables/payment-requests.service';
 import { paymentDate, paymentReference } from '../receivables/payment-date';
 import { addMoney, parseCharges } from '../common/charges';
@@ -104,6 +105,8 @@ export interface CreateDirectSalesOrderInput {
   advancePaymentMode?: string;
   advanceReference?: string;
   advanceReceivedAt?: string;
+  /** How much of the money the customer already left with the shop to count for this order. */
+  useAdvance?: number;
   /** Freight, loading and unloading as JSON [{ kind, label, amount }]. */
   charges?: unknown;
   /** Bill-to as JSON (or object); null/empty = the customer. */
@@ -128,6 +131,8 @@ export interface CreateSalesOrderInput {
   advancePaymentMode?: string;
   advanceReference?: string;
   advanceReceivedAt?: string;
+  /** How much of the money the customer already left with the shop to count for this order. */
+  useAdvance?: number;
   /** Bill-to as JSON; left out = the quote's bill-to. */
   billTo?: unknown;
   /** Part challans are refused unless an owner overrides. */
@@ -198,6 +203,13 @@ function readAdvance(input: { advancePaymentMode?: string; advanceReference?: st
   const mode = advanceReceiptMode(input.advancePaymentMode);
   if (!(amount > 0)) return { paymentMode: mode, reference: '', receivedAt: null, backdated: null };
   return { paymentMode: mode, reference: paymentReference(mode, input.advanceReference), ...paymentDate(input.advanceReceivedAt, mode) };
+}
+/** The customer's own advance to count for a new order. Together with money taken now it never exceeds the order. */
+function readUseAdvance(input: { useAdvance?: number }, advanceNow: number, orderTotal: number) {
+  const amount = Math.round(Number(input.useAdvance || 0) * 100) / 100;
+  if (!Number.isFinite(amount) || amount < 0) throw new BadRequestException('Enter how much of the advance to use.');
+  if (Math.round((amount + advanceNow) * 100) > Math.round(orderTotal * 100)) throw new BadRequestException(`The advance used and the money taken now come to more than the order (₹${orderTotal.toLocaleString('en-IN')}). Lower one of them.`);
+  return amount;
 }
 /** Statuses after which a quote is no longer an open offer. */
 const CLOSED_QUOTE_STATUSES = ['cancelled', 'superseded', 'closed', 'lost', 'expired', 'won'];
@@ -284,6 +296,7 @@ export class QuotesService {
     private notifications: NotificationsService,
     private storedImages: StoredImageService,
     private paymentRequests: PaymentRequestsService,
+    private customerAdvances: CustomerAdvancesService,
   ) {}
 
   /**
@@ -1308,8 +1321,9 @@ export class QuotesService {
           if (!Number.isFinite(advanceAmount) || advanceAmount < 0 || advanceAmount > totalAmount) {
             throw new BadRequestException('Advance amount must be between zero and the selected order total.');
           }
+          const useAdvance = readUseAdvance(input, advanceAmount, totalAmount);
           if (paymentMode === 'credit') {
-            await assertCustomerCreditAvailableTx(tx, latestQuote.customerId, totalAmount);
+            await assertCustomerCreditAvailableTx(tx, latestQuote.customerId, totalAmount, useAdvance);
           }
           const advance = readAdvance(input, advanceAmount);
           // An advance that must be confirmed first is not counted on the order until it is.
@@ -1410,6 +1424,7 @@ export class QuotesService {
               idempotencyKey: `sales-order-advance:${salesOrder.id}`,
             }, actorUserId);
           }
+          const paid = await this.useAdvanceTx(tx, salesOrder, useAdvance, actorUserId);
 
           const refreshedLines = await tx.quoteLine.findMany({ where: { quoteId: latestQuote.id } });
           const isFullyOrdered = refreshedLines.every((line: any) => Number(line.orderedQuantity || 0) + Number(line.closedQuantity || 0) >= Number(line.quantity || 0));
@@ -1442,7 +1457,7 @@ export class QuotesService {
               { id: ulid(), title: 'Sales order ready for dispatch', message: `${salesOrder.orderNumber} has its own dispatch job and reservations.`, type: 'dispatch_ready', entityType: 'SalesOrder', entityId: salesOrder.id, href: '/dashboard/dispatch', targetRole: 'dispatch_ops', metadata: { quoteId: latestQuote.id, salesOrderId: salesOrder.id, salesOrderPdfUrl: `/api/pdf/order/${salesOrder.id}` } },
             ],
           }).catch(() => null);
-          return { ...salesOrder, advanceWaiting: advanceAmount - countedAdvance };
+          return { ...salesOrder, ...paid, advanceWaiting: advanceAmount - countedAdvance, advanceUsed: useAdvance };
         }, { timeout: 20000, isolationLevel: 'Serializable' as any });
       } catch (error: any) {
         if ((error?.code === 'P2034' || error?.code === 'P2002') && attempt < 2) continue;
@@ -1450,6 +1465,14 @@ export class QuotesService {
       }
     }
     throw new BadRequestException('Could not safely create this sales order. Review remaining quote quantities and try again.');
+  }
+
+  /** Counts the customer's held advance for an order being made, in its own transaction. Replies with what changed on the order. */
+  private async useAdvanceTx(tx: any, order: { id: string; orderNumber: string; customerId: string }, amount: number, actorUserId: string) {
+    if (!(amount > 0)) return {};
+    const parts = await this.customerAdvances.useTx(tx, { customerId: order.customerId, order, amount }, actorUserId);
+    await this.customerAdvances.usedAuditTx(tx, order, amount, parts, actorUserId);
+    return tx.salesOrder.findUnique({ where: { id: order.id }, select: { paymentStatus: true, advanceAmount: true } });
   }
 
   /** The live order of this quote (any version) that already carries its charges: { id, orderNumber } or null. */
@@ -1516,6 +1539,7 @@ export class QuotesService {
     if (!Number.isFinite(advanceAmount) || advanceAmount < 0 || advanceAmount > totalAmount) {
       throw new BadRequestException('Advance amount must be between zero and the order total.');
     }
+    const useAdvance = readUseAdvance(input, advanceAmount, totalAmount);
     const advance = readAdvance(input, advanceAmount);
     const idempotencyKey = String(input.idempotencyKey || ulid()).trim();
     // Who the order is made out to (null = the customer).
@@ -1529,7 +1553,7 @@ export class QuotesService {
           if (existing) return { ...existing, advanceWaiting: await this.paymentRequests.waitingOnOrderTx(tx, existing.id) };
           await this.assertOneOffStockTx(tx, lines);
           if (paymentMode === 'credit') {
-            await assertCustomerCreditAvailableTx(tx, customerId, totalAmount);
+            await assertCustomerCreditAvailableTx(tx, customerId, totalAmount, useAdvance);
           }
           const lead = counter?.leadId ? { id: counter.leadId } : await tx.lead.create({
             data: {
@@ -1611,6 +1635,7 @@ export class QuotesService {
           if (advanceAmount > 0) {
             await this.paymentRequests.takeTx(tx, { customerId, salesOrderId, ...advance, amount: advanceAmount, notes: `Advance received for ${orderNumber}.`, autoAllocate: false, idempotencyKey: `sales-order-advance:${salesOrderId}` }, actorUserId);
           }
+          const paid = await this.useAdvanceTx(tx, salesOrder, useAdvance, actorUserId);
           await this.createPurchaseDemandForSalesOrderTx(tx, { quote: source, salesOrder, lines });
           await tx.activity.create({ data: { id: ulid(), leadId: lead.id, quoteId: null, userId: actorUserId, type: 'sales_order_created', message: `${orderNumber} created directly and assigned to ${owner.name}.` } });
           if (!counter) await tx.notification.createMany({ data: [
@@ -1618,7 +1643,7 @@ export class QuotesService {
             { id: ulid(), title: 'New direct order for fulfilment', message: `${orderNumber}. Review reserved and pending-inward quantities before dispatch.`, type: 'dispatch_ready', entityType: 'SalesOrder', entityId: salesOrderId, targetRole: 'dispatch_ops', href: `/dashboard/dispatch?search=${encodeURIComponent(orderNumber)}` },
           ] });
           await tx.auditEvent.create({ data: { id: ulid(), actorUserId, action: 'sales_order.direct_create', entityType: 'SalesOrder', entityId: salesOrderId, summary: `Created direct order ${orderNumber}${directBillTo ? ` in the name of ${directBillTo.name}` : ''}`, metadata: { salesOrderId, customerId, ownerId, totalAmount, taxTreatment: 'EXCLUSIVE', taxMode, billTo: directBillTo, ...(floorOverride ? { belowFloorApprovedBy: actorUserId, floorBreaches: commercial.floorBreaches } : {}) } } });
-          return { ...salesOrder, advanceWaiting: advanceAmount - countedAdvance };
+          return { ...salesOrder, ...paid, advanceWaiting: advanceAmount - countedAdvance, advanceUsed: useAdvance };
         });
       } catch (error: any) {
         if (!counter && (error?.code === 'P2034' || error?.code === 'P2002') && attempt < 2) continue;

@@ -28,23 +28,28 @@ export async function customerCreditPositionTx(tx: any, customerId: string) {
     0,
   );
   const ledgerExposure = Number(ledger._sum.debit || 0) - Number(ledger._sum.credit || 0);
-  const exposure = Math.max(0, ledgerExposure + unbilledCommitment);
+  const balance = ledgerExposure + unbilledCommitment;
+  const exposure = Math.max(0, balance);
   return {
     creditHold: Boolean(profile?.creditHold),
     holdReason: profile?.holdReason || '',
     creditLimit,
     exposure: Number(exposure.toFixed(2)),
+    /** The same before it stops at zero: below zero the customer has money with the shop. */
+    balance: Number(balance.toFixed(2)),
     available: creditLimit > 0 ? Number(Math.max(0, creditLimit - exposure).toFixed(2)) : null,
   };
 }
 
-export async function assertCustomerCreditAvailableTx(tx: any, customerId: string, additionalAmount: number) {
+/** `advanceUsed`: money the shop already holds that this order uses, so only the rest is new credit. */
+export async function assertCustomerCreditAvailableTx(tx: any, customerId: string, additionalAmount: number, advanceUsed = 0) {
   const position = await customerCreditPositionTx(tx, customerId);
   if (position.creditHold) {
     throw new BadRequestException(position.holdReason || 'This customer is on credit hold. Release the hold before selling more to them on credit.');
   }
   if (position.creditLimit <= 0) return;
-  if (position.exposure + additionalAmount > position.creditLimit + 0.01) {
+  // The held money is in `balance` as well, so count it once: never less than what this order leaves open.
+  if (Math.max(position.balance + additionalAmount, additionalAmount - advanceUsed) > position.creditLimit + 0.01) {
     throw new BadRequestException(`Credit limit exceeded. Current committed exposure is ₹${position.exposure.toFixed(2)} against a limit of ₹${position.creditLimit.toFixed(2)}.`);
   }
 }

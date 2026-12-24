@@ -55,7 +55,7 @@ describe('money: refund, move and void of an advance cannot double count', () =>
     expect((await assertLedger(h, admin, w.customer.id)).ledger).toBe(0);
   });
 
-  it('a refunded advance cannot be moved to the account; a moved advance cannot be refunded', async () => {
+  it('a refunded advance cannot be moved to the account; money moved to the account can be paid back once', async () => {
     const w = await h.world(admin, { stock: 5 });
     const first = await advanceOnCancelledOrder(w, 4000);
     expect((await refund(first.adv.id)).errors).toBeUndefined();
@@ -66,14 +66,20 @@ describe('money: refund, move and void of an advance cannot double count', () =>
 
     const second = await advanceOnCancelledOrder(w, 3000);
     expect((await move(second.adv.id)).errors).toBeUndefined();
-    const beforeRefund = await ledgerRows(w.customer.id);
-    expect((await refund(second.adv.id)).errors?.[0]?.message).toMatch(/not on a cancelled order/);
-    expect(await ledgerRows(w.customer.id)).toEqual(beforeRefund);
     const moved = await h.prisma.customerPayment.findUniqueOrThrow({ where: { id: second.adv.id } });
     expect(moved.salesOrderId).toBeNull();
     expect(Number(moved.unappliedAmount)).toBe(3000);
-    // Ledger: 4000 in and back out, 3000 on account.
+    // Ledger: 4000 in and back out, 3000 kept as the customer's advance.
     expect((await assertLedger(h, admin, w.customer.id)).ledger).toBe(-3000);
+
+    // That advance has no order any more. It can still be paid back, once.
+    expect((await refund(second.adv.id)).errors).toBeUndefined();
+    const paidBack = await ledgerRows(w.customer.id);
+    // A second press (a double click) moves no money.
+    expect((await refund(second.adv.id)).errors).toBeUndefined();
+    expect(await ledgerRows(w.customer.id)).toEqual(paidBack);
+    expect(Number((await h.prisma.customerPayment.findUniqueOrThrow({ where: { id: second.adv.id } })).unappliedAmount)).toBe(0);
+    expect((await assertLedger(h, admin, w.customer.id)).ledger).toBe(0);
   });
 
   it('voiding a moved advance that has since paid an invoice reverses the allocation and reopens the invoice', async () => {

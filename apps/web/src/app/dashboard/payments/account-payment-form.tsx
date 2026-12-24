@@ -14,7 +14,7 @@ import { exactRupees, requestKey } from '@/lib/payment-reminder';
 const RECORD_PAYMENT = gql`mutation RecordCustomerPayment($input: CustomerPaymentInput!) { recordCustomerPayment(input: $input) }`;
 const SELECT = 'h-11 w-full rounded-lg border border-[var(--input-border)] bg-[var(--surface)] px-3 text-sm text-[var(--ink)]';
 
-/** A payment from the customer's account: for one order, one invoice, or kept on the account. */
+/** A payment from the customer's account: for one order, one invoice, or kept as an advance. */
 export function AccountPaymentForm({ customer, account, onClose, onDone }: { customer: any; account: any; onClose: () => void; onDone: (message: string) => void | Promise<unknown> }) {
   const [draft, setDraft] = useState<PaymentDraft>({ ...emptyPayment(), mode: 'upi' });
   const [orderId, setOrderId] = useState('');
@@ -54,9 +54,9 @@ export function AccountPaymentForm({ customer, account, onClose, onDone }: { cus
             <DialogDescription>From {customer.name}.</DialogDescription>
           </DialogHeader>
           <PaymentFields value={draft} onChange={setDraft} />
-          {orders.length ? <Field label="For which order" hint="Leave it on the account when it is not for one order.">
+          {orders.length ? <Field label="For which order" hint="Keep it as an advance when it is not for one order.">
             <select value={orderId} onChange={(event) => { setOrderId(event.target.value); setInvoiceId(''); }} className={SELECT}>
-              <option value="">Keep it on the customer's account</option>
+              <option value="">No order, keep it as an advance</option>
               {orders.map((order) => <option key={order.id} value={order.id}>{order.orderNumber}, {balanceOf.has(order.id) ? `${exactRupees(balanceOf.get(order.id))} still to pay` : 'nothing to pay'}</option>)}
             </select>
           </Field> : null}

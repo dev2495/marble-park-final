@@ -5,7 +5,8 @@ import { hasPermission } from '../auth/rbac';
 import { isPrivileged, rightIsOff, type SessionUser } from '../auth/session-context';
 import { sellingText } from '../common/backorder-fill';
 import { indianMobile } from '../common/phone';
-import { loadOrderMoney } from '../receivables/order-money';
+import { ADVANCE_KEY_PREFIX, loadOrderMoney } from '../receivables/order-money';
+import { CustomerAdvancesService } from '../receivables/customer-advances.service';
 import { loadHeldMoney } from '../receivables/sent-due';
 
 export const TIMELINE_KINDS = ['quotes', 'orders', 'goods', 'returns', 'payments', 'reminders', 'notes'] as const;
@@ -30,7 +31,7 @@ type Scope = {
 /** Everything about one customer on one page. Reads only; no cost is ever read. */
 @Injectable()
 export class CustomerPageService {
-  constructor(private prisma: PrismaService) {}
+  constructor(private prisma: PrismaService, private advances: CustomerAdvancesService) {}
 
   private scope(user: SessionUser): Scope {
     const account = hasPermission(user, 'payments.manage');
@@ -69,7 +70,7 @@ export class CustomerPageService {
     const ownIds = scope.orders === 'own' ? (await this.prisma.salesOrder.findMany({ where: { customerId: customer.id, ownerId: user.id }, select: { id: true } })).map((row) => row.id) : null;
     const returnWhere: any = { customerId: customer.id, ...(ownIds ? { salesOrderId: { in: ownIds } } : {}) };
     const waitingWhere: any = { customerId: customer.id, status: 'waiting', ...(scope.waiting ? {} : { OR: [{ requestedBy: user.id }, { salesOrderId: ownIds ? { in: ownIds } : { not: null } }] }) };
-    const [unpaid, open, quoteCount, quotes, lastReturn, returnCount, waiting, held, lastOrder, lastQuote] = await Promise.all([
+    const [unpaid, open, quoteCount, quotes, lastReturn, returnCount, waiting, held, lastOrder, lastQuote, advance] = await Promise.all([
       // A paid order is skipped, as on the money lists; one with goods returned is read again.
       this.prisma.salesOrder.findMany({
         where: { customerId: customer.id, ...ownOrders, status: { not: 'cancelled' }, OR: [{ paymentStatus: { not: 'paid' } }, { lineItems: { some: { returnedQuantity: { gt: 0 } } } }] },
@@ -92,6 +93,7 @@ export class CustomerPageService {
       scope.account ? loadHeldMoney(this.prisma, [customer.id]) : null,
       this.prisma.salesOrder.findFirst({ where: { customerId: customer.id, ...ownOrders }, select: { createdAt: true, owner: { select: { name: true } } }, orderBy: { createdAt: 'desc' } }),
       this.prisma.quote.findFirst({ where: { customerId: customer.id, ...(scope.quotes === 'all' ? {} : { ownerId: user.id }) }, select: { createdAt: true, owner: { select: { name: true } } }, orderBy: { createdAt: 'desc' } }),
+      hasPermission(user, 'payments.record') && !customer.isWalkIn ? this.advances.held(customer.id) : null,
     ]);
     const money = await loadOrderMoney(this.prisma, unpaid.map((row) => row.id));
     const sumOf = (rows: any[]) => rows.reduce((sum, row) => sum + paise(row.amount), 0) / 100;
@@ -110,6 +112,8 @@ export class CustomerPageService {
       money: {
         toPay: owing.reduce((sum, row) => sum + paise(row.balance), 0) / 100, since: owing[0]?.createdAt || null, orderCount: owing.length, orders: owing.slice(0, 50),
         onAccount: held ? (held.get(customer.id) || 0) / 100 : null,
+        // What a new order could use now. The receipts behind it are for people who see the whole account.
+        advance: advance ? { available: advance.available, waiting: advance.waiting, receipts: scope.account ? advance.receipts : [] } : null,
       },
       openOrders: { count: num(open[0]?.count), readyCount: num(open[0]?.readyCount), rows: open.map((row) => ({ id: row.id, orderNumber: row.orderNumber, createdAt: iso(row.createdAt), promisedDate: iso(row.promisedDate), total: num(row.total), ready: Boolean(row.ready), waiting: Boolean(row.waiting), onRoad: Boolean(row.onRoad), partSent: Boolean(row.partSent) })) },
       quotes: { count: quoteCount, rows: (quotes as any[]).map((row) => ({ id: row.id, quoteNumber: row.quoteNumber, status: row.status, total: num(row.commercialTotal), at: iso(row.sentAt || row.createdAt), sent: Boolean(row.sentAt) })) },
@@ -123,7 +127,7 @@ export class CustomerPageService {
   private can(user: SessionUser, scope: Scope, walkIn: boolean) {
     return {
       quote: !walkIn && ((QUOTE_ROLES.includes(user.role) && !rightIsOff(user, 'quotes.manage')) || hasPermission(user, 'quotes.manage')),
-      payOnOrder: hasPermission(user, 'payments.record'), payOnAccount: !walkIn && scope.account, statement: !walkIn && scope.account,
+      payOnOrder: hasPermission(user, 'payments.record'), takeAdvance: !walkIn && hasPermission(user, 'payments.record'), refund: !walkIn && ['admin', 'owner'].includes(user.role) && scope.account, payOnAccount: !walkIn && scope.account, statement: !walkIn && scope.account,
       edit: !walkIn && ['admin', 'owner', 'sales_manager', 'sales', 'office_staff'].includes(user.role),
     };
   }
@@ -172,7 +176,7 @@ export class CustomerPageService {
       { kind: 'goods', sql: Prisma.sql`SELECT 'goods'::text AS "kind", 'sent'::text AS "event", 'sent:' || c."id" AS "key", c."dispatchedAt" AS "at", c."id" AS "ref", c."challanNumber" AS "number", NULL::float8 AS "amount", so."id" AS "orderId", so."orderNumber" AS "orderNumber", c."status" AS "state", ''::text AS "note", ${none} AS "who" FROM "DispatchChallan" c JOIN "SalesOrder" so ON so."id" = c."salesOrderId" WHERE c."customerId" = ${customerId} AND c."dispatchedAt" IS NOT NULL AND c."status" <> 'cancelled' AND COALESCE(c."transportMode", '') <> 'self_pickup' ${own}` },
       { kind: 'goods', sql: Prisma.sql`SELECT 'goods'::text AS "kind", CASE WHEN c."transportMode" = 'self_pickup' THEN 'collected' ELSE 'delivered' END AS "event", 'delivered:' || c."id" AS "key", c."deliveredAt" AS "at", c."id" AS "ref", c."challanNumber" AS "number", NULL::float8 AS "amount", so."id" AS "orderId", so."orderNumber" AS "orderNumber", c."status" AS "state", ''::text AS "note", ${none} AS "who" FROM "DispatchChallan" c JOIN "SalesOrder" so ON so."id" = c."salesOrderId" WHERE c."customerId" = ${customerId} AND c."deliveredAt" IS NOT NULL ${own}` },
       { kind: 'returns', sql: Prisma.sql`SELECT 'returns'::text AS "kind", 'return'::text AS "event", 'return:' || r."id" AS "key", COALESCE(r."receivedAt", r."createdAt") AS "at", r."id" AS "ref", r."returnNumber" AS "number", NULLIF(r."refundAmount", 0)::float8 AS "amount", so."id" AS "orderId", so."orderNumber" AS "orderNumber", r."status" AS "state", r."reason" AS "note", r."createdBy" AS "who" FROM "ReturnOrder" r LEFT JOIN "SalesOrder" so ON so."id" = r."salesOrderId" WHERE r."customerId" = ${customerId} ${own}` },
-      { kind: 'payments', sql: Prisma.sql`SELECT 'payments'::text AS "kind", CASE WHEN p."status" = 'void' THEN 'payment_cancelled' ELSE 'payment' END AS "event", 'payment:' || p."id" AS "key", CASE WHEN p."status" = 'void' THEN COALESCE(p."voidedAt", p."receivedAt") ELSE p."receivedAt" END AS "at", p."id" AS "ref", p."receiptNumber" AS "number", p."amount"::float8 AS "amount", so."id" AS "orderId", so."orderNumber" AS "orderNumber", p."paymentMode" AS "state", CASE WHEN p."status" = 'void' THEN COALESCE(p."metadata"->>'voidReason', '') ELSE COALESCE(p."reference", '') END AS "note", p."createdBy" AS "who" FROM "CustomerPayment" p LEFT JOIN "SalesOrder" so ON so."id" = p."salesOrderId" WHERE p."customerId" = ${customerId} ${own} ${onOrder}` },
+      { kind: 'payments', sql: Prisma.sql`SELECT 'payments'::text AS "kind", CASE WHEN p."status" = 'void' THEN 'payment_cancelled' WHEN p."metadata"->'splitFrom'->>'advanceUse' = 'true' THEN 'advance_used' WHEN p."metadata"->>'source' = 'customer_advance' OR p."idempotencyKey" LIKE ${`${ADVANCE_KEY_PREFIX}%`} THEN 'advance' ELSE 'payment' END AS "event", 'payment:' || p."id" AS "key", CASE WHEN p."status" = 'void' THEN COALESCE(p."voidedAt", p."receivedAt") WHEN p."metadata"->'splitFrom'->>'advanceUse' = 'true' THEN COALESCE(((p."metadata"->'movedToOrder'->>'at')::timestamptz AT TIME ZONE 'UTC')::timestamp(3), p."createdAt") ELSE p."receivedAt" END AS "at", p."id" AS "ref", p."receiptNumber" AS "number", p."amount"::float8 + (SELECT CASE WHEN p."metadata" ? 'splitFrom' THEN 0 ELSE COALESCE(SUM((part->>'amount')::float8), 0) END FROM jsonb_array_elements(CASE WHEN jsonb_typeof(p."metadata"->'splits') = 'array' THEN p."metadata"->'splits' ELSE '[]'::jsonb END) part WHERE part->>'advanceUse' = 'true' AND COALESCE(part->>'returned', '') <> 'true') AS "amount", so."id" AS "orderId", so."orderNumber" AS "orderNumber", p."paymentMode" AS "state", CASE WHEN p."status" = 'void' THEN COALESCE(p."metadata"->>'voidReason', '') ELSE COALESCE(p."reference", '') END AS "note", CASE WHEN p."metadata"->'splitFrom'->>'advanceUse' = 'true' THEN COALESCE(p."metadata"->'movedToOrder'->>'by', p."metadata"->'splitFrom'->>'by', p."createdBy") ELSE p."createdBy" END AS "who" FROM "CustomerPayment" p LEFT JOIN "SalesOrder" so ON so."id" = p."salesOrderId" WHERE p."customerId" = ${customerId} AND NOT COALESCE(p."metadata" ? 'putBack', false) AND NOT (p."salesOrderId" IS NULL AND COALESCE(p."metadata"->'splitFrom'->>'advanceUse', '') = 'true') ${own} ${onOrder}` },
       { kind: 'payments', sql: Prisma.sql`SELECT 'payments'::text AS "kind", 'refund'::text AS "event", 'refund:' || g."id" AS "key", g."effectiveAt" AS "at", g."id" AS "ref", COALESCE(g."metadata"->>'receiptNumber', '') AS "number", g."debit"::float8 AS "amount", so."id" AS "orderId", so."orderNumber" AS "orderNumber", COALESCE(g."metadata"->>'paymentMode', 'cash') AS "state", ''::text AS "note", g."createdBy" AS "who" FROM "CustomerLedgerEntry" g LEFT JOIN "SalesOrder" so ON so."id" = g."metadata"->>'salesOrderId' WHERE g."customerId" = ${customerId} AND g."sourceType" IN ('AdvanceRefund', 'CreditNoteRefund') ${own} ${onOrder}` },
       { kind: 'payments', sql: Prisma.sql`SELECT 'payments'::text AS "kind", CASE WHEN q."status" = 'waiting' THEN 'payment_waiting' ELSE 'payment_not_received' END AS "event", 'request:' || q."id" AS "key", CASE WHEN q."status" = 'waiting' THEN q."requestedAt" ELSE COALESCE(q."decidedAt", q."requestedAt") END AS "at", q."id" AS "ref", ''::text AS "number", q."amount"::float8 AS "amount", so."id" AS "orderId", so."orderNumber" AS "orderNumber", q."paymentMode" AS "state", COALESCE(q."decisionReason", '') AS "note", q."requestedBy" AS "who" FROM "PaymentRequest" q LEFT JOIN "SalesOrder" so ON so."id" = q."salesOrderId" WHERE q."customerId" = ${customerId} AND q."status" IN ('waiting', 'not_received') ${waiting}` },
       { kind: 'reminders', sql: Prisma.sql`SELECT 'reminders'::text AS "kind", CASE WHEN a."action" = 'order.payment_promise' THEN 'promise' ELSE 'reminder' END AS "event", 'audit:' || a."id" AS "key", a."createdAt" AS "at", a."id" AS "ref", ''::text AS "number", NULL::float8 AS "amount", so."id" AS "orderId", so."orderNumber" AS "orderNumber", ''::text AS "state", a."summary" AS "note", a."actorUserId" AS "who" FROM "SalesOrder" so JOIN "AuditEvent" a ON a."entityType" = 'SalesOrder' AND a."entityId" = so."id" AND a."action" IN ('order.payment_reminder', 'order.payment_promise') WHERE so."customerId" = ${customerId} ${own}` },

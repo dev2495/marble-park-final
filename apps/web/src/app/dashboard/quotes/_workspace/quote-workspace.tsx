@@ -12,7 +12,8 @@ import { useQuery } from '@/hooks/use-query';
 import { Fragment, isValidElement, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
 import { useBusyAction } from '@/hooks/use-busy-action';
 import { useLocalDraft } from '@/hooks/use-local-draft';
-import { AdvanceFields, advanceInput, emptyPayment, paymentIssue, usePaymentRules, type PaymentDraft } from '@/components/cash-orders/payment-fields';
+import { AdvanceHeldField, PaymentSummary, advanceToUse, noAdvanceChoice, useCustomerAdvance, type AdvanceChoice } from '@/components/cash-orders/customer-advance';
+import { AdvanceFields, paymentWaits, advanceInput, emptyPayment, paymentIssue, usePaymentRules, type PaymentDraft } from '@/components/cash-orders/payment-fields';
 import { ChargeLines, ChargesEditor, chargeRows, readChargeRows, type ChargeRow } from '@/components/cash-orders/charges-editor';
 import { useUnsavedChanges } from '@/hooks/use-unsaved-changes';
 import { useDocumentTitle } from '@/hooks/use-document-title';
@@ -1631,6 +1632,9 @@ function OrderDrawer({ open, onClose, quote, fulfillment, onDone }: { open: bool
   const [paymentMode, setPaymentMode] = useState('cash');
   const [advancePaid, setAdvancePaid] = useState<PaymentDraft>(emptyPayment());
   const paymentRules = usePaymentRules();
+  // Money the customer already left with us, to count for this order.
+  const [advanceChoice, setAdvanceChoice] = useState<AdvanceChoice>(noAdvanceChoice);
+  const advanceHeld = useCustomerAdvance(open ? quote.customer?.id : null);
   const [paymentTerms, setPaymentTerms] = useState('');
   const [promisedDate, setPromisedDate] = useState('');
   const [closeReason, setCloseReason] = useState('');
@@ -1657,12 +1661,14 @@ function OrderDrawer({ open, onClose, quote, fulfillment, onDone }: { open: bool
   }, [open, quote.id]);
   useEffect(() => {
     if (!open) return;
+    // The order just made stays on show while the quote refreshes behind it.
+    setResult(null);
     setOrderBillTo(billToFromDocument(quote.billTo)); setChangingBillTo(false);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, quote.id]);
   useEffect(() => {
     if (!open) return;
-    setError(''); setResult(null); setAdvancePaid(emptyPayment());
+    setError(''); setAdvancePaid(emptyPayment()); setAdvanceChoice(noAdvanceChoice);
     const next: Record<string, string> = {};
     for (const line of fulfillment?.lines || []) next[line.id] = String(line.remaining || 0);
     setQuantities(next);
@@ -1679,6 +1685,8 @@ function OrderDrawer({ open, onClose, quote, fulfillment, onDone }: { open: bool
   const carriesCharges = Number(fulfillment?.chargesTotal || 0) > 0 && !fulfillment?.chargesOnOrder;
   const goodsTotal = Math.round(lines.reduce((sum: number, line: any) => sum + (Number(line.quantity) > 0 ? Number(line.grossLineTotal || 0) * Number(quantities[line.id] || 0) / Number(line.quantity) : 0), 0) * 100) / 100;
   const orderTotal = Math.round((goodsTotal + (carriesCharges ? Number(fulfillment.chargesTotal) : 0)) * 100) / 100;
+  const using = advanceToUse(advanceChoice, quote.customer?.id, advanceHeld.held, paymentRules, orderTotal, paymentMode);
+  const roomForNew = Math.max(0, Math.round((orderTotal - using.amount) * 100) / 100);
   const selected = lines.map((line: any) => ({ quoteLineId: line.id, quantity: Number(quantities[line.id] || 0) })).filter((line: any) => line.quantity > 0);
   const lineProductId = (line: any) => String(line.metadata?.snapshot?.productId || (String(line.lineKey || '').startsWith('product:') ? String(line.lineKey).split(':')[1] : '') || '');
   const shortItems = lines.map((line: any) => ({ productId: lineProductId(line), sku: line.sku, quantity: Number(quantities[line.id] || 0) })).filter((item: any) => item.productId && item.quantity > 0);
@@ -1688,16 +1696,31 @@ function OrderDrawer({ open, onClose, quote, fulfillment, onDone }: { open: bool
     const fraction = lines.find((line: any) => (isStone(line) ? tooPrecise(quantities[line.id]) : !Number.isInteger(Number(quantities[line.id] || 0))));
     if (fraction) { setError(isStone(fraction) ? `${fraction.name}: enter sq ft with at most two decimals.` : `${fraction.name}: whole numbers only. This item is counted in whole ${wholeUnitWord(fraction.unit)}.`); return; }
     const advanceProblem = paymentMode === 'cash' && Number(advancePaid.amount || 0) > 0 ? paymentIssue(advancePaid) : '';
+    if (using.issue) { setError(`Advance with us: ${using.issue}`); return; }
     if (advanceProblem) { setError(`Advance: ${advanceProblem}`); return; }
+    if (paymentMode === 'cash' && Number(advancePaid.amount || 0) > roomForNew + 0.001) { setError(`At most ${money(roomForNew)} can be taken now${using.amount > 0 ? `, because ${money(using.amount)} of the advance is used` : ''}.`); return; }
     const idempotencyKey = key || (globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random()}`);
     setKey(idempotencyKey);
     try {
-      const order = (await createOrder({ variables: { input: { quoteId: quote.id, paymentMode, ...(paymentMode === 'cash' ? advanceInput(advancePaid) : { advanceAmount: 0 }), paymentTerms: paymentTerms || undefined, promisedDate: promisedDate || undefined, idempotencyKey, lines: JSON.stringify(selected), notes: 'Created from quote workspace', ...(JSON.stringify(orderBillTo) !== JSON.stringify(quoteBillTo) ? { billTo: billToInput(orderBillTo) } : {}), deliverComplete, ...(takeFromInput(takes) ? { takeFrom: takeFromInput(takes), takeFromReason: takeReason } : {}) } } })).data?.createSalesOrderFromQuote;
+      const order = (await createOrder({ variables: { input: { quoteId: quote.id, paymentMode, ...(paymentMode === 'cash' ? advanceInput(advancePaid) : { advanceAmount: 0 }), ...(using.amount > 0 ? { useAdvance: using.amount } : {}), paymentTerms: paymentTerms || undefined, promisedDate: promisedDate || undefined, idempotencyKey, lines: JSON.stringify(selected), notes: 'Created from quote workspace', ...(JSON.stringify(orderBillTo) !== JSON.stringify(quoteBillTo) ? { billTo: billToInput(orderBillTo) } : {}), deliverComplete, ...(takeFromInput(takes) ? { takeFrom: takeFromInput(takes), takeFromReason: takeReason } : {}) } } })).data?.createSalesOrderFromQuote;
       setResult(order);
       setKey('');
-      await onDone(`Sales order ${order?.orderNumber} created from ${quote.quoteNumber}.${Number(order?.advanceWaiting) > 0 ? ' The advance waits for the office to confirm.' : ''}`);
-    } catch (err) { setError(errorText(err, 'CreateSalesOrderFromQuote')); setOrderError(err); }
+      await onDone(`Sales order ${order?.orderNumber} created from ${quote.quoteNumber}.${Number(order?.advanceWaiting) > 0 ? ' The advance waits for the office to confirm.' : ''}${Number(order?.advanceUsed) > 0 ? ` ${money(Number(order.advanceUsed))} of their advance is counted for it.` : ''}`);
+      void advanceHeld.refetch().catch(() => undefined);
+    } catch (err) { setError(errorText(err, 'CreateSalesOrderFromQuote')); setOrderError(err); void advanceHeld.refetch().catch(() => undefined); }
   };
+  // All of it is ordered: say so and lead on, instead of an empty form.
+  if (result && !lines.some((line: any) => Number(line.remaining || 0) > 0)) return (
+    <Modal open={open} onClose={onClose} title="Order made" subtitle={`Everything on ${quote.quoteNumber} is ordered.`}
+      footer={<><button type="button" onClick={onClose} className={secondaryButton}>Close</button><Link href={`/dashboard/orders/${result.id}`} className={primaryButton} data-autofocus>Open order</Link></>}>
+      <div className="stack-3 text-sm text-[var(--ink-2)]">
+        <p className="text-base font-semibold text-[var(--ink)]">{result.orderNumber}, {money(Number(result.totalAmount || 0))}</p>
+        {Number(result.advanceUsed) > 0 ? <p>{money(Number(result.advanceUsed))} of their advance is counted for it.</p> : null}
+        {Number(result.advanceWaiting) > 0 ? <p className="text-[var(--warning)]">{money(Number(result.advanceWaiting))} taken now waits for the office to confirm. It is not counted yet.</p> : null}
+        <p><a className="font-semibold text-[var(--brand-700)] underline" href={`/api/pdf/order/${result.id}`} target="_blank" rel="noreferrer">Order PDF</a></p>
+      </div>
+    </Modal>
+  );
   return (
     <Modal open={open} onClose={onClose} width="max-w-2xl" title={(fulfillment?.orders || []).length ? 'Order remaining items' : 'Convert to sales order'} subtitle={`${quote.quoteNumber} · confirmed by ${quote.quoteMeta?.confirmedByName || quote.owner?.name || '—'}. Choose the quantities being ordered now; the rest stays on the quote.`}
       footer={<><button type="button" onClick={onClose} className={secondaryButton}>Close</button><button type="button" disabled={orderState.loading || !selected.length} onClick={submit} className={primaryButton}>{orderState.loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <ShoppingCart className="h-4 w-4" />}Create sales order</button></>}>
@@ -1741,7 +1764,9 @@ function OrderDrawer({ open, onClose, quote, fulfillment, onDone }: { open: bool
           {Number(fulfillment?.chargesTotal) > 0 && !carriesCharges ? <p className="text-[13px] text-[var(--ink-4)]">Freight and loading of {money(Number(fulfillment.chargesTotal))} is already on {fulfillment.chargesOnOrder}, so it is not added again.</p> : null}
           <div className="mt-1 flex justify-between gap-3 border-t border-[var(--line)] pt-1 text-sm font-semibold"><span>This order</span><span className="tabular-nums">{money(orderTotal)}</span></div>
         </div>
-        {paymentMode === 'cash' ? <AdvanceFields value={advancePaid} onChange={setAdvancePaid} rules={paymentRules} max={orderTotal} disabled={orderState.loading} /> : null}
+        {quote.customer?.id && orderTotal > 0 ? <AdvanceHeldField held={advanceHeld.held} use={using} choice={advanceChoice} customerId={quote.customer.id} onChange={(next) => { setAdvanceChoice(next); setError(''); }} disabled={orderState.loading} /> : null}
+        {paymentMode === 'cash' && !(using.amount > 0 && roomForNew <= 0 && !Number(advancePaid.amount || 0)) ? <AdvanceFields value={advancePaid} onChange={(next) => { setAdvancePaid(next); setError(''); }} rules={paymentRules} max={roomForNew} disabled={orderState.loading} label={using.amount > 0 ? 'Taken now as well (₹)' : undefined} /> : null}
+        <PaymentSummary total={orderTotal} used={using.amount} now={paymentMode === 'cash' ? Number(advancePaid.amount || 0) : 0} waits={paymentWaits(paymentRules, advancePaid.mode)} />
         {(fulfillment?.orders || []).length ? (
           <div className="border-t border-[var(--line)] pt-3">
             <p className="text-xs font-bold uppercase tracking-wider text-[var(--ink-4)]">Orders from this quote</p>

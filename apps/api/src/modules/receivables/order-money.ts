@@ -189,7 +189,8 @@ export async function listReturnedBeforeInvoice(db: any): Promise<Array<{ custom
   return rows.filter((row) => customerOf.has(row.orderId)).map((row) => ({ customerId: customerOf.get(row.orderId)!, at: row.at, value: row.value }));
 }
 
-async function returnsBeforeInvoice(db: any, orderIds: string[] | null): Promise<Array<{ orderId: string; at: Date; value: number }>> {
+/** Goods returned before billing, per return, for some orders or for all of them. */
+export async function returnsBeforeInvoice(db: any, orderIds: string[] | null): Promise<Array<{ orderId: string; at: Date; value: number }>> {
   const result: Array<{ orderId: string; at: Date; value: number }> = [];
   const rows: any[] = await db.returnLine.findMany({
     where: { status: 'received', dispatchLine: { is: { salesOrderId: orderIds ? { in: orderIds } : { not: null } } } },

@@ -24,7 +24,8 @@ import { useLocalDraft } from '@/hooks/use-local-draft';
 import { useUnsavedChanges } from '@/hooks/use-unsaved-changes';
 import { EmptyState } from '@/components/ui/empty-state';
 import { BillToPicker, billToInput, type BillToValue } from '@/components/bill-to/bill-to-picker';
-import { AdvanceFields, advanceInput, emptyPayment, paymentIssue, usePaymentRules, type PaymentDraft } from '@/components/cash-orders/payment-fields';
+import { AdvanceHeldField, PaymentSummary, advanceToUse, noAdvanceChoice, useCustomerAdvance, type AdvanceChoice } from '@/components/cash-orders/customer-advance';
+import { AdvanceFields, paymentWaits, advanceInput, emptyPayment, paymentIssue, usePaymentRules, type PaymentDraft } from '@/components/cash-orders/payment-fields';
 import { ChargesEditor, readChargeRows, type ChargeRow } from '@/components/cash-orders/charges-editor';
 import { TakeFromStock, takeFromInput, type TakeFromRow } from '../_components/take-from-stock';
 import { isStone } from '@/lib/stone';
@@ -67,6 +68,8 @@ export default function DirectSalesOrderPage() {
   const [taxMode, setTaxMode] = useState<TaxMode>('gst');
   const [paymentMode, setPaymentMode] = useState<'cash' | 'credit'>('cash');
   const [advancePaid, setAdvancePaid] = useState<PaymentDraft>(emptyPayment());
+  const [advanceChoice, setAdvanceChoice] = useState<AdvanceChoice>(noAdvanceChoice);
+  const advanceHeld = useCustomerAdvance(customer?.id);
   const advanceAmount = advancePaid.amount;
   const paymentRules = usePaymentRules();
   // Freight, loading and unloading the customer pays, on top of the goods.
@@ -99,6 +102,8 @@ export default function DirectSalesOrderPage() {
   const me = setup.data?.me;
   const salesUsers: any[] = useMemo(() => setup.data?.salesAssignees || [], [setup.data?.salesAssignees]);
   const canPassFloor = FLOOR_ROLES.includes(String(me?.role || ''));
+  // The same people the server lets make an order.
+  const mayMake = !me || ['admin', 'owner', 'sales_manager', 'office_staff'].includes(String(me.role));
   // The person making the order is the sales person when they sell; office staff choose.
   useEffect(() => {
     if (ownerId || !me?.id || !salesUsers.length) return;
@@ -119,8 +124,11 @@ export default function DirectSalesOrderPage() {
   const belowFloor = lines.filter((line) => (issuesByKey.get(line._k) || []).some((issue) => issue.key === 'floor'));
   const creditPosition = credit.data?.directOrderCustomerCredit;
   const creditShort = paymentMode === 'credit' && creditPosition && (creditPosition.creditHold || (creditPosition.available != null && totals.total > creditPosition.available + 0.01));
+  // Money the customer already left with us: used on a cash order unless the person says no.
+  const using = advanceToUse(advanceChoice, customer?.id, advanceHeld.held, paymentRules, totals.total, paymentMode);
+  const roomForNew = Math.max(0, Math.round((totals.total - using.amount) * 100) / 100);
   const advance = Number(advanceAmount || 0);
-  const advanceInvalid = paymentMode === 'cash' && (advance < 0 || advance > totals.total + 0.01);
+  const advanceInvalid = paymentMode === 'cash' && (advance < 0 || advance > roomForNew + 0.001);
 
   // Unsaved work: warn before leaving, and keep a copy on this device in case the page is lost.
   const hasWork = lines.length > 0 || Boolean(customer) || notes.trim() !== '' || advanceAmount !== '' || chargeList.length > 0;
@@ -161,13 +169,15 @@ export default function DirectSalesOrderPage() {
     if (belowFloor.length && !canPassFloor) return setValidation(`${belowFloor[0].sku} is below the owner floor rate. Raise the rate, or make a quote so the owner can approve it.`);
     if (creditShort) return setValidation(creditPosition.creditHold ? (creditPosition.holdReason || 'This customer is on credit hold.') : `This order is more than the customer's credit room of ${money(creditPosition.available)}.`);
     if (charges.issue) return setValidation(charges.issue);
-    if (advanceInvalid) return setValidation('Advance must be between zero and the order total.');
+    if (using.issue) return setValidation(`Advance with us: ${using.issue}`);
+    if (advanceInvalid) return setValidation(using.amount > 0 ? `${money(using.amount)} of the advance is used, so at most ${money(roomForNew)} can be taken now.` : 'Advance must be between zero and the order total.');
     const advanceProblem = paymentMode === 'cash' && advance > 0 ? paymentIssue(advancePaid) : '';
     if (advanceProblem) return setValidation(`Advance: ${advanceProblem}`);
     try {
       const input = {
         customerId: customer.id, ownerId, paymentMode,
         ...(paymentMode === 'cash' ? advanceInput(advancePaid) : { advanceAmount: 0 }),
+        ...(using.amount > 0 ? { useAdvance: using.amount } : {}),
         charges: JSON.stringify(charges.charges),
         paymentTerms, notes,
         promisedDate: promisedDate ? new Date(`${promisedDate}T18:00:00`).toISOString() : undefined,
@@ -184,13 +194,15 @@ export default function DirectSalesOrderPage() {
       const result = await create({ variables: { input: { ...input, idempotencyKey: orderKey.current.key } } });
       orderKey.current = null;
       draft.clear();
-      setCreated(result.data?.createDirectSalesOrder);
+      setCreated(result.data?.createDirectSalesOrder); setAdvanceChoice(noAdvanceChoice);
       setDeliverComplete(false); setTakes([]); setTakeReason('');
       setCustomer(null); setBillToChoice({ customerId: '', value: null }); setLines([]); setAdvancePaid(emptyPayment()); setChargeList([]); setNotes(''); setPaymentMode('cash'); setTaxMode('gst'); setPaymentTerms('Cash on order'); setPromisedDate(localDate(1));
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (error) {
       setValidation(describeApolloError(error, 'CreateDirectSalesOrder').message);
       setOrderError(error);
+      // The advance may have been used or paid back meanwhile: read it again.
+      void advanceHeld.refetch().catch(() => undefined);
     }
   };
 
@@ -225,6 +237,7 @@ export default function DirectSalesOrderPage() {
       </div>
     ) : null}
 
+    {me && !mayMake ? <p role="status" className="rounded-r4 border border-[var(--warning-border)]/40 bg-[var(--warning-bg)] px-4 py-3 text-sm text-[var(--warning-fg)]">You cannot make orders. <Link href="/dashboard/quotes/new" className="font-semibold underline">Make a quote</Link>, and the office or a sales manager turns it into the order.</p> : null}
     {created ? <CreatedOrder order={created} /> : null}
 
     <section className="grid gap-5 xl:grid-cols-[minmax(0,22rem)_minmax(0,1fr)]">
@@ -272,9 +285,10 @@ export default function DirectSalesOrderPage() {
                   : creditPosition.available == null ? <span>No credit limit set. Outstanding {money(creditPosition.exposure)}.</span>
                   : <span>Credit room <b>{money(creditPosition.available)}</b> of {money(creditPosition.creditLimit)} · outstanding {money(creditPosition.exposure)}</span>}
               </div> : null
-          ) : (
-            <AdvanceFields value={advancePaid} onChange={setAdvancePaid} rules={paymentRules} max={totals.total} />
-          )}
+          ) : null}
+          {customer?.id ? <AdvanceHeldField held={advanceHeld.held} use={using} choice={advanceChoice} customerId={customer.id} onChange={(next) => { setAdvanceChoice(next); setValidation(''); }} /> : null}
+          {paymentMode === 'cash' && !(using.amount > 0 && roomForNew <= 0 && !advance) ? <AdvanceFields value={advancePaid} onChange={(next) => { setAdvancePaid(next); setValidation(''); }} rules={paymentRules} max={roomForNew} label={using.amount > 0 ? 'Taken now as well (₹)' : undefined} /> : null}
+          <PaymentSummary total={totals.total} used={using.amount} now={paymentMode === 'cash' ? advance : 0} waits={paymentWaits(paymentRules, advancePaid.mode)} />
           <label className={label}>Payment terms<Input className="mt-1.5" value={paymentTerms} onChange={(event) => setPaymentTerms(event.target.value)}/></label>
           <label className={label}>Promised date<Input className="mt-1.5" type="date" min={localDate(0)} value={promisedDate} onChange={(event) => setPromisedDate(event.target.value)}/></label>
           <label className="flex items-start gap-2 rounded-lg border border-[var(--line)] px-3 py-2 text-sm normal-case tracking-normal">
@@ -311,7 +325,8 @@ export default function DirectSalesOrderPage() {
         {belowFloor.length && canPassFloor ? <p className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900"><AlertTriangle className="mt-0.5 h-4 w-4 shrink-0"/>{belowFloor.length} line{belowFloor.length === 1 ? ' is' : 's are'} below the floor rate. Creating the order records your approval.</p> : null}
         {validation ? <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm font-semibold text-red-800">{validation}</p> : null}
         {validation && orderError ? <SupplierCanGetMore error={orderError} onDone={(message) => { setOrderError(null); setValidation(message); void oneOffStock.refetch(); }} /> : null}
-        <Button className="w-full" size="lg" disabled={state.loading || busyAction.isBusy() || !lines.length} loading={busyAction.isBusy('create-order')} onClick={submit}><IndianRupee className="mr-2 h-5 w-5"/>{state.loading ? 'Creating order…' : `Create order · ${money(totals.total)}`}</Button>
+        {using.amount > 0 ? <div className="xl:hidden"><PaymentSummary total={totals.total} used={using.amount} now={paymentMode === 'cash' ? advance : 0} waits={paymentWaits(paymentRules, advancePaid.mode)} /></div> : null}
+        <Button className="w-full" size="lg" disabled={!mayMake || state.loading || busyAction.isBusy() || !lines.length} loading={busyAction.isBusy('create-order')} onClick={submit}><IndianRupee className="mr-2 h-5 w-5"/>{state.loading ? 'Creating order…' : `Create order · ${money(totals.total)}`}</Button>
       </div>
     </section>
     <CustomerPicker open={pickerOpen} onClose={() => setPickerOpen(false)} onPick={(picked) => { setCustomer(picked); setPickerOpen(false); setValidation(''); }} />
@@ -404,7 +419,7 @@ function CreatedOrder({ order }: { order: any }) {
   const waitingTotal = Array.from(held.values()).reduce((sum, entry) => sum + entry.waiting, 0);
   return <section className="rounded-r5 border border-emerald-200 bg-emerald-50 p-4 text-emerald-950">
     <div className="flex flex-wrap items-center justify-between gap-3">
-      <div className="flex items-center gap-3"><CheckCircle2 className="h-6 w-6"/><div><p className="font-bold">{order.orderNumber} created · {money(Number(order.totalAmount || 0))}</p><p className="text-sm">{full?.documents?.taxMode === 'non_gst' ? 'Without GST bill. ' : 'GST bill. '}{String(order.paymentMode || '').toUpperCase() === 'CREDIT' ? 'On credit.' : 'Cash.'} A dispatch job is ready.</p>{Number(order.advanceWaiting) > 0 ? <p className="mt-1 text-sm font-semibold">The advance of {money(Number(order.advanceWaiting))} waits for the office to confirm. It is not counted yet.</p> : null}</div></div>
+      <div className="flex items-center gap-3"><CheckCircle2 className="h-6 w-6"/><div><p className="font-bold">{order.orderNumber} created · {money(Number(order.totalAmount || 0))}</p><p className="text-sm">{full?.documents?.taxMode === 'non_gst' ? 'Without GST bill. ' : 'GST bill. '}{String(order.paymentMode || '').toUpperCase() === 'CREDIT' ? 'On credit.' : 'Cash.'} A dispatch job is ready.</p>{Number(order.advanceUsed) > 0 ? <p className="mt-1 text-sm font-semibold">{money(Number(order.advanceUsed))} of their advance is counted for it.</p> : null}{Number(order.advanceWaiting) > 0 ? <p className="mt-1 text-sm font-semibold">The advance of {money(Number(order.advanceWaiting))} waits for the office to confirm. It is not counted yet.</p> : null}</div></div>
       <div className="flex flex-wrap gap-2">
         <Button asChild variant="outline"><a href={`/api/pdf/order/${order.id}`} target="_blank" rel="noreferrer">Open PDF</a></Button>
         {waitingTotal > 0 ? <Button asChild variant="outline"><Link href={`/dashboard/pending-inward?search=${encodeURIComponent(order.orderNumber || '')}`}>Pending inward</Link></Button> : null}
