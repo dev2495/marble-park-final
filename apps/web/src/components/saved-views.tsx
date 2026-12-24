@@ -1,7 +1,9 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { gql, useMutation, useQuery } from '@apollo/client';
+import { gql } from '@/lib/gql';
+import { useMutation } from '@apollo/client/react';
+import { useQuery } from '@/hooks/use-query';
 import { Bookmark, Check, ChevronDown, RotateCcw, Star, Trash2, Users } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -125,10 +127,10 @@ export function SavedViews({ page, filters, defaults, onApply, applyDefault }: {
             <DialogTitle>Save view</DialogTitle>
             <DialogDescription>Saves the filters, search and sort on screen now. Open it again from Views on any device.</DialogDescription>
           </DialogHeader>
-          <form onSubmit={(event) => { event.preventDefault(); void submit(); }} className="space-y-3">
+          <form onSubmit={(event) => { event.preventDefault(); void submit(); }} className="stack-3">
             <label className="block text-sm font-bold text-[var(--ink-2)]">
               Name
-              <input data-autofocus value={name} maxLength={60} onChange={(event) => setName(event.target.value)} placeholder="For example: My cash orders this week" className="mt-1 h-11 w-full rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 text-sm font-semibold outline-none focus:border-[var(--brand-500)] focus:ring-4 focus:ring-[var(--ring)]" />
+              <input data-autofocus value={name} maxLength={60} onChange={(event) => setName(event.target.value)} placeholder="For example: My cash orders this week" className="mt-1 h-11 w-full rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 text-sm font-semibold outline-hidden focus:border-[var(--brand-500)] focus:ring-4 focus:ring-[var(--ring)]" />
             </label>
             <label className="flex items-center gap-2 text-sm font-semibold text-[var(--ink-2)]">
               <input type="checkbox" checked={makeDefault} onChange={(event) => setMakeDefault(event.target.checked)} className="h-4 w-4" />

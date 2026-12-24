@@ -78,7 +78,7 @@ export function PhysicalQrScanner({ onDetected, busy = false, compact = false, p
     await onDetected(payload);
   }
 
-  return <div className={compact ? 'space-y-2' : 'space-y-3'}>
+  return <div className={compact ? 'stack-2' : 'stack-3'}>
     <div className="flex flex-col gap-2 sm:flex-row">
       <div className="relative min-w-0 flex-1">
         <ScanLine className="absolute left-3 top-3 h-4 w-4 text-[var(--ink-4)]"/>

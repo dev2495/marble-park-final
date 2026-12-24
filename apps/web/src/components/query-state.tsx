@@ -1,13 +1,12 @@
 'use client';
 
-import { ApolloError } from '@apollo/client';
 import { AlertTriangle, Loader2, RefreshCcw } from 'lucide-react';
 import { ReactNode } from 'react';
 import { describeApolloError } from '@/lib/apollo-errors';
 
 export interface QueryStateProps {
   loading?: boolean;
-  error?: ApolloError | Error | null | undefined;
+  error?: Error | null | undefined;
   hasData?: boolean;
   refetch?: () => unknown | Promise<unknown>;
   loadingLabel?: string;
@@ -22,7 +21,7 @@ export interface QueryStateProps {
   showChildrenOnError?: boolean;
 }
 
-export function QueryErrorBanner({ error, onRetry }: { error: ApolloError | Error; onRetry?: () => unknown | Promise<unknown> }) {
+export function QueryErrorBanner({ error, onRetry }: { error: Error; onRetry?: () => unknown | Promise<unknown> }) {
   const detail = describeApolloError(error);
   return (
     <div
@@ -30,8 +29,8 @@ export function QueryErrorBanner({ error, onRetry }: { error: ApolloError | Erro
       aria-live="polite"
       className="flex items-start gap-3 rounded-r4 border border-[color-mix(in_srgb,var(--danger-border)_35%,transparent)] border-l-[3px] border-l-[var(--danger-border)] bg-[var(--danger-bg)] p-4 text-[var(--ink)] shadow-sm-soft"
     >
-      <AlertTriangle aria-hidden="true" className="mt-0.5 h-5 w-5 flex-shrink-0 text-[var(--danger-fg)]" />
-      <div className="min-w-0 flex-1 space-y-1">
+      <AlertTriangle aria-hidden="true" className="mt-0.5 h-5 w-5 shrink-0 text-[var(--danger-fg)]" />
+      <div className="min-w-0 flex-1 stack-1">
         <p className="text-sm font-semibold text-[var(--danger-fg)]">{detail.title}</p>
         <p className="text-[13px] font-medium leading-relaxed text-[var(--ink-2)]">{detail.message}</p>
         <p className="text-[13px] leading-relaxed text-[var(--ink-3)]">{detail.hint}</p>
@@ -89,7 +88,7 @@ export function QueryState({
   if (error && !hasData) return <QueryErrorBanner error={error} onRetry={refetch} />;
   if (error && showChildrenOnError) {
     return (
-      <div className="space-y-3">
+      <div className="stack-3">
         <QueryErrorBanner error={error} onRetry={refetch} />
         {children}
       </div>

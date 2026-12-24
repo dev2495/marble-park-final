@@ -1,8 +1,8 @@
-import { PrismaClient } from '@prisma/client';
+import { createPrismaClient } from './lib/prisma-client.cjs';
 import bcrypt from 'bcrypt';
 import { ulid } from 'ulid';
 
-const prisma = new PrismaClient();
+const prisma = createPrismaClient();
 
 if (process.env.NODE_ENV === 'production') {
   throw new Error('Refusing to reset client test data in production.');

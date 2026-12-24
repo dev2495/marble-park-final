@@ -1,7 +1,7 @@
 import bcrypt from 'bcrypt';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { PrismaClient } from '@prisma/client';
+import { createPrismaClient } from './lib/prisma-client.cjs';
 import { ulid } from 'ulid';
 import { assert, createApiClient } from './lib/api-client.mjs';
 
@@ -9,7 +9,7 @@ if (process.env.ALLOW_MUTATING_ACCEPTANCE !== 'true') {
   throw new Error('Refusing to mutate data. Run only against an isolated acceptance database with ALLOW_MUTATING_ACCEPTANCE=true.');
 }
 
-const prisma = new PrismaClient();
+const prisma = createPrismaClient();
 const API = process.env.API_URL || 'http://127.0.0.1:4100/graphql';
 const WEB = process.env.WEB_URL || 'http://127.0.0.1:3100';
 const outputDir = process.env.PDF_OUTPUT_DIR || '';

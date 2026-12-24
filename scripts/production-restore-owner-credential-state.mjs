@@ -1,8 +1,8 @@
 import { createRequire } from 'node:module';
 import { assert } from './lib/api-client.mjs';
+import { createPrismaClient } from './lib/prisma-client.cjs';
 
 const require = createRequire(import.meta.url);
-const { PrismaClient } = require('@prisma/client');
 const { ulid } = require('ulid');
 
 const SOURCE_DATABASE_NAME = String(process.env.SOURCE_DATABASE_NAME || '').trim();
@@ -17,8 +17,8 @@ const SOURCE_BACKUP = String(process.env.CREDENTIAL_RESTORE_SOURCE || '').trim()
 const MODE = process.env.CREDENTIAL_RESTORE_MODE === 'verify' ? 'verify' : 'restore';
 
 
-const current = new PrismaClient();
-const source = new PrismaClient({ datasources: { db: { url: SOURCE_DATABASE_URL } } });
+const current = createPrismaClient();
+const source = createPrismaClient(SOURCE_DATABASE_URL);
 
 async function selectedUser(client) {
   return client.user.findUnique({

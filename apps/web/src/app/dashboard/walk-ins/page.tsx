@@ -3,7 +3,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
-import { gql, useMutation, useQuery } from '@apollo/client';
+import { gql } from '@/lib/gql';
+import { useMutation } from '@apollo/client/react';
+import { useQuery } from '@/hooks/use-query';
 import { ChevronLeft, ChevronRight, FileText, Loader2, MessageCircle, Phone, RefreshCcw, ScanLine, UserCheck, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { QueryErrorBanner } from '@/components/query-state';
@@ -77,7 +79,7 @@ export default function WalkInsPage() {
   }
 
   return (
-    <div className="space-y-5 pb-10">
+    <div className="stack-5 pb-10">
       {error ? <QueryErrorBanner error={error} onRetry={() => refetch()} /> : null}
       <header className="mp-page-header">
         <div className="min-w-0">
@@ -108,12 +110,12 @@ export default function WalkInsPage() {
       <p className="text-sm text-[var(--ink-3)]" aria-live="polite">{loading && !data ? 'Loading walk-ins…' : `${counts.total} walk-in${counts.total === 1 ? '' : 's'} · ${counts.open} waiting · ${counts.scanned} products scanned`}</p>
       {actionError ? <p role="alert" className="rounded-r3 border border-rose-200 bg-rose-50 p-3 text-sm text-rose-900">{actionError}</p> : null}
 
-      {loading && !data ? <div role="status" aria-label="Loading walk-ins" className="space-y-3"><Skeleton className="h-28 w-full" /><Skeleton className="h-28 w-full" /></div> : null}
+      {loading && !data ? <div role="status" aria-label="Loading walk-ins" className="stack-3"><Skeleton className="h-28 w-full" /><Skeleton className="h-28 w-full" /></div> : null}
       {!loading && !error && !visits.length ? (
         <EmptyState icon={UserCheck} className="rounded-r4 border border-dashed border-[var(--line)] bg-[var(--surface)]" title={`No walk-ins ${day === today ? 'yet today' : 'on this day'}`} description="Customers appear here when they check in from the showroom scan poster." />
       ) : null}
 
-      <ul className="space-y-3">
+      <ul className="stack-3">
         {visits.map((visit) => {
           const busy = busyId === visit.id;
           const mobile = String(visit.mobile || '');

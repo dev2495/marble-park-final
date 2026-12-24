@@ -7,7 +7,8 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { useRouter } from 'next/navigation';
-import { gql, useQuery } from '@apollo/client';
+import { gql } from '@/lib/gql';
+import { useQuery } from '@/hooks/use-query';
 import { ArrowRight, Loader2, Search, X } from 'lucide-react';
 import { useDebouncedValue } from '@/hooks/use-debounced-value';
 import { useFocusTrap } from '@/hooks/use-focus-trap';
@@ -120,7 +121,7 @@ export function GlobalSearch() {
       <div ref={boxRef} className="relative hidden min-w-0 lg:block lg:w-[20rem] xl:w-[28rem]">
         <div className={cn('flex h-9 items-center rounded-md border bg-[var(--surface)] px-3 shadow-sm-soft transition-[border-color,box-shadow]', open ? 'border-[var(--brand-400)] shadow-[0_0_0_3px_var(--ring)]' : 'border-[var(--line)] hover:border-[var(--line-strong)]')}>
           <Search className="mr-2 h-4 w-4 shrink-0 text-[var(--ink-4)]" aria-hidden="true" />
-          <input ref={inputRef} {...inputProps} role="combobox" aria-controls={listId} aria-expanded={open && term.length >= 2} onFocus={() => setOpen(true)} className="w-full bg-transparent text-sm text-[var(--ink)] outline-none placeholder:text-[var(--ink-5)] [&::-webkit-search-cancel-button]:hidden" />
+          <input ref={inputRef} {...inputProps} role="combobox" aria-controls={listId} aria-expanded={open && term.length >= 2} onFocus={() => setOpen(true)} className="w-full bg-transparent text-sm text-[var(--ink)] outline-hidden placeholder:text-[var(--ink-5)] [&::-webkit-search-cancel-button]:hidden" />
           {waiting ? <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[var(--ink-4)]" aria-hidden="true" /> : <kbd className="hidden shrink-0 rounded border border-[var(--line)] px-1.5 text-[10px] font-semibold text-[var(--ink-4)] xl:inline">⌘K</kbd>}
         </div>
         {open && term.length >= 2 ? (
@@ -140,7 +141,7 @@ export function GlobalSearch() {
           <div className="flex items-center gap-2 border-b border-[var(--line)] p-3">
             <div className="flex h-11 min-w-0 flex-1 items-center rounded-md border border-[var(--brand-400)] px-3">
               <Search className="mr-2 h-4 w-4 shrink-0 text-[var(--ink-4)]" aria-hidden="true" />
-              <input ref={sheetInputRef} {...inputProps} role="combobox" aria-controls={listId} aria-expanded={term.length >= 2} className="w-full bg-transparent text-base text-[var(--ink)] outline-none placeholder:text-[var(--ink-5)] [&::-webkit-search-cancel-button]:hidden" />
+              <input ref={sheetInputRef} {...inputProps} role="combobox" aria-controls={listId} aria-expanded={term.length >= 2} className="w-full bg-transparent text-base text-[var(--ink)] outline-hidden placeholder:text-[var(--ink-5)] [&::-webkit-search-cancel-button]:hidden" />
               {waiting ? <Loader2 className="h-4 w-4 shrink-0 animate-spin text-[var(--ink-4)]" aria-hidden="true" /> : null}
             </div>
             <button type="button" onClick={close} className="grid h-11 w-11 place-items-center rounded-md text-[var(--ink-3)] hover:bg-[var(--bg-soft)]" aria-label="Close search"><X className="h-5 w-5" aria-hidden="true" /></button>

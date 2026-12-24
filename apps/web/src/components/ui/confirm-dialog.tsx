@@ -70,7 +70,7 @@ export function ConfirmDialog({
             void onConfirm()
           }}
         >
-          <DialogHeader className="flex flex-row items-start gap-3 space-y-0 pr-0">
+          <DialogHeader className="flex flex-row items-start gap-3 stack-0 pr-0">
             <span
               aria-hidden="true"
               className={cn(
@@ -80,12 +80,12 @@ export function ConfirmDialog({
             >
               <Icon className="h-[18px] w-[18px]" />
             </span>
-            <div className="min-w-0 space-y-1">
+            <div className="min-w-0 stack-1">
               <DialogTitle>{title}</DialogTitle>
               {description ? <DialogDescription>{description}</DialogDescription> : null}
             </div>
           </DialogHeader>
-          {children ? <div className="mt-4 space-y-3">{children}</div> : null}
+          {children ? <div className="mt-4 stack-3">{children}</div> : null}
           <DialogFooter>
             <Button type="button" variant="outline" onClick={() => handleOpenChange(false)} disabled={busy} data-autofocus={danger ? "" : undefined}>
               {cancelLabel}

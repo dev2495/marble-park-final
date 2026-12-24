@@ -2,7 +2,8 @@
 
 import Link from "next/link";
 import { useState } from "react";
-import { useMutation, useQuery } from "@apollo/client";
+import { useMutation } from "@apollo/client/react";
+import { useQuery } from "@/hooks/use-query";
 import { Plus, Search, Truck, Users } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -25,7 +26,7 @@ export function FleetTab({ params, go }: { params: URLSearchParams; go: (patch: 
   const [saved, setSaved] = useState("");
   const fleet = data?.transportFleet;
   if (error && !fleet) return <QueryErrorBanner error={error} onRetry={() => refetch()} />;
-  if (!fleet) return <div role="status" aria-label="Loading vehicles" className="space-y-3"><Skeleton className="h-40 w-full rounded-xl" /><Skeleton className="h-40 w-full rounded-xl" /></div>;
+  if (!fleet) return <div role="status" aria-label="Loading vehicles" className="stack-3"><Skeleton className="h-40 w-full rounded-xl" /><Skeleton className="h-40 w-full rounded-xl" /></div>;
   const term = text.trim().toLowerCase(); const plate = keyOf(term);
   const has = (...values: any[]) => !term || values.some((value) => String(value || "").toLowerCase().includes(term));
   const vehicles = fleet.vehicles.filter((row: any) => has(row.displayNumber, row.driverName, row.transporterName, row.vehicleType) || (plate.length >= 3 && row.number.includes(plate)));
@@ -34,14 +35,14 @@ export function FleetTab({ params, go }: { params: URLSearchParams; go: (patch: 
   const trips = (row: any) => (row.trips ? `${plural(row.trips, "trip")}, last ${dayText(row.lastTrip)}` : "No trips yet");
   const cell = "min-w-0 text-sm leading-5 text-[var(--ink-2)] [overflow-wrap:anywhere]";
   return (
-    <div className="space-y-6">
+    <div className="stack-6">
       <label className="relative block">
         <span className="sr-only">Search vehicles and transporters</span>
         <Search aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--ink-5)]" />
         <Input type="search" className="h-11 pl-10" value={text} placeholder="Vehicle number, driver or transporter" onChange={(event) => { setText(event.target.value); go({ search: event.target.value.trim() }); }} />
       </label>
       <Saved text={saved} />
-      <section aria-label="Vehicles" className="space-y-3">
+      <section aria-label="Vehicles" className="stack-3">
         <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="text-lg font-semibold text-[var(--ink)]">Vehicles</h2><Button className="h-11" onClick={() => { setSaved(""); setForm({ kind: "vehicle", row: null }); }}><Plus className="mr-2 h-4 w-4" aria-hidden="true" />Add vehicle</Button></div>
         {vehicles.length ? (
           <ul className={cn(PANEL, "divide-y divide-[var(--line)]")}>
@@ -50,14 +51,14 @@ export function FleetTab({ params, go }: { params: URLSearchParams; go: (patch: 
                 <p className="text-sm font-semibold tracking-wide text-[var(--ink)]">{row.displayNumber} {row.active ? null : <Tag>Off</Tag>}</p>
                 <p className={cell}>{row.own ? "Our vehicle" : row.transporterName}<span className="block text-[13px] text-[var(--ink-3)]">{[row.vehicleType, row.capacityKg ? `up to ${row.capacityKg.toLocaleString("en-IN")} kg` : "capacity not written"].join(", ")}</span></p>
                 <p className={cell}>{row.driverName || "No usual driver"}<span className="block text-[13px] text-[var(--ink-3)]">{row.driverPhone || ""}</span></p>
-                <div className="min-w-0 space-y-1"><p className="text-[13px] leading-5 text-[var(--ink-3)]">{row.trips ? <Link className="hover:underline" href={`/dashboard/transport?view=all&vehicle=${row.id}`}>{trips(row)}</Link> : trips(row)}</p><Papers papers={row.active ? row.papers : []} /></div>
+                <div className="min-w-0 stack-1"><p className="text-[13px] leading-5 text-[var(--ink-3)]">{row.trips ? <Link className="hover:underline" href={`/dashboard/transport?view=all&vehicle=${row.id}`}>{trips(row)}</Link> : trips(row)}</p><Papers papers={row.active ? row.papers : []} /></div>
                 <Button variant="outline" className="h-11 justify-self-start" onClick={() => { setSaved(""); setForm({ kind: "vehicle", row }); }}>Change</Button>
               </li>
             ))}
           </ul>
         ) : <div className={PANEL}><EmptyState compact icon={Truck} title={term ? "No vehicle matches" : "No vehicle is saved yet"} description={term ? "Try another number or name." : "Save a vehicle once, and its driver, transporter and limit fill in on every load."} /></div>}
       </section>
-      <section aria-label="Transporters" className="space-y-3">
+      <section aria-label="Transporters" className="stack-3">
         <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="text-lg font-semibold text-[var(--ink)]">Transporters</h2><Button className="h-11" onClick={() => { setSaved(""); setForm({ kind: "transporter", row: null }); }}><Plus className="mr-2 h-4 w-4" aria-hidden="true" />Add transporter</Button></div>
         {transporters.length ? (
           <ul className={cn(PANEL, "divide-y divide-[var(--line)]")}>

@@ -6,7 +6,9 @@
 // lettered revision of the same quote (Rakesh-0412 -> Rakesh-0412a).
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { gql, useMutation, useQuery } from '@apollo/client';
+import { gql } from '@/lib/gql';
+import { useMutation } from '@apollo/client/react';
+import { useQuery } from '@/hooks/use-query';
 import { Fragment, isValidElement, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
 import { useBusyAction } from '@/hooks/use-busy-action';
 import { useLocalDraft } from '@/hooks/use-local-draft';
@@ -767,7 +769,7 @@ export function QuoteWorkspace({ quoteId }: { quoteId?: string }) {
     reloadFromServer();
     draft.clear();
     setReviseOrdered(false);
-    void quoteQuery.refetch().then(() => notify('Changes discarded. The saved quote is unchanged.'));
+    void quoteQuery.refetch().then(({ error }) => { if (!error) notify('Changes discarded. The saved quote is unchanged.'); });
   };
 
   // ---------- other actions ----------
@@ -967,7 +969,7 @@ export function QuoteWorkspace({ quoteId }: { quoteId?: string }) {
                 <div className="relative min-w-[14rem] flex-1">
                   <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-[var(--ink-4)]" />
                   <input ref={searchRef} value={search} onChange={(event) => { setSearch(event.target.value); setResultsOpen(true); setSearchIndex(0); }} onFocus={() => setResultsOpen(true)} onBlur={() => window.setTimeout(() => setResultsOpen(false), 160)} onKeyDown={onSearchKey}
-                    aria-label="Add item by code or name" placeholder={quoteType === 'tile' ? 'Add tile, stone or chemical: code, name or brand' : 'Add item: code, name or brand'} className="h-9 w-full rounded-lg border border-[var(--line-strong)] bg-[var(--surface-2)] pl-9 pr-10 text-sm outline-none focus:border-[var(--brand-500)] focus:ring-2 focus:ring-[var(--ring)]" />
+                    aria-label="Add item by code or name" placeholder={quoteType === 'tile' ? 'Add tile, stone or chemical: code, name or brand' : 'Add item: code, name or brand'} className="h-9 w-full rounded-lg border border-[var(--line-strong)] bg-[var(--surface-2)] pl-9 pr-10 text-sm outline-hidden focus:border-[var(--brand-500)] focus:ring-2 focus:ring-[var(--ring)]" />
                   <kbd className="absolute right-2 top-2 rounded border border-[var(--line-strong)] bg-[var(--surface)] px-1.5 font-mono text-[10px] text-[var(--ink-4)]">/</kbd>
                 </div>
                 <label className="flex items-center gap-1.5 text-xs text-[var(--ink-3)]">into
@@ -1106,7 +1108,7 @@ export function QuoteWorkspace({ quoteId }: { quoteId?: string }) {
 
           {blocking.length || discountIssue ? (
             <Card title={`To fix before confirming · ${blocking.length + (discountIssue ? 1 : 0)}`}>
-              <div className="space-y-1">
+              <div className="stack-1">
                 {blocking.slice(0, 12).map(({ line, issue }, index) => (
                   <button key={`${line._k}-${issue.key}-${index}`} type="button" onClick={() => { setAreaFilter('all'); setFocusKey(line._k); }} className="flex w-full flex-col rounded-md bg-[var(--warning-bg)] px-2.5 py-1.5 text-left text-xs text-[var(--warning)] hover:brightness-95">
                     <b>{issue.message}</b><span className="truncate">{line.name} · {line.area}</span>
@@ -1121,7 +1123,7 @@ export function QuoteWorkspace({ quoteId }: { quoteId?: string }) {
 
           {revisionChanges.length || mode === 'revising' ? (
             <Card title={`This revision · ${revisionChanges.length} change${revisionChanges.length === 1 ? '' : 's'}`}>
-              <div className="space-y-1.5">
+              <div className="stack-1.5">
                 {revisionChanges.map(({ line, kind, detail }) => (
                   <div key={line._k} className="flex gap-2 text-xs">
                     <b className={cn('w-3 shrink-0', kind === 'added' ? 'text-[var(--success)]' : kind === 'removed' ? 'text-[var(--danger)]' : 'text-[var(--info)]')}>{kind === 'added' ? '+' : kind === 'removed' ? '−' : '~'}</b>
@@ -1134,7 +1136,7 @@ export function QuoteWorkspace({ quoteId }: { quoteId?: string }) {
 
           {areaSummary.length > 1 ? (
             <Card title={`By area · ${areaSummary.length}`}>
-              <div className="space-y-1 text-xs">
+              <div className="stack-1 text-xs">
                 {areaSummary.map((row) => (
                   <button key={row.area} type="button" onClick={() => setAreaFilter(row.area)} className="flex w-full items-baseline justify-between gap-2 rounded px-1 py-0.5 text-left hover:bg-[var(--surface-2)]">
                     <span className="min-w-0 truncate"><b className="text-[var(--ink)]">{row.area}</b> <span className="text-[var(--ink-4)]">· {row.count} item{row.count === 1 ? '' : 's'}</span></span>
@@ -1163,7 +1165,7 @@ export function QuoteWorkspace({ quoteId }: { quoteId?: string }) {
               </div>
             )}
             {Array.isArray(meta.ownerHistory) && meta.ownerHistory.length ? (
-              <ul className="mt-1 space-y-0.5 text-[11px] text-[var(--ink-4)]">
+              <ul className="mt-1 stack-0.5 text-[11px] text-[var(--ink-4)]">
                 {meta.ownerHistory.slice(-3).reverse().map((entry: any) => <li key={entry.at}>Was {entry.fromName || '—'} until {shortDate(entry.at)} · changed by {entry.byName}{entry.reason ? ` · ${entry.reason}` : ''}</li>)}
               </ul>
             ) : null}
@@ -1172,7 +1174,7 @@ export function QuoteWorkspace({ quoteId }: { quoteId?: string }) {
 
           {!isNew && (Array.isArray(quote.versions) && quote.versions.length) ? (
             <Card title="Revisions">
-              <div className="space-y-1.5 text-xs">
+              <div className="stack-1.5 text-xs">
                 <div className="flex items-center gap-2"><span className="rounded bg-[var(--ink)] px-1.5 py-0.5 font-mono text-[10.5px] text-[var(--surface)]">{quote.quoteNumber}</span><span className="flex-1 text-[var(--ink-4)]">current</span><b className="tabular-nums">{money(Number(quote.commercialTotal || 0))}</b></div>
                 {quote.versions.map((version: any) => (
                   <div key={`${version.version}-${version.quoteNumber}`} className="flex items-center gap-2"><span className="rounded bg-[var(--bg-soft)] px-1.5 py-0.5 font-mono text-[10.5px] text-[var(--ink-3)]">{version.quoteNumber}</span><span className="flex-1 text-[var(--ink-4)]">{shortDate(version.replacedAt)}{version.replacedByName ? ` · ${version.replacedByName}` : ''}</span><b className="tabular-nums">{money(version.total)}</b></div>
@@ -1204,7 +1206,7 @@ export function QuoteWorkspace({ quoteId }: { quoteId?: string }) {
             <QuoteTerms own={terms} onChange={setTerms} shopTerms={settings.defaultTerms || ''} confirmedTerms={isNew ? '' : meta.confirmedTerms} sets={Array.isArray(settings.quoteTermSets) ? settings.quoteTermSets : []} charges={charges.charges} withoutGst={taxMode === 'non_gst'} disabled={mode === 'closed'} />
             <details className="mt-2 text-xs">
               <summary className="cursor-pointer font-semibold text-[var(--ink-3)]">Bank details and cover</summary>
-              <div className="mt-2 space-y-2">
+              <div className="mt-2 stack-2">
                 <label className="flex flex-col gap-1 text-[var(--ink-4)]">Bank details<textarea disabled={mode === 'closed'} value={bankDetails} onChange={(event) => setBankDetails(event.target.value)} placeholder={settings.bankDetails || 'Default bank details from Settings'} className="min-h-16 rounded-md border border-[var(--line)] bg-[var(--surface)] p-2 text-xs" /></label>
                 <p className="text-[11px] text-[var(--ink-4)]">Leave bank details empty to use the ones in Settings. Changes in Settings then show on this quote's PDF.</p>
                 {displayMode === 'selection' ? (
@@ -1233,7 +1235,7 @@ export function QuoteWorkspace({ quoteId }: { quoteId?: string }) {
       </div>
 
       {/* Mobile action bar */}
-      <div className="fixed inset-x-0 bottom-0 z-40 flex items-center gap-2 border-t border-[var(--line)] bg-[var(--surface)]/95 p-3 backdrop-blur xl:hidden">
+      <div className="fixed inset-x-0 bottom-0 z-40 flex items-center gap-2 border-t border-[var(--line)] bg-[var(--surface)]/95 p-3 backdrop-blur-sm xl:hidden">
         <div className="min-w-0 flex-1"><p className="text-[11px] text-[var(--ink-4)]">Total</p><b className="whitespace-nowrap font-display text-base tabular-nums sm:text-lg">{money(grandTotal)}</b></div>
         {/* Narrow phones: PDF and Share become square icon buttons and the cart icon drops, so the total stays readable. */}
         <div className="flex shrink-0 items-center gap-1.5 sm:gap-2 [&>button]:min-h-11 [&_.mp-bar-label]:sr-only [&>button:has(.mp-bar-label)]:w-10 [&>button:has(.mp-bar-label)]:px-0 [&>button]:px-3 [&_.lucide-shopping-cart]:hidden sm:[&_.mp-bar-label]:not-sr-only sm:[&>button:has(.mp-bar-label)]:w-auto sm:[&>button]:px-4 sm:[&_.lucide-shopping-cart]:inline">{phoneBarActions}</div>
@@ -1313,7 +1315,7 @@ function Row({ label, value }: { label: string; value: ReactNode }) {
   return <div className="flex justify-between gap-3 py-0.5 text-[13px] text-[var(--ink-3)]"><span>{label}</span><b className="text-right font-semibold tabular-nums text-[var(--ink)]">{value}</b></div>;
 }
 
-const numberCell = 'h-8 w-full rounded-md border border-[var(--line)] bg-[var(--surface)] px-2 text-right text-[13px] tabular-nums outline-none hover:border-[var(--line-strong)] focus:border-[var(--brand-500)] focus:ring-2 focus:ring-[var(--ring)] disabled:bg-[var(--bg-soft)] disabled:text-[var(--ink-4)]';
+const numberCell = 'h-8 w-full rounded-md border border-[var(--line)] bg-[var(--surface)] px-2 text-right text-[13px] tabular-nums outline-hidden hover:border-[var(--line-strong)] focus:border-[var(--brand-500)] focus:ring-2 focus:ring-[var(--ring)] disabled:bg-[var(--bg-soft)] disabled:text-[var(--ink-4)]';
 
 function LineRow({ line, row, issues, editable, quoteType, change, ordered, brands, otherAreas, alsoIn, expanded, onToggle, onChange, onRemove, onUndo, onCopy, taxMode, onFocusRoom, total }: {
   onFocusRoom: () => void; total?: { qty: number; unit: string; rooms: Array<{ area: string; qty: number }> };
@@ -1428,7 +1430,7 @@ function LineRow({ line, row, issues, editable, quoteType, change, ordered, bran
 
 // The same line as LineRow, stacked for phones and tablets: every field has its own label, 44px touch targets,
 // and nothing sits off-screen. Quantity, NRP, special rate, GST, move/copy and remove are all reachable.
-const cardInput = 'h-11 w-full rounded-lg border border-[var(--line)] bg-[var(--surface)] px-3 text-right text-base tabular-nums outline-none focus:border-[var(--brand-500)] focus:ring-2 focus:ring-[var(--ring)] disabled:bg-[var(--bg-soft)] disabled:text-[var(--ink-4)] sm:text-sm';
+const cardInput = 'h-11 w-full rounded-lg border border-[var(--line)] bg-[var(--surface)] px-3 text-right text-base tabular-nums outline-hidden focus:border-[var(--brand-500)] focus:ring-2 focus:ring-[var(--ring)] disabled:bg-[var(--bg-soft)] disabled:text-[var(--ink-4)] sm:text-sm';
 const cardLabel = 'mb-1 block text-xs font-semibold text-[var(--ink-3)]';
 
 function LineCard({ line, row, issues, editable, quoteType, change, ordered, otherAreas, alsoIn, expanded, onToggle, onChange, onRemove, onUndo, onCopy, taxMode, onFocusRoom, total }: {
@@ -1562,7 +1564,7 @@ function LineCard({ line, row, issues, editable, quoteType, change, ordered, oth
 function DocumentsDialog({ open, onClose, quote, pdfReady, hasArchitect }: { open: boolean; onClose: () => void; quote: any; pdfReady: boolean; hasArchitect: boolean }) {
   return (
     <Modal open={open} onClose={onClose} title="Documents" subtitle={`Always built from ${quote.quoteNumber}. A later revision replaces them; no old files are kept.`}>
-      <div className="space-y-2">
+      <div className="stack-2">
         <DocLink disabled={!pdfReady} href={`/api/pdf/quote/${quote.id}?download=1`} icon={<Download className="h-4 w-4" />} title="Quotation PDF" detail={pdfReady ? 'Prices, discount on MRP per item, prepared and confirmed by.' : 'Confirm the quote to enable the PDF.'} />
         <DocLink disabled={!pdfReady} href={`/api/pdf/quote/${quote.id}`} newTab icon={<Printer className="h-4 w-4" />} title="Print" detail="Opens the PDF in a new tab." />
         <DocLink disabled={!hasArchitect} href={`/api/pdf/architect-bundle/${quote.id}?download=1`} icon={<FileImage className="h-4 w-4" />} title="Architect bundle" detail={hasArchitect ? 'Pictures of every item by area, no prices. Matches the current revision.' : 'Link an architect to the quote to enable this.'} />
@@ -1585,7 +1587,7 @@ function OwnerDialog({ open, onClose, busy, current, assignees, onConfirm }: { o
   return (
     <Modal open={open} onClose={onClose} title="Change sales person" subtitle={`Now: ${current?.name || '—'}`}
       footer={<><button type="button" onClick={onClose} disabled={busy} className={secondaryButton}>Keep {current?.name || 'current'}</button><button type="button" disabled={!nextId || busy} onClick={() => onConfirm(nextId, reason)} className={primaryButton}>{busy ? <Loader2 className="h-4 w-4 animate-spin" /> : null}{busy ? 'Handing over…' : `Hand to ${next?.name || '…'}`}</button></>}>
-      <div className="space-y-3">
+      <div className="stack-3">
         <Field label="New sales person">
           <select value={nextId} onChange={(event) => setNextId(event.target.value)} className={inputClass}>
             <option value="">Choose…</option>
@@ -1699,7 +1701,7 @@ function OrderDrawer({ open, onClose, quote, fulfillment, onDone }: { open: bool
   return (
     <Modal open={open} onClose={onClose} width="max-w-2xl" title={(fulfillment?.orders || []).length ? 'Order remaining items' : 'Convert to sales order'} subtitle={`${quote.quoteNumber} · confirmed by ${quote.quoteMeta?.confirmedByName || quote.owner?.name || '—'}. Choose the quantities being ordered now; the rest stays on the quote.`}
       footer={<><button type="button" onClick={onClose} className={secondaryButton}>Close</button><button type="button" disabled={orderState.loading || !selected.length} onClick={submit} className={primaryButton}>{orderState.loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <ShoppingCart className="h-4 w-4" />}Create sales order</button></>}>
-      <div className="space-y-4">
+      <div className="stack-4">
         {result ? <div className="rounded-lg bg-[var(--success-bg)] p-3 text-sm font-semibold text-[var(--success)]">Sales order {result.orderNumber} created. <a className="underline" href={result.documents?.salesOrderPdfUrl || `/api/pdf/order/${result.id}`} target="_blank" rel="noreferrer">Open its PDF</a>{Number(result.advanceWaiting) > 0 ? <span className="mt-1 block font-medium">The advance of {money(Number(result.advanceWaiting))} waits for the office to confirm. It is not counted yet.</span> : null}</div> : null}
         {error ? <p role="alert" className="rounded-lg bg-[var(--warning-bg)] p-3 text-sm font-medium text-[var(--warning)]">{error}</p> : null}
         {error && orderError ? <SupplierCanGetMore error={orderError} onDone={(message) => { setOrderError(null); setError(''); setResult(null); setKey(''); setError(message); }} /> : null}
@@ -1711,7 +1713,7 @@ function OrderDrawer({ open, onClose, quote, fulfillment, onDone }: { open: bool
             <button type="button" onClick={() => setChangingBillTo(true)} className="text-xs font-semibold text-[var(--brand-700)] hover:underline">Change</button>
           </div>
         )}
-        <div className="max-h-72 space-y-1 overflow-y-auto">
+        <div className="max-h-72 stack-1 overflow-y-auto">
           {lines.map((line: any) => (
             <label key={line.id} className="grid grid-cols-[1fr_6rem] items-center gap-3 rounded-lg border border-[var(--line)] px-3 py-2">
               <span className="min-w-0"><b className="block truncate text-sm text-[var(--ink)]">{line.name}</b><span className="text-xs text-[var(--ink-4)]">{isBoxedLine(line)
@@ -1745,7 +1747,7 @@ function OrderDrawer({ open, onClose, quote, fulfillment, onDone }: { open: bool
             <p className="text-xs font-bold uppercase tracking-wider text-[var(--ink-4)]">Orders from this quote</p>
             {fulfillment.orders.map((order: any) => <div key={order.id} className="mt-1 flex justify-between text-sm"><Link className="font-semibold underline" href={`/dashboard/orders/${order.id}`}>{order.orderNumber}</Link><span className="text-[var(--ink-4)]">{statusLabel(order.status)}</span><b className="tabular-nums">{money(order.totalAmount)}</b></div>)}
             {confirmClose ? (
-              <div className="mt-3 space-y-3">
+              <div className="mt-3 stack-3">
                 <ReasonPicker use="quote_close_rest" label="Why close what is left?" onChange={setCloseReason} />
                 <p className="text-[13px] font-medium text-[var(--danger)]">The rest of the quote can no longer be ordered. This cannot be undone.</p>
                 <div className="flex flex-wrap gap-2">

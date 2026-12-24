@@ -1,7 +1,9 @@
 'use client';
 
 import { useMemo, useState } from 'react';
-import { gql, useMutation, useQuery } from '@apollo/client';
+import { gql } from '@/lib/gql';
+import { useMutation } from '@apollo/client/react';
+import { useQuery } from '@/hooks/use-query';
 import { BadgeCheck, Check, ImagePlus, Loader2, Plus, Save, Search, Upload, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useUnsavedChanges } from '@/hooks/use-unsaved-changes';
@@ -24,7 +26,7 @@ async function fileBase64(file: File) {
 }
 
 function Field({ label, children, className = '' }: { label: string; children: React.ReactNode; className?: string }) {
-  return <label className={cn('block space-y-1.5', className)}><span className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--ink-4)]">{label}</span>{children}</label>;
+  return <label className={cn('block stack-1.5', className)}><span className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--ink-4)]">{label}</span>{children}</label>;
 }
 
 export default function BrandMasterPage() {
@@ -79,7 +81,7 @@ export default function BrandMasterPage() {
     } } });
   }
 
-  return <div className="space-y-6 pb-10">
+  return <div className="stack-6 pb-10">
     <header className="flex flex-col gap-4 border-b border-[var(--line)] pb-6 lg:flex-row lg:items-end lg:justify-between">
       <div>
         <p className="text-xs font-semibold uppercase tracking-[0.18em] text-[var(--brand-700)]">Master data · presentation</p>
@@ -119,7 +121,7 @@ export default function BrandMasterPage() {
         <div className="mt-5 grid gap-4">
           <Field label="Brand name"><Input required value={form.name || ''} onChange={(event) => setForm({ ...form, name: event.target.value })} placeholder="e.g. Grohe" /></Field>
           <div className="grid grid-cols-2 gap-3"><Field label="Code"><Input value={form.code || ''} onChange={(event) => setForm({ ...form, code: event.target.value.toUpperCase() })} placeholder="GROHE" /></Field><Field label="Sort order"><Input type="number" value={form.sortOrder || ''} onChange={(event) => setForm({ ...form, sortOrder: event.target.value })} placeholder="0" /></Field></div>
-          <Field label="Description"><textarea value={form.description || ''} onChange={(event) => setForm({ ...form, description: event.target.value })} className="min-h-20 w-full rounded-md border border-[var(--line)] bg-[var(--surface)] px-3 py-2 text-sm text-[var(--ink)] outline-none focus:border-[var(--brand-400)]" placeholder="Customer-facing positioning or internal note" /></Field>
+          <Field label="Description"><textarea value={form.description || ''} onChange={(event) => setForm({ ...form, description: event.target.value })} className="min-h-20 w-full rounded-md border border-[var(--line)] bg-[var(--surface)] px-3 py-2 text-sm text-[var(--ink)] outline-hidden focus:border-[var(--brand-400)]" placeholder="Customer-facing positioning or internal note" /></Field>
           <Field label="Status"><select value={form.status || 'active'} onChange={(event) => setForm({ ...form, status: event.target.value })} className="h-10 w-full rounded-md border border-[var(--line)] bg-[var(--surface)] px-3 text-sm font-semibold text-[var(--ink)]"><option value="active">Active</option><option value="inactive">Inactive</option></select></Field>
           <label className="flex items-start gap-3 rounded-md border border-[var(--line)] bg-[var(--bg-soft)] p-3"><input type="checkbox" checked={Boolean(form.quoteEnabled)} onChange={(event) => setForm({ ...form, quoteEnabled: event.target.checked })} className="mt-0.5 h-4 w-4 accent-[var(--brand-600)]" /><span><span className="block text-sm font-semibold text-[var(--ink)]">Available in quotation brand strip</span><span className="mt-1 block text-xs leading-5 text-[var(--ink-4)]">Sales can still decide whether it appears on each individual quote.</span></span></label>
         </div>
@@ -127,7 +129,7 @@ export default function BrandMasterPage() {
       </form>
 
       <div>
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between"><div><h2 className="text-xl font-semibold text-[var(--ink)]">Served brands</h2><p className="mt-1 text-sm text-[var(--ink-4)]">Select a row to edit its name, logo or quotation availability.</p></div><div className="flex h-10 min-w-64 items-center rounded-md border border-[var(--line)] bg-[var(--surface)] px-3"><Search className="mr-2 h-4 w-4 text-[var(--ink-4)]" /><input aria-label="Search brands" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search brands" className="w-full bg-transparent text-sm text-[var(--ink)] outline-none" /></div></div>
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between"><div><h2 className="text-xl font-semibold text-[var(--ink)]">Served brands</h2><p className="mt-1 text-sm text-[var(--ink-4)]">Select a row to edit its name, logo or quotation availability.</p></div><div className="flex h-10 min-w-64 items-center rounded-md border border-[var(--line)] bg-[var(--surface)] px-3"><Search className="mr-2 h-4 w-4 text-[var(--ink-4)]" /><input aria-label="Search brands" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search brands" className="w-full bg-transparent text-sm text-[var(--ink)] outline-hidden" /></div></div>
         {loading && !rows.length ? <div className="mt-5 h-40 animate-pulse rounded-md bg-[var(--bg-soft)]" /> : null}
         <div className="mt-5 grid gap-3 md:grid-cols-2 2xl:grid-cols-3">
           {filtered.map((row) => <button key={row.id} onClick={() => selectRow(row)} className={cn('group flex min-h-28 items-center gap-4 rounded-md border bg-[var(--surface)] p-4 text-left transition hover:border-[var(--brand-400)] hover:shadow-md-soft', form.id === row.id ? 'border-[var(--brand-500)] ring-2 ring-[var(--ring)]' : 'border-[var(--line)]')}>

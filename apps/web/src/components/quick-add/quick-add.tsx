@@ -5,7 +5,10 @@
 // Follow-up queue.
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { looksLikeStone } from '@/lib/stone';
-import { gql, useLazyQuery, useMutation, useQuery } from '@apollo/client';
+import { gql } from '@/lib/gql';
+import { useMutation } from '@apollo/client/react';
+import { useQuery } from '@/hooks/use-query';
+import { useLazyQuery } from '@/hooks/use-lazy-query';
 import { Loader2, Plus, Search, X } from 'lucide-react';
 import { describeApolloError } from '@/lib/apollo-errors';
 import { cn } from '@/lib/utils';
@@ -62,7 +65,7 @@ export function Field({ label, children, hint }: { label: string; children: Reac
     </label>
   );
 }
-export const inputClass = 'h-10 w-full rounded-lg border border-[var(--line-strong)] bg-[var(--surface)] px-3 text-sm font-normal text-[var(--ink)] outline-none focus:border-[var(--brand-500)] focus:ring-2 focus:ring-[var(--ring)]';
+export const inputClass = 'h-10 w-full rounded-lg border border-[var(--line-strong)] bg-[var(--surface)] px-3 text-sm font-normal text-[var(--ink)] outline-hidden focus:border-[var(--brand-500)] focus:ring-2 focus:ring-[var(--ring)]';
 export const primaryButton = 'inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-[var(--brand-600)] px-4 text-sm font-semibold text-white hover:bg-[var(--brand-700)] disabled:cursor-not-allowed disabled:opacity-50';
 export const secondaryButton = 'inline-flex h-10 items-center justify-center gap-2 rounded-lg border border-[var(--line-strong)] bg-[var(--surface)] px-4 text-sm font-semibold text-[var(--ink-2)] hover:bg-[var(--surface-2)] disabled:cursor-not-allowed disabled:opacity-50';
 
@@ -116,12 +119,12 @@ export function CustomerPicker({ open, onClose, onPick }: { open: boolean; onClo
   const rows = data?.customers || [];
   return (
     <Modal open={open} onClose={onClose} title="Customer" subtitle="Find an existing customer, or add a walk-in with just a name and mobile.">
-      <div className="space-y-4">
+      <div className="stack-4">
         <div className="relative">
           <Search className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-[var(--ink-4)]" />
           <input aria-label="Search customers" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search name, mobile or city" className={cn(inputClass, 'pl-9')} />
         </div>
-        <div className="max-h-56 space-y-1 overflow-y-auto">
+        <div className="max-h-56 stack-1 overflow-y-auto">
           {loading ? <p className="flex items-center gap-2 text-xs text-[var(--ink-4)]"><Loader2 className="h-3.5 w-3.5 animate-spin" /> Searching…</p> : null}
           {!loading && !rows.length ? <p className="text-xs text-[var(--ink-4)]">No customer found. Add them below.</p> : null}
           {rows.map((customer: any) => (
@@ -131,7 +134,7 @@ export function CustomerPicker({ open, onClose, onPick }: { open: boolean; onClo
             </button>
           ))}
         </div>
-        <form onSubmit={submit} className="space-y-3 rounded-xl border border-dashed border-[var(--line-strong)] p-3">
+        <form onSubmit={submit} className="stack-3 rounded-xl border border-dashed border-[var(--line-strong)] p-3">
           <p className="text-xs font-bold uppercase tracking-wider text-[var(--ink-4)]">Quick add walk-in</p>
           <div className="grid gap-3 sm:grid-cols-2">
             <Field label="Name"><input required minLength={2} value={name} onChange={(event) => setName(event.target.value)} className={inputClass} placeholder="Customer name" /></Field>
@@ -180,9 +183,9 @@ export function ArchitectPicker({ open, onClose, architects, currentId, onPick, 
   };
   return (
     <Modal open={open} onClose={onClose} title="Consulting architect" subtitle="Linking an architect prints their name on the quote and enables the architect picture bundle.">
-      <div className="space-y-4">
+      <div className="stack-4">
         <input aria-label="Search architects" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search architect or firm" className={inputClass} />
-        <div className="max-h-56 space-y-1 overflow-y-auto">
+        <div className="max-h-56 stack-1 overflow-y-auto">
           {rows.map((architect: any) => (
             <button key={architect.id} type="button" onClick={() => onPick(architect)} className={cn('flex w-full items-center justify-between gap-3 rounded-lg border px-3 py-2 text-left hover:border-[var(--brand-400)]', architect.id === currentId ? 'border-[var(--brand-500)] bg-[var(--brand-50)]' : 'border-[var(--line)]')}>
               <span className="min-w-0"><b className="block truncate text-sm text-[var(--ink)]">{architect.name}</b><span className="text-xs text-[var(--ink-4)]">{architect.firmName || 'Firm not set'}{architect.phone ? ` · ${architect.phone}` : ''}</span></span>
@@ -191,7 +194,7 @@ export function ArchitectPicker({ open, onClose, architects, currentId, onPick, 
           ))}
           {!rows.length ? <p className="text-xs text-[var(--ink-4)]">No architect matches. Add them below.</p> : null}
         </div>
-        <form onSubmit={submit} className="space-y-3 rounded-xl border border-dashed border-[var(--line-strong)] p-3">
+        <form onSubmit={submit} className="stack-3 rounded-xl border border-dashed border-[var(--line-strong)] p-3">
           <p className="text-xs font-bold uppercase tracking-wider text-[var(--ink-4)]">Quick add architect</p>
           <div className="grid gap-3 sm:grid-cols-2">
             <Field label="Name"><input required value={name} onChange={(event) => setName(event.target.value)} className={inputClass} placeholder="Ar. name" /></Field>
@@ -291,7 +294,7 @@ export function QuickSkuDialog({ open, onClose, initialName, family, onCreated }
   const priceUnit = isTile ? (mrpPer === 'SQFT' ? 'sq ft' : 'box') : chemical ? chemicalUnit.toLowerCase() : unit.toLowerCase();
   return (
     <Modal open={open} onClose={onClose} title={oneOff ? 'Quick add one-off item' : 'Quick add SKU'} subtitle="For a new arrival that is not in Product Master yet.">
-      <form id="quick-sku" onSubmit={submit} className="space-y-3">
+      <form id="quick-sku" onSubmit={submit} className="stack-3">
         <label className={cn('flex cursor-pointer items-start gap-3 rounded-lg border px-3 py-2.5', oneOff ? 'border-[var(--brand-400)] bg-[var(--brand-50)]' : 'border-[var(--line)]')}>
           <input type="checkbox" role="switch" aria-checked={oneOff} checked={oneOff} onChange={(event) => switchOneOff(event.target.checked)} className="mt-0.5 h-4 w-4 accent-[var(--brand-600)]" />
           <span className="min-w-0 text-xs text-[var(--ink-3)]">
@@ -390,7 +393,7 @@ export function MasterQuickAdd({ kind, onDone, className, label }: { kind: keyof
       <button type="button" onClick={() => { setError(''); setOpen(true); }} className={cn('inline-flex h-9 items-center gap-1.5 rounded-lg border border-dashed border-[var(--brand-400)] px-3 text-sm font-semibold text-[var(--brand-700)] hover:bg-[var(--brand-50)]', className)}><Plus className="h-4 w-4" />{label || 'Quick add'}</button>
       {message ? <span role="status" className="text-xs font-semibold text-[var(--success)]">{message}</span> : null}
       <Modal open={open} onClose={() => setOpen(false)} title={`Quick add ${config.title}`} subtitle="Saved now with the name only. The rest goes to the Follow-up queue.">
-        <form onSubmit={submit} className="space-y-3">
+        <form onSubmit={submit} className="stack-3">
           <Field label="Name"><input required value={name} onChange={(event) => setName(event.target.value)} placeholder={config.placeholder} className={inputClass} /></Field>
           {config.phone ? <Field label="Phone (optional)"><input value={extra} onChange={(event) => setExtra(event.target.value)} className={inputClass} /></Field> : null}
           {config.code ? <Field label="Code (optional)" hint="Made from the name when left blank."><input value={extra} onChange={(event) => setExtra(event.target.value)} className={inputClass} /></Field> : null}

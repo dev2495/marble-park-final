@@ -14,10 +14,10 @@ import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createPrismaClient } from './lib/prisma-client.cjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const require = createRequire(join(root, 'apps/api/package.json'));
-const { PrismaClient } = require('@prisma/client');
 
 const schema = readFileSync(join(root, 'apps/api/prisma/schema.prisma'), 'utf8');
 const models = new Map();
@@ -69,7 +69,7 @@ for (const [model, body] of models) {
   }
 }
 
-const prisma = new PrismaClient();
+const prisma = createPrismaClient();
 const results = [];
 try {
   for (const check of checks) {

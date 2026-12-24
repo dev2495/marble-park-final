@@ -1,7 +1,8 @@
 'use client';
 
 import { useState } from 'react';
-import { gql, useMutation } from '@apollo/client';
+import { gql } from '@/lib/gql';
+import { useMutation } from '@apollo/client/react';
 import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { EmptyState } from '@/components/ui/empty-state';
@@ -11,6 +12,7 @@ import { useBusyAction } from '@/hooks/use-busy-action';
 import { isStone, stockQty } from '@/lib/stone';
 import { cn } from '@/lib/utils';
 import { StoneSumList, day, signed } from './count-row';
+import { serverMessage } from '@/lib/server-errors';
 
 const APPROVE = gql`mutation ApproveStockCountSession($id: ID!) { approveStockCountSession(id: $id) }`;
 const REJECT = gql`mutation RejectStockCountSession($id: ID!, $reason: String!) { rejectStockCountSession(id: $id, reason: $reason) }`;
@@ -37,7 +39,7 @@ export function SentCounts({ sessions, selectedId, onSelect, isOwner, onChanged 
   const different = (current?.lines || []).filter((line: any) => Number(line.variance));
   const run = (key: string, work: () => Promise<unknown>) => busy.run(key, async () => {
     setError('');
-    try { await work(); setRejecting(false); setReason(''); await onChanged(); } catch (caught: any) { setError(caught?.graphQLErrors?.[0]?.message || caught?.message || 'Could not save. Try again.'); }
+    try { await work(); setRejecting(false); setReason(''); await onChanged(); } catch (caught: any) { setError(serverMessage(caught, 'Could not save. Try again.')); }
   });
 
   if (!sessions.length) return <div className="mp-panel"><EmptyState title="No counts sent yet" description="A count appears here once it is sent for approval." /></div>;
@@ -52,7 +54,7 @@ export function SentCounts({ sessions, selectedId, onSelect, isOwner, onChanged 
         <ul className="max-h-[32rem] overflow-y-auto">
           {shown.map((session) => (
             <li key={session.id} className="border-b border-[var(--line)] last:border-b-0">
-              <button type="button" aria-current={current?.id === session.id ? 'true' : undefined} onClick={() => { onSelect(session.id); setError(''); }} className={cn('w-full px-4 py-3 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--focus)]', current?.id === session.id ? 'bg-[var(--brand-50)]' : 'hover:bg-[var(--bg-soft)]')}>
+              <button type="button" aria-current={current?.id === session.id ? 'true' : undefined} onClick={() => { onSelect(session.id); setError(''); }} className={cn('w-full px-4 py-3 text-left focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--focus)]', current?.id === session.id ? 'bg-[var(--brand-50)]' : 'hover:bg-[var(--bg-soft)]')}>
                 <span className="flex items-center justify-between gap-2"><span className="text-[15px] font-semibold text-[var(--ink)]">{session.countNumber}</span><StatusPill tone={STATUS[session.status]?.tone || 'neutral'}>{STATUS[session.status]?.label || session.status}</StatusPill></span>
                 <span className="mt-0.5 block text-[13px] text-[var(--ink-4)]">{session.location?.name || 'All godowns'}, {session.lines?.length || 0} {session.lines?.length === 1 ? 'batch' : 'batches'}, {day(session.submittedAt || session.createdAt)}</span>
               </button>
@@ -63,7 +65,7 @@ export function SentCounts({ sessions, selectedId, onSelect, isOwner, onChanged 
       </section>
       {current ? (
         <section className="mp-panel overflow-hidden" aria-labelledby="count-title">
-          <div className="space-y-3 border-b border-[var(--line)] px-4 py-4 sm:px-5">
+          <div className="stack-3 border-b border-[var(--line)] px-4 py-4 sm:px-5">
             <div>
               <h2 id="count-title" className="text-lg font-semibold text-[var(--ink)]">{current.countNumber}</h2>
               <p className="text-sm text-[var(--ink-3)]">{KIND[current.countType] || 'Count'}{current.periodKey ? ` for ${current.periodKey}` : ''}, {current.location?.name || 'all godowns'}. {different.length ? `${different.length} of ${current.lines.length} ${different.length === 1 ? 'differs' : 'differ'} from the system.` : 'Everything matches the system.'}</p>

@@ -1,7 +1,8 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { gql, useMutation } from '@apollo/client';
+import { gql } from '@/lib/gql';
+import { useMutation } from '@apollo/client/react';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Field } from '@/components/ui/field';
@@ -49,7 +50,7 @@ export function CorrectPaymentDialog({ payment, changes, onClose, onDone }: { pa
   return (
     <Dialog open={Boolean(payment)} onOpenChange={(open) => { if (!open) onClose(); }} dismissOnOverlay={false}>
       <DialogContent showClose className="max-w-lg">
-        {payment ? <form onSubmit={submit} className="space-y-4">
+        {payment ? <form onSubmit={submit} className="stack-4">
           <DialogHeader>
             <DialogTitle>Correct payment {payment.receiptNumber}</DialogTitle>
             <DialogDescription>The receipt keeps its number. What it was before, who changed it and why are kept.</DialogDescription>
@@ -82,7 +83,7 @@ export function PaymentHistory({ changes }: { changes: any[] }) {
   return (
     <details className="rounded-lg bg-[var(--bg-soft)] px-3 py-1">
       <summary className="flex min-h-11 cursor-pointer items-center text-sm font-semibold text-[var(--ink-2)]">Corrected {changes.length === 1 ? 'once' : `${changes.length} times`}, last by {changes[0]?.changedBy || 'a colleague'}</summary>
-      <ul className="space-y-2 pb-3">
+      <ul className="stack-2 pb-3">
         {changes.map((change) => <li key={change.id} className="text-sm text-[var(--ink-3)]"><p className="font-medium text-[var(--ink-2)]">{changeText(change)}</p><p>{change.changedBy || 'A colleague'}, {momentLabel(change.changedAt)}. {change.reason}</p></li>)}
       </ul>
     </details>

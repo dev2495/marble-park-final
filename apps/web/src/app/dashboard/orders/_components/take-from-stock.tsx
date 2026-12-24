@@ -1,7 +1,8 @@
 'use client';
 
 import { useMemo, useState } from 'react';
-import { gql, useQuery } from '@apollo/client';
+import { gql } from '@/lib/gql';
+import { useQuery } from '@/hooks/use-query';
 import { AlertTriangle, X } from 'lucide-react';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { ReasonPicker } from '@/components/reasons/reason-picker';
@@ -69,11 +70,11 @@ export function TakeFromStock({ items, value, onChange, reason, onReasonChange, 
   };
 
   return (
-    <div className="space-y-2 rounded-lg border border-[var(--warning-border)] bg-[var(--warning-bg)] px-3 py-2 text-sm" data-testid="take-from-stock">
+    <div className="stack-2 rounded-lg border border-[var(--warning-border)] bg-[var(--warning-bg)] px-3 py-2 text-sm" data-testid="take-from-stock">
       {short.map(({ item, position, taken, missing }) => {
         const holders: any[] = (position.holders || []).filter((row: any) => !value.some((take) => take.fromSalesOrderLineId === row.salesOrderLineId));
         return (
-          <div key={item.productId} className="space-y-1">
+          <div key={item.productId} className="stack-1">
             <p className="flex items-start gap-1.5 font-semibold text-[var(--warning-fg)]">
               <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
               <span>
@@ -102,7 +103,7 @@ export function TakeFromStock({ items, value, onChange, reason, onReasonChange, 
         );
       })}
       {value.length ? (
-        <ul className="space-y-1 border-t border-[var(--warning-border)] pt-2 text-xs font-semibold text-[var(--ink-2)]">
+        <ul className="stack-1 border-t border-[var(--warning-border)] pt-2 text-xs font-semibold text-[var(--ink-2)]">
           {value.map((row) => (
             <li key={row.fromSalesOrderLineId} className="flex items-center justify-between gap-2">
               <span>Take {row.quantity} {row.unit} from {row.orderNumber}. That order waits for it and gets the next stock first.</span>

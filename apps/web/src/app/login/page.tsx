@@ -3,7 +3,8 @@
 import { ThemeToggleButton } from '@/components/theme-toggle';
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import { useMutation, gql } from '@apollo/client';
+import { gql } from '@/lib/gql';
+import { useMutation } from '@apollo/client/react';
 import { ArrowRight, BarChart3, Boxes, CheckCircle2, Eye, EyeOff, Lock, Mail, ShieldCheck, Users } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { CompanyLogo } from '@/components/company-logo';
@@ -52,7 +53,7 @@ export default function LoginPage() {
     setError('');
     setLoading(true);
     try {
-      const { data, errors } = await login({ variables: { input: { email: email.trim(), password } } });
+      const { data } = await login({ variables: { input: { email: email.trim(), password } } });
       if (data?.login?.authenticated && data?.login?.user) {
         localStorage.setItem('user', JSON.stringify(data.login.user));
         localStorage.removeItem('mp_session_event');
@@ -63,7 +64,7 @@ export default function LoginPage() {
         window.location.replace(redirect);
         return;
       } else {
-        setError(errors?.[0]?.message || 'Login did not establish a session.');
+        setError('Login did not establish a session.');
       }
     } catch (err: any) {
       setError(err.message || 'Invalid credentials');
@@ -79,7 +80,7 @@ export default function LoginPage() {
       <div className="relative grid min-h-screen lg:grid-cols-[1.08fr_0.92fr]">
         <section className="relative hidden min-h-screen flex-col justify-between overflow-hidden border-r border-white/10 bg-[#0d0d0d] p-10 lg:flex xl:p-14">
           <div className="absolute inset-0 bg-[linear-gradient(145deg,rgba(157,42,36,0.18),transparent_46%),linear-gradient(0deg,rgba(255,255,255,0.02),rgba(255,255,255,0.02))]" />
-          <div className="absolute left-10 top-36 h-px w-[78%] bg-gradient-to-r from-transparent via-white/20 to-transparent" />
+          <div className="absolute left-10 top-36 h-px w-[78%] bg-linear-to-r from-transparent via-white/20 to-transparent" />
 
           <Link href="/" className="relative z-10 flex w-max items-center gap-3">
             <CompanyLogo className="h-14 w-14" imageClassName="p-0.5" />
@@ -149,7 +150,7 @@ export default function LoginPage() {
               </div>
             </div>
 
-            <form onSubmit={handleSubmit} className="space-y-4">
+            <form onSubmit={handleSubmit} className="stack-4">
               {sessionNotice ? (
                 <div role="status" className="rounded-md border border-amber-300/25 bg-amber-400/10 p-3 text-sm font-medium leading-5 text-amber-100">
                   {sessionNotice}
@@ -161,7 +162,7 @@ export default function LoginPage() {
                 </div>
               ) : null}
 
-              <div className="block space-y-1.5">
+              <div className="block stack-1.5">
                 <label htmlFor="login-email" className="text-xs font-semibold text-slate-300">Email address</label>
                 <div className="relative">
                   <Mail className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
@@ -174,12 +175,12 @@ export default function LoginPage() {
                     autoFocus
                     autoComplete="username"
                     placeholder="Enter your work email"
-                    className="h-11 w-full rounded-lg border border-white/10 bg-white/[0.065] pl-9 pr-3 text-sm font-medium text-white placeholder:text-slate-500 focus:border-[#bd4b44] focus:outline-none focus:ring-2 focus:ring-[#9d2a24]/30"
+                    className="h-11 w-full rounded-lg border border-white/10 bg-white/[0.065] pl-9 pr-3 text-sm font-medium text-white placeholder:text-slate-500 focus:border-[#bd4b44] focus:outline-hidden focus:ring-2 focus:ring-[#9d2a24]/30"
                   />
                 </div>
               </div>
 
-              <div className="block space-y-1.5">
+              <div className="block stack-1.5">
                 <label htmlFor="login-password" className="text-xs font-semibold text-slate-300">Password</label>
                 <div className="grid h-11 grid-cols-[minmax(0,1fr)_44px] overflow-hidden rounded-lg border border-white/10 bg-white/[0.065] focus-within:border-[#bd4b44] focus-within:ring-2 focus-within:ring-[#9d2a24]/30">
                   <div className="relative min-w-0">
@@ -192,13 +193,13 @@ export default function LoginPage() {
                       required
                       autoComplete="current-password"
                       placeholder="Enter your password"
-                      className="h-full w-full appearance-none border-0 bg-transparent pl-9 pr-3 text-sm font-medium text-white placeholder:text-slate-500 focus:outline-none"
+                      className="h-full w-full appearance-none border-0 bg-transparent pl-9 pr-3 text-sm font-medium text-white placeholder:text-slate-500 focus:outline-hidden"
                     />
                   </div>
                   <button
                     type="button"
                     onClick={() => setShowPassword((current) => !current)}
-                    className="relative z-10 grid h-full w-11 touch-manipulation place-items-center border-l border-white/10 text-slate-400 hover:bg-white/[0.06] hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#bd4b44]"
+                    className="relative z-10 grid h-full w-11 touch-manipulation place-items-center border-l border-white/10 text-slate-400 hover:bg-white/[0.06] hover:text-white focus:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#bd4b44]"
                     aria-label={showPassword ? 'Hide password' : 'Show password'}
                     aria-pressed={showPassword}
                     title={showPassword ? 'Hide password' : 'Show password'}

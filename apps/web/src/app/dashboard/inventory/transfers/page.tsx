@@ -1,7 +1,9 @@
 'use client';
 
 import { useMemo, useState } from 'react';
-import { gql, useMutation, useQuery } from '@apollo/client';
+import { gql } from '@/lib/gql';
+import { useMutation } from '@apollo/client/react';
+import { useQuery } from '@/hooks/use-query';
 import { ArrowRight, Check, PackageCheck, Plus, Send, Trash2, Truck, XCircle } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
@@ -74,7 +76,7 @@ export default function TransferDeskPage() {
     });
   }
 
-  return <div className="space-y-5 pb-10">
+  return <div className="stack-5 pb-10">
     <ConfirmDialog
       open={Boolean(cancelling)}
       onOpenChange={(open) => { if (!open) setCancelling(null); }}

@@ -1,6 +1,6 @@
-import { PrismaClient } from '@prisma/client';
+import { createPrismaClient } from './lib/prisma-client.cjs';
 
-const prisma = new PrismaClient();
+const prisma = createPrismaClient();
 const suffix = Date.now().toString(36).toUpperCase();
 const rowCount = Number(process.env.CATALOGUE_SCALE_ROWS || 5000);
 let evidence;

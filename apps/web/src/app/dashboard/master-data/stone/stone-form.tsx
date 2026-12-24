@@ -1,7 +1,9 @@
 'use client';
 
 import { useState } from 'react';
-import { gql, useMutation, useQuery } from '@apollo/client';
+import { gql } from '@/lib/gql';
+import { useMutation } from '@apollo/client/react';
+import { useQuery } from '@/hooks/use-query';
 import { ImagePlus, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -13,6 +15,7 @@ import { ReasonPicker } from '@/components/reasons/reason-picker';
 import { useBusyAction } from '@/hooks/use-busy-action';
 import { useUnsavedChanges } from '@/hooks/use-unsaved-changes';
 import { UPLOAD_IMAGE_ASSET, uploadCompressedImage } from '@/lib/image-upload';
+import { serverMessage } from '@/lib/server-errors';
 
 const SAVE = gql`mutation SaveStoneItem($input: StoneItemInput!) { saveStoneItem(input: $input) }`;
 const VENDORS = gql`query StoneVendors { vendors(status: "active", take: 500) }`;
@@ -74,14 +77,14 @@ export function StoneForm({ item, onClose, onSaved }: { item: any | null; onClos
         mrp: Number(form.mrp), rate: number(form.rate), lowestRate: number(form.lowestRate), hsnCode: form.hsnCode.trim(), weightKg: number(form.weightKg), status: form.status, reason: reason || undefined, expectedUpdatedAt: form.updatedAt,
       } } });
       onSaved(result.data?.saveStoneItem, !form.id);
-    } catch (caught: any) { setError(caught?.graphQLErrors?.[0]?.message || caught?.message || 'Could not save. Try again.'); }
+    } catch (caught: any) { setError(serverMessage(caught, 'Could not save. Try again.')); }
   });
   const close = () => { if (!busy.busyKey && (!dirty || window.confirm('Close without saving this stone?'))) onClose(); };
 
   return (
     <Dialog open onOpenChange={(open) => { if (!open) close(); }} dismissOnOverlay={false}>
       <DialogContent showClose className="max-w-2xl">
-        <form noValidate onSubmit={(event) => { event.preventDefault(); void submit(); }} className="space-y-5">
+        <form noValidate onSubmit={(event) => { event.preventDefault(); void submit(); }} className="stack-5">
           <DialogHeader>
             <DialogTitle>{item ? `Edit ${item.name}` : 'Add stone'}</DialogTitle>
             <DialogDescription>Sold and counted in sq ft with two decimals. Slab sizes are entered when the stone arrives.</DialogDescription>
@@ -99,11 +102,11 @@ export function StoneForm({ item, onClose, onSaved }: { item: any | null; onClos
             <Field label="Finish"><Input className="h-11" maxLength={40} list="stone-finishes" value={form.finish} onChange={(event) => set({ finish: event.target.value })} /></Field>
             <datalist id="stone-finishes">{FINISHES.map((value) => <option key={value} value={value} />)}</datalist>
             <Field label="Thickness (mm)"><Input className="h-11" type="number" min="0" step="any" inputMode="decimal" value={form.thicknessMm} placeholder="18" onChange={(event) => set({ thicknessMm: event.target.value })} /></Field>
-            <div className="space-y-1.5"><p className="mp-field-label">Supplier</p>
+            <div className="stack-1.5"><p className="mp-field-label">Supplier</p>
               <SearchableSelect value={form.vendorId} onValueChange={(vendorId) => set({ vendorId })} options={[{ value: '', label: 'Not chosen' }, ...vendors.map((row) => ({ value: row.id, label: row.name }))]} placeholder="Not chosen" searchPlaceholder="Search supplier" />
             </div>
           </div>
-          <fieldset className="space-y-3 border-t border-[var(--line)] pt-4">
+          <fieldset className="stack-3 border-t border-[var(--line)] pt-4">
             <legend className="float-left mb-3 w-full text-sm font-semibold text-[var(--ink)]">Rates per sq ft</legend>
             <div className="clear-both grid gap-4 sm:grid-cols-3">
               <Field label="MRP ₹" required error={asked ? wrong.mrp || undefined : undefined}><Input className="h-11" type="number" min="0" step="0.01" inputMode="decimal" value={form.mrp} onChange={(event) => set({ mrp: event.target.value })} /></Field>

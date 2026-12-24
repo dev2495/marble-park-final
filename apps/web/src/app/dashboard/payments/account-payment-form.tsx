@@ -1,7 +1,8 @@
 'use client';
 
 import { useState } from 'react';
-import { gql, useMutation } from '@apollo/client';
+import { gql } from '@/lib/gql';
+import { useMutation } from '@apollo/client/react';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Field } from '@/components/ui/field';
@@ -47,7 +48,7 @@ export function AccountPaymentForm({ customer, account, onClose, onDone }: { cus
   return (
     <Dialog open onOpenChange={(open) => { if (!open) onClose(); }} dismissOnOverlay={false}>
       <DialogContent showClose className="max-w-lg">
-        <form onSubmit={submit} className="space-y-4">
+        <form onSubmit={submit} className="stack-4">
           <DialogHeader>
             <DialogTitle>Record a payment</DialogTitle>
             <DialogDescription>From {customer.name}.</DialogDescription>

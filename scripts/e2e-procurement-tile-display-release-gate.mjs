@@ -1,6 +1,6 @@
 import bcrypt from 'bcrypt';
 import ExcelJS from 'exceljs';
-import { PrismaClient } from '@prisma/client';
+import { createPrismaClient } from './lib/prisma-client.cjs';
 import { ulid } from 'ulid';
 import { createApiClient } from './lib/api-client.mjs';
 
@@ -9,7 +9,7 @@ if (process.env.ALLOW_MUTATING_ACCEPTANCE !== 'true') {
 }
 
 const API = process.env.API_URL || 'http://127.0.0.1:4100/graphql';
-const prisma = new PrismaClient();
+const prisma = createPrismaClient();
 const assert = (condition, message) => { if (!condition) throw new Error(message); };
 
 const { gql } = createApiClient(API);

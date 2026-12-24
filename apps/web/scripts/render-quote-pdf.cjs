@@ -22,7 +22,8 @@
  */
 const React = require('react');
 const { groupQuoteLines, requestedQuantityLabel } = require('@marble-park/pricing-contract/quote-display');
-const { Document, Page, Text, View, StyleSheet, Image, renderToBuffer } = require('@react-pdf/renderer');
+const { Document, Page, Text, View, StyleSheet, Image } = require('@react-pdf/renderer');
+const { renderToBuffer } = require('../../../scripts/lib/render-pdf.cjs');
 const { PRICING_VERSION, priceQuoteLines } = require('@marble-park/pricing-contract');
 const { formatBoxQuantity, isAreaStock, areaText } = require('@marble-park/pricing-contract/box-quantity');
 // Tiles, chemicals and stone go together on a tile quote. A stone line carries its own base unit.

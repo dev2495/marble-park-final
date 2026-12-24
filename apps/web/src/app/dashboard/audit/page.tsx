@@ -2,7 +2,9 @@
 
 import Link from 'next/link';
 import { useEffect, useMemo, useState } from 'react';
-import { gql, useLazyQuery, useQuery } from '@apollo/client';
+import { gql } from '@/lib/gql';
+import { useQuery } from '@/hooks/use-query';
+import { useLazyQuery } from '@/hooks/use-lazy-query';
 import {
   Activity, AlertTriangle, ArrowRight, ChevronDown, ChevronRight, Clock3, Download,
   ExternalLink, FileClock, Filter, History, PackageSearch, Printer, RefreshCcw,
@@ -198,7 +200,7 @@ export default function AuditWorkspacePage() {
     { label: 'Tracked domains', value: Number(facets.entityTypes?.length || 0).toLocaleString('en-IN'), note: 'Business entity types', icon: PackageSearch, tone: 'text-violet-700 bg-violet-50' },
   ];
 
-  return <div className="space-y-5 pb-12 print:space-y-3">
+  return <div className="stack-5 pb-12 print:stack-3">
     <header className="mp-page-header">
       <div className="contents">
         <div className="min-w-0 max-w-3xl"><p className="mp-eyebrow">Governance · one trace across the stack</p><h1 className="mp-page-title">Audit & change control</h1><p className="mp-page-sub">Search who changed what, open the source record, compare before and after values, and review the append-only MRP register without exposing protected credentials.</p></div>
@@ -215,8 +217,8 @@ export default function AuditWorkspacePage() {
     </section>
 
     <nav className="flex gap-1 rounded-r4 border border-[var(--line)] bg-[var(--surface)] p-1 print:hidden" aria-label="Audit registers">
-      <button type="button" onClick={() => setTab('events')} className={cn('flex flex-1 items-center justify-center gap-2 rounded-md px-4 py-3 text-sm font-semibold transition', tab === 'events' ? 'bg-[var(--ink)] text-[var(--surface)] shadow-sm' : 'text-[var(--ink-3)] hover:bg-[var(--bg-soft)]')}><History className="h-4 w-4" />All system events</button>
-      <button type="button" onClick={() => setTab('mrp')} className={cn('flex flex-1 items-center justify-center gap-2 rounded-md px-4 py-3 text-sm font-semibold transition', tab === 'mrp' ? 'bg-[var(--ink)] text-[var(--surface)] shadow-sm' : 'text-[var(--ink-3)] hover:bg-[var(--bg-soft)]')}><FileClock className="h-4 w-4" />SKU MRP history</button>
+      <button type="button" onClick={() => setTab('events')} className={cn('flex flex-1 items-center justify-center gap-2 rounded-md px-4 py-3 text-sm font-semibold transition', tab === 'events' ? 'bg-[var(--ink)] text-[var(--surface)] shadow-xs' : 'text-[var(--ink-3)] hover:bg-[var(--bg-soft)]')}><History className="h-4 w-4" />All system events</button>
+      <button type="button" onClick={() => setTab('mrp')} className={cn('flex flex-1 items-center justify-center gap-2 rounded-md px-4 py-3 text-sm font-semibold transition', tab === 'mrp' ? 'bg-[var(--ink)] text-[var(--surface)] shadow-xs' : 'text-[var(--ink-3)] hover:bg-[var(--bg-soft)]')}><FileClock className="h-4 w-4" />SKU MRP history</button>
     </nav>
 
     <section className="mp-panel p-4 print:hidden">
@@ -225,9 +227,9 @@ export default function AuditWorkspacePage() {
         <div className="flex flex-wrap gap-2"><select aria-label="Period" value={range} onChange={(event) => { setRange(event.target.value); setMrpSkip(0); }} className="h-10 rounded-md border border-[var(--line)] bg-[var(--surface)] px-3 text-sm font-semibold text-[var(--ink)]">{ranges.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}</select><Button type="button" variant="outline" onClick={() => setAdvanced((value) => !value)}><SlidersHorizontal className="mr-2 h-4 w-4" />Filters{activeFilterCount ? <span className="ml-2 rounded-full bg-[var(--brand-700)] px-1.5 py-0.5 text-xs text-white">{activeFilterCount}</span> : null}</Button>{activeFilterCount ? <Button type="button" variant="ghost" onClick={clearFilters}><X className="mr-1 h-4 w-4" />Clear</Button> : null}</div>
       </div>
       {advanced ? <div className="mt-4 grid gap-3 border-t border-[var(--line)] pt-4 md:grid-cols-2 xl:grid-cols-4">
-        <label className="space-y-1.5"><span className="text-xs font-semibold uppercase tracking-wider text-[var(--ink-4)]">Business domain</span><select value={entityType} onChange={(event) => { setEntityType(event.target.value); setMrpSkip(0); }} className="h-10 w-full rounded-md border border-[var(--line)] bg-[var(--surface)] px-3 text-sm text-[var(--ink)]"><option value="">All entity types</option>{(facets.entityTypes || []).map((item: any) => <option key={item.value} value={item.value}>{item.value} ({item.count})</option>)}</select></label>
-        <label className="space-y-1.5"><span className="text-xs font-semibold uppercase tracking-wider text-[var(--ink-4)]">Action</span><select value={action} onChange={(event) => setAction(event.target.value)} disabled={tab === 'mrp'} className="h-10 w-full rounded-md border border-[var(--line)] bg-[var(--surface)] px-3 text-sm text-[var(--ink)] disabled:opacity-50"><option value="">All actions</option>{(facets.actions || []).map((item: any) => <option key={item.value} value={item.value}>{item.value} ({item.count})</option>)}</select></label>
-        <label className="space-y-1.5"><span className="text-xs font-semibold uppercase tracking-wider text-[var(--ink-4)]">Changed by</span><select value={actorUserId} onChange={(event) => { setActorUserId(event.target.value); setMrpSkip(0); }} className="h-10 w-full rounded-md border border-[var(--line)] bg-[var(--surface)] px-3 text-sm text-[var(--ink)]"><option value="">All users</option>{(facets.actors || []).map((item: any) => <option key={item.id} value={item.id}>{item.name || item.email || item.id} ({item.count})</option>)}</select></label>
+        <label className="stack-1.5"><span className="text-xs font-semibold uppercase tracking-wider text-[var(--ink-4)]">Business domain</span><select value={entityType} onChange={(event) => { setEntityType(event.target.value); setMrpSkip(0); }} className="h-10 w-full rounded-md border border-[var(--line)] bg-[var(--surface)] px-3 text-sm text-[var(--ink)]"><option value="">All entity types</option>{(facets.entityTypes || []).map((item: any) => <option key={item.value} value={item.value}>{item.value} ({item.count})</option>)}</select></label>
+        <label className="stack-1.5"><span className="text-xs font-semibold uppercase tracking-wider text-[var(--ink-4)]">Action</span><select value={action} onChange={(event) => setAction(event.target.value)} disabled={tab === 'mrp'} className="h-10 w-full rounded-md border border-[var(--line)] bg-[var(--surface)] px-3 text-sm text-[var(--ink)] disabled:opacity-50"><option value="">All actions</option>{(facets.actions || []).map((item: any) => <option key={item.value} value={item.value}>{item.value} ({item.count})</option>)}</select></label>
+        <label className="stack-1.5"><span className="text-xs font-semibold uppercase tracking-wider text-[var(--ink-4)]">Changed by</span><select value={actorUserId} onChange={(event) => { setActorUserId(event.target.value); setMrpSkip(0); }} className="h-10 w-full rounded-md border border-[var(--line)] bg-[var(--surface)] px-3 text-sm text-[var(--ink)]"><option value="">All users</option>{(facets.actors || []).map((item: any) => <option key={item.id} value={item.id}>{item.name || item.email || item.id} ({item.count})</option>)}</select></label>
         <label className={cn('flex h-10 items-center gap-3 self-end rounded-md border border-[var(--line)] bg-[var(--bg-soft)] px-3', tab === 'mrp' && 'opacity-50')}><input type="checkbox" checked={criticalOnly} disabled={tab === 'mrp'} onChange={(event) => setCriticalOnly(event.target.checked)} className="h-4 w-4 accent-[var(--brand-700)]" /><span className="text-sm font-semibold text-[var(--ink)]">High-impact only</span></label>
       </div> : null}
     </section>

@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useId, useMemo, useState } from "react";
-import { useMutation, useQuery } from "@apollo/client";
+import { useMutation } from "@apollo/client/react";
+import { useQuery } from "@/hooks/use-query";
 import { AlertTriangle, ArrowDown, ArrowUp, X } from "lucide-react";
 import { weightText } from "@marble-park/pricing-contract/item-weight";
 import { Button } from "@/components/ui/button";
@@ -55,7 +56,7 @@ export function TransportFields({ value, onChange, showErrors, preview, seesCost
   const differs = freightDiffers(value, rate);
   const showCosts = seesCost && !pickup && (costs || hired || Boolean(rate) || Boolean(errors.freight || errors.loading || errors.other || errors.otherReason || errors.freightReason));
   return (
-    <div className="space-y-3.5">
+    <div className="stack-3.5">
       <div role="group" aria-label="How the goods go" className="grid grid-cols-3 gap-1 rounded-lg bg-[var(--bg-soft)] p-1">
         {MODES.map(([mode, label]) => (
           <button
@@ -63,7 +64,7 @@ export function TransportFields({ value, onChange, showErrors, preview, seesCost
             type="button"
             aria-pressed={value.mode === mode}
             onClick={() => set({ mode })}
-            className={cn("min-h-11 rounded-md px-1.5 text-[13px] font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)]", value.mode === mode ? "bg-[var(--surface)] text-[var(--ink)] shadow-[var(--sh-sm)]" : "text-[var(--ink-3)] hover:text-[var(--ink)]")}
+            className={cn("min-h-11 rounded-md px-1.5 text-[13px] font-semibold focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-[var(--focus)]", value.mode === mode ? "bg-[var(--surface)] text-[var(--ink)] shadow-[var(--sh-sm)]" : "text-[var(--ink-3)] hover:text-[var(--ink)]")}
           >{label}</button>
         ))}
       </div>
@@ -73,7 +74,7 @@ export function TransportFields({ value, onChange, showErrors, preview, seesCost
         </Field>
       ) : (
         <>
-          <div className="space-y-2">
+          <div className="stack-2">
             <Field label="Vehicle number" required error={errors.vehicleNumber}>
               <Input className="h-11 uppercase" value={value.vehicleNumber} maxLength={20} list={listId} autoComplete="off" autoCapitalize="characters" placeholder="GJ 05 XX 0101" onChange={(event) => choose(event.target.value)} />
             </Field>
@@ -81,7 +82,7 @@ export function TransportFields({ value, onChange, showErrors, preview, seesCost
             {!value.vehicleNumber && vehicles.length ? (
               <div className="flex flex-wrap gap-1.5" role="group" aria-label="Vehicles used lately">
                 {vehicles.slice(0, 2).map((row) => (
-                  <button key={row.vehicleNumber} type="button" onClick={() => choose(row.vehicleNumber)} className="min-h-11 rounded-lg border border-[var(--line-strong)] bg-[var(--surface)] px-3 text-left text-[13px] font-medium leading-4 text-[var(--ink-2)] hover:border-[var(--input-border-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)]">
+                  <button key={row.vehicleNumber} type="button" onClick={() => choose(row.vehicleNumber)} className="min-h-11 rounded-lg border border-[var(--line-strong)] bg-[var(--surface)] px-3 text-left text-[13px] font-medium leading-4 text-[var(--ink-2)] hover:border-[var(--input-border-hover)] focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-[var(--focus)]">
                     {row.vehicleNumber}{row.driverName ? <span className="block text-[var(--ink-4)]">{row.driverName}</span> : null}
                   </button>
                 ))}
@@ -99,7 +100,7 @@ export function TransportFields({ value, onChange, showErrors, preview, seesCost
             <Input className="h-11" placeholder="Name, if known" value={value.driverName} maxLength={80} autoComplete="off" onChange={(event) => set({ driverName: event.target.value })} />
           </Field>
           {seesCost && choices && typed && !known ? (
-            <div className="space-y-1">
+            <div className="stack-1">
               <CheckRow checked={value.saveVehicle} onChange={(saveVehicle) => set({ saveVehicle })}>Save this vehicle for next time</CheckRow>
               {value.saveVehicle || rate || hired ? <Field label="Kind of vehicle"><Select className="h-11" value={value.vehicleType} onChange={(event) => set({ vehicleType: event.target.value })}>{(choices.vehicleTypes || []).map((name: string) => <option key={name} value={name}>{name}</option>)}</Select></Field> : null}
             </div>
@@ -241,14 +242,14 @@ export function LoadPanel({ picked, transport, leavesNow, busy, error, seesCost,
   return (
     <form
       noValidate
-      className={pinned ? "flex min-h-0 flex-1 flex-col" : "space-y-4"}
+      className={pinned ? "flex min-h-0 flex-1 flex-col" : "stack-4"}
       onSubmit={(event) => {
         event.preventDefault();
         setTried(true);
         if (!blocker && !moneyProblem && !Object.keys(errors).length && !busy) onMake();
       }}
     >
-      <div className={cn("space-y-4", pinned && "min-h-0 flex-1 overflow-y-auto px-4 pb-4")}>
+      <div className={cn("stack-4", pinned && "min-h-0 flex-1 overflow-y-auto px-4 pb-4")}>
         <ol className="divide-y divide-[var(--line)] border-y border-[var(--line)]">
           {orders.map((entry, index) => (
             <li key={entry.order.salesOrderId} className="flex items-start gap-2.5 py-2.5">
@@ -265,25 +266,25 @@ export function LoadPanel({ picked, transport, leavesNow, busy, error, seesCost,
                     <div className="-mb-1.5 flex shrink-0">
                       {([[-1, "earlier", ArrowUp], [1, "later", ArrowDown]] as const).map(([by, word, Icon]) => (
                         <button key={word} type="button" disabled={by < 0 ? stops[customerOf(entry)] === 1 : stops[customerOf(entry)] === stopCount} aria-label={`Visit ${entry.order.customer?.name || "this customer"} ${word}`} onClick={() => onMove(customerOf(entry), by)}
-                          className="grid h-11 w-11 place-items-center rounded-md text-[var(--ink-3)] hover:bg-[var(--bg-soft)] hover:text-[var(--ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)] disabled:opacity-35"><Icon className="h-4 w-4" aria-hidden="true" /></button>
+                          className="grid h-11 w-11 place-items-center rounded-md text-[var(--ink-3)] hover:bg-[var(--bg-soft)] hover:text-[var(--ink)] focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-[var(--focus)] disabled:opacity-35"><Icon className="h-4 w-4" aria-hidden="true" /></button>
                       ))}
                     </div>
                   ) : null}
                 </div>
               </div>
-              <button type="button" aria-label={`Take ${entry.order.customer?.name || entry.order.orderNumber} off this load`} onClick={() => onRemove(entry.order.salesOrderId)} className="-mr-2 -mt-1.5 grid h-11 w-11 shrink-0 place-items-center rounded-md text-[var(--ink-4)] hover:bg-[var(--bg-soft)] hover:text-[var(--ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)]"><X className="h-4 w-4" aria-hidden="true" /></button>
+              <button type="button" aria-label={`Take ${entry.order.customer?.name || entry.order.orderNumber} off this load`} onClick={() => onRemove(entry.order.salesOrderId)} className="-mr-2 -mt-1.5 grid h-11 w-11 shrink-0 place-items-center rounded-md text-[var(--ink-4)] hover:bg-[var(--bg-soft)] hover:text-[var(--ink)] focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-[var(--focus)]"><X className="h-4 w-4" aria-hidden="true" /></button>
             </li>
           ))}
         </ol>
         {preview ? (
-          <div className="space-y-2" aria-live="polite">
+          <div className="stack-2" aria-live="polite">
             <p className="text-sm text-[var(--ink-2)]">{weight ? <>Weight <b className="tabular-nums text-[var(--ink)]">{weight}</b>{preview.vehicle?.capacityKg ? ` of ${preview.vehicle.capacityKg.toLocaleString("en-IN")} kg` : ""}</> : "Weight not known"}{stopCount > 1 && !pickup ? `, ${plural(stopCount, "stop")}` : ""}</p>
             {preview.overKg > 0 ? <Warn>{preview.overKg.toLocaleString("en-IN")} kg more than {preview.vehicle?.vehicleNumber} may carry.</Warn> : null}
           </div>
         ) : null}
         <TransportFields value={transport} onChange={onTransport} showErrors={tried} preview={preview} seesCost={seesCost} papers />
         {preview && (preview.notCounted.length || preview.eway.length) ? (
-          <div className="space-y-2">
+          <div className="stack-2">
             {preview.notWeighed.length && seesCost ? preview.notWeighed.slice(0, 3).map((item) => <MissingWeight key={item.productId} item={item} onSaved={() => void refetch()} />) : preview.notCounted.length ? <p className="text-[13px] leading-5 text-[var(--ink-3)]">Not counted: {preview.notCounted.join(", ")}.</p> : null}
             {preview.eway.length && !transport.eway.trim() ? <Warn>Check if an e-way bill is needed for {preview.eway.map((row) => row.customerName).join(", ")}. You can write its number now or later.</Warn> : null}
           </div>
@@ -296,7 +297,7 @@ export function LoadPanel({ picked, transport, leavesNow, busy, error, seesCost,
         )) : null}
         {due > 0 ? <p className="text-[13px] leading-5 text-[var(--ink-3)]">Still to pay on {orders.length > 1 ? "these orders" : "this order"}: <b className="tabular-nums text-[var(--ink)]">{rupees(due)}</b></p> : null}
       </div>
-      <div className={cn("space-y-2", pinned && "border-t border-[var(--line)] px-4 pb-4 pt-2")}>
+      <div className={cn("stack-2", pinned && "border-t border-[var(--line)] px-4 pb-4 pt-2")}>
         <CheckRow checked={leavesNow} onChange={onLeavesNow}>{pickup ? "The goods are handed over now and the customer signs" : "The vehicle leaves now"}</CheckRow>
         {tried && (moneyProblem || Object.keys(errors).length) ? <p role="alert" className="text-[13px] font-medium leading-5 text-[var(--danger-fg)]">{moneyProblem || Object.values(errors)[0]}</p> : null}
         {error ? <p role="alert" className="rounded-lg bg-[var(--danger-bg)] px-3 py-2.5 text-sm font-medium text-[var(--danger-fg)]">{error}</p> : null}

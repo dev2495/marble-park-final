@@ -2,7 +2,9 @@
 
 import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
-import { gql, useApolloClient, useQuery } from '@apollo/client';
+import { gql } from '@/lib/gql';
+import { useApolloClient } from '@apollo/client/react';
+import { useQuery } from '@/hooks/use-query';
 import { History } from 'lucide-react';
 import { QueryErrorBanner } from '@/components/query-state';
 import { Button } from '@/components/ui/button';
@@ -80,10 +82,10 @@ export function CustomerTimeline({ id, ownOnly, showQuotes, showNotes, refreshKe
     <section aria-labelledby="timeline-title" className="mp-panel min-w-0 p-4 sm:p-5">
       <h2 id="timeline-title" className="text-lg font-semibold text-[var(--ink)]">What happened</h2>
       <div role="group" aria-label="Show" className="mt-3 flex flex-wrap gap-2">
-        {filters.map(([value, label]) => <button key={value || 'all'} type="button" aria-pressed={kind === value} onClick={() => setKind(value)} className={cn('min-h-11 rounded-lg border px-3 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)] sm:min-h-9', kind === value ? 'border-[var(--brand-600)] bg-[var(--brand-50)] text-[var(--brand-700)]' : 'border-[var(--input-border)] bg-[var(--surface)] text-[var(--ink-2)] hover:border-[var(--input-border-hover)]')}>{label}</button>)}
+        {filters.map(([value, label]) => <button key={value || 'all'} type="button" aria-pressed={kind === value} onClick={() => setKind(value)} className={cn('min-h-11 rounded-lg border px-3 text-sm font-medium focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-[var(--focus)] sm:min-h-9', kind === value ? 'border-[var(--brand-600)] bg-[var(--brand-50)] text-[var(--brand-700)]' : 'border-[var(--input-border)] bg-[var(--surface)] text-[var(--ink-2)] hover:border-[var(--input-border-hover)]')}>{label}</button>)}
       </div>
       {first.error ? <div className="mt-4"><QueryErrorBanner error={first.error} onRetry={() => first.refetch()} /></div> : null}
-      {first.loading && !page ? <div role="status" aria-label="Loading what happened" className="mt-4 space-y-3"><Skeleton className="h-12 w-full" /><Skeleton className="h-12 w-full" /><Skeleton className="h-12 w-full" /></div> : null}
+      {first.loading && !page ? <div role="status" aria-label="Loading what happened" className="mt-4 stack-3"><Skeleton className="h-12 w-full" /><Skeleton className="h-12 w-full" /><Skeleton className="h-12 w-full" /></div> : null}
       {page && !rows.length ? <EmptyState compact icon={History} title={kind ? 'Nothing of this kind yet' : 'Nothing has happened yet'} description={ownOnly ? 'You see your own quotes and orders here.' : undefined} action={kind ? <Button type="button" variant="outline" className="h-11" onClick={() => setKind('')}>Show everything</Button> : undefined} /> : null}
       {rows.length ? (
         <ol className="mt-3 divide-y divide-[var(--line)]">

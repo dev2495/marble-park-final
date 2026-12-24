@@ -1,7 +1,9 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { gql, useMutation, useQuery } from '@apollo/client';
+import { gql } from '@/lib/gql';
+import { useMutation } from '@apollo/client/react';
+import { useQuery } from '@/hooks/use-query';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { useBusyAction } from '@/hooks/use-busy-action';
 import { describeApolloError } from '@/lib/apollo-errors';
@@ -79,7 +81,7 @@ export function CancelOrderDialog({ order, onClose, onDone }: {
       <ReasonPicker key={order?.id} use="order_cancel" label="Why is the order cancelled?" onChange={setReason} />
       {poLoading ? <p className="mt-3 text-sm text-[var(--ink-4)]">Checking purchase orders…</p> : null}
       {poError ? <p role="alert" className="mt-3 text-sm font-semibold text-[var(--danger)]">Could not check this order&apos;s purchase orders. <button type="button" className="underline" onClick={() => void refetchPos()}>Try again</button></p> : null}
-      {openPos.length ? <div className="mt-3 max-h-72 space-y-2 overflow-y-auto">
+      {openPos.length ? <div className="mt-3 max-h-72 stack-2 overflow-y-auto">
         <p className="text-sm font-semibold text-[var(--ink-2)]">{openPos.length === 1 ? 'A purchase order is' : `${openPos.length} purchase orders are`} still open for this order. What should happen? (required)</p>
         {openPos.map((po) => <fieldset key={po.id} className="rounded-lg border border-[var(--line)] p-3">
           <legend className="px-1 text-sm font-bold text-[var(--ink)]">{po.poNumber} · {po.vendorName}</legend>

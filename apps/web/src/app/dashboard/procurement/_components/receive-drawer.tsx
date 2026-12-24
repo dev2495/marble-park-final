@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { useMutation, useQuery } from "@apollo/client";
+import { useMutation } from "@apollo/client/react";
+import { useQuery } from "@/hooks/use-query";
 import { CheckCircle2, PackageCheck, Plus, Trash2, Wand2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -150,19 +151,19 @@ export function ReceiveDrawer({ poId, open, onClose, onPosted }: { poId: string 
           <DialogDescription>{po ? `${po.vendorName}. Enter only what is on the tempo; the rest stays on the PO.` : "Loading the purchase order…"}</DialogDescription>
         </DialogHeader>
         {loading && !po ? (
-          <div className="space-y-3" aria-busy="true"><Skeleton className="h-24 w-full" /><Skeleton className="h-24 w-full" /></div>
+          <div className="stack-3" aria-busy="true"><Skeleton className="h-24 w-full" /><Skeleton className="h-24 w-full" /></div>
         ) : po && !due.length ? (
           <div className="rounded-xl border border-[var(--line)] bg-[var(--bg-soft)] p-6 text-center">
             <CheckCircle2 className="mx-auto h-8 w-8 text-emerald-600" aria-hidden="true" />
             <p className="mt-2 font-semibold">Nothing is still to come on this PO.</p>
           </div>
         ) : po ? (
-          <div className="space-y-4">
+          <div className="stack-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <p className="text-sm text-[var(--ink-3)]">{due.length} item{due.length === 1 ? "" : "s"} still to come</p>
               <Button type="button" variant="outline" size="sm" onClick={fillAll}><Wand2 className="mr-2 h-4 w-4" aria-hidden="true" />Fill all remaining</Button>
             </div>
-            <ul className="space-y-3">
+            <ul className="stack-3">
               {due.map((line: any) => {
                 const tile = isTile(line);
                 const stone = stoneLine(line);

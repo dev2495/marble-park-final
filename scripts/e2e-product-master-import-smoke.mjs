@@ -1,5 +1,5 @@
 import ExcelJS from 'exceljs';
-import { PrismaClient } from '@prisma/client';
+import { createPrismaClient } from './lib/prisma-client.cjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createApiClient } from './lib/api-client.mjs';
@@ -7,7 +7,7 @@ import { createApiClient } from './lib/api-client.mjs';
 const API = process.env.API_URL || 'http://localhost:4000/graphql';
 const TEST_EMAIL = process.env.TEST_EMAIL || 'admin@marblepark.com';
 const TEST_PASSWORD = process.env.TEST_PASSWORD || 'password123';
-const prisma = new PrismaClient();
+const prisma = createPrismaClient();
 const assert = (condition, message) => { if (!condition) throw new Error(message); };
 
 const { gql } = createApiClient(API);

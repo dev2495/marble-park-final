@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { useMutation, useQuery } from "@apollo/client";
+import { useMutation } from "@apollo/client/react";
+import { useQuery } from "@/hooks/use-query";
 import { Camera } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
@@ -113,7 +114,7 @@ export function CloseSlipsDialog({ slips, handover, moneyRule, onClose, onDone }
           </DialogHeader>
           <ul className="divide-y divide-[var(--line)] border-y border-[var(--line)]">
             {slips.map((slip) => (
-              <li key={slip.id} className="space-y-3 py-3.5">
+              <li key={slip.id} className="stack-3 py-3.5">
                 <p className="text-sm font-semibold leading-5 text-[var(--ink)] [overflow-wrap:anywhere]">{who(slip)}<span className="block text-[13px] font-normal text-[var(--ink-3)]">{[slip.challanNumber, slip.orderNumber].filter(Boolean).join(", ")}</span></p>
                 {slip.ewayText ? <Tag tone={slip.ewayUrgent ? "danger" : "warning"}>{slip.ewayText}</Tag> : null}
                 {first.has(slip.id) ? <DoorMoney draft={money[slip.id]} due={toCollect(slip)} waits={num(slip.due) - toCollect(slip)} who={who(slip)} rule={moneyRule} onChange={(draft) => setMoney((now) => ({ ...now, [slip.id]: draft }))} />
@@ -121,7 +122,7 @@ export function CloseSlipsDialog({ slips, handover, moneyRule, onClose, onDone }
               </li>
             ))}
           </ul>
-          <div className="mt-4 space-y-3">
+          <div className="mt-4 stack-3">
             {handover ? <Field label="Collected by" hint="Name of the person, if known"><Input className="h-11" maxLength={80} value={name} onChange={(event) => setName(event.target.value)} /></Field> : null}
             <CheckRow checked={signed} onChange={setSigned}>{handover ? "The customer has signed the slip" : "Signed slips are back from the party and the driver"}</CheckRow>
             <PhotoButton url={photo} onChange={setPhoto} />
@@ -230,7 +231,7 @@ export function PartDeliveryDialog({ slip, moneyRule, onClose, onDone }: { slip:
               );
             })}
           </ul>
-          <div className="mt-4 space-y-3">
+          <div className="mt-4 stack-3">
             <ReasonPicker use="delivery_short" label="Why was it not all delivered?" onChange={setReason} />
             <CheckRow checked={signed} onChange={setSigned}>Signed slips are back from the party and the driver</CheckRow>
             <DoorMoney draft={money} due={toCollect(slip)} waits={num(slip.due) - toCollect(slip)} who={slip.customer?.name || slip.challanNumber} rule={moneyRule} onChange={setMoney} />
@@ -284,8 +285,8 @@ export function SwapDialog({ order, line, picked, onClose, onDone }: { order: De
         } catch (caught) { setError(errorText(caught)); }
       }}
     >
-      <fieldset className="space-y-2"><legend className="mp-field-label">Instead of</legend>{held.map((batch) => option(batch, keyOf(batch) === from, "swap-from", () => setFrom(keyOf(batch))))}</fieldset>
-      <fieldset className="space-y-2"><legend className="mp-field-label">Send from</legend>
+      <fieldset className="stack-2"><legend className="mp-field-label">Instead of</legend>{held.map((batch) => option(batch, keyOf(batch) === from, "swap-from", () => setFrom(keyOf(batch))))}</fieldset>
+      <fieldset className="stack-2"><legend className="mp-field-label">Send from</legend>
         {loading ? <p role="status" className="text-sm text-[var(--ink-3)]">Looking for free batches…</p>
           : loadError ? <QueryErrorBanner error={loadError} onRetry={() => refetch()} />
             : choices.length ? choices.map((batch) => option(batch, keyOf(batch) === to, "swap-to", () => setTo(keyOf(batch))))

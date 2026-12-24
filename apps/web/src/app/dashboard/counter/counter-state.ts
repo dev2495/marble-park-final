@@ -1,4 +1,4 @@
-import { gql } from '@apollo/client';
+import { gql } from '@/lib/gql';
 import { mobileKey } from '@/lib/customer-display';
 import { PAYMENT_MODES, exactRupees } from '@/lib/payment-reminder';
 import { draftNumber, mrpUom, type Line } from '../quotes/_workspace/model';

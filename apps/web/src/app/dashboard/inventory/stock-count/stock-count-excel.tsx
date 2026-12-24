@@ -1,7 +1,8 @@
 'use client';
 
 import { useRef, useState } from 'react';
-import { gql, useApolloClient, useMutation } from '@apollo/client';
+import { gql } from '@/lib/gql';
+import { useApolloClient, useMutation } from '@apollo/client/react';
 import { Download, FileSpreadsheet, Loader2, Upload } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { saveBase64File } from '@/components/inventory/count-sheet-builder';
@@ -80,7 +81,7 @@ export function StockCountExcel({ locationId, locationName, search, loadedLotIds
             <span className={result.varianceCount ? 'text-[var(--warning-fg)]' : 'text-[var(--success-fg)]'}>{result.varianceCount} differ from the system</span>
             {result.errorCount ? <span className="text-[var(--danger-fg)]">{result.errorCount} rows need fixing</span> : null}
           </p>
-          {result.errors?.length ? <ul className="mt-2 max-h-40 space-y-1 overflow-y-auto text-sm text-[var(--danger-fg)]">{result.errors.map((item: any) => <li key={`${item.row}-${item.message}`}>Row {item.row}: {item.message}</li>)}</ul> : null}
+          {result.errors?.length ? <ul className="mt-2 max-h-40 stack-1 overflow-y-auto text-sm text-[var(--danger-fg)]">{result.errors.map((item: any) => <li key={`${item.row}-${item.message}`}>Row {item.row}: {item.message}</li>)}</ul> : null}
           <div className="mt-3 flex flex-wrap gap-2">
             <Button type="button" onClick={apply} disabled={!result.matchedCount}>Use these {result.matchedCount} counts</Button>
             <Button type="button" variant="ghost" onClick={() => setResult(null)}>Discard</Button>

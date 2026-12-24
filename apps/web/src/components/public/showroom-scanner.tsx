@@ -153,7 +153,7 @@ export function ShowroomScanner({ visitToken }: { visitToken?: string }) {
               placeholder="LB/2026/1600-0001"
               autoCapitalize="characters"
               autoComplete="off"
-              className="h-12 min-w-0 flex-1 rounded-r4 border border-[var(--line-strong)] bg-[var(--surface)] px-3 font-mono text-base text-[var(--ink)] outline-none focus:border-[var(--brand-400)]"
+              className="h-12 min-w-0 flex-1 rounded-r4 border border-[var(--line-strong)] bg-[var(--surface)] px-3 font-mono text-base text-[var(--ink)] outline-hidden focus:border-[var(--brand-400)]"
             />
             <button type="submit" className="h-12 shrink-0 rounded-r4 bg-[var(--brand-600)] px-5 font-semibold text-white">Open</button>
           </div>

@@ -1,7 +1,8 @@
 'use client';
 
 import { useState } from 'react';
-import { gql, useQuery } from '@apollo/client';
+import { gql } from '@/lib/gql';
+import { useQuery } from '@/hooks/use-query';
 import { ChevronRight, Search, UserRound } from 'lucide-react';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
@@ -34,7 +35,7 @@ export function CustomerPicker({ open, onClose, onPick }: { open: boolean; onClo
         <div className="mt-3 max-h-[22rem] overflow-auto rounded-lg border border-[var(--line)]">
           {debounced.length < 2 ? <p className="p-6 text-center text-sm text-[var(--ink-4)]">Type at least 2 letters or digits.</p> : null}
           {error ? <div className="p-3"><QueryErrorBanner error={error} onRetry={() => refetch()} /></div> : null}
-          {debounced.length >= 2 && loading && !data ? <div role="status" aria-label="Finding customers" className="space-y-2 p-3"><Skeleton className="h-12 w-full" /><Skeleton className="h-12 w-full" /></div> : null}
+          {debounced.length >= 2 && loading && !data ? <div role="status" aria-label="Finding customers" className="stack-2 p-3"><Skeleton className="h-12 w-full" /><Skeleton className="h-12 w-full" /></div> : null}
           {debounced.length >= 2 && data && !rows.length ? <p className="p-6 text-center text-sm text-[var(--ink-4)]">No customer matches “{debounced}”.</p> : null}
           <ul className="divide-y divide-[var(--line)]">
             {rows.map((row) => (

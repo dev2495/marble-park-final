@@ -20,6 +20,7 @@ import * as bcrypt from 'bcrypt';
 import request = require('supertest');
 import { PrismaClient } from '@prisma/client';
 import { AppModule } from '../src/app.module';
+import { prismaAdapter } from '../src/modules/prisma/create-prisma-client';
 
 export const TEST_PASSWORD = 'Harness-pass-1!';
 let counter = 0;
@@ -77,7 +78,7 @@ export class Harness {
     h.app = moduleRef.createNestApplication();
     h.app.useGlobalPipes(new ValidationPipe({ whitelist: false, transform: true }));
     await h.app.init();
-    h.prisma = new PrismaClient({ datasources: { db: { url: process.env.DATABASE_URL } } });
+    h.prisma = new PrismaClient({ adapter: prismaAdapter() });
     return h;
   }
 

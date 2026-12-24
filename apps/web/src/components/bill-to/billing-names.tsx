@@ -1,7 +1,9 @@
 'use client';
 
 import { useMemo, useState } from 'react';
-import { gql, useMutation, useQuery } from '@apollo/client';
+import { gql } from '@/lib/gql';
+import { useMutation } from '@apollo/client/react';
+import { useQuery } from '@/hooks/use-query';
 import { Archive, Building2, Pencil, Plus, Star } from 'lucide-react';
 import { gstinStateCode, normalizeBillTo, STATE_CODES } from '@marble-park/pricing-contract/document-party';
 import { Button } from '@/components/ui/button';
@@ -69,7 +71,7 @@ export function BillingNames({ customer }: { customer: { id: string; name?: stri
   });
 
   return (
-    <div className="space-y-3">
+    <div className="stack-3">
       <div className="flex items-center justify-between gap-2">
         <div>
           <p className="text-sm font-bold text-[var(--ink)]">Billing names</p>
@@ -125,7 +127,7 @@ export function BillingNames({ customer }: { customer: { id: string; name?: stri
       {archived.length ? (
         <div>
           <button type="button" className="text-xs font-semibold text-[var(--brand-700)] hover:underline" onClick={() => setShowArchived((v) => !v)}>{showArchived ? 'Hide' : 'Show'} archived ({archived.length})</button>
-          {showArchived ? <ul className="mt-1 space-y-1">{archived.map((row) => <li key={row.id} className="text-xs text-[var(--ink-4)]">{row.name}{row.gstin ? ` · GSTIN ${row.gstin}` : ''}</li>)}</ul> : null}
+          {showArchived ? <ul className="mt-1 stack-1">{archived.map((row) => <li key={row.id} className="text-xs text-[var(--ink-4)]">{row.name}{row.gstin ? ` · GSTIN ${row.gstin}` : ''}</li>)}</ul> : null}
         </div>
       ) : null}
 

@@ -4,7 +4,9 @@ import { statusLabel } from '@/lib/utils';
 import { isStone, splitText, sqftText, tooPrecise } from '@/lib/stone';
 import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { gql, useMutation, useQuery } from '@apollo/client';
+import { gql } from '@/lib/gql';
+import { useMutation } from '@apollo/client/react';
+import { useQuery } from '@/hooks/use-query';
 import { AlertTriangle, ArrowRight, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, ClipboardCheck, History, Layers3, Loader2, PackagePlus, Plus, Search, Trash2, XCircle } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -43,7 +45,7 @@ function SessionLines({ session }: { session: any }) {
   return (
     <div className="mt-4">
       {(session.lines || []).length > 12 ? (
-        <label className="mb-2 flex h-10 max-w-sm items-center rounded-md border border-[var(--line)] px-3"><Search className="mr-2 h-4 w-4 text-[var(--ink-4)]" aria-hidden="true" /><input value={filter} onChange={(event) => setFilter(event.target.value)} placeholder="Find a line by code or name" aria-label="Find a line" className="w-full bg-transparent text-sm outline-none" /></label>
+        <label className="mb-2 flex h-10 max-w-sm items-center rounded-md border border-[var(--line)] px-3"><Search className="mr-2 h-4 w-4 text-[var(--ink-4)]" aria-hidden="true" /><input value={filter} onChange={(event) => setFilter(event.target.value)} placeholder="Find a line by code or name" aria-label="Find a line" className="w-full bg-transparent text-sm outline-hidden" /></label>
       ) : null}
       <div className="max-h-[26rem] overflow-auto rounded-md border border-[var(--line)]">
         <table className="mp-table-skin w-full min-w-[640px] text-left text-sm">
@@ -101,7 +103,7 @@ function WaitingCard({ session, isOwner, onPost, onCancel, busy }: { session: an
       ) : null}
 
       {cancelling ? (
-        <div className="mt-4 space-y-3 rounded-md border border-[var(--line)] bg-[var(--bg-soft)] p-3">
+        <div className="mt-4 stack-3 rounded-md border border-[var(--line)] bg-[var(--bg-soft)] p-3">
           <ReasonPicker use="opening_stock" label="Why is it cancelled?" onChange={setCancelReason} />
           <Button type="button" variant="outline" disabled={busy || !cancelReason} onClick={() => onCancel(cancelReason)}>Cancel this session</Button>
         </div>
@@ -111,7 +113,7 @@ function WaitingCard({ session, isOwner, onPost, onCancel, busy }: { session: an
 
       <div className="mt-4 border-t border-[var(--line)] pt-4">
         {isOwner ? (
-          <div className={needsReason ? 'space-y-3' : 'flex flex-col gap-2 sm:flex-row sm:items-center'}>
+          <div className={needsReason ? 'stack-3' : 'flex flex-col gap-2 sm:flex-row sm:items-center'}>
             {needsReason ? <ReasonPicker use="opening_stock" label={`Why post ${missing} item${missing === 1 ? '' : 's'} without a cost?`} onChange={setReason} /> : <p className="flex-1 text-sm text-[var(--ink-3)]">Ready to post. Lots and stock ledger entries are created in one step.</p>}
             <Button type="button" disabled={busy || (needsReason && !reason)} onClick={() => onPost(reason)}>{busy ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <CheckCircle2 className="mr-2 h-4 w-4" />}Post {units(session)} to stock</Button>
           </div>
@@ -224,7 +226,7 @@ export default function OpeningStockPage() {
     </nav>
 
     {tab === 'waiting' ? (
-      <section aria-label="Sessions waiting for the owner" className="space-y-4">
+      <section aria-label="Sessions waiting for the owner" className="stack-4">
         {waiting.length ? waiting.map((session) => <WaitingCard key={session.id} session={session} isOwner={isOwner} busy={busyId === session.id} onPost={(reason) => postSession(session, reason)} onCancel={(reason) => cancelSession(session, reason)} />) : (
           <div className="grid place-items-center rounded-r4 border border-dashed border-[var(--line)] bg-[var(--surface)] p-12 text-center">
             <CheckCircle2 className="h-8 w-8 text-emerald-600" aria-hidden="true" />
@@ -237,7 +239,7 @@ export default function OpeningStockPage() {
     ) : null}
 
     {tab === 'new' ? (
-      <section aria-label="New opening batch" className="space-y-5">
+      <section aria-label="New opening batch" className="stack-5">
         <div className="mp-panel p-5">
           <p className="text-[11px] font-black uppercase tracking-[0.16em] text-[var(--brand-700)]">Step 1 · Where and when</p>
           <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-[1fr_1fr_auto]">
@@ -256,7 +258,7 @@ export default function OpeningStockPage() {
           <aside className="mp-panel overflow-hidden" aria-label="Pick items">
             <div className="border-b border-[var(--line)] p-4">
               <p className="text-sm font-black text-[var(--ink)]">Pick items one by one</p>
-              <label className="mt-3 flex h-10 items-center rounded-md border border-[var(--line)] px-3"><Search className="mr-2 h-4 w-4 text-[var(--ink-4)]" aria-hidden="true" /><input value={search} onChange={(event) => { setSearch(event.target.value); setProductPage(0); }} placeholder="Code, brand or name" aria-label="Search products to add" className="w-full bg-transparent text-sm outline-none" /></label>
+              <label className="mt-3 flex h-10 items-center rounded-md border border-[var(--line)] px-3"><Search className="mr-2 h-4 w-4 text-[var(--ink-4)]" aria-hidden="true" /><input value={search} onChange={(event) => { setSearch(event.target.value); setProductPage(0); }} placeholder="Code, brand or name" aria-label="Search products to add" className="w-full bg-transparent text-sm outline-hidden" /></label>
             </div>
             <div className="max-h-[28rem] divide-y divide-[var(--line)] overflow-y-auto">
               {visibleProducts.map((product: any) => {
@@ -299,7 +301,7 @@ export default function OpeningStockPage() {
             ) : (
               <div className="grid min-h-48 place-items-center p-6 text-center"><div><Layers3 className="mx-auto h-8 w-8 text-[var(--ink-5)]" aria-hidden="true" /><p className="mt-3 font-bold text-[var(--ink)]">No items yet</p><p className="mt-1 text-sm text-[var(--ink-4)]">Upload a spreadsheet above or pick items on the left.</p></div></div>
             )}
-            <div className="space-y-3 border-t border-[var(--line)] bg-[var(--bg-soft)] p-4">
+            <div className="stack-3 border-t border-[var(--line)] bg-[var(--bg-soft)] p-4">
               <label className="block text-xs font-bold text-[var(--ink-4)]">Note about this count<Input className="mt-1" value={notes} onChange={(event) => setNotes(event.target.value)} placeholder="e.g. Godown count of 31 Oct by Amita and Marvi" data-needs-value /></label>
               <div className="flex flex-wrap gap-2 text-xs">
                 <span className={`rounded-full px-2.5 py-1 font-bold ${invalidQuantities ? 'bg-red-100 text-red-800' : 'bg-emerald-100 text-emerald-800'}`}>{invalidQuantities ? `${invalidQuantities} need a quantity` : 'Quantities OK'}</span>

@@ -1,4 +1,4 @@
-import { PrismaClient } from '@prisma/client';
+import { createPrismaClient } from './lib/prisma-client.cjs';
 import { cleanupE2eRecords } from './lib/cleanup-e2e-records.mjs';
 import { createApiClient } from './lib/api-client.mjs';
 
@@ -7,7 +7,7 @@ if (process.env.ALLOW_MUTATING_ACCEPTANCE !== 'true') throw new Error('Run only 
 const API = process.env.API_URL || 'http://127.0.0.1:4000/graphql';
 const EMAIL = process.env.TEST_EMAIL || '';
 const PASSWORD = process.env.TEST_PASSWORD || '';
-const prisma = new PrismaClient();
+const prisma = createPrismaClient();
 let productId = '';
 let jobId = '';
 

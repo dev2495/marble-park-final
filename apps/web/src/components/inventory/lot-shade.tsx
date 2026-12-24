@@ -1,7 +1,8 @@
 'use client';
 
 import { useState } from 'react';
-import { gql, useMutation } from '@apollo/client';
+import { gql } from '@/lib/gql';
+import { useMutation } from '@apollo/client/react';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { describeApolloError } from '@/lib/apollo-errors';
 import { ShadeField, shadeAnswered, type ShadeAnswer } from './shade-field';

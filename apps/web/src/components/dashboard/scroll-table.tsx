@@ -49,7 +49,7 @@ export function ScrollTable({
       </div>
       {moreRight ? (
         <>
-          <div aria-hidden="true" className="pointer-events-none absolute inset-y-0 right-0 w-8 bg-gradient-to-l from-[var(--surface)] to-transparent lg:hidden" />
+          <div aria-hidden="true" className="pointer-events-none absolute inset-y-0 right-0 w-8 bg-linear-to-l from-[var(--surface)] to-transparent lg:hidden" />
           <p className="pointer-events-none absolute bottom-2 right-3 rounded-full bg-[var(--ink)]/80 px-2.5 py-1 text-xs font-semibold text-white lg:hidden">
             Swipe sideways for more
           </p>

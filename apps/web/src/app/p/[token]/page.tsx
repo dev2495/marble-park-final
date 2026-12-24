@@ -76,7 +76,7 @@ export default async function PublicProductPage({ params, searchParams }: Props)
           <div className="public-rise min-w-0 lg:sticky lg:top-20 lg:self-start">
             <PublicGallery photos={product.photos} name={product.name} />
           </div>
-          <div className="public-rise min-w-0 space-y-6" style={{ animationDelay: '80ms' }}>
+          <div className="public-rise min-w-0 stack-6" style={{ animationDelay: '80ms' }}>
             <div>
               <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[var(--brand-700)]">{product.brand || product.category}</p>
               <h1 className="mt-2 font-display text-3xl font-semibold leading-tight text-[var(--ink)] sm:text-4xl">{product.name}</h1>

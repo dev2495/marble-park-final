@@ -1,6 +1,8 @@
 "use client";
 
-import { gql, useApolloClient, useMutation, useQuery } from "@apollo/client";
+import { gql } from "@/lib/gql";
+import { useApolloClient, useMutation } from "@apollo/client/react";
+import { useQuery } from "@/hooks/use-query";
 import { isStone } from "@/lib/stone";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
@@ -380,7 +382,7 @@ export default function IntentDetailPage() {
 
   if (loading && !intent)
     return (
-      <div role="status" aria-label="Loading intent" className="space-y-4">
+      <div role="status" aria-label="Loading intent" className="stack-4">
         <Skeleton className="h-20 w-full" />
         <Skeleton className="h-32 w-full" />
         <Skeleton className="h-64 w-full" />
@@ -547,12 +549,12 @@ export default function IntentDetailPage() {
   const mutationError = saveError || submitError || generateError || cancelError || pickUpError || releaseError || requestError;
 
   return (
-    <div className="space-y-5 pb-12">
+    <div className="stack-5 pb-12">
       {mutationError ? <QueryErrorBanner error={mutationError} /> : null}
       {notice ? <div role="status" className="rounded-r4 border border-[var(--info)]/25 bg-[var(--info-bg)] px-4 py-2.5 text-sm font-medium text-[var(--info)]">{notice}</div> : null}
 
       {/* Sticky header */}
-      <section className="sticky top-[64px] z-10 -mx-4 lg:-mx-8 border-b border-[var(--line)] bg-[var(--surface)]/95 px-4 py-4 backdrop-blur lg:px-8">
+      <section className="sticky top-[64px] z-10 -mx-4 lg:-mx-8 border-b border-[var(--line)] bg-[var(--surface)]/95 px-4 py-4 backdrop-blur-sm lg:px-8">
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-start gap-3 min-w-0">
             <Link
@@ -686,7 +688,7 @@ export default function IntentDetailPage() {
                     setSearchOpen(true);
                   }}
                   onFocus={() => setSearchOpen(true)}
-                  className="w-full bg-transparent text-sm text-[var(--ink)] outline-none placeholder:text-[var(--ink-5)]"
+                  className="w-full bg-transparent text-sm text-[var(--ink)] outline-hidden placeholder:text-[var(--ink-5)]"
                 />
                 {searching ? (
                   <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[var(--brand-600)]" />
@@ -757,13 +759,13 @@ export default function IntentDetailPage() {
         <datalist id="intent-area-list">
           {AREA_SUGGESTIONS.map((area) => <option key={area} value={area} />)}
         </datalist>
-        <div className="mt-4 space-y-4">
+        <div className="mt-4 stack-4">
           {grouped.map(([area, areaRows]) => (
             <div key={area}>
               <p className="px-1 pb-2 text-xs font-bold uppercase tracking-widest text-[var(--ink-4)]">
                 {area}
               </p>
-              <ul className="space-y-2">
+              <ul className="stack-2">
                 {areaRows.map((row, i) => {
                   // Index in the flat rows array for editing
                   const flatIdx = rows.indexOf(row);
@@ -817,7 +819,7 @@ export default function IntentDetailPage() {
                             {isStone(row) ? "Sq ft" : "Qty"}
                           </label>
                           {isAreaPriced(row) ? (
-                            <div className="space-y-1">
+                            <div className="stack-1">
                               <Input
                                 id={`intent-qty-${flatIdx}`}
                                 type="number"
@@ -947,7 +949,7 @@ export default function IntentDetailPage() {
       </section>
 
       {/* Sticky action bar */}
-      <section className="sticky bottom-0 z-10 -mx-4 lg:-mx-8 border-t border-[var(--line)] bg-[var(--surface)]/95 px-4 py-3 backdrop-blur lg:px-8">
+      <section className="sticky bottom-0 z-10 -mx-4 lg:-mx-8 border-t border-[var(--line)] bg-[var(--surface)]/95 px-4 py-3 backdrop-blur-sm lg:px-8">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <p className="text-xs text-[var(--ink-3)]">
             {dirty ? (

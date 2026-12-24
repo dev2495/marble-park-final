@@ -2,7 +2,8 @@
 
 import Link from 'next/link';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useApolloClient, useMutation, useQuery } from '@apollo/client';
+import { useApolloClient, useMutation } from '@apollo/client/react';
+import { useQuery } from '@/hooks/use-query';
 import { Camera, CheckCircle2, Lock, PackageSearch, Printer, Trash2 } from 'lucide-react';
 import { NoAccessState, isAccessRefused } from '@/components/no-access-state';
 import { PhysicalQrScanner } from '@/components/physical-qr-scanner';
@@ -174,11 +175,11 @@ export default function CounterSalePage() {
   }
 
   if (today.error && isAccessRefused(today.error)) return <NoAccessState area="counter sales" pageTitle="Counter sale" />;
-  if (today.loading && !today.data) return <div className="space-y-5 pb-10"><PageHeader title="Counter sale" /><QueryLoading label="Opening the counter…" /></div>;
+  if (today.loading && !today.data) return <div className="stack-5 pb-10"><PageHeader title="Counter sale" /><QueryLoading label="Opening the counter…" /></div>;
   const blocked: string | null = today.data?.counterSalesToday?.blocked || null;
-  if (blocked) return <div className="space-y-5 pb-10"><PageHeader title="Counter sale" /><div className="mp-panel"><EmptyState icon={Lock} title="You cannot sell at the counter yet" description={blocked} /></div></div>;
+  if (blocked) return <div className="stack-5 pb-10"><PageHeader title="Counter sale" /><div className="mp-panel"><EmptyState icon={Lock} title="You cannot sell at the counter yet" description={blocked} /></div></div>;
   return (
-    <div className="space-y-5 pb-10">
+    <div className="stack-5 pb-10">
       <PageHeader title="Counter sale" description="The customer pays and takes the goods now." />
       {done ? <SaleDone sale={done} onNew={() => { setDone(null); scanBox.current?.focus(); }} /> : null}
 
@@ -246,7 +247,7 @@ export default function CounterSalePage() {
         <aside aria-label="Payment" className="mp-panel min-w-0 p-4 sm:p-5 lg:sticky lg:top-4">
           <form noValidate onSubmit={(event) => { event.preventDefault(); void busy.run('sell', sell); }}>
             <PayPanel buyer={buyer} onBuyer={(next) => { setBuyer(next); setError(''); }} known={known} looking={Boolean(mobile) && lookup.loading} noGst={noGst} onNoGst={setNoGst} goods={totals.goods} gst={totals.gst} total={totals.total} rows={rows} onRows={(next) => { setRows(next); setError(''); }} notMine={notMine} ask={today.data?.counterSalesToday?.ask || null} disabled={selling} />
-            {shadesAsked ? <div className="mt-4 space-y-3 rounded-lg bg-[var(--warning-bg)] p-3"><p role="alert" className="text-sm font-medium text-[var(--warning-fg)]">{shadesAsked}</p><ReasonPicker use="mixed_shades" label="Why both may go" onChange={setShadeReason} disabled={selling} /></div> : null}
+            {shadesAsked ? <div className="mt-4 stack-3 rounded-lg bg-[var(--warning-bg)] p-3"><p role="alert" className="text-sm font-medium text-[var(--warning-fg)]">{shadesAsked}</p><ReasonPicker use="mixed_shades" label="Why both may go" onChange={setShadeReason} disabled={selling} /></div> : null}
             {error ? <p role="alert" className="mt-4 rounded-lg border border-[var(--danger-border)] bg-[var(--danger-bg)] px-3 py-2 text-sm font-medium text-[var(--danger-fg)]">{error}</p> : null}
             <Button type="submit" className="mt-4 h-auto min-h-12 w-full whitespace-normal text-base font-semibold" loading={selling} disabled={!lines.length}>{lines.length && totals.total > 0 ? `Take ${exactRupees(totals.total)} and hand over` : 'Take payment and hand over'}</Button>
             <p className="mt-2 text-[13px] leading-5 text-[var(--ink-3)]">The order, payment, slip and stock are saved together. If one fails, none is saved.</p>
@@ -272,8 +273,8 @@ function BatchRows({ line, unit, disabled, quantityBox, onRemove, onRest, onAny 
   onRemove: (row: BatchQty) => void; onRest: (row: BatchQty) => void; onAny: () => void;
 }) {
   return (
-    <div className="col-span-2 min-w-0 space-y-2 md:col-span-5">
-      <ul className="space-y-2" aria-label={`Batches of ${line.name}`}>
+    <div className="col-span-2 min-w-0 stack-2 md:col-span-5">
+      <ul className="stack-2" aria-label={`Batches of ${line.name}`}>
         {line.batches.map((row) => {
           const short = shortBy(row);
           const name = row.lotId ? row.text : 'From any batch';
@@ -295,7 +296,7 @@ function BatchRows({ line, unit, disabled, quantityBox, onRemove, onRest, onAny 
 }
 
 function RemoveButton({ name, disabled, onClick }: { name: string; disabled: boolean; onClick: () => void }) {
-  return <button type="button" disabled={disabled} onClick={onClick} aria-label={`Remove ${name}`} className="grid h-11 w-11 place-items-center rounded-lg text-[var(--ink-3)] hover:bg-[var(--bg-soft)] hover:text-[var(--danger-fg)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)]"><Trash2 className="h-4 w-4" aria-hidden="true" /></button>;
+  return <button type="button" disabled={disabled} onClick={onClick} aria-label={`Remove ${name}`} className="grid h-11 w-11 place-items-center rounded-lg text-[var(--ink-3)] hover:bg-[var(--bg-soft)] hover:text-[var(--danger-fg)] focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-[var(--focus)]"><Trash2 className="h-4 w-4" aria-hidden="true" /></button>;
 }
 
 function SaleDone({ sale, onNew }: { sale: any; onNew: () => void }) {

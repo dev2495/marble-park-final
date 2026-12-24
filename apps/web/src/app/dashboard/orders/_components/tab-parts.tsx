@@ -20,7 +20,7 @@ export function Pill({ status }: { status: string }) {
 /** A titled block inside a tab. */
 export function Block({ title, hint, children }: { title: string; hint?: string; children: ReactNode }) {
   return (
-    <section className="space-y-3">
+    <section className="stack-3">
       <div>
         <h3 className="text-sm font-black uppercase tracking-[0.12em] text-[var(--ink-3)]">{title}</h3>
         {hint ? <p className="mt-0.5 text-xs font-semibold text-[var(--ink-4)]">{hint}</p> : null}

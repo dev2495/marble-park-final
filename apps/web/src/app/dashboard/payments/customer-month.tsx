@@ -3,7 +3,9 @@
 // The month, customer by customer: opening, ordered, received, returned, closing. Built on the
 // server from orders and receipts (customer-months.ts), so it does not need invoices.
 
-import { gql, useLazyQuery, useQuery } from '@apollo/client';
+import { gql } from '@/lib/gql';
+import { useQuery } from '@/hooks/use-query';
+import { useLazyQuery } from '@/hooks/use-lazy-query';
 import { useState } from 'react';
 import { ChevronLeft, ChevronRight, Download, Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -61,7 +63,7 @@ export function CustomerMonth({ search, onOpen }: { search: string; onOpen: (cus
     } catch (reason) { setExportError(reason instanceof Error ? reason : new Error('The file could not be made. Try again.')); }
   }
 
-  return <section className="space-y-4" aria-label="Customers by month">
+  return <section className="stack-4" aria-label="Customers by month">
     <div className="flex flex-wrap items-center justify-between gap-3">
       <div className="flex items-center gap-2">
         <Button type="button" variant="outline" size="sm" onClick={() => setMonth(shift(month, -1))} aria-label="Previous month"><ChevronLeft className="h-4 w-4" aria-hidden="true" /></Button>
@@ -85,7 +87,7 @@ export function CustomerMonth({ search, onOpen }: { search: string; onOpen: (cus
       <div className="overflow-hidden rounded-lg border border-[var(--line)] bg-[var(--surface)]">
         <div className="hidden overflow-x-auto md:block"><table className="mp-table-skin w-full min-w-[820px] text-sm">
           <caption className="sr-only">Customers in {monthLabel(view.month)}</caption>
-          <thead className="bg-[var(--bg-soft)] text-left text-[11px] font-bold uppercase tracking-[0.1em] text-[var(--ink-3)]"><tr><th scope="col" className="px-5 py-3">Customer</th>{['Opening', 'Ordered', 'Received', 'Returned', 'Closing'].map((label) => <th key={label} scope="col" className="px-4 py-3 !text-right">{label}</th>)}</tr></thead>
+          <thead className="bg-[var(--bg-soft)] text-left text-[11px] font-bold uppercase tracking-[0.1em] text-[var(--ink-3)]"><tr><th scope="col" className="px-5 py-3">Customer</th>{['Opening', 'Ordered', 'Received', 'Returned', 'Closing'].map((label) => <th key={label} scope="col" className="px-4 py-3 text-right!">{label}</th>)}</tr></thead>
           <tbody className="divide-y divide-[var(--line)]">{rows.map((row) => <tr key={row.customerId}>
             <th scope="row" className="px-5 py-3 text-left font-normal"><button type="button" onClick={() => onOpen(row.customer)} className="min-h-9 text-left font-bold text-[var(--ink)] hover:underline">{row.customer.name}</button><p className="text-xs text-[var(--ink-3)]">{[row.customer.mobile, row.customer.city].filter(Boolean).join(' · ')}</p></th>
             <td className="px-4 py-3 text-right tabular-nums"><Balance value={row.opening} /></td><td className="px-4 py-3 text-right tabular-nums">{row.ordered ? money(row.ordered) : '-'}</td><td className="px-4 py-3 text-right tabular-nums">{row.received ? money(row.received) : '-'}</td><td className="px-4 py-3 text-right tabular-nums">{row.returned ? money(row.returned) : '-'}</td><td className="px-4 py-3 text-right tabular-nums"><Balance value={row.closing} strong /></td>

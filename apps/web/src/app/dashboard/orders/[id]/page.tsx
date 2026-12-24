@@ -3,7 +3,9 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
-import { gql, useMutation, useQuery } from '@apollo/client';
+import { gql } from '@/lib/gql';
+import { useMutation } from '@apollo/client/react';
+import { useQuery } from '@/hooks/use-query';
 import { ArrowLeft, Download, FileText, Phone } from 'lucide-react';
 import { QueryErrorBanner } from '@/components/query-state';
 import { NoAccessState, isAccessRefused } from '@/components/no-access-state';
@@ -94,10 +96,10 @@ export default function OrderPage() {
   if (error && !data && isAccessRefused(error)) return <NoAccessState area="this order" pageTitle="Order" />;
   if (!detail) {
     return (
-      <div className="space-y-5 pb-10">
+      <div className="stack-5 pb-10">
         <Link href="/dashboard/orders" className="inline-flex min-h-10 items-center gap-1.5 text-sm font-bold text-[var(--brand-700)]"><ArrowLeft className="h-4 w-4" aria-hidden="true" />Order book</Link>
         {error ? <QueryErrorBanner error={error} onRetry={() => refetch()} /> : null}
-        {loading ? <div role="status" aria-label="Loading order" className="space-y-3"><Skeleton className="h-32 w-full" /><Skeleton className="h-48 w-full" /></div> : null}
+        {loading ? <div role="status" aria-label="Loading order" className="stack-3"><Skeleton className="h-32 w-full" /><Skeleton className="h-48 w-full" /></div> : null}
         {!loading && !error ? <EmptyState icon={FileText} title="Order not found" description="It may have been removed, or the link is wrong." /> : null}
       </div>
     );
@@ -112,7 +114,7 @@ export default function OrderPage() {
   const ctx = { detail, me, onChanged: reload, notify: (text: string) => setNotice({ text }) };
 
   return (
-    <div className="space-y-6 pb-10">
+    <div className="stack-6 pb-10">
       <CancelOrderDialog
         order={cancelling}
         onClose={() => setCancelling(null)}
@@ -125,14 +127,14 @@ export default function OrderPage() {
 
       <section className="mp-page-header">
         <div className="contents">
-          <div className="min-w-0 space-y-3">
+          <div className="min-w-0 stack-3">
             <div className="flex flex-wrap items-center gap-2">
               <p className="mp-eyebrow">Sales order</p>
               <StatusPill tone={orderTone(detail.fulfilmentStatus)} className="capitalize">{statusLabel(detail.fulfilmentStatus)}</StatusPill>
               {order.deliverComplete ? <StatusPill tone="info">Deliver complete only</StatusPill> : null}
             </div>
             <h1 className="mp-page-title break-words">{order.orderNumber}</h1>
-            <div className="space-y-1 text-sm font-semibold text-[var(--ink-3)]">
+            <div className="stack-1 text-sm font-semibold text-[var(--ink-3)]">
               <p className="break-words text-base font-black text-[var(--ink)]"><CustomerLink id={customer.id} name={party.label || customer.name} /></p>
               {party.isOtherName ? <p className="text-xs text-[var(--ink-4)]">Bill to {party.billTo?.name}. Customer {customer.name}.</p> : null}
               <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[var(--ink-4)]">
@@ -158,7 +160,7 @@ export default function OrderPage() {
         </div>
       </section>
 
-      <section className="mp-card grid grid-cols-2 gap-4 rounded-r5 border border-[var(--line)] p-4 shadow-sm sm:grid-cols-3 lg:grid-cols-6" aria-label="Order summary">
+      <section className="mp-card grid grid-cols-2 gap-4 rounded-r5 border border-[var(--line)] p-4 shadow-xs sm:grid-cols-3 lg:grid-cols-6" aria-label="Order summary">
         {[
           ['Status', statusLabel(order.status)],
           ['Promise date', order.promisedDate ? dateText(order.promisedDate) : 'Not set'],
@@ -175,7 +177,7 @@ export default function OrderPage() {
         ))}
       </section>
 
-      <section aria-label="Order lines" className="overflow-hidden rounded-r5 border border-[var(--line)] bg-[var(--surface)] shadow-sm">
+      <section aria-label="Order lines" className="overflow-hidden rounded-r5 border border-[var(--line)] bg-[var(--surface)] shadow-xs">
         <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-[var(--line)] px-4 py-3">
           <h2 className="text-sm font-black uppercase tracking-[0.12em] text-[var(--ink-3)]">Lines</h2>
           <p className="text-xs font-semibold text-[var(--ink-4)]">Every quantity is in the line's own unit. Ordered {detail.quantities?.text?.ordered || '0'}{detail.quantities?.text?.waiting && detail.quantities.text.waiting !== '0' ? ` · waiting ${detail.quantities.text.waiting}` : ''}</p>
@@ -225,7 +227,7 @@ export default function OrderPage() {
         </div>
       </section>
 
-      <section aria-label="Order details" className="space-y-4">
+      <section aria-label="Order details" className="stack-4">
         <div className="flex gap-1 overflow-x-auto border-b border-[var(--line)]" role="tablist" aria-label="Order details">
           {TABS.map(([key, label]) => <button key={key} id={`order-tab-${key}`} role="tab" type="button" aria-selected={tab === key} aria-controls={`order-panel-${key}`} onClick={() => chooseTab(key)} className={`min-h-11 shrink-0 border-b-2 px-4 py-2 text-sm font-bold transition ${tab === key ? 'border-[var(--brand-700)] text-[var(--brand-700)]' : 'border-transparent text-[var(--ink-4)] hover:text-[var(--ink)]'}`}>{label}{key === 'money' && order.paymentMode === 'cash' && Number(order.due) > 0 ? <span className="ml-1.5 rounded-full bg-[var(--danger-bg)] px-2 py-0.5 text-xs font-black tabular-nums text-[var(--danger-fg)]">{money(order.due)} due</span> : null}</button>)}
         </div>

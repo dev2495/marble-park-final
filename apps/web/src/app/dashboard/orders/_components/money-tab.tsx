@@ -2,7 +2,8 @@
 
 import { useState } from 'react';
 import Link from 'next/link';
-import { gql, useQuery } from '@apollo/client';
+import { gql } from '@/lib/gql';
+import { useQuery } from '@/hooks/use-query';
 import { CalendarCheck, CalendarClock, ExternalLink, FileText, MessageCircle, Phone, Receipt, Share2, Wallet } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -34,7 +35,7 @@ export function MoneyTab({ detail, onChanged }: { detail: any; onChanged?: () =>
   const m = detail.money || {};
   const isCash = String(detail.order?.paymentMode || m.paymentMode) === 'cash';
   return (
-    <div className="space-y-8">
+    <div className="stack-8">
       <OrderCharges detail={detail} onChanged={onChanged} />
       <OrderPayments orderId={detail.order.id} isCash={isCash} canOpenAccounts={Boolean(detail.canOpenAccounts)} onChanged={onChanged} />
       {isCash ? null : (
@@ -97,7 +98,7 @@ function OrderPayments({ orderId, isCash, canOpenAccounts, onChanged }: { orderI
   const om = data?.orderMoney;
 
   if (!om) {
-    return <div className="space-y-3">
+    return <div className="stack-3">
       {error ? <QueryErrorBanner error={error} onRetry={() => refetch()} /> : null}
       {loading && !data ? <div role="status" aria-label="Loading money"><Skeleton className="h-40 w-full" /></div> : null}
     </div>;
@@ -112,7 +113,7 @@ function OrderPayments({ orderId, isCash, canOpenAccounts, onChanged }: { orderI
   const ledger: any[] = om.ledger || [];
 
   return (
-    <div className="space-y-6">
+    <div className="stack-6">
       {notice ? <div role="status" className="flex items-start justify-between gap-3 rounded-r4 border border-[var(--line)] bg-[var(--success-bg)] px-4 py-3 text-sm font-semibold text-[var(--success-fg)]"><span>{notice}</span><button type="button" className="min-h-8 shrink-0 text-xs underline" onClick={() => setNotice('')}>Close</button></div> : null}
       {error ? <QueryErrorBanner error={error} onRetry={() => refetch()} /> : null}
 
@@ -132,7 +133,7 @@ function OrderPayments({ orderId, isCash, canOpenAccounts, onChanged }: { orderI
               {Number(om.credits) ? <span>Returns / credit <b className="tabular-nums text-[var(--ink)]">{rupees(om.credits)}</b></span> : null}
               {Number(om.extraPaid) > 0 ? <span>Extra paid <b className="tabular-nums text-[var(--ink)]">{rupees(om.extraPaid)}</b> {canOpenAccounts && om.customer?.id ? <Link href={`/dashboard/payments?customerId=${encodeURIComponent(om.customer.id)}`} className="font-black text-[var(--brand-700)] underline">Refund or use on another order</Link> : '(ask a manager to refund it or use it on another order)'}</span> : null}
             </div>
-            {due && isCash ? <div className="mt-3 space-y-1 text-[13px] font-medium">
+            {due && isCash ? <div className="mt-3 stack-1 text-[13px] font-medium">
               <p className="text-[var(--ink-4)]"><MessageCircle className="mr-1 inline h-3.5 w-3.5" aria-hidden="true" />{om.lastReminder ? `Last reminded ${daysAgo(om.lastReminder.at)}${om.lastReminder.by ? ` by ${om.lastReminder.by}` : ''}${om.reminderCount > 1 ? ` · ${om.reminderCount} reminders` : ''}${om.lastReminder.payBy ? ` · asked to pay by ${dayLabel(om.lastReminder.payBy)}` : ''}` : 'No reminder sent yet'}</p>
               {om.promise?.promisedOn ? <p className={promiseLate ? 'font-bold text-[var(--danger-fg)]' : 'text-[var(--success-fg)]'}><CalendarCheck className="mr-1 inline h-3.5 w-3.5" aria-hidden="true" />{promiseLate ? 'Promise missed: ' : 'Customer promised to pay on '}{dayLabel(om.promise.promisedOn)}{om.promise.note ? ` · ${om.promise.note}` : ''}{om.promise.by ? ` (noted by ${om.promise.by})` : ''}</p> : null}
             </div> : null}

@@ -12,7 +12,7 @@ import { cn } from '@/lib/utils';
 import { CHEQUE_NEEDS_MOBILE, paidAmounts, type Buyer, type Paid } from './counter-state';
 
 const RARE = ['cheque', 'neft', 'rtgs', 'bank_transfer', 'other'];
-const choice = (on: boolean) => cn('min-h-11 rounded-md px-2 text-sm font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)]', on ? 'bg-[var(--surface)] text-[var(--ink)] shadow-[var(--sh-sm)]' : 'text-[var(--ink-3)] hover:text-[var(--ink)]');
+const choice = (on: boolean) => cn('min-h-11 rounded-md px-2 text-sm font-semibold focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-[var(--focus)]', on ? 'bg-[var(--surface)] text-[var(--ink)] shadow-[var(--sh-sm)]' : 'text-[var(--ink-3)] hover:text-[var(--ink)]');
 
 /** Who buys, GST or not, and how they paid. */
 export function PayPanel({ buyer, onBuyer, known, looking, noGst, onNoGst, goods, gst, total, rows, onRows, notMine, ask, disabled }: {
@@ -29,7 +29,7 @@ export function PayPanel({ buyer, onBuyer, known, looking, noGst, onNoGst, goods
   const typedMobile = Boolean(buyer.mobile.trim());
   const isNew = Boolean(mobileKey(buyer.mobile)) && !looking && !known;
   return (
-    <fieldset disabled={disabled} className="min-w-0 space-y-5">
+    <fieldset disabled={disabled} className="min-w-0 stack-5">
       <div>
         <div className="flex items-baseline justify-between gap-3">
           <h2 className="text-lg font-semibold text-[var(--ink)]">To pay</h2>
@@ -42,7 +42,7 @@ export function PayPanel({ buyer, onBuyer, known, looking, noGst, onNoGst, goods
         </div>
       </div>
 
-      <div className="space-y-3">
+      <div className="stack-3">
         <Field label="Customer mobile" hint={typedMobile ? undefined : 'Leave empty for a walk-in.'} error={typedMobile && buyer.mobile.replace(/\D/g, '').length >= 10 && !mobileKey(buyer.mobile) ? 'Check the number. It needs 10 digits.' : undefined}>
           <Input value={buyer.mobile} onChange={(event) => onBuyer({ ...buyer, mobile: event.target.value })} inputMode="tel" autoComplete="off" maxLength={20} className="h-11 tabular-nums" />
         </Field>
@@ -55,7 +55,7 @@ export function PayPanel({ buyer, onBuyer, known, looking, noGst, onNoGst, goods
       {rows.map((row, index) => {
         const info = PAYMENT_MODES.find((mode) => mode.value === row.mode);
         return (
-          <div key={index} className={cn('space-y-3', index > 0 && 'border-t border-[var(--line)] pt-4')}>
+          <div key={index} className={cn('stack-3', index > 0 && 'border-t border-[var(--line)] pt-4')}>
             <ModeButtons value={row.mode} onChange={(mode) => set(index, { mode, reference: '' })} without={without} legend={rows.length === 1 ? 'How they paid' : index === 0 ? 'First payment' : 'The rest'} />
             {rows.length > 1 ? (index === 0
               ? <Field label="Amount (₹)" required><Input value={row.amount} onChange={(event) => set(0, { amount: event.target.value.replace(/[^\d.]/g, '') })} inputMode="decimal" autoComplete="off" className="h-11 text-lg font-semibold tabular-nums" /></Field>

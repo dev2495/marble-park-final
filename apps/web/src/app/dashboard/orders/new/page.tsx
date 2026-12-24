@@ -6,7 +6,10 @@
 import { NrpInputs } from '@/components/pricing/nrp-inputs';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
-import { gql, useLazyQuery, useMutation, useQuery } from '@apollo/client';
+import { gql } from '@/lib/gql';
+import { useMutation } from '@apollo/client/react';
+import { useQuery } from '@/hooks/use-query';
+import { useLazyQuery } from '@/hooks/use-lazy-query';
 import type { TaxMode } from '../../quotes/_workspace/model';
 import { AlertTriangle, ArrowLeft, CheckCircle2, IndianRupee, PackagePlus, Search, Trash2, UserRound } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -42,7 +45,7 @@ const CREATE = gql`mutation CreateDirectSalesOrder($input: CreateDirectSalesOrde
 
 const FLOOR_ROLES = ['owner', 'admin'];
 const label = 'block text-xs font-semibold uppercase tracking-wider text-[var(--ink-4)]';
-const field = 'mt-1.5 h-10 w-full rounded-lg border border-[var(--line)] bg-[var(--surface)] px-3 text-sm text-[var(--ink)] outline-none focus:border-[var(--brand-400)]';
+const field = 'mt-1.5 h-10 w-full rounded-lg border border-[var(--line)] bg-[var(--surface)] px-3 text-sm text-[var(--ink)] outline-hidden focus:border-[var(--brand-400)]';
 
 // Today in the user's own time zone, plus some days, as yyyy-mm-dd.
 function localDate(daysAhead: number) {
@@ -196,7 +199,7 @@ export default function DirectSalesOrderPage() {
   const oneOffStock = useOneOffStock(lines.map((line) => line.productId));
   const oneOffShort = useMemo(() => oneOffShortages(lines, oneOffStock.byId), [lines, oneOffStock.byId]);
 
-  return <div className="space-y-5 pb-12">
+  return <div className="stack-5 pb-12">
     {setup.error || search.error ? <QueryErrorBanner error={(setup.error || search.error)!} /> : null}
     <section className="mp-page-header">
       <div className="min-w-0">
@@ -225,8 +228,8 @@ export default function DirectSalesOrderPage() {
     {created ? <CreatedOrder order={created} /> : null}
 
     <section className="grid gap-5 xl:grid-cols-[minmax(0,22rem)_minmax(0,1fr)]">
-      <div className="space-y-5">
-        <div className="mp-panel space-y-4 p-5">
+      <div className="stack-5">
+        <div className="mp-panel stack-4 p-5">
           <h2 className="text-lg font-semibold">Customer and sales person</h2>
           <div>
             <span className={label}>Customer</span>
@@ -248,7 +251,7 @@ export default function DirectSalesOrderPage() {
           </label>
         </div>
 
-        <div className="mp-panel space-y-4 p-5">
+        <div className="mp-panel stack-4 p-5">
           <h2 className="text-lg font-semibold">Bill, payment and delivery</h2>
           <div>
             <span className={label}>Bill</span>
@@ -282,7 +285,7 @@ export default function DirectSalesOrderPage() {
         </div>
       </div>
 
-      <div className="min-w-0 space-y-4">
+      <div className="min-w-0 stack-4">
         <div className="mp-panel p-4">
           <div className="relative"><Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--ink-5)]"/><Input aria-label="Add a product by code, name or brand" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Add product: code, name or brand" className="pl-10"/></div>
           {query.trim().length >= 2 ? <div className="mt-2 max-h-72 divide-y divide-[var(--line)] overflow-y-auto rounded-lg border border-[var(--line)]">
@@ -354,7 +357,7 @@ function OrderLine({ line, row, issues, canPassFloor, withGst, onChange, onRemov
       </div>
       <div className={label}>NRP (₹) · % off MRP
         <div className="mt-1.5"><NrpInputs line={line} row={row} invalid={Boolean(reason('nrpInput'))} describedBy={reason('nrpInput') ? `nrp-reason-${line._k}` : undefined} percentClassName="w-[4.4rem]" onChange={onChange}
-          inputClassName="h-10 w-full rounded-lg border border-[var(--line)] bg-[var(--surface)] px-2 text-right text-sm font-semibold normal-case tracking-normal tabular-nums text-[var(--ink)] outline-none focus:border-[var(--brand-500)] focus:ring-2 focus:ring-[var(--ring)]" /></div>
+          inputClassName="h-10 w-full rounded-lg border border-[var(--line)] bg-[var(--surface)] px-2 text-right text-sm font-semibold normal-case tracking-normal tabular-nums text-[var(--ink)] outline-hidden focus:border-[var(--brand-500)] focus:ring-2 focus:ring-[var(--ring)]" /></div>
         {reason('nrpInput') ? <span id={`nrp-reason-${line._k}`} role="alert" className="mt-1 block normal-case tracking-normal font-semibold text-[var(--danger,#b91c1c)]">{reason('nrpInput')}</span> : <span className="mt-1 block normal-case tracking-normal text-[var(--brand-700)]">{row?.inputRejection ? 'NRP not priced yet' : `NRP ${money(row?.nrpInclusive || 0)}`}</span>}
       </div>
       <label className={label}>Special (optional)

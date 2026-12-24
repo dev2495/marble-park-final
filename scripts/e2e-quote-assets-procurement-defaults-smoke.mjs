@@ -1,6 +1,6 @@
 import { mkdir, readdir, stat, unlink, writeFile } from 'node:fs/promises';
 import { basename, resolve } from 'node:path';
-import { PrismaClient } from '@prisma/client';
+import { createPrismaClient } from './lib/prisma-client.cjs';
 import { cleanupE2eRecords } from './lib/cleanup-e2e-records.mjs';
 import { assert, createApiClient } from './lib/api-client.mjs';
 
@@ -10,7 +10,7 @@ const TEST_EMAIL = process.env.TEST_EMAIL || 'admin@marblepark.com';
 const TEST_PASSWORD = process.env.TEST_PASSWORD || 'password123';
 const REMOTE_IMAGE_URL = process.env.REMOTE_IMAGE_URL || 'https://65-1-24-110.sslip.io/brand/marble-park-logo.png';
 const OUTPUT_DIR = resolve(process.env.PDF_OUTPUT_DIR || '/tmp/marble-park-release-gate');
-const prisma = new PrismaClient();
+const prisma = createPrismaClient();
 const state = { productId: '', customerId: '', quoteId: '', leadId: '', poId: '', grnId: '', managedImage: '', previousSettings: null };
 
 

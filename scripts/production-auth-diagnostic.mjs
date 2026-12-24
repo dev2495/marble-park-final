@@ -1,11 +1,11 @@
 import { createRequire } from 'node:module';
+import { createPrismaClient } from './lib/prisma-client.cjs';
 
 const require = createRequire(import.meta.url);
-const { PrismaClient } = require('@prisma/client');
 const bcrypt = require('bcrypt');
 
 const email = String(process.env.AUTH_DIAGNOSTIC_EMAIL || process.env.BOOTSTRAP_OWNER_EMAIL || '').trim().toLowerCase();
-const prisma = new PrismaClient();
+const prisma = createPrismaClient();
 
 async function main() {
   if (!email) throw new Error('AUTH_DIAGNOSTIC_EMAIL or BOOTSTRAP_OWNER_EMAIL is required');

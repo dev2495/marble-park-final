@@ -14,7 +14,7 @@ import { cn } from "@/lib/utils"
  *   - Touch screens get 44px targets for default, sm, lg and icon.
  */
 const buttonVariants = cva(
-  "mp-btn inline-flex select-none items-center justify-center whitespace-nowrap rounded-md text-sm font-medium transition-[background-color,border-color,color,box-shadow,transform] duration-200 [transition-timing-function:var(--eo)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-1 focus-visible:ring-offset-[var(--surface)] active:translate-y-0 active:duration-75 disabled:pointer-events-none disabled:opacity-50 disabled:saturate-50 [&_svg]:shrink-0",
+  "mp-btn inline-flex select-none items-center justify-center whitespace-nowrap rounded-md text-sm font-medium transition-[background-color,border-color,color,box-shadow,transform] duration-200 [transition-timing-function:var(--eo)] focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-1 focus-visible:ring-offset-[var(--surface)] active:translate-y-0 active:duration-75 disabled:pointer-events-none disabled:opacity-50 disabled:saturate-50 [&_svg]:shrink-0",
   {
     variants: {
       variant: {

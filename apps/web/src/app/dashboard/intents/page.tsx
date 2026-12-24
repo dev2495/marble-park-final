@@ -3,7 +3,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import { isStone, sqftText } from '@/lib/stone';
 import Link from 'next/link';
-import { gql, useMutation, useQuery } from '@apollo/client';
+import { gql } from '@/lib/gql';
+import { useMutation } from '@apollo/client/react';
+import { useQuery } from '@/hooks/use-query';
 import { Filter, Hammer, Lock, RefreshCw, Search, Sparkles, Unlock } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useBusyAction } from '@/hooks/use-busy-action';
@@ -110,7 +112,7 @@ export default function IntentDeskPage() {
   }, [data]);
 
   return (
-    <div className="space-y-6 pb-10">
+    <div className="stack-6 pb-10">
       {error ? <QueryErrorBanner error={error} onRetry={() => refetch()} /> : null}
       {focused.error ? <QueryErrorBanner error={focused.error} onRetry={() => focused.refetch()} /> : null}
       {focusedId ? <div className="flex items-center justify-between rounded-lg border border-[var(--line)] p-3 text-sm"><span>Showing the selection opened from your inbox.</span><Button variant="outline" onClick={() => setFocusedId('')}>Show all selections</Button></div> : null}
@@ -160,7 +162,7 @@ export default function IntentDeskPage() {
         <div className="ml-auto flex flex-wrap items-center gap-2">
           <div className="flex h-9 items-center gap-2 rounded-md border border-[var(--line)] bg-[var(--surface)] px-2.5">
             <Filter className="h-3.5 w-3.5 text-[var(--ink-4)]" />
-            <select aria-label="Filter by intent type" value={typeFilter} onChange={(e) => setTypeFilter(e.target.value)} className="bg-transparent text-xs font-semibold text-[var(--ink)] outline-none">
+            <select aria-label="Filter by intent type" value={typeFilter} onChange={(e) => setTypeFilter(e.target.value)} className="bg-transparent text-xs font-semibold text-[var(--ink)] outline-hidden">
               <option value="">All types</option>
               <option value="initial">Initial</option>
               <option value="revision">Revision</option>
@@ -175,7 +177,7 @@ export default function IntentDeskPage() {
               placeholder="Search…"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              className="w-32 bg-transparent text-xs text-[var(--ink)] outline-none placeholder:text-[var(--ink-5)] sm:w-44"
+              className="w-32 bg-transparent text-xs text-[var(--ink)] outline-hidden placeholder:text-[var(--ink-5)] sm:w-44"
             />
           </div>
         </div>

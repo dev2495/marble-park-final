@@ -1,7 +1,8 @@
 "use client";
 
 import { useState } from "react";
-import { useMutation, useQuery } from "@apollo/client";
+import { useMutation } from "@apollo/client/react";
+import { useQuery } from "@/hooks/use-query";
 import { IndianRupee, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -25,7 +26,7 @@ export function RatesTab() {
   if (error && !list) return <QueryErrorBanner error={error} onRetry={() => refetch()} />;
   if (!list) return <div role="status" aria-label="Loading rates"><Skeleton className="h-48 w-full rounded-xl" /></div>;
   return (
-    <div className="space-y-4">
+    <div className="stack-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="max-w-[60ch] text-sm leading-relaxed text-[var(--ink-3)]">The rate that fits a load best goes in by itself: transporter, area and kind of vehicle first, then the newest. Staff can change the amount and say why.</p>
         <Button className="h-11" onClick={() => { setSaved(""); setForm({ row: null }); }}><Plus className="mr-2 h-4 w-4" aria-hidden="true" />Add rate</Button>

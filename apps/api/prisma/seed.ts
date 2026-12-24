@@ -1,8 +1,9 @@
 const { PrismaClient } = require('@prisma/client');
+const { prismaAdapter } = require('../src/modules/prisma/create-prisma-client');
 const bcrypt = require('bcrypt');
 const { ulid } = require('ulid');
 
-const prisma = new PrismaClient();
+const prisma = new PrismaClient({ adapter: prismaAdapter() });
 
 const productionCategories = [
   ['SANITARYWARE', 'Sanitaryware'],

@@ -3,7 +3,7 @@
 ## Framework & Stack Decisions
 
 ### Backend
-- **Runtime**: Node.js 20 LTS
+- **Runtime**: Node.js 26 LTS
 - **API Style**: GraphQL (Apollo Server) - flexible for complex queries, dashboards
 - **Framework**: NestJS - structured, modular, TypeScript-first
 - **Database ORM**: Prisma - type-safe, works with existing Postgres
@@ -11,10 +11,9 @@
 - **Email**: Nodemailer with SMTP
 
 ### Frontend
-- **Framework**: Next.js 14 (App Router)
+- **Framework**: Next.js 16 (App Router)
 - **UI Library**: shadcn/ui + Tailwind CSS - clean, accessible, customizable
-- **State**: React Query (TanStack Query) - server state management
-- **Forms**: React Hook Form + Zod validation
+- **State**: Apollo Client 4 - server state management
 - **PDF Generation**: @react-pdf/renderer - server-side PDF generation
 
 ### Catalog Import

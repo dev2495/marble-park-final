@@ -1,8 +1,8 @@
-import { PrismaClient } from '@prisma/client';
+import { createPrismaClient } from './lib/prisma-client.cjs';
 import { ulid } from 'ulid';
 import { assert, createApiClient } from './lib/api-client.mjs';
 
-const prisma = new PrismaClient();
+const prisma = createPrismaClient();
 const API = process.env.API_URL || 'http://127.0.0.1:4011/graphql';
 const EMAIL = process.env.TEST_EMAIL || 'admin@marblepark.com';
 const PASSWORD = process.env.TEST_PASSWORD || 'password123';

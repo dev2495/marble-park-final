@@ -1,6 +1,7 @@
 /* eslint-disable */
 const React = require('react');
-const { Document, Page, Text, View, StyleSheet, Image, renderToBuffer } = require('@react-pdf/renderer');
+const { Document, Page, Text, View, StyleSheet, Image } = require('@react-pdf/renderer');
+const { renderToBuffer } = require('./lib/render-pdf.cjs');
 const { formatBoxQuantity, areaText } = require('../packages/pricing-contract/box-quantity');
 const { documentParty } = require('../packages/pricing-contract/document-party');
 

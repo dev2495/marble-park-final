@@ -3,7 +3,9 @@ import { statusLabel } from '@/lib/utils';
 
 import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { gql, useMutation, useQuery } from '@apollo/client';
+import { gql } from '@/lib/gql';
+import { useMutation } from '@apollo/client/react';
+import { useQuery } from '@/hooks/use-query';
 import { ArrowUpRight, CalendarClock, CheckCircle, FileSpreadsheet, PhoneCall, Plus, ShoppingBag, Users } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { QueryErrorBanner } from '@/components/query-state';
@@ -62,7 +64,7 @@ export default function SalesDeskPage() {
   const quoteValue = quotes.reduce((sum: number, quote: any) => sum + quoteTotal(quote.lines), 0);
 
   return (
-    <div className="space-y-6 pb-10">
+    <div className="stack-6 pb-10">
       {error ? <QueryErrorBanner error={error} onRetry={() => refetch()} /> : null}
       {stageError ? <QueryErrorBanner error={stageError} /> : null}
       <section className="mp-page-header">
@@ -103,9 +105,9 @@ export default function SalesDeskPage() {
               return (
                 <div key={stage} className="rounded-r4 border border-[#e4e4e7]/10 bg-white/55 p-3">
                   <div className="flex items-center justify-between"><h3 className="text-xs font-black uppercase tracking-widest text-[#52525b]">{stage}</h3><span className="rounded-full bg-[#eff6ff] px-2 py-1 text-xs font-black text-[#1d4ed8]">{rows.length}</span></div>
-                  <div className="mt-3 space-y-3">
+                  <div className="mt-3 stack-3">
                     {rows.slice(0, 6).map((lead: any) => (
-                      <article key={lead.id} className="rounded-2xl bg-white p-3 shadow-sm">
+                      <article key={lead.id} className="rounded-2xl bg-white p-3 shadow-xs">
                         <p className="line-clamp-2 text-sm font-semibold text-[#18181b]">{lead.title}</p>
                         <p className="mt-1 truncate text-xs font-bold text-[#52525b]">{lead.customer?.name || lead.source}</p>
                         <p className="mt-2 text-sm font-black text-[#047857]">{money(lead.expectedValue)}</p>
@@ -123,10 +125,10 @@ export default function SalesDeskPage() {
           </div>
         </div>
 
-        <div className="space-y-5">
+        <div className="stack-5">
           <div className="mp-card rounded-r5 p-5">
             <div className="flex items-center justify-between"><h2 className="text-2xl font-black tracking-tight">Today follow-up</h2><PhoneCall className="h-6 w-6 text-[#2563eb]" /></div>
-            <div className="mt-5 space-y-3">
+            <div className="mt-5 stack-3">
               {dueToday.slice(0, 6).map((lead: any) => <div key={lead.id} className="rounded-2xl bg-white/65 p-4"><p className="font-semibold text-[#18181b]">{lead.title}</p><p className="mt-1 text-xs font-bold text-[#52525b]">{lead.customer?.mobile || lead.customer?.name || 'Call customer'}</p></div>)}
               {loading && !data ? <Skeleton className="h-16 w-full" /> : null}
               {!loading && !error && !dueToday.length && <EmptyState compact title="No due follow-ups" description="Leads with a next action due today or earlier show here." />}
@@ -134,7 +136,7 @@ export default function SalesDeskPage() {
           </div>
           <div className="mp-card rounded-r5 p-5">
             <div className="flex items-center justify-between"><h2 className="text-2xl font-black tracking-tight">Recent quotes</h2><Button asChild variant="outline" size="sm"><Link href="/dashboard/quotes">All quotes</Link></Button></div>
-            <div className="mt-5 space-y-3">
+            <div className="mt-5 stack-3">
               {loading && !data ? <Skeleton className="h-16 w-full" /> : null}
               {!loading && !error && !quotes.length ? <EmptyState compact title="No quotes yet" description="Quotes you make show up here." /> : null}
               {quotes.slice(0, 5).map((quote: any) => <Link key={quote.id} href={`/dashboard/quotes/${quote.id}`} className="block rounded-2xl bg-white/65 p-4 transition hover:bg-white"><div className="flex justify-between gap-3"><p className="font-semibold text-[#18181b]">{quote.quoteNumber}</p><span className="text-xs font-black uppercase text-[#2563eb]">{statusLabel(quote.status)}</span></div><p className="mt-1 truncate text-xs font-bold text-[#52525b]">{quote.customer?.name || quote.title}</p></Link>)}

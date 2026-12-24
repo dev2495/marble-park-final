@@ -1,7 +1,8 @@
 'use client';
 
 import { useState } from 'react';
-import { gql, useMutation } from '@apollo/client';
+import { gql } from '@/lib/gql';
+import { useMutation } from '@apollo/client/react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Field } from '@/components/ui/field';
@@ -37,8 +38,7 @@ export function EditCustomer({ customer, onSaved, onCancel }: { customer: any; o
     setError(null);
     if (!form.name.trim() || !form.phone.trim()) { setError('Enter the name and mobile number.'); return; }
     try {
-      const { errors } = await update({ variables: { id: customer.id, input: changes } });
-      if (errors?.length) { setError(errors.map((row) => row.message).join(' • ')); return; }
+      await update({ variables: { id: customer.id, input: changes } });
       onSaved(form.name.trim());
     } catch (problem) {
       setError(describeApolloError(problem).message);
@@ -46,7 +46,7 @@ export function EditCustomer({ customer, onSaved, onCancel }: { customer: any; o
   };
 
   return (
-    <form onSubmit={submit} aria-label={`Edit ${customer.name}`} className="mt-5 space-y-3">
+    <form onSubmit={submit} aria-label={`Edit ${customer.name}`} className="mt-5 stack-3">
       <Field label="Name" required><Input value={form.name} onChange={set('name')} maxLength={160} required autoFocus /></Field>
       <Field label="Phone" required><Input type="tel" value={form.phone} onChange={set('phone')} maxLength={24} required /></Field>
       <Field label="Email"><Input type="email" value={form.email} onChange={set('email')} /></Field>

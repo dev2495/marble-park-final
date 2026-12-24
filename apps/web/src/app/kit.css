@@ -330,7 +330,7 @@ input[type="number"], input[inputmode="decimal"], input[inputmode="numeric"] { f
   .mp-spinner { animation-duration: 1.6s !important; } /* keep a slow turn so "busy" still reads */
   .mp-overlay, .mp-dialog-panel, .mp-sheet-in-left, .mp-sheet-in-right, .mp-toast-enter, .mp-pop[data-state="open"] { animation: none !important; }
   .mp-sidebar, .mp-rail-label, .mp-skip-link { transition: none !important; }
-  [class*="hover:-translate-y"]:hover, [class*="hover:translate-y"]:hover, [class*="hover:scale"]:hover { transform: none !important; }
+  [class*="hover:-translate-y"]:hover, [class*="hover:translate-y"]:hover, [class*="hover:scale"]:hover { transform: none !important; translate: none !important; scale: none !important; }
   .icon-pop:hover, .mp-kpi:hover { transform: none !important; }
 }
 

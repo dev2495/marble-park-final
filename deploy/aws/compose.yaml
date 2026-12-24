@@ -13,7 +13,7 @@ x-logging: &bounded-logs
 
 services:
   postgres:
-    image: postgres:16.9-bookworm
+    image: postgres:16.16-bookworm
     restart: unless-stopped
     logging: *bounded-logs
     mem_limit: 1500m
@@ -98,7 +98,7 @@ services:
       - app
 
   caddy:
-    image: caddy:2.10.0-alpine
+    image: caddy:2.11.9-alpine
     restart: unless-stopped
     logging: *bounded-logs
     mem_limit: 256m

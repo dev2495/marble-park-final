@@ -3,7 +3,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { gql, useMutation } from '@apollo/client';
+import { gql } from '@/lib/gql';
+import { useMutation } from '@apollo/client/react';
 import { AlertTriangle, ArrowRight, ArrowUpRight, Clock, Download, Inbox, Loader2, Search } from 'lucide-react';
 import { saveBase64File } from '@/components/inventory/count-sheet-builder';
 import { BarsChart, DonutChart, HBarChart, Heatmap, Legend, ScatterPlot } from './charts';
@@ -158,7 +159,7 @@ export function DataTable({ kind, filters, table }: { kind: string; filters: any
     <section className="ox-card min-w-0 overflow-hidden" aria-label={table.title}>
       <div className="flex flex-wrap items-center gap-2.5 border-b border-[var(--line)] px-4 py-3.5">
         <strong className="text-sm text-[var(--ink)]">{table.title}</strong>
-        <label className="flex h-10 min-w-[150px] max-w-[280px] flex-1 items-center rounded-[10px] border border-[var(--line)] px-3"><Search className="mr-2 h-4 w-4 text-[var(--ink-4)]" aria-hidden="true" /><input type="search" value={query} onChange={(event) => { setQuery(event.target.value); setPage(0); }} placeholder="Search list…" aria-label={`Search ${table.title}`} className="w-full bg-transparent text-[13px] text-[var(--ink)] outline-none" /></label>
+        <label className="flex h-10 min-w-[150px] max-w-[280px] flex-1 items-center rounded-[10px] border border-[var(--line)] px-3"><Search className="mr-2 h-4 w-4 text-[var(--ink-4)]" aria-hidden="true" /><input type="search" value={query} onChange={(event) => { setQuery(event.target.value); setPage(0); }} placeholder="Search list…" aria-label={`Search ${table.title}`} className="w-full bg-transparent text-[13px] text-[var(--ink)] outline-hidden" /></label>
         <span className="ml-auto text-[12.5px] text-[var(--ink-4)]">{num(rows.length)} rows</span>
         <button type="button" onClick={excel} disabled={exporting || !table.rows.length} className="inline-flex h-10 items-center gap-1.5 rounded-[10px] bg-[var(--ox-brand)] px-3.5 text-[13px] font-medium text-white disabled:opacity-50">{exporting ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Download className="h-4 w-4" aria-hidden="true" />}Excel</button>
         <button type="button" onClick={csv} disabled={!rows.length} className="inline-flex h-10 items-center rounded-[10px] border border-[var(--line)] bg-[var(--surface)] px-3.5 text-[13px] font-medium text-[var(--ink-2)] disabled:opacity-50">CSV</button>
@@ -182,5 +183,5 @@ export function DataTable({ kind, filters, table }: { kind: string; filters: any
 
 export function PeriodSwitch({ value, onChange, allTime = false }: { value: string; onChange: (value: string) => void; allTime?: boolean }) {
   const options = [['today', 'Today'], ['week', 'Week'], ['month', 'Month'], ['quarter', 'Quarter'], ...(allTime ? [['all', 'All time']] : []), ['custom', 'Custom']];
-  return <div className="inline-flex max-w-full gap-0.5 overflow-x-auto rounded-[10px] border border-[var(--line)] bg-[var(--bg-soft)] p-[3px]" role="radiogroup" aria-label="Period">{options.map(([id, label]) => <button key={id} type="button" role="radio" aria-checked={value === id} onClick={() => onChange(id)} className={`min-h-[38px] whitespace-nowrap rounded-lg px-2 text-xs transition-colors sm:px-3 sm:text-[13px] ${value === id ? 'bg-[var(--surface)] font-medium text-[var(--ink)] shadow-sm' : 'text-[var(--ink-3)]'}`}>{label}</button>)}</div>;
+  return <div className="inline-flex max-w-full gap-0.5 overflow-x-auto rounded-[10px] border border-[var(--line)] bg-[var(--bg-soft)] p-[3px]" role="radiogroup" aria-label="Period">{options.map(([id, label]) => <button key={id} type="button" role="radio" aria-checked={value === id} onClick={() => onChange(id)} className={`min-h-[38px] whitespace-nowrap rounded-lg px-2 text-xs transition-colors sm:px-3 sm:text-[13px] ${value === id ? 'bg-[var(--surface)] font-medium text-[var(--ink)] shadow-xs' : 'text-[var(--ink-3)]'}`}>{label}</button>)}</div>;
 }

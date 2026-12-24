@@ -1,8 +1,10 @@
 "use client";
 
 import Link from "next/link";
-import { gql } from "@apollo/client";
+import { gql } from "@/lib/gql";
 import { cn } from "@/lib/utils";
+import { graphQLErrorsOf } from "@/lib/server-errors";
+import { isNetworkFailure } from "@/lib/apollo-errors";
 
 export const DESK = gql`
   query DispatchDesk($stage: String, $search: String, $ownerId: String, $area: String, $goods: String, $locationId: String, $waitingDays: Float, $moneyDue: Boolean, $completeOnly: Boolean, $salesOrderId: String, $orderIds: [String!], $page: Float, $pageSize: Float) {
@@ -40,9 +42,9 @@ export const rupees = (value: unknown) => `₹${Math.round(Number(value || 0)).t
 export const plural = (count: number, word: string) => `${count.toLocaleString("en-IN")} ${word}${count === 1 ? "" : "s"}`;
 
 export function errorText(error: any): string {
-  const messages = (error?.graphQLErrors || []).map((item: any) => item.message).filter(Boolean);
+  const messages = graphQLErrorsOf(error).map((item) => item.message).filter(Boolean);
   if (messages.length) return messages.join(" ");
-  return error?.networkError ? "The server could not be reached. Check the connection and try again." : error?.message || "Something went wrong. Try again.";
+  return isNetworkFailure(error) ? "The server could not be reached. Check the connection and try again." : error?.message || "Something went wrong. Try again.";
 }
 
 /** "today 14:05", "yesterday", "8 Dec". */
@@ -78,7 +80,7 @@ export function Tag({ tone = "plain", children }: { tone?: keyof typeof TAG; chi
 
 export function OrderLink({ id, number }: { id?: string | null; number?: string | null }) {
   if (!id || !number) return null;
-  return <Link href={`/dashboard/orders/${id}`} className="rounded-sm font-semibold text-[var(--brand-700)] underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)]">{number}</Link>;
+  return <Link href={`/dashboard/orders/${id}`} className="rounded-sm font-semibold text-[var(--brand-700)] underline-offset-4 hover:underline focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-[var(--focus)]">{number}</Link>;
 }
 
 /** A 44px tick box. */
@@ -88,7 +90,7 @@ export function Tick({ label, checked, partly, disabled, onChange }: { label: st
       <span className="sr-only">{label}</span>
       <input
         type="checkbox"
-        className="h-5 w-5 cursor-pointer accent-[var(--brand-600)] dark:[color-scheme:dark] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--surface)] disabled:cursor-not-allowed"
+        className="h-5 w-5 cursor-pointer accent-[var(--brand-600)] dark:[color-scheme:dark] focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-[var(--focus)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--surface)] disabled:cursor-not-allowed"
         checked={checked}
         disabled={disabled}
         ref={(node) => { if (node) node.indeterminate = Boolean(partly && !checked); }}
@@ -101,7 +103,7 @@ export function Tick({ label, checked, partly, disabled, onChange }: { label: st
 export function CheckRow({ checked, onChange, children }: { checked: boolean; onChange: (checked: boolean) => void; children: React.ReactNode }) {
   return (
     <label className="flex min-h-11 cursor-pointer items-center gap-3 text-sm font-medium text-[var(--ink-2)]">
-      <input type="checkbox" className="h-5 w-5 shrink-0 cursor-pointer accent-[var(--brand-600)] dark:[color-scheme:dark] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--surface)]" checked={checked} onChange={(event) => onChange(event.target.checked)} />
+      <input type="checkbox" className="h-5 w-5 shrink-0 cursor-pointer accent-[var(--brand-600)] dark:[color-scheme:dark] focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-[var(--focus)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--surface)]" checked={checked} onChange={(event) => onChange(event.target.checked)} />
       {children}
     </label>
   );

@@ -1,10 +1,10 @@
-import { PrismaClient } from '@prisma/client';
+import { createPrismaClient } from './lib/prisma-client.cjs';
 
 if (process.env.ALLOW_MUTATING_ACCEPTANCE !== 'true') {
   throw new Error('Refusing to run. Use only against an isolated acceptance database with ALLOW_MUTATING_ACCEPTANCE=true.');
 }
 
-const prisma = new PrismaClient();
+const prisma = createPrismaClient();
 const suffix = Date.now().toString(36).toUpperCase();
 const customerId = `QUOTE-SCALE-C-${suffix}`;
 const leadId = `QUOTE-SCALE-L-${suffix}`;

@@ -3,11 +3,11 @@
 //   API_URL=… DATABASE_URL=… TOKEN=<owner session> TILE_SKU=<tile sold by BOX, stocked by PC>
 //   node scripts/e2e-tile-pieces-smoke.mjs   (run from apps/api so @prisma/client resolves)
 import assert from 'node:assert/strict';
-import { PrismaClient } from '@prisma/client';
+import { createPrismaClient } from './lib/prisma-client.cjs';
 
 const API = process.env.API_URL || 'http://localhost:4100/graphql';
 const token = process.env.TOKEN;
-const prisma = new PrismaClient();
+const prisma = createPrismaClient();
 const gql = async (query, variables = {}) => {
   const body = await fetch(API, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` }, body: JSON.stringify({ query, variables }) }).then((r) => r.json());
   if (body.errors) throw new Error(body.errors[0].message);

@@ -72,7 +72,7 @@ const rowId = (row: any) => row.rowId || row.productId;
 
 export function LineEditor({ rows, setRows, mode, canViewCost, asked = false }: any) {
   return rows.length ? (
-    <div className="mt-4 space-y-3">
+    <div className="mt-4 stack-3">
       {rows.map((row: any) => (
         <div
           key={rowId(row)}

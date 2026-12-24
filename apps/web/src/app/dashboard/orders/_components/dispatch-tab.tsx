@@ -11,7 +11,7 @@ const SLIP: Record<string, [string, StatusTone]> = {
   pending: ['Loading', 'warning'], dispatched: ['On the road', 'info'], delivered: ['Delivered', 'success'], failed_delivery: ['Delivery failed', 'danger'], cancelled: ['Cancelled', 'neutral'],
 };
 const PROOF: Record<string, string> = { signed_challan: 'signed slip', otp: 'OTP', photo: 'photo', signature: 'signature', manual: 'entered by staff' };
-const LINK = 'inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-[var(--line-strong)] px-3 text-sm font-semibold text-[var(--ink-2)] hover:bg-[var(--bg-soft)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)]';
+const LINK = 'inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-[var(--line-strong)] px-3 text-sm font-semibold text-[var(--ink-2)] hover:bg-[var(--bg-soft)] focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-[var(--focus)]';
 
 /** The order's dispatch slips with their goods and proof, failed deliveries and returns. */
 export function DispatchTab({ detail }: { detail: any }) {
@@ -19,10 +19,10 @@ export function DispatchTab({ detail }: { detail: any }) {
   const orderId = detail.order.id;
   const due = Number(detail.order?.due || 0);
   return (
-    <div className="space-y-8">
+    <div className="stack-8">
       {detail.order?.paymentMode === 'cash' && due > 0 && detail.order?.status !== 'cancelled' ? <CashBalanceNote due={due} orderId={orderId} /> : null}
       <Block title="Dispatch slips" hint="Each slip with what is on it and who received it.">
-        {challans.length ? <div className="space-y-3">{challans.map((slip: any) => {
+        {challans.length ? <div className="stack-3">{challans.map((slip: any) => {
           const [label, tone] = SLIP[slip.status] || [slip.status, 'neutral'];
           return (
             <article key={slip.id} className="rounded-xl border border-[var(--line)] bg-[var(--surface)] p-4">
@@ -72,7 +72,7 @@ export function DispatchTab({ detail }: { detail: any }) {
       </Block>
 
       <Block title="Failed deliveries">
-        {failedDeliveries.length ? <ul className="space-y-2">{failedDeliveries.map((row: any) => (
+        {failedDeliveries.length ? <ul className="stack-2">{failedDeliveries.map((row: any) => (
           <li key={`${row.challanId}-${row.at}`} className="rounded-xl border border-[var(--danger-border)] bg-[var(--danger-bg)] px-4 py-3 text-sm">
             <p className="font-semibold text-[var(--danger-fg)]">{[row.challanNumber || 'Slip', dateTimeText(row.at), row.who].filter(Boolean).join(', ')}</p>
             <p className="mt-0.5 text-[var(--ink-2)]">{row.reason || 'No reason written'}</p>
@@ -82,7 +82,7 @@ export function DispatchTab({ detail }: { detail: any }) {
       </Block>
 
       <Block title="Returns">
-        {returns.length ? <div className="space-y-3">{returns.map((row: any) => (
+        {returns.length ? <div className="stack-3">{returns.map((row: any) => (
           <article key={row.id} className="rounded-xl border border-[var(--line)] bg-[var(--surface)] p-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <p className="font-semibold text-[var(--ink)]">{row.returnNumber}</p>

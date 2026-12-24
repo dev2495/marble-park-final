@@ -1,3 +1,5 @@
+import { graphQLErrorsOf } from '../../../lib/server-errors';
+
 /**
  * One sale has one key from the first press until it is done, whatever is changed in between: the server
  * keeps one sale per key and refuses the key with other contents. So a lost reply can never become two sales.
@@ -11,7 +13,7 @@ export type Outcome<Sale> =
   /** No answer from the server, not even to the question. */
   | { kind: 'lost' };
 
-const codes = (error: any): string[] => (error?.graphQLErrors || []).map((item: any) => String(item?.extensions?.code || 'NONE'));
+const codes = (error: any): string[] => graphQLErrorsOf(error).map((item) => String(item?.extensions?.code || 'NONE'));
 
 /** The server said no in its own words, so nothing was saved by that press. Anything else is not sure. */
 export function clearAnswer(error: any): boolean {

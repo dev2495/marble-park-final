@@ -1,7 +1,9 @@
 "use client";
 
 import { useId, useState } from "react";
-import { gql, useMutation, useQuery } from "@apollo/client";
+import { gql } from "@/lib/gql";
+import { useMutation } from "@apollo/client/react";
+import { useQuery } from "@/hooks/use-query";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -75,7 +77,7 @@ function CorrectFreight({ grn, onClose, onDone }: { grn: any; onClose: () => voi
           try { await correct({ variables: { id: grn.id, freight: freightInput(value), reason } }); onDone(); } catch (caught) { setError(gqlErrorMessage(caught)); }
         }}>
           <DialogHeader><DialogTitle>Correct freight on {grn.grnNumber}</DialogTitle><DialogDescription>It is shared again over the batches of this receipt. Stock and buying cost stay as they are.</DialogDescription></DialogHeader>
-          <div className="space-y-4"><FreightFields value={value} onChange={setValue} amountHidden={hidden} /><ReasonPicker use="receipt_correct" label="Why is it corrected?" onChange={setReason} />{error ? <p role="alert" className="rounded-lg bg-[var(--danger-bg)] px-3 py-2.5 text-sm font-medium text-[var(--danger-fg)]">{error}</p> : null}</div>
+          <div className="stack-4"><FreightFields value={value} onChange={setValue} amountHidden={hidden} /><ReasonPicker use="receipt_correct" label="Why is it corrected?" onChange={setReason} />{error ? <p role="alert" className="rounded-lg bg-[var(--danger-bg)] px-3 py-2.5 text-sm font-medium text-[var(--danger-fg)]">{error}</p> : null}</div>
           <DialogFooter><Button type="button" variant="outline" className="h-11" disabled={state.loading} onClick={onClose}>Go back</Button><Button type="submit" className="h-11" loading={state.loading}>Save freight</Button></DialogFooter>
         </form>
       </DialogContent>

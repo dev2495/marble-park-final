@@ -2,7 +2,8 @@
 
 import { useRef, useState } from 'react';
 import { splitText } from '@/lib/stone';
-import { gql, useApolloClient, useMutation } from '@apollo/client';
+import { gql } from '@/lib/gql';
+import { useApolloClient, useMutation } from '@apollo/client/react';
 import { Download, FileSpreadsheet, ListChecks, Loader2, Upload } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { CountSheetBuilder, saveBase64File } from '@/components/inventory/count-sheet-builder';
@@ -97,8 +98,8 @@ export function OpeningStockExcel({ onAdd, existingProductIds, defaultLot }: { o
           </ul>
           {result.alreadyPostedCount ? <p role="alert" className="mt-2 rounded-md border border-rose-200 bg-rose-50 p-2 text-sm text-rose-900"><b>{result.alreadyPostedCount} of these items were already posted as opening stock</b> ({(result.alreadyPostedSessions || []).join(', ')}). Adding them again doubles their stock. Remove them from the batch unless this is extra stock.</p> : null}
           {result.truncated ? <p className="mt-2 text-sm text-amber-800">Only the first {result.maxLines} rows were taken. Submit this batch, then upload the rest.</p> : null}
-          {result.errors?.length ? <ul className="mt-3 max-h-40 space-y-1 overflow-y-auto text-sm text-rose-900">{result.errors.map((item: any) => <li key={`e-${item.row}-${item.message}`}>Row {item.row}: {item.message}</li>)}</ul> : null}
-          {result.notes?.length ? <ul className="mt-2 max-h-28 space-y-1 overflow-y-auto text-sm text-[var(--ink-3)]">{result.notes.map((item: any) => <li key={`n-${item.row}`}>Row {item.row}: {item.message}</li>)}</ul> : null}
+          {result.errors?.length ? <ul className="mt-3 max-h-40 stack-1 overflow-y-auto text-sm text-rose-900">{result.errors.map((item: any) => <li key={`e-${item.row}-${item.message}`}>Row {item.row}: {item.message}</li>)}</ul> : null}
+          {result.notes?.length ? <ul className="mt-2 max-h-28 stack-1 overflow-y-auto text-sm text-[var(--ink-3)]">{result.notes.map((item: any) => <li key={`n-${item.row}`}>Row {item.row}: {item.message}</li>)}</ul> : null}
           <div className="mt-3 flex flex-wrap gap-2">
             <Button type="button" onClick={add} disabled={!fresh.length}>Add {fresh.length} line{fresh.length === 1 ? '' : 's'} to the batch</Button>
             <Button type="button" variant="ghost" onClick={() => setResult(null)}>Discard</Button>

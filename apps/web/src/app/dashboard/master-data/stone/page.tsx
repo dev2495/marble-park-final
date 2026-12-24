@@ -2,7 +2,8 @@
 
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { gql, useQuery } from '@apollo/client';
+import { gql } from '@/lib/gql';
+import { useQuery } from '@/hooks/use-query';
 import { Pencil, Plus, Search } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/ui/empty-state';
@@ -62,7 +63,7 @@ export default function StonePage() {
   const filtered = Boolean(term || kind || status !== 'active');
   const totals = list?.totals;
   return (
-    <div className="space-y-5 pb-10">
+    <div className="stack-5 pb-10">
       <PageHeader title="Stone" description="Granite, marble and other stone, sold by the sq ft." actions={canEdit ? <Button className="h-11" onClick={() => { setSaved(null); setEditing({ item: null }); }}><Plus className="mr-2 h-4 w-4" aria-hidden="true" />Add stone</Button> : undefined} />
       {error && data ? <QueryErrorBanner error={error} onRetry={() => refetch()} /> : null}
       {saved ? (
@@ -83,7 +84,7 @@ export default function StonePage() {
           <select aria-label="In use or not" value={status} onChange={(event) => { setStatus(event.target.value); setPage(1); }} className="h-11 flex-[0_1_11rem] rounded-md border border-[var(--input-border)] bg-[var(--surface)] px-3 text-sm text-[var(--ink)]"><option value="active">In use ({list?.counts?.active ?? 0})</option><option value="inactive">Not in use ({list?.counts?.inactive ?? 0})</option></select>
         </div>
         {error && !data ? <EmptyState title="Could not load the stone list" description="Check your connection and try again." action={<Button variant="outline" onClick={() => refetch()}>Try again</Button>} />
-          : loading && !data ? <div className="space-y-3 p-4" role="status" aria-label="Loading"><Skeleton className="h-16 w-full" /><Skeleton className="h-16 w-full" /><Skeleton className="h-16 w-full" /></div>
+          : loading && !data ? <div className="stack-3 p-4" role="status" aria-label="Loading"><Skeleton className="h-16 w-full" /><Skeleton className="h-16 w-full" /><Skeleton className="h-16 w-full" /></div>
           : !items.length ? (filtered
             ? <EmptyState title="No stone matches" description="Try another word or kind." action={<Button variant="outline" onClick={() => { setSearch(''); setKind(''); setStatus('active'); setPage(1); }}>Clear filters</Button>} />
             : <EmptyState title="No stone added yet" description="Add the granite and marble you sell. Then receive the slabs with their sizes." action={canEdit ? <Button onClick={() => setEditing({ item: null })}>Add stone</Button> : undefined} />)

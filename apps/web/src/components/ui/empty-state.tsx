@@ -41,7 +41,7 @@ export function EmptyState({ icon, title, description, action, className, compac
       )}
     >
       <span className="mp-empty__icon" aria-hidden="true">{iconNode}</span>
-      <div className="max-w-sm space-y-1">
+      <div className="max-w-sm stack-1">
         <p className="text-[15px] font-semibold text-[var(--ink)]">{title}</p>
         {description ? <p className="text-sm leading-relaxed text-[var(--ink-4)]">{description}</p> : null}
       </div>

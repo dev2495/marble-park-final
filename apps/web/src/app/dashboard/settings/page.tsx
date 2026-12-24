@@ -1,7 +1,9 @@
 'use client';
 
 import { FormEvent, useEffect, useMemo, useState } from 'react';
-import { gql, useMutation, useQuery } from '@apollo/client';
+import { gql } from '@/lib/gql';
+import { useMutation } from '@apollo/client/react';
+import { useQuery } from '@/hooks/use-query';
 import {
   Bath, Building2, Check, CheckCircle2, FileText, Globe2,
   ImagePlus, Landmark, LifeBuoy, Loader2, MapPin, Pencil, PlusCircle, Save, ShieldCheck, SlidersHorizontal,
@@ -123,7 +125,7 @@ function cleanSettings(settings: any, origin = '') {
 
 function Field({ label, helper, children, className = '' }: { label: string; helper?: string; children: React.ReactNode; className?: string }) {
   return (
-    <label className={cn('block space-y-1.5', className)}>
+    <label className={cn('block stack-1.5', className)}>
       <span className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--ink-4)]">{label}</span>
       {children}
       {helper ? <span className="block text-xs leading-5 text-[var(--ink-4)]">{helper}</span> : null}
@@ -168,7 +170,7 @@ function QuoteBrandPolicyCard({
     </div>
     <div className="p-5">
       <div className="grid grid-cols-3 rounded-md border border-[var(--line)] bg-[var(--bg-soft)] p-1" role="group" aria-label={`${title} footer brand policy`}>
-        {([['all', 'All active'], ['selected', 'Selected'], ['none', 'None']] as const).map(([value, label]) => <button key={value} type="button" aria-pressed={mode === value} onClick={() => setForm((current: any) => ({ ...current, [modeKey]: value }))} className={cn('min-h-10 rounded px-3 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]', mode === value ? 'bg-[var(--brand-700)] text-white shadow-sm-soft' : 'text-[var(--ink-3)] hover:bg-[var(--surface)]')}>{label}</button>)}
+        {([['all', 'All active'], ['selected', 'Selected'], ['none', 'None']] as const).map(([value, label]) => <button key={value} type="button" aria-pressed={mode === value} onClick={() => setForm((current: any) => ({ ...current, [modeKey]: value }))} className={cn('min-h-10 rounded px-3 text-xs font-semibold transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-[var(--ring)]', mode === value ? 'bg-[var(--brand-700)] text-white shadow-sm-soft' : 'text-[var(--ink-3)] hover:bg-[var(--surface)]')}>{label}</button>)}
       </div>
 
       {mode === 'selected' ? <>
@@ -179,7 +181,7 @@ function QuoteBrandPolicyCard({
         <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-2 2xl:grid-cols-3">
           {available.map((brand: any) => {
             const active = selected.has(String(brand.id));
-            return <button key={brand.id} type="button" aria-pressed={active} onClick={() => toggleBrand(String(brand.id))} className={cn('relative flex min-h-16 items-center gap-2 rounded-md border bg-white p-2 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]', active ? 'border-[var(--brand-500)] bg-[var(--brand-50)]' : 'border-[var(--line)] hover:border-[var(--line-strong)]')}>
+            return <button key={brand.id} type="button" aria-pressed={active} onClick={() => toggleBrand(String(brand.id))} className={cn('relative flex min-h-16 items-center gap-2 rounded-md border bg-white p-2 text-left transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-[var(--ring)]', active ? 'border-[var(--brand-500)] bg-[var(--brand-50)]' : 'border-[var(--line)] hover:border-[var(--line-strong)]')}>
               <span className="grid h-10 w-12 shrink-0 place-items-center rounded border border-[var(--line-soft)] bg-white p-1">{brand.metadata?.logoUrl ? <img src={brand.metadata.logoUrl} alt="" className="max-h-full max-w-full object-contain" /> : <ImagePlus className="h-4 w-4 text-[var(--ink-5)]" />}</span>
               <span className="min-w-0"><span className="block truncate text-xs font-semibold text-[var(--ink)]">{brand.name}</span><span className="mt-0.5 block text-xs text-[var(--ink-4)]">{brand.metadata?.logoUrl ? 'Artwork ready' : 'Logo required'}</span></span>
               {active ? <span className="absolute right-1.5 top-1.5 grid h-4 w-4 place-items-center rounded-full bg-[var(--brand-700)] text-white"><Check className="h-2.5 w-2.5" /></span> : null}
@@ -382,7 +384,7 @@ export default function SettingsPage() {
   }
 
   return (
-    <div className="space-y-7 pb-10">
+    <div className="stack-7 pb-10">
       <section className="mp-page-header">
         <div className="contents">
           <div className="min-w-0">
@@ -461,7 +463,7 @@ export default function SettingsPage() {
             </div>
           </div>
           <div className="mt-5 grid gap-4 md:grid-cols-2">
-            <Field label="Company address" className="md:col-span-2"><textarea value={form.companyAddress || ''} onChange={(e) => setForm({ ...form, companyAddress: e.target.value })} className="min-h-20 w-full rounded-md border border-[var(--line)] bg-[var(--surface)] px-3 py-2 text-sm text-[var(--ink)] outline-none focus:border-[var(--brand-400)]" placeholder="Near DCB Bank, Char Rasta, Vapi (Guj)-396191, India" /></Field>
+            <Field label="Company address" className="md:col-span-2"><textarea value={form.companyAddress || ''} onChange={(e) => setForm({ ...form, companyAddress: e.target.value })} className="min-h-20 w-full rounded-md border border-[var(--line)] bg-[var(--surface)] px-3 py-2 text-sm text-[var(--ink)] outline-hidden focus:border-[var(--brand-400)]" placeholder="Near DCB Bank, Char Rasta, Vapi (Guj)-396191, India" /></Field>
             <Field label="Canonical app URL" helper="Used for links in generated documents and customer product pages. Change it only when the site address changes."><Input value={form.canonicalAppUrl || ''} onChange={(e) => setForm({ ...form, canonicalAppUrl: e.target.value })} /></Field>
             <Field label="Quote prefix"><Input value={form.quotePrefix || ''} onChange={(e) => setForm({ ...form, quotePrefix: e.target.value.toUpperCase() })} /></Field>
             <Field label="Challan prefix"><Input value={form.challanPrefix || ''} onChange={(e) => setForm({ ...form, challanPrefix: e.target.value.toUpperCase() })} /></Field>
@@ -473,8 +475,8 @@ export default function SettingsPage() {
           <div className="mt-5 grid gap-4 lg:grid-cols-2">
             <Field label="Document title"><Input value={form.quotationTitle || ''} onChange={(e) => setForm({ ...form, quotationTitle: e.target.value })} /></Field>
             <Field label="Document tagline"><Input value={form.documentTagline || ''} onChange={(e) => setForm({ ...form, documentTagline: e.target.value })} /></Field>
-            <Field label="Shop terms" helper="Printed on every quote unless it has terms of its own."><textarea value={form.defaultTerms || ''} onChange={(e) => setForm({ ...form, defaultTerms: e.target.value })} className="min-h-32 w-full rounded-md border border-[var(--line)] bg-[var(--surface)] px-3 py-2 text-sm leading-6 text-[var(--ink)] outline-none focus:border-[var(--brand-400)]" placeholder="Freight, payment, return, cancellation and image-reference terms" /></Field>
-            <Field label="Bank details"><textarea value={form.bankDetails || ''} onChange={(e) => setForm({ ...form, bankDetails: e.target.value })} className="min-h-32 w-full rounded-md border border-[var(--line)] bg-[var(--surface)] px-3 py-2 text-sm leading-6 text-[var(--ink)] outline-none focus:border-[var(--brand-400)]" placeholder="Bank, account number, IFSC and branch" /></Field>
+            <Field label="Shop terms" helper="Printed on every quote unless it has terms of its own."><textarea value={form.defaultTerms || ''} onChange={(e) => setForm({ ...form, defaultTerms: e.target.value })} className="min-h-32 w-full rounded-md border border-[var(--line)] bg-[var(--surface)] px-3 py-2 text-sm leading-6 text-[var(--ink)] outline-hidden focus:border-[var(--brand-400)]" placeholder="Freight, payment, return, cancellation and image-reference terms" /></Field>
+            <Field label="Bank details"><textarea value={form.bankDetails || ''} onChange={(e) => setForm({ ...form, bankDetails: e.target.value })} className="min-h-32 w-full rounded-md border border-[var(--line)] bg-[var(--surface)] px-3 py-2 text-sm leading-6 text-[var(--ink)] outline-hidden focus:border-[var(--brand-400)]" placeholder="Bank, account number, IFSC and branch" /></Field>
             <TermSets value={Array.isArray(form.quoteTermSets) ? form.quoteTermSets : []} onChange={(quoteTermSets) => setForm((current: any) => ({ ...current, quoteTermSets }))} shopTerms={form.defaultTerms || ''} />
             <Field label="Selection quote cover photo" helper="Shown on page 1 of selection quotes (no prices) that have no photo of their own. A photo uploaded on one quote wins over this one." className="lg:col-span-2">
               <div className="grid gap-3 sm:grid-cols-[14rem_minmax(0,1fr)]">
@@ -646,9 +648,9 @@ export default function SettingsPage() {
           <div className="mt-5 grid gap-4 md:grid-cols-2">
             <Field label="Plant name"><Input required value={plantForm.name || ''} onChange={(event) => setPlantForm({ ...plantForm, name: event.target.value })} placeholder="Main Plant / Godown" /></Field>
             <Field label="Code"><Input value={plantForm.code || ''} onChange={(event) => setPlantForm({ ...plantForm, code: event.target.value.toUpperCase() })} placeholder="MAIN" /></Field>
-            <label className="block space-y-1.5">
+            <label className="block stack-1.5">
               <span className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--ink-4)]">Type</span>
-              <select value={plantForm.type || 'plant'} onChange={(event) => setPlantForm({ ...plantForm, type: event.target.value })} className="h-10 w-full rounded-md border border-[var(--line)] bg-[var(--surface)] px-3 text-sm font-semibold text-[var(--ink)] shadow-sm-soft outline-none focus:border-[var(--brand-400)]">
+              <select value={plantForm.type || 'plant'} onChange={(event) => setPlantForm({ ...plantForm, type: event.target.value })} className="h-10 w-full rounded-md border border-[var(--line)] bg-[var(--surface)] px-3 text-sm font-semibold text-[var(--ink)] shadow-sm-soft outline-hidden focus:border-[var(--brand-400)]">
                 <option value="plant">Plant</option>
                 <option value="showroom">Showroom</option>
                 <option value="godown">Godown</option>
@@ -656,9 +658,9 @@ export default function SettingsPage() {
                 <option value="yard">Yard</option>
               </select>
             </label>
-            <label className="block space-y-1.5">
+            <label className="block stack-1.5">
               <span className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--ink-4)]">Status</span>
-              <select value={plantForm.status || 'active'} onChange={(event) => setPlantForm({ ...plantForm, status: event.target.value })} className="h-10 w-full rounded-md border border-[var(--line)] bg-[var(--surface)] px-3 text-sm font-semibold text-[var(--ink)] shadow-sm-soft outline-none focus:border-[var(--brand-400)]">
+              <select value={plantForm.status || 'active'} onChange={(event) => setPlantForm({ ...plantForm, status: event.target.value })} className="h-10 w-full rounded-md border border-[var(--line)] bg-[var(--surface)] px-3 text-sm font-semibold text-[var(--ink)] shadow-sm-soft outline-hidden focus:border-[var(--brand-400)]">
                 <option value="active">Active</option>
                 <option value="inactive">Inactive</option>
               </select>
@@ -726,7 +728,7 @@ export default function SettingsPage() {
               <p className="mt-1 text-sm text-[var(--ink-4)]">Before handing over to the client, these values should stay correct.</p>
             </div>
           </div>
-          <ul className="mt-5 space-y-2 text-sm font-semibold text-[var(--ink-3)]">
+          <ul className="mt-5 stack-2 text-sm font-semibold text-[var(--ink-3)]">
             <li className="flex items-center gap-2"><CheckCircle2 className="h-4 w-4 text-emerald-600" /> Login screen does not expose default credentials.</li>
             <li className="flex items-center gap-2"><CheckCircle2 className="h-4 w-4 text-emerald-600" /> Users are managed by authorised access managers with audit trail.</li>
             <li className="flex items-center gap-2"><CheckCircle2 className="h-4 w-4 text-emerald-600" /> Document prefixes are configurable before client testing.</li>

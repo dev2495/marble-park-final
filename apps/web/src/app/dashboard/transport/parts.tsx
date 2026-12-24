@@ -1,6 +1,6 @@
 "use client";
 
-import { gql } from "@apollo/client";
+import { gql } from "@/lib/gql";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { Tag } from "../dispatch/desk-parts";
@@ -43,7 +43,7 @@ export function Choices<T extends string>({ label, value, options, onChange }: {
     <div role="group" aria-label={label} className="flex flex-wrap gap-2">
       {options.map((row) => (
         <button key={row.key} type="button" aria-pressed={value === row.key} onClick={() => onChange(row.key)}
-          className={cn("inline-flex min-h-11 items-center gap-2 rounded-full border px-4 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)]", value === row.key ? "border-[var(--brand-600)] bg-[var(--brand-50)] font-semibold text-[var(--brand-700)]" : "border-[var(--line-strong)] bg-[var(--surface)] text-[var(--ink-2)] hover:border-[var(--input-border-hover)]")}>
+          className={cn("inline-flex min-h-11 items-center gap-2 rounded-full border px-4 text-sm font-medium focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-[var(--focus)]", value === row.key ? "border-[var(--brand-600)] bg-[var(--brand-50)] font-semibold text-[var(--brand-700)]" : "border-[var(--line-strong)] bg-[var(--surface)] text-[var(--ink-2)] hover:border-[var(--input-border-hover)]")}>
           {row.text}{row.count !== undefined ? <span className={cn("font-semibold tabular-nums", row.count && row.tone === "danger" ? "text-[var(--danger-fg)]" : row.count && row.tone === "warning" ? "text-[var(--warning-fg)]" : "text-[var(--ink-4)]")}>{row.count.toLocaleString("en-IN")}</span> : null}
         </button>
       ))}

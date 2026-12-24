@@ -9,9 +9,9 @@
 //   - numbers it cannot clean (fewer than 10 digits, blank) — left as they are
 //   - phones shared by more than one customer — for people to resolve
 // Take a database backup before --apply on production.
-import { PrismaClient } from '@prisma/client';
+import { createPrismaClient } from './lib/prisma-client.cjs';
 
-const prisma = new PrismaClient();
+const prisma = createPrismaClient();
 const apply = process.argv.includes('--apply');
 
 // Same rule as apps/api/src/modules/common/phone.ts: 10 digits after an optional

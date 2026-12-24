@@ -2,7 +2,9 @@
 
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { gql, useMutation, useQuery } from "@apollo/client";
+import { gql } from "@/lib/gql";
+import { useMutation } from "@apollo/client/react";
+import { useQuery } from "@/hooks/use-query";
 import { ArrowLeft, CheckCircle2, ChevronLeft, ChevronRight, CircleDollarSign, Clock3, Search, ShieldCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -113,7 +115,7 @@ export default function PurchaseOrderCostReadinessPage() {
   }
 
   return (
-    <div className="space-y-5 pb-10">
+    <div className="stack-5 pb-10">
       {error ? <QueryErrorBanner error={error} onRetry={() => refetch()} /> : null}
       {completeState.error ? <QueryErrorBanner error={completeState.error} /> : null}
       <header className="mp-page-header">
@@ -136,7 +138,7 @@ export default function PurchaseOrderCostReadinessPage() {
       {notice ? <div role="status" className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm font-semibold text-emerald-800"><CheckCircle2 className="h-5 w-5" />{notice}</div> : null}
 
       <section className="grid gap-5 xl:grid-cols-[.9fr_1.5fr]">
-        <div className="overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--surface)] shadow-sm">
+        <div className="overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--surface)] shadow-xs">
           <div className="border-b border-[var(--line)] p-4">
             <label className="relative block">
               <Search className="absolute left-3 top-3 h-4 w-4 text-[var(--ink-4)]" />
@@ -153,7 +155,7 @@ export default function PurchaseOrderCostReadinessPage() {
                 <p className="mt-2 text-xs text-[var(--ink-4)]">{Number(order.receivedMissingLineCount || 0)} received · {Number(order.awaitingInwardMissingLineCount || 0)} awaiting inward · {Number(order.taxRate || 0) > 0 ? `GST ${Number(order.taxRate)}%` : "Without GST"}</p>
               </button>
             ))}
-            {loading && !data ? <div className="space-y-2 p-4" aria-busy="true"><Skeleton className="h-16 w-full" /><Skeleton className="h-16 w-full" /></div> : null}
+            {loading && !data ? <div className="stack-2 p-4" aria-busy="true"><Skeleton className="h-16 w-full" /><Skeleton className="h-16 w-full" /></div> : null}
             {!loading && !error && !items.length ? <div className="p-10 text-center"><CheckCircle2 className="mx-auto h-8 w-8 text-emerald-600" /><b className="mt-3 block">Every PO and received lot has cost</b><p className="mt-1 text-sm text-[var(--ink-4)]">Nothing is waiting for a supplier rate.</p></div> : null}
           </div>
           <div className="flex items-center justify-between border-t border-[var(--line)] p-3">
@@ -162,7 +164,7 @@ export default function PurchaseOrderCostReadinessPage() {
           </div>
         </div>
 
-        <div ref={formRef} className="scroll-mt-24 rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-5 shadow-sm">
+        <div ref={formRef} className="scroll-mt-24 rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-5 shadow-xs">
           {selected ? (
             <>
               <div className="flex flex-col justify-between gap-3 border-b border-[var(--line)] pb-4 sm:flex-row sm:items-start">
@@ -170,7 +172,7 @@ export default function PurchaseOrderCostReadinessPage() {
                 <CircleDollarSign className="h-7 w-7 text-[#a3312d]" />
               </div>
               <div className="mt-4 flex gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950"><Clock3 className="mt-0.5 h-5 w-5 shrink-0" /><p><b>Quantity is already safe.</b> Enter only the supplier rates available today. Received rows will update their GRN, lot and previously empty invoice cost snapshots through an audited, zero-quantity cost-finalization event.</p></div>
-              <div className="mt-4 space-y-3">
+              <div className="mt-4 stack-3">
                 {(selected.missingLines || []).map((line: any) => {
                   const uoms = Array.from(new Set([line.product?.purchaseUom, line.product?.baseUom, line.rateUom, line.unit].filter((uom) => uom && uom !== "SQFT100")));
                   return <div key={line.id} className="grid gap-3 rounded-xl border border-[var(--line)] bg-[var(--bg-soft)]/45 p-4 md:grid-cols-[1fr_150px_150px] md:items-end">

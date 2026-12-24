@@ -2,7 +2,9 @@
 
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { gql, useMutation, useQuery } from '@apollo/client';
+import { gql } from '@/lib/gql';
+import { useMutation } from '@apollo/client/react';
+import { useQuery } from '@/hooks/use-query';
 import { ArrowRight, Bell, CheckCheck, Clock3, Inbox, RefreshCw, Search, Users } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -63,7 +65,7 @@ export default function NotificationWorkspace() {
   };
   const open = (item: Notice) => { if (!item.readAt) void act([item.id], 'read'); };
   const allSelected = items.length > 0 && items.every(i => selected.includes(i.id));
-  return <div className="mx-auto max-w-6xl space-y-6 pb-12 text-[var(--ink)]">
+  return <div className="mx-auto max-w-6xl stack-6 pb-12 text-[var(--ink)]">
     <header className="mp-page-header">
       <div><p className="mp-eyebrow">Marble Park · Work inbox</p><h1 className="mp-page-title">Your next move, in one place.</h1><p className="mp-page-sub">From customer selection to inward and dispatch. See what needs you, open the exact work, and keep the team in sync.</p></div>
       <Button variant="outline" className="h-11" disabled={loading} onClick={() => void refetch()}><RefreshCw className={`mr-2 h-4 w-4 ${loading ? 'animate-spin' : ''}`}/>Refresh</Button>
@@ -73,7 +75,7 @@ export default function NotificationWorkspace() {
       <span><strong className="mr-2 text-2xl font-semibold tabular-nums">{box?.team ?? '—'}</strong>ready to claim</span>
       <span className="text-[var(--ink-3)]"><strong className="mr-2 text-2xl font-semibold tabular-nums">{box?.unread ?? '—'}</strong>unread</span>
     </div>
-    <section className="overflow-hidden rounded-xl border border-[var(--line)] bg-[var(--surface)] shadow-sm">
+    <section className="overflow-hidden rounded-xl border border-[var(--line)] bg-[var(--surface)] shadow-xs">
       <nav aria-label="Inbox views" className="flex overflow-x-auto border-b border-[var(--line)] p-2">
         {views.map(([key,label]) => <Button key={key} variant={view === key ? 'dark' : 'ghost'} className="h-11 shrink-0" aria-current={view === key ? 'page' : undefined} onClick={() => { setView(key); setMessage(''); }}>{label}</Button>)}
       </nav>

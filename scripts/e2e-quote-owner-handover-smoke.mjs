@@ -3,11 +3,11 @@
 //   node scripts/e2e-quote-owner-handover-smoke.mjs
 // QUOTE_ID: a current quote with a lead and at least one sales order. It is handed to NEW_OWNER_ID and back.
 import assert from 'node:assert/strict';
-import { PrismaClient } from '@prisma/client';
+import { createPrismaClient } from './lib/prisma-client.cjs';
 
 const API = process.env.API_URL || 'http://localhost:4100/graphql';
 const env = (key) => { const value = process.env[key]; if (!value) throw new Error(`Set ${key}`); return value; };
-const prisma = new PrismaClient();
+const prisma = createPrismaClient();
 async function gql(token, query, variables = {}) {
   const body = await fetch(API, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` }, body: JSON.stringify({ query, variables }) }).then((r) => r.json());
   return { data: body.data, error: body.errors?.[0] };

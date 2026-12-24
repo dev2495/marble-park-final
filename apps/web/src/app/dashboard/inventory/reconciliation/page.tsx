@@ -2,7 +2,8 @@
 
 import { Fragment, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { gql, useQuery } from '@apollo/client';
+import { gql } from '@/lib/gql';
+import { useQuery } from '@/hooks/use-query';
 import { AlertTriangle, ArrowRight, CheckCircle2, ChevronDown, RefreshCw, Search } from 'lucide-react';
 import { Pager } from '@/components/ui/pager';
 import { Button } from '@/components/ui/button';
@@ -104,7 +105,7 @@ export default function StockReconciliationPage() {
           </span>
         </div>
         <div className="grid gap-2 border-b border-[var(--line)] bg-[var(--bg-soft)] p-3 sm:grid-cols-[minmax(16rem,1fr)_11rem_auto]">
-          <label className="flex h-10 items-center rounded-md border border-[var(--line)] bg-[var(--surface)] px-3"><Search className="mr-2 h-4 w-4 text-[var(--ink-4)]"/><input aria-label="Search SKU, product or issue" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search SKU, product or issue" className="w-full bg-transparent text-sm outline-none"/></label>
+          <label className="flex h-10 items-center rounded-md border border-[var(--line)] bg-[var(--surface)] px-3"><Search className="mr-2 h-4 w-4 text-[var(--ink-4)]"/><input aria-label="Search SKU, product or issue" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search SKU, product or issue" className="w-full bg-transparent text-sm outline-hidden"/></label>
           <select aria-label="Show matched or mismatched items" value={status} onChange={(event) => setStatus(event.target.value)} className="h-10 rounded-md border border-[var(--line)] bg-[var(--surface)] px-3 text-sm font-semibold"><option value="all">All statuses</option><option value="critical">Critical</option><option value="warning">Warning</option><option value="ok">OK</option></select>
           {(search || status !== 'all') ? <Button type="button" variant="outline" onClick={() => { setSearch(''); setStatus('all'); }}>Clear filters</Button> : <span className="hidden sm:block"/>}
         </div>
@@ -124,7 +125,7 @@ export default function StockReconciliationPage() {
               {pageRows.map((row) => (
                 <Fragment key={row.productId}><tr className={cn('align-top hover:bg-[var(--bg-soft)]/70', expandedId === row.productId && 'bg-[var(--brand-50)]')}>
                   <td className="px-5 py-4">
-                    <button type="button" aria-expanded={expandedId === row.productId} onClick={() => setExpandedId(expandedId === row.productId ? '' : row.productId)} className="rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-500)] focus-visible:ring-offset-2">
+                    <button type="button" aria-expanded={expandedId === row.productId} onClick={() => setExpandedId(expandedId === row.productId ? '' : row.productId)} className="rounded-md text-left outline-hidden focus-visible:ring-2 focus-visible:ring-[var(--brand-500)] focus-visible:ring-offset-2">
                       <p className="font-black text-[var(--ink-1)]">{row.sku || 'No SKU'}</p>
                       <p className="mt-1 max-w-xs text-sm font-semibold text-[var(--ink-3)]">{row.name}</p>
                       <p className="mt-1 text-xs font-black uppercase tracking-wider text-[var(--ink-4)]">{row.brand} · {row.category}</p>
@@ -150,9 +151,9 @@ export default function StockReconciliationPage() {
                   </td>
                   <td className="px-5 py-4 font-black text-[var(--ink-1)]">{number(row.ledgerEntries)}</td>
                   <td className="px-5 py-4">
-                    <div className="flex items-center justify-between gap-2"><span className={`inline-flex rounded-full border px-3 py-1 text-xs font-black uppercase tracking-widest ${statusTone(row.status)}`}>{statusLabel(row.status)}</span><button type="button" aria-label={`${expandedId === row.productId ? 'Collapse' : 'Inspect'} ${row.sku || row.name}`} aria-expanded={expandedId === row.productId} onClick={() => setExpandedId(expandedId === row.productId ? '' : row.productId)} className="rounded-md p-1 outline-none hover:bg-[var(--surface)] focus-visible:ring-2 focus-visible:ring-[var(--brand-500)]"><ChevronDown className={cn('h-4 w-4 text-[var(--ink-4)] transition-transform', expandedId === row.productId && 'rotate-180')}/></button></div>
+                    <div className="flex items-center justify-between gap-2"><span className={`inline-flex rounded-full border px-3 py-1 text-xs font-black uppercase tracking-widest ${statusTone(row.status)}`}>{statusLabel(row.status)}</span><button type="button" aria-label={`${expandedId === row.productId ? 'Collapse' : 'Inspect'} ${row.sku || row.name}`} aria-expanded={expandedId === row.productId} onClick={() => setExpandedId(expandedId === row.productId ? '' : row.productId)} className="rounded-md p-1 outline-hidden hover:bg-[var(--surface)] focus-visible:ring-2 focus-visible:ring-[var(--brand-500)]"><ChevronDown className={cn('h-4 w-4 text-[var(--ink-4)] transition-transform', expandedId === row.productId && 'rotate-180')}/></button></div>
                     {row.issues?.length ? (
-                      <div className="mt-3 space-y-2">
+                      <div className="mt-3 stack-2">
                         {row.issues.map((issue: any) => (
                           <p key={issue.code} className="max-w-sm text-xs font-bold leading-5 text-[var(--ink-3)]">
                             <span className={issue.severity === 'critical' ? 'text-red-700' : 'text-amber-700'}>{issue.code}</span>: {issue.message}

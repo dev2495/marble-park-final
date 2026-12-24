@@ -1,7 +1,7 @@
 import { mkdir, writeFile } from 'node:fs/promises';
-import { PrismaClient } from '@prisma/client';
+import { createPrismaClient } from './lib/prisma-client.cjs';
 
-const prisma = new PrismaClient();
+const prisma = createPrismaClient();
 const suffix = Date.now().toString(36).toUpperCase();
 const ids = { customer: `SCALE-C-${suffix}`, product: `SCALE-P-${suffix}`, lead: `SCALE-LD-${suffix}`, quote: `SCALE-Q-${suffix}`, order: `SCALE-O-${suffix}` };
 let evidence;

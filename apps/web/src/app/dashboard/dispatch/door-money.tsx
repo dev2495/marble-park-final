@@ -52,7 +52,7 @@ export function DoorMoney({ draft = NO_MONEY, due, waits = 0, who, rule, onChang
   const extra = over(draft, due);
   const set = (patch: Partial<DoorDraft>) => onChange({ ...draft, ...patch });
   return (
-    <div className="space-y-3">
+    <div className="stack-3">
       <div className="grid gap-3 min-[420px]:grid-cols-2">
         <Field label="Money collected (₹)" hint={`${due > 0 ? `${exactRupees(due)} is still to pay` : "Nothing is to pay on this order"}${waits > 0 ? `. ${exactRupees(waits)} waits for the office` : ""}`}>
           <Input className="h-11 tabular-nums" inputMode="decimal" autoComplete="off" placeholder="Leave empty if none" aria-label={`Money collected from ${who}, in rupees`} value={draft.amount} onChange={(event) => set({ amount: event.target.value })} />

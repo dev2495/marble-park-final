@@ -1,4 +1,4 @@
-import { gql } from '@apollo/client';
+import { gql } from '@/lib/gql';
 
 // Every catalogue image is resized and compressed in the browser before upload:
 // phone photos (often 5–15 MB) become ~150–400 KB, fit the server's 5 MB limit,

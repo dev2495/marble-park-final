@@ -3,7 +3,9 @@
 // Money lane: cancel an invoice or a receipt (with a reason), and a customer
 // statement that adds up (opening balance, date range, every entry paged).
 
-import { gql, useMutation, useQuery } from '@apollo/client';
+import { gql } from '@/lib/gql';
+import { useMutation } from '@apollo/client/react';
+import { useQuery } from '@/hooks/use-query';
 import Link from 'next/link';
 import { useState } from 'react';
 import { FileText } from 'lucide-react';
@@ -86,7 +88,7 @@ export function VoidDialog({ target, onClose, onDone }: { target: VoidTarget; on
       confirmDisabled={!ready}
       onConfirm={confirm}
     >
-      <div className="space-y-3">
+      <div className="stack-3">
         <p className="text-base font-semibold tabular-nums text-[var(--ink)]">{money(isInvoice ? target.row.totalAmount : target.row.amount)}</p>
         <ReasonPicker use={isInvoice ? 'invoice_cancel' : 'payment_cancel'} onChange={setReason} />
         {error ? <QueryErrorBanner error={error} /> : null}

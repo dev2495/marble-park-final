@@ -1,4 +1,4 @@
-import { PrismaClient } from '@prisma/client';
+import { createPrismaClient } from './lib/prisma-client.cjs';
 import { readFile, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { assert } from './lib/api-client.mjs';
@@ -9,7 +9,7 @@ const TEST_EMAIL = process.env.TEST_EMAIL || 'admin@marblepark.com';
 const TEST_PASSWORD = process.env.TEST_PASSWORD || 'password123';
 const SAMPLE = path.resolve('apps/web/public/help/Marble-Park-ERP-User-Guide.pdf');
 const VIDEO = path.resolve('reports/marble-park-user-training-2026-07-17/videos/01-master-data-and-tiles.mp4');
-const prisma = new PrismaClient();
+const prisma = createPrismaClient();
 const createdAssetIds = [];
 
 

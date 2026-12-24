@@ -1,6 +1,6 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
-import { PrismaClient } from '@prisma/client';
+import { createPrismaClient } from './lib/prisma-client.cjs';
 import { cleanupE2eRecords } from './lib/cleanup-e2e-records.mjs';
 import { assert, createApiClient } from './lib/api-client.mjs';
 
@@ -10,7 +10,7 @@ const TEST_EMAIL = process.env.TEST_EMAIL || 'admin@marblepark.com';
 const TEST_PASSWORD = process.env.TEST_PASSWORD || 'password123';
 const PDF_OUTPUT = resolve(process.env.PDF_OUTPUT || 'output/pdf/marble-park-branded-quotation-sample.pdf');
 const NON_GST_PDF_OUTPUT = resolve(process.env.NON_GST_PDF_OUTPUT || 'output/pdf/marble-park-non-gst-quotation-sample.pdf');
-const prisma = new PrismaClient();
+const prisma = createPrismaClient();
 const cleanupContext = { productIds: [], customerIds: [], quoteIds: [], leadIds: [], brandIds: [] };
 
 

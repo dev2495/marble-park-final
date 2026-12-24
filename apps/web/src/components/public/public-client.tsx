@@ -23,7 +23,7 @@ export function PublicGallery({ photos, name }: { photos: string[]; name: string
   }
 
   return (
-    <div className="space-y-3">
+    <div className="stack-3">
       <div className="relative overflow-hidden rounded-r6 bg-[var(--bg-soft)]">
         <div
           ref={trackRef}
@@ -48,8 +48,8 @@ export function PublicGallery({ photos, name }: { photos: string[]; name: string
         </div>
         {photos.length > 1 ? (
           <>
-            <button type="button" onClick={() => goTo(active - 1)} aria-label="Previous photo" className="absolute left-3 top-1/2 hidden h-11 w-11 -translate-y-1/2 place-items-center rounded-full bg-[var(--surface)]/90 shadow sm:grid"><ChevronLeft className="h-5 w-5" /></button>
-            <button type="button" onClick={() => goTo(active + 1)} aria-label="Next photo" className="absolute right-3 top-1/2 hidden h-11 w-11 -translate-y-1/2 place-items-center rounded-full bg-[var(--surface)]/90 shadow sm:grid"><ChevronRight className="h-5 w-5" /></button>
+            <button type="button" onClick={() => goTo(active - 1)} aria-label="Previous photo" className="absolute left-3 top-1/2 hidden h-11 w-11 -translate-y-1/2 place-items-center rounded-full bg-[var(--surface)]/90 shadow-sm sm:grid"><ChevronLeft className="h-5 w-5" /></button>
+            <button type="button" onClick={() => goTo(active + 1)} aria-label="Next photo" className="absolute right-3 top-1/2 hidden h-11 w-11 -translate-y-1/2 place-items-center rounded-full bg-[var(--surface)]/90 shadow-sm sm:grid"><ChevronRight className="h-5 w-5" /></button>
             <p className="absolute bottom-3 right-3 rounded-full bg-black/60 px-2.5 py-1 text-xs font-semibold text-white tabular-nums" aria-live="polite">{active + 1} / {photos.length}</p>
           </>
         ) : null}

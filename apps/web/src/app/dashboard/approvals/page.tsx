@@ -1,7 +1,9 @@
 'use client';
 
 import Link from 'next/link';
-import { gql, useMutation, useQuery } from '@apollo/client';
+import { gql } from '@/lib/gql';
+import { useMutation } from '@apollo/client/react';
+import { useQuery } from '@/hooks/use-query';
 import { BadgeIndianRupee } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
@@ -44,15 +46,15 @@ export default function ApprovalsPage() {
 
   if (!me) {
     return (
-      <div className="space-y-5 pb-10">
+      <div className="stack-5 pb-10">
         <PageHeader title="Approvals" />
-        {viewer.error ? <QueryErrorBanner error={viewer.error} onRetry={() => viewer.refetch()} /> : <div role="status" aria-label="Loading approvals" className="space-y-3"><Skeleton className="h-24 w-full" /><Skeleton className="h-24 w-full" /></div>}
+        {viewer.error ? <QueryErrorBanner error={viewer.error} onRetry={() => viewer.refetch()} /> : <div role="status" aria-label="Loading approvals" className="stack-3"><Skeleton className="h-24 w-full" /><Skeleton className="h-24 w-full" /></div>}
       </div>
     );
   }
   if (!confirmsCash && !seesPrices) return <NoAccessState area="approvals" pageTitle="Approvals" />;
   return (
-    <div className="space-y-6 pb-10">
+    <div className="stack-6 pb-10">
       <PageHeader title="Approvals" description={confirmsCash && seesPrices ? 'Cash to confirm, and quotes priced below the lowest rate.' : confirmsCash ? 'Cash taken by sales counts only after you confirm you have it.' : 'Quotes priced below the lowest rate.'} />
       {confirmsCash ? <CashWaitingSection /> : null}
       {seesPrices ? <PriceApprovals canDecide={decidesPrices} /> : null}
@@ -94,7 +96,7 @@ function PriceApprovals({ canDecide }: { canDecide: boolean }) {
         {total ? <p className="text-sm font-semibold tabular-nums text-[var(--ink-2)]">{total.toLocaleString('en-IN')} waiting</p> : null}
       </header>
       {error ? <div className="p-4"><QueryErrorBanner error={error} onRetry={() => refetch()} /></div> : null}
-      {loading && !data ? <div role="status" aria-label="Loading quotes" className="space-y-3 p-4"><Skeleton className="h-16 w-full" /><Skeleton className="h-16 w-full" /></div> : null}
+      {loading && !data ? <div role="status" aria-label="Loading quotes" className="stack-3 p-4"><Skeleton className="h-16 w-full" /><Skeleton className="h-16 w-full" /></div> : null}
       {data && !quotes.length ? <EmptyState icon={BadgeIndianRupee} title="No quote is waiting" description="A quote priced below the lowest rate shows here before it can go to the customer." /> : null}
       <ul className="divide-y divide-[var(--line)]">
         {quotes.map((quote) => (
@@ -127,7 +129,7 @@ function PriceApprovals({ canDecide }: { canDecide: boolean }) {
         confirmDisabled={!approve && !reason}
         onConfirm={decide}
       >
-        <div className="space-y-3">
+        <div className="stack-3">
           {target ? <ReasonPicker key={`${target.kind}-${target.quote.id}`} use={approve ? 'price_approved' : 'price_refused'} label={approve ? 'Reason, if you want to keep one' : 'Reason for the salesperson'} required={!approve} onChange={setReason} /> : null}
           {failure ? <QueryErrorBanner error={failure} /> : null}
         </div>

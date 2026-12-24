@@ -1,4 +1,3 @@
-
 const catalogueOrigin = (() => {
   try { return new URL(process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/graphql'); }
   catch { return new URL('http://localhost:4000/graphql'); }
@@ -18,10 +17,11 @@ const imagePattern = (url) => ({
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   reactStrictMode: true,
-  transpilePackages: ['lucide-react'],
   images: {
-    domains: ['localhost', 'api-production-bc49.up.railway.app'],
     remotePatterns: [imagePattern(catalogueOrigin), imagePattern(managedImageOrigin)],
+    // Next 16 refuses private addresses, and in production product photos come from the API on the inner
+    // network (http://api:4000). remotePatterns above still allows only that host and that one folder.
+    dangerouslyAllowLocalIP: true,
   },
   env: {
     NEXT_PUBLIC_API_URL: process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/graphql',

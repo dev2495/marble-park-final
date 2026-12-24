@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { useQuery } from "@apollo/client";
+import { useQuery } from "@/hooks/use-query";
 import { AlertTriangle, CalendarClock, CheckCircle2, ClipboardList, PackageCheck, Search, Truck, XCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -48,14 +48,14 @@ export function PoRegister({ initialSearch = "", refreshKey = 0, onReceive }: { 
   const pick = (next: () => void) => { next(); setPage(1); };
 
   return (
-    <section className="space-y-4" aria-label="Purchase orders">
+    <section className="stack-4" aria-label="Purchase orders">
       {error ? <QueryErrorBanner error={error} onRetry={() => refetch()} /> : null}
       <nav aria-label="Purchase order lists" className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">
         {TABS.map(({ id, label, sub, icon: Icon }) => {
           const on = tab === id;
           return (
             <button key={id} type="button" aria-pressed={on} onClick={() => pick(() => setTab(id))}
-              className={`flex min-h-[64px] items-center gap-3 rounded-xl border px-3.5 py-2.5 text-left transition ${on ? "border-[var(--ink)] bg-[var(--ink)] text-[var(--surface)] shadow-sm" : "border-[var(--line)] bg-[var(--surface)] text-[var(--ink)] hover:border-[var(--ink-4)]"}`}>
+              className={`flex min-h-[64px] items-center gap-3 rounded-xl border px-3.5 py-2.5 text-left transition ${on ? "border-[var(--ink)] bg-[var(--ink)] text-[var(--surface)] shadow-xs" : "border-[var(--line)] bg-[var(--surface)] text-[var(--ink)] hover:border-[var(--ink-4)]"}`}>
               <span className={`hidden h-9 w-9 shrink-0 place-items-center rounded-lg xl:grid ${on ? "bg-white/15" : "bg-[var(--bg-soft)] text-[var(--ink-3)]"}`}><Icon className="h-[18px] w-[18px]" aria-hidden="true" /></span>
               <span className="min-w-0 flex-1">
                 <span className="block text-sm font-semibold leading-tight">{label}</span>
@@ -149,7 +149,7 @@ export function PoRegister({ initialSearch = "", refreshKey = 0, onReceive }: { 
                 );
               })}
               {loading && !result ? (
-                <tr><td colSpan={6} className="p-4"><div className="space-y-2" aria-busy="true"><Skeleton className="h-14 w-full" /><Skeleton className="h-14 w-full" /><Skeleton className="h-14 w-full" /></div></td></tr>
+                <tr><td colSpan={6} className="p-4"><div className="stack-2" aria-busy="true"><Skeleton className="h-14 w-full" /><Skeleton className="h-14 w-full" /><Skeleton className="h-14 w-full" /></div></td></tr>
               ) : null}
             </tbody>
           </table>

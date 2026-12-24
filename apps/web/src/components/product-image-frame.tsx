@@ -60,7 +60,7 @@ export function ProductImageFrame({
           />}
         </>
       ) : (
-        <div className="grid h-full w-full place-items-center bg-gradient-to-br from-[#eef2f7] to-[#dde5ef] px-1 text-center text-[#596779] [container-type:inline-size]">
+        <div className="grid h-full w-full place-items-center bg-linear-to-br from-[#eef2f7] to-[#dde5ef] px-1 text-center text-[#596779] [container-type:inline-size]">
           <div>
             <ImageIcon className="mx-auto h-9 w-9 opacity-70 [@container(max-width:119px)]:h-6 [@container(max-width:119px)]:w-6" strokeWidth={1.4} />
             <span className="mt-2 block text-[13px] font-medium [@container(max-width:119px)]:hidden">No photo</span>
@@ -68,7 +68,7 @@ export function ProductImageFrame({
         </div>
       )}
       {label && (
-        <div className="absolute left-4 top-4 z-20 rounded-full bg-white/88 px-3 py-1 text-xs font-medium uppercase tracking-widest text-[#435062] shadow-sm backdrop-blur">
+        <div className="absolute left-4 top-4 z-20 rounded-full bg-white/88 px-3 py-1 text-xs font-medium uppercase tracking-widest text-[#435062] shadow-xs backdrop-blur-sm">
           {label}
         </div>
       )}

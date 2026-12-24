@@ -1,6 +1,6 @@
 'use client';
 
-import { useQuery } from '@apollo/client';
+import { useQuery } from '@/hooks/use-query';
 import Link from 'next/link';
 import { CheckCircle2, Clock, Package, PackageOpen, Truck } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -8,7 +8,7 @@ import { QueryErrorBanner } from '@/components/query-state';
 import { DESK, dayText, plural, rupees } from '@/app/dashboard/dispatch/desk-parts';
 import { EmptyState, GreetingStrip, KpiTile, MotionGrid, MotionItem, Panel, type Tone } from './primitives';
 
-const LIST = 'flex flex-wrap items-start justify-between gap-x-4 gap-y-1 py-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)]';
+const LIST = 'flex flex-wrap items-start justify-between gap-x-4 gap-y-1 py-3 text-sm focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-[var(--focus)]';
 
 /** The dispatch team's first screen: the same five counts as the Dispatch page, and what to do first. */
 export function DispatchOpsDashboard({ effectiveRole, user }: { effectiveRole: string; user: any }) {
@@ -25,7 +25,7 @@ export function DispatchOpsDashboard({ effectiveRole, user }: { effectiveRole: s
     tile('Waiting for goods', 'waiting', counts?.waiting, 'Items ordered, not here yet', Clock, 'neutral'),
   ];
   return (
-    <div className="space-y-6">
+    <div className="stack-6">
       {error ? <QueryErrorBanner error={error} onRetry={() => refetch()} /> : null}
       <GreetingStrip
         role={effectiveRole} user={user} name={user?.name} subtitle="What is ready to go, and which signed slips are still to come back."

@@ -1,7 +1,8 @@
 'use client';
 
 import { useMemo } from 'react';
-import { gql, useQuery } from '@apollo/client';
+import { gql } from '@/lib/gql';
+import { useQuery } from '@/hooks/use-query';
 import Link from 'next/link';
 import {
   AreaChart, Area, ResponsiveContainer, Tooltip, XAxis, YAxis, CartesianGrid,
@@ -70,7 +71,7 @@ export function OfficeStaffDashboard({ effectiveRole, user }: { effectiveRole: s
   ];
 
   return (
-    <div className="space-y-6">
+    <div className="stack-6">
       {error ? <QueryErrorBanner error={error} onRetry={() => refetch()} /> : null}
 
       <GreetingStrip
@@ -138,7 +139,7 @@ export function OfficeStaffDashboard({ effectiveRole, user }: { effectiveRole: s
 
         <Panel title="Approval log" subtitle="Recent owner approvals & rejections" tone="violet" rightAction={<Link href="/dashboard/approvals" className="text-xs font-medium text-[#1d4ed8] hover:underline">Approval desk</Link>}>
           {recentQuotes.length ? (
-            <ul className="space-y-1">
+            <ul className="stack-1">
               {recentQuotes.slice(0, 6).map((q: any) => (
                 <li key={q.id} className="flex items-center justify-between gap-3 rounded-r3 px-2 py-1.5 hover:bg-[#fafafa]">
                   <Link href={`/dashboard/quotes/${q.id}`} className="flex min-w-0 items-center gap-2">

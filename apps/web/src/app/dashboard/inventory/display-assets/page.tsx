@@ -4,7 +4,9 @@ import { statusLabel } from "@/lib/utils";
 import { isStone, sqftText } from "@/lib/stone";
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { gql, useMutation, useQuery } from "@apollo/client";
+import { gql } from "@/lib/gql";
+import { useMutation } from "@apollo/client/react";
+import { useQuery } from "@/hooks/use-query";
 import {
   ArrowLeft,
   Barcode,
@@ -426,7 +428,7 @@ export default function DisplayAssetsPage() {
     transitionState.loading;
 
   return (
-    <div className="space-y-5 pb-12">
+    <div className="stack-5 pb-12">
       {errors.map((item: any, index) => (
         <QueryErrorBanner key={index} error={item} onRetry={index === 0 ? () => void refetch() : undefined} />
       ))}
@@ -537,7 +539,7 @@ export default function DisplayAssetsPage() {
               </div>
             ) : null}
           </div>
-          <div className="space-y-3 p-5">
+          <div className="stack-3 p-5">
             {!form.id ? (
               <>
                 <label className="block text-xs font-semibold text-[var(--ink-4)]">
@@ -661,7 +663,7 @@ export default function DisplayAssetsPage() {
                     placeholder="Search GRN, supplier, challan, bill, batch or lot"
                   />
                 </label>
-                <div className="max-h-72 space-y-2 overflow-y-auto rounded-xl border border-[var(--line)] bg-[var(--bg-soft)] p-2">
+                <div className="max-h-72 stack-2 overflow-y-auto rounded-xl border border-[var(--line)] bg-[var(--bg-soft)] p-2">
                   {lots
                     .filter((lot: any) => available(lot) > 0)
                     .map((lot: any) => {
@@ -686,7 +688,7 @@ export default function DisplayAssetsPage() {
                           }}
                           className={`w-full rounded-lg border p-3 text-left transition ${
                             selected
-                              ? "border-[#9f302a] bg-[#fff4ef] shadow-sm"
+                              ? "border-[#9f302a] bg-[#fff4ef] shadow-xs"
                               : "border-[var(--line)] bg-[var(--surface)] hover:border-[#d5aca0]"
                           }`}
                         >
@@ -893,7 +895,7 @@ export default function DisplayAssetsPage() {
         >
           <ReasonPicker key={pendingAction || ""} use="sample_move" onChange={setReason} />
         </ConfirmDialog>
-        <div className="min-w-0 space-y-4">
+        <div className="min-w-0 stack-4">
           <div className="grid gap-3 md:grid-cols-3">
             <Guide
               icon={PackageCheck}
@@ -1005,7 +1007,7 @@ export default function DisplayAssetsPage() {
                 </button>
               ))}
               {loading && !register.length ? (
-                <div className="col-span-full space-y-2 bg-[var(--surface)] p-4" aria-busy="true">
+                <div className="col-span-full stack-2 bg-[var(--surface)] p-4" aria-busy="true">
                   <Skeleton className="h-16 w-full" /><Skeleton className="h-16 w-full" />
                 </div>
               ) : null}

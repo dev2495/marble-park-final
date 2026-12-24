@@ -4,12 +4,12 @@ import { lookup } from 'node:dns/promises';
 import { isIP } from 'node:net';
 import path from 'node:path';
 import { createRequire } from 'node:module';
+import { createPrismaClient } from './lib/prisma-client.cjs';
 
 const require = createRequire(import.meta.url);
-const { PrismaClient } = require('@prisma/client');
 const { ulid } = require('ulid');
 
-const prisma = new PrismaClient();
+const prisma = createPrismaClient();
 const apply = process.env.APPLY_CATALOGUE_IMAGE_MIGRATION === 'yes';
 const actorUserId = String(process.env.CATALOGUE_IMAGE_MIGRATION_ACTOR || 'system');
 const origin = String(process.env.PUBLIC_CATALOGUE_IMAGE_BASE_URL || process.env.APP_ORIGIN || '').replace(/\/+$/, '');

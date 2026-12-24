@@ -94,9 +94,9 @@ export function ShowroomCheckIn() {
     );
   }
 
-  const field = 'mt-1 h-12 w-full rounded-r4 border border-[var(--line-strong)] bg-[var(--surface)] px-3 text-base text-[var(--ink)] outline-none focus:border-[var(--brand-400)]';
+  const field = 'mt-1 h-12 w-full rounded-r4 border border-[var(--line-strong)] bg-[var(--surface)] px-3 text-base text-[var(--ink)] outline-hidden focus:border-[var(--brand-400)]';
   return (
-    <form onSubmit={submit} className="public-rise mx-auto mt-6 max-w-md space-y-4 rounded-r6 border border-[var(--line)] bg-[var(--surface)] p-5 shadow-sm-soft" noValidate>
+    <form onSubmit={submit} className="public-rise mx-auto mt-6 max-w-md stack-4 rounded-r6 border border-[var(--line)] bg-[var(--surface)] p-5 shadow-sm-soft" noValidate>
       <div>
         <h2 className="font-display text-2xl font-semibold text-[var(--ink)]">Welcome! Tell us who you are</h2>
         <p className="mt-1 text-sm text-[var(--ink-3)]">We save the products you scan, so our team can share prices and options with you.</p>

@@ -39,7 +39,7 @@ export function CutSizes({ cuts, sqft, name, disabled, onChange }: { cuts: CutRo
         <p className="text-[13px] text-[var(--ink-4)]">The sq ft is worked out. Sizes print on the quote, the order and the slip.</p>
         <label className="inline-flex min-h-11 items-center gap-2 text-[13px] text-[var(--ink-2)]"><input type="checkbox" className="h-5 w-5" checked={unit === 'in'} onChange={(event) => { const next = event.target.checked ? 'in' : 'ft'; setUnit(next); save(rows.map((row) => ({ ...row, unit: next }))); }} />Sizes are in inches</label>
       </div>
-      <ol className="space-y-2">
+      <ol className="stack-2">
         {rows.map((row, index) => (
           <li key={index} className="grid grid-cols-[1fr_1fr_4.5rem_2.75rem] items-end gap-2 sm:grid-cols-[1fr_1fr_4.5rem_minmax(0,1.4fr)_4.5rem_2.75rem]">
             {([['length', `Length (${unit})`, example[0]], ['width', `Width (${unit})`, example[1]]] as const).map(([key, label, hint]) => (

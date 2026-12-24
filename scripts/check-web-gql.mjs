@@ -47,7 +47,7 @@ const graphql = require('graphql');
 const { graphqlLimitRule } = require(path.join(apiDir, 'src/modules/common/graphql-limits.ts'));
 
 // 2. Every class marked @Resolver in apps/api/src.
-const RESOLVER_KEY = 'graphql:resolver_name'; // set by every @Resolver(), with or without a type
+const { ENTRY_PROVIDER_WATERMARK: RESOLVER_KEY } = require('@nestjs/common/constants.js'); // set by every @Resolver(), with or without a type
 const resolvers = new Set();
 const resolverFiles = walk(path.join(apiDir, 'src'), (f) => f.endsWith('.ts') && !f.endsWith('.spec.ts') && /@Resolver\(/.test(readFileSync(f, 'utf8')));
 for (const file of resolverFiles) {
@@ -68,7 +68,7 @@ if (printIndex > 0 && process.argv[printIndex + 1]) writeFileSync(process.argv[p
 // 3. Every gql`...` in apps/web/src, validated with the standard rules (fragments resolved per file).
 const failures = [];
 let documents = 0;
-const webFiles = walk(webSrc, (f) => /\.(tsx?|jsx?|mjs)$/.test(f));
+const webFiles = walk(webSrc, (f) => /\.(tsx?|jsx?|mjs)$/.test(f) && f !== path.join(webSrc, 'lib/gql.ts'));
 for (const file of webFiles) {
   const text = readFileSync(file, 'utf8');
   const pattern = /gql`([\s\S]*?)`/g;

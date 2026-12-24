@@ -2,7 +2,8 @@
 
 import { useMemo, useState } from 'react';
 import Link from 'next/link';
-import { gql, useQuery } from '@apollo/client';
+import { gql } from '@/lib/gql';
+import { useQuery } from '@/hooks/use-query';
 import { AlertTriangle, Banknote, CalendarCheck, CalendarClock, ChevronRight, IndianRupee, MessageCircle, Phone, Receipt, Search, Truck, WalletCards } from 'lucide-react';
 import { CustomerLink } from '@/components/customers/customer-link';
 import { Button } from '@/components/ui/button';
@@ -72,7 +73,7 @@ export function CashDueBoard({ variant }: { variant: 'orders' | 'collections' })
   if (error && !data && isAccessRefused(error)) return <NoAccessState area="cash orders due" />;
 
   return (
-    <section className="space-y-4" aria-label="Cash orders with money due">
+    <section className="stack-4" aria-label="Cash orders with money due">
       {notice ? <div role="status" className="flex items-start justify-between gap-3 rounded-r4 border border-[var(--line)] bg-[var(--success-bg)] px-4 py-3 text-sm font-semibold text-[var(--success-fg)]"><span>{notice}</span><button type="button" className="min-h-8 shrink-0 text-xs underline" onClick={() => setNotice('')}>Close</button></div> : null}
       {error ? <QueryErrorBanner error={error} onRetry={() => refetch()} /> : null}
 
@@ -97,7 +98,7 @@ export function CashDueBoard({ variant }: { variant: 'orders' | 'collections' })
         <div className="flex flex-wrap items-center gap-2">
           {owners.length > 1 ? <select aria-label="Salesperson" value={ownerId} onChange={(event) => setOwnerId(event.target.value)} className="h-10 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 text-sm font-bold"><option value="">All salespeople</option>{owners.map((row) => <option key={row.id} value={row.id}>{row.name}</option>)}</select> : null}
           <select aria-label="Days since dispatch" value={minDays} onChange={(event) => setMinDays(Number(event.target.value))} className="h-10 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3 text-sm font-bold"><option value={0}>Any days since dispatch</option><option value={3}>3+ days since dispatch</option><option value={7}>7+ days</option><option value={15}>15+ days</option><option value={30}>30+ days</option></select>
-          <label className="relative block min-w-[14rem] flex-1"><Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--ink-4)]" aria-hidden="true" /><input value={search} onChange={(event) => setSearch(event.target.value)} aria-label="Search order, customer or mobile" placeholder="Order, customer or mobile" className="h-10 w-full rounded-xl border border-[var(--line)] bg-[var(--surface)] pl-9 pr-3 text-sm font-semibold outline-none focus:border-[var(--brand-500)] focus:ring-4 focus:ring-[var(--ring)]" /></label>
+          <label className="relative block min-w-[14rem] flex-1"><Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--ink-4)]" aria-hidden="true" /><input value={search} onChange={(event) => setSearch(event.target.value)} aria-label="Search order, customer or mobile" placeholder="Order, customer or mobile" className="h-10 w-full rounded-xl border border-[var(--line)] bg-[var(--surface)] pl-9 pr-3 text-sm font-semibold outline-hidden focus:border-[var(--brand-500)] focus:ring-4 focus:ring-[var(--ring)]" /></label>
         </div>
       </div>
 
@@ -105,7 +106,7 @@ export function CashDueBoard({ variant }: { variant: 'orders' | 'collections' })
         <div className="hidden grid-cols-[1.25fr_0.9fr_0.8fr_1fr_auto] gap-4 border-b border-[var(--line)] bg-[var(--bg-soft)] px-5 py-3 text-[11px] font-bold uppercase tracking-[0.1em] text-[var(--ink-4)] lg:grid">
           <span>Order / customer</span><span>Dispatch</span><span className="text-right">Balance due</span><span>Follow-up</span><span className="w-[21rem] text-right">Actions</span>
         </div>
-        {loading && !board ? <div role="status" aria-label="Loading cash orders due" className="space-y-3 p-5"><Skeleton className="h-16 w-full" /><Skeleton className="h-16 w-full" /><Skeleton className="h-16 w-full" /></div> : null}
+        {loading && !board ? <div role="status" aria-label="Loading cash orders due" className="stack-3 p-5"><Skeleton className="h-16 w-full" /><Skeleton className="h-16 w-full" /><Skeleton className="h-16 w-full" /></div> : null}
         {board && !rows.length ? (
           <EmptyState
             icon={WalletCards}
@@ -133,7 +134,7 @@ export function CashDueBoard({ variant }: { variant: 'orders' | 'collections' })
                   <p className="text-xs font-semibold tabular-nums text-[var(--ink-4)]">of {rupees(row.bill)} · paid {rupees(row.received)}</p>
                   {Number(row.cashWaiting) > 0 ? <p className="text-[13px] font-semibold tabular-nums text-[var(--warning-fg)]">{exactRupees(row.cashWaiting)} waiting for the office</p> : null}
                 </div>
-                <div className="space-y-0.5 text-xs font-semibold">
+                <div className="stack-0.5 text-xs font-semibold">
                   <p className={row.lastReminder ? 'text-[var(--ink-3)]' : 'text-[var(--ink-5)]'}>{row.lastReminder ? <><MessageCircle className="mr-1 inline h-3.5 w-3.5" aria-hidden="true" />Reminded {daysAgo(row.lastReminder.at)}{row.lastReminder.by ? ` by ${row.lastReminder.by}` : ''}{row.reminderCount > 1 ? ` · ${row.reminderCount} times` : ''}</> : 'Not reminded yet'}</p>
                   {row.promise?.promisedOn ? <p className={promiseLate ? 'font-bold text-[var(--danger-fg)]' : 'text-[var(--success-fg)]'}><CalendarCheck className="mr-1 inline h-3.5 w-3.5" aria-hidden="true" />{promiseLate ? 'Promise missed: ' : 'Promised to pay '}{dayLabel(row.promise.promisedOn)}{row.promise.note ? ` · ${row.promise.note}` : ''}</p> : null}
                   {row.lastPaymentAt ? <p className="text-[var(--ink-4)]">Last payment {daysAgo(row.lastPaymentAt)}</p> : null}

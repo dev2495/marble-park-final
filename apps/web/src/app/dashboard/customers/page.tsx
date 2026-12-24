@@ -1,7 +1,10 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
-import { gql, useMutation, useQuery, useLazyQuery } from '@apollo/client';
+import { gql } from '@/lib/gql';
+import { useMutation } from '@apollo/client/react';
+import { useQuery } from '@/hooks/use-query';
+import { useLazyQuery } from '@/hooks/use-lazy-query';
 import { AlertTriangle, Building2, Mail, MapPin, Pencil, Phone, Plus } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -99,11 +102,7 @@ export default function CustomersPage() {
       return;
     }
     try {
-      const { data: result, errors } = await createCustomer({ variables: { input: { ...formData, forceCreate: blocking.length && forceCreate ? true : undefined, overrideReason: blocking.length && forceCreate ? overrideReason : undefined } } });
-      if (errors?.length) {
-        setSubmitError(new Error(errors.map((e) => e.message).join(' • ')));
-        return;
-      }
+      const { data: result } = await createCustomer({ variables: { input: { ...formData, forceCreate: blocking.length && forceCreate ? true : undefined, overrideReason: blocking.length && forceCreate ? overrideReason : undefined } } });
       if (!result?.createCustomer) return;
       setShowForm(false);
       setFormData({ name: '', email: '', phone: '', city: '', gstNo: '' });
@@ -122,7 +121,7 @@ export default function CustomersPage() {
   useUnsavedChanges(showForm && Object.values(formData).some((value) => value.trim() !== ''), 'The new customer is not saved yet. Leave and lose what you typed?');
 
   return (
-    <div className="space-y-7 pb-10">
+    <div className="stack-7 pb-10">
       <section className="mp-page-header">
         <div className="contents">
           <div className="min-w-0">
@@ -155,7 +154,7 @@ export default function CustomersPage() {
                   <AlertTriangle aria-hidden="true" className="mt-0.5 h-4 w-4" />
                   <div className="flex-1">
                     <p className="text-sm font-bold">Already a customer</p>
-                    <ul className="mt-2 space-y-1.5 text-xs font-bold">
+                    <ul className="mt-2 stack-1.5 text-xs font-bold">
                       {blocking.map((dup) => (
                         <li key={dup.id} className="flex flex-wrap items-center gap-2">
                           <span className="text-[#18181b]">{dup.name}</span>
@@ -214,7 +213,7 @@ export default function CustomersPage() {
               </div>
               {canEdit && editingId !== customer.id ? <Button type="button" size="sm" variant="outline" aria-label={`Edit ${customer.name}`} disabled={editingId !== null} onClick={() => { setEditingId(customer.id); setSavedNotice(''); }}><Pencil className="mr-1.5 h-3.5 w-3.5" />Edit</Button> : null}
             </div>
-            {editingId === customer.id ? <EditCustomer customer={customer} onCancel={() => setEditingId(null)} onSaved={async (name) => { setEditingId(null); setSavedNotice(`${name}: details saved.`); await refetch(); }} /> : <div className="mt-5 space-y-3 text-sm font-semibold text-[#27272a]">
+            {editingId === customer.id ? <EditCustomer customer={customer} onCancel={() => setEditingId(null)} onSaved={async (name) => { setEditingId(null); setSavedNotice(`${name}: details saved.`); await refetch(); }} /> : <div className="mt-5 stack-3 text-sm font-semibold text-[#27272a]">
               {(customer.phone || customer.mobile) && <p className="flex items-center gap-3"><Phone className="h-4 w-4 text-[#2563eb]" />{customer.phone || customer.mobile}</p>}
               {customer.email && <p className="flex items-center gap-3"><Mail className="h-4 w-4 text-[#2563eb]" />{customer.email}</p>}
               {(customer.city || customer.siteAddress) && <p className="flex items-start gap-3"><MapPin className="mt-0.5 h-4 w-4 text-[#2563eb]" />{[customer.siteAddress, customer.city].filter(Boolean).join(', ')}</p>}

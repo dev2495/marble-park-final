@@ -3,7 +3,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import Link from 'next/link';
-import { gql, useLazyQuery, useMutation, useQuery } from '@apollo/client';
+import { gql } from '@/lib/gql';
+import { useMutation } from '@apollo/client/react';
+import { useQuery } from '@/hooks/use-query';
+import { useLazyQuery } from '@/hooks/use-lazy-query';
 import { Check, Copy, ExternalLink, Eye, Link2, Loader2, MessageCircle, Plus, QrCode, ScanLine, Send, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -60,7 +63,7 @@ function Modal({ title, onClose, children, wide = false }: { title: string; onCl
     return () => opener?.focus?.();
   }, []);
   return createPortal(
-    <div className="fixed inset-0 z-[10000] grid place-items-center bg-black/60 p-3 backdrop-blur-sm" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
+    <div className="fixed inset-0 z-[10000] grid place-items-center bg-black/60 p-3 backdrop-blur-xs" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
       <div
         ref={ref}
         role="dialog"
@@ -98,7 +101,7 @@ export function PickToggle({ picked, disabled, onToggle, name }: { picked: boole
       aria-pressed={picked}
       aria-label={picked ? `Remove ${name} from customer link` : `Add ${name} to customer link`}
       title={picked ? 'Remove from customer link' : 'Add to customer link'}
-      className={`absolute right-2 top-2 z-10 grid h-11 w-11 place-items-center rounded-full border shadow transition-colors disabled:opacity-40 ${picked ? 'border-[var(--ink)] bg-[var(--ink)] text-[var(--surface)]' : 'border-[var(--line)] bg-[var(--surface)]/95 text-[var(--ink-2)] hover:border-[var(--line-strong)]'}`}
+      className={`absolute right-2 top-2 z-10 grid h-11 w-11 place-items-center rounded-full border shadow-sm transition-colors disabled:opacity-40 ${picked ? 'border-[var(--ink)] bg-[var(--ink)] text-[var(--surface)]' : 'border-[var(--line)] bg-[var(--surface)]/95 text-[var(--ink-2)] hover:border-[var(--line-strong)]'}`}
     >
       {picked ? <Check className="h-5 w-5" /> : <Plus className="h-5 w-5" />}
     </button>
@@ -129,7 +132,7 @@ export function CustomerLinkPanel({ productId, productName, picked, canPick, onT
       {link ? (
         <div className="mt-4 grid gap-4 sm:grid-cols-[10rem_minmax(0,1fr)]">
           {link.qrDataUrl ? <img src={link.qrDataUrl} alt={`QR code that opens ${productName} for the customer`} className="h-40 w-40 rounded-r3 border border-[var(--line)] bg-white p-1" /> : <p className="text-sm text-[var(--ink-3)]">Set the canonical app URL in Settings to show a QR.</p>}
-          <div className="min-w-0 space-y-3">
+          <div className="min-w-0 stack-3">
             {!link.enabled ? <p className="rounded-r3 bg-amber-50 p-2 text-sm text-amber-900">Customer pages are switched off in Settings, so this link shows a “paused” message.</p> : null}
             <p className="break-all rounded-r3 bg-[var(--bg-soft)] px-3 py-2 font-mono text-xs text-[var(--ink-2)]">{url}</p>
             <div className="flex flex-wrap gap-2">
@@ -148,7 +151,7 @@ export function CustomerLinkPanel({ productId, productName, picked, canPick, onT
 export function ShareBar({ products, onRemove, onClear, onCreate }: { products: any[]; onRemove: (id: string) => void; onClear: () => void; onCreate: () => void }) {
   if (!products.length) return null;
   return (
-    <div className="sticky bottom-4 z-30 flex flex-col gap-3 rounded-r5 border border-[var(--line-strong)] bg-[var(--surface)]/95 p-3 shadow-2xl backdrop-blur sm:flex-row sm:items-center" role="region" aria-label="Customer share list">
+    <div className="sticky bottom-4 z-30 flex flex-col gap-3 rounded-r5 border border-[var(--line-strong)] bg-[var(--surface)]/95 p-3 shadow-2xl backdrop-blur-sm sm:flex-row sm:items-center" role="region" aria-label="Customer share list">
       <div className="min-w-0 flex-1">
         <p className="font-semibold text-[var(--ink)]">{products.length} product{products.length === 1 ? '' : 's'} picked for a customer link</p>
         <ul className="mt-1 flex gap-1.5 overflow-x-auto pb-0.5">
@@ -186,7 +189,7 @@ export function CreateShareModal({ products, onClose, onCreated }: { products: a
   return (
     <Modal title={share ? 'Customer link ready' : 'Create a customer link'} onClose={onClose}>
       {share ? (
-        <div className="space-y-4">
+        <div className="stack-4">
           <p className="text-sm text-[var(--ink-3)]">Anyone with this link can see these {share.productCount} products until {new Date(share.expiresAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}. No login needed.</p>
           <p className="break-all rounded-r3 bg-[var(--bg-soft)] px-3 py-2 font-mono text-xs text-[var(--ink-2)]">{url}</p>
           <div className="flex flex-wrap gap-2">
@@ -196,7 +199,7 @@ export function CreateShareModal({ products, onClose, onCreated }: { products: a
           </div>
         </div>
       ) : (
-        <form onSubmit={submit} className="space-y-4">
+        <form onSubmit={submit} className="stack-4">
           <p className="text-sm text-[var(--ink-3)]">{products.length} product{products.length === 1 ? '' : 's'} will be on the page. Customers see photos, specs and the price your owner set in Settings, never cost or stock.</p>
           <div>
             <label htmlFor="share-title" className="text-sm font-semibold text-[var(--ink)]">Title</label>
@@ -204,7 +207,7 @@ export function CreateShareModal({ products, onClose, onCreated }: { products: a
           </div>
           <div>
             <label htmlFor="share-note" className="text-sm font-semibold text-[var(--ink)]">Note for the customer <span className="font-normal text-[var(--ink-4)]">(optional)</span></label>
-            <textarea id="share-note" value={note} maxLength={600} onChange={(event) => setNote(event.target.value)} placeholder="Options for the master bathroom we discussed" className="mt-1 min-h-20 w-full rounded-md border border-[var(--line)] bg-[var(--surface)] px-3 py-2 text-sm text-[var(--ink)] outline-none focus:border-[var(--brand-400)]" />
+            <textarea id="share-note" value={note} maxLength={600} onChange={(event) => setNote(event.target.value)} placeholder="Options for the master bathroom we discussed" className="mt-1 min-h-20 w-full rounded-md border border-[var(--line)] bg-[var(--surface)] px-3 py-2 text-sm text-[var(--ink)] outline-hidden focus:border-[var(--brand-400)]" />
           </div>
           <fieldset>
             <legend className="text-sm font-semibold text-[var(--ink)]">Link works for</legend>
@@ -240,7 +243,7 @@ export function CustomerLinksModal({ onClose }: { onClose: () => void }) {
       {error ? <p role="alert" className="text-sm text-[var(--danger)]">{error.message}</p> : null}
       {loading && !shares.length ? <p className="text-sm text-[var(--ink-4)]">Loading links…</p> : null}
       {!loading && !shares.length ? <p className="rounded-r4 border border-dashed border-[var(--line)] p-6 text-center text-sm text-[var(--ink-3)]">No customer links yet. Tap + on products in the catalogue, then “Create customer link”.</p> : null}
-      <ul className="space-y-2">
+      <ul className="stack-2">
         {shares.map((share) => {
           const url = absolute(share.url);
           return (

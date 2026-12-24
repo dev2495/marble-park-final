@@ -2,18 +2,18 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { ulid } = require('ulid');
-const { PrismaClient } = require('@prisma/client');
+const { createPrismaClient } = require('./lib/prisma-client.cjs');
 const { DocumentsService } = require('../apps/api/dist/src/modules/documents/documents.service');
 const { DocumentsResolver } = require('../apps/api/dist/src/modules/documents/documents.resolver');
 const { AuditService } = require('../apps/api/dist/src/modules/audit/audit.service');
 const { hasPermission } = require('../apps/api/dist/src/modules/auth/rbac');
 const { groupQuoteLines, requestedQuantityLabel } = require('../packages/pricing-contract/quote-display');
 const { buildDocument } = require('../apps/web/scripts/render-quote-pdf.cjs');
-const { renderToBuffer } = require('@react-pdf/renderer');
+const { renderToBuffer } = require('./lib/render-pdf.cjs');
 
 const url = new URL(process.env.DATABASE_URL);
 assert(['localhost', '127.0.0.1'].includes(url.hostname) && url.pathname === '/marble_quote_vault_20260908', 'Disposable test database only');
-const p = new PrismaClient();
+const p = createPrismaClient();
 async function main() {
   const output = path.resolve('output/quote-vault');
   fs.mkdirSync(output, { recursive: true });

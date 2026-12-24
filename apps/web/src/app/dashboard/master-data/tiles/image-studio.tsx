@@ -1,7 +1,9 @@
 "use client";
 import { statusLabel } from "@/lib/utils";
 
-import { gql, useApolloClient, useMutation, useQuery } from "@apollo/client";
+import { gql } from "@/lib/gql";
+import { useApolloClient, useMutation } from "@apollo/client/react";
+import { useQuery } from "@/hooks/use-query";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
@@ -39,6 +41,7 @@ import {
   type PlanStatus,
   type ZipEntryInfo,
 } from "@/lib/tile-image-match";
+import { serverMessage } from '@/lib/server-errors';
 
 const QUEUE = gql`
   query TileImageQueue($search: String, $filter: String, $skip: Int, $take: Int) {
@@ -68,7 +71,7 @@ const CONCURRENCY = 2;
 type RowResult = { state: "done" | "failed"; message: string };
 
 function errorText(error: any) {
-  return error?.graphQLErrors?.[0]?.message || error?.message || "Upload failed";
+  return serverMessage(error, "Upload failed");
 }
 
 function suggestedFileName(code: string) {
@@ -113,8 +116,8 @@ function RulesPanel() {
         <ChevronDown className={`h-4 w-4 transition ${open ? "rotate-180" : ""}`} />
       </button>
       {open ? (
-        <div className="space-y-4 border-t border-[var(--line)] p-4 text-sm text-[var(--ink-2)]">
-          <ol className="list-decimal space-y-2 pl-5">
+        <div className="stack-4 border-t border-[var(--line)] p-4 text-sm text-[var(--ink-2)]">
+          <ol className="list-decimal stack-2 pl-5">
             <li><b>Name each photo exactly as the design code.</b> Upper or lower case does not matter. The image is shown on every size and finish of that design.</li>
             <li><b>More photos of the same design:</b> add <code className="rounded bg-white px-1">@2</code>, <code className="rounded bg-white px-1">@3</code> … up to <code className="rounded bg-white px-1">@8</code> before the extension. The file without a number is the main photo used in quotes.</li>
             <li><b>A photo for one variant only</b> (for example a glossy finish that looks different): name it with that variant&apos;s SKU or display code. It overrides the design photo for that variant only.</li>
@@ -343,7 +346,7 @@ export function TileImageStudio({ onChanged }: { onChanged?: () => void }) {
   const items: any[] = queue?.items || [];
 
   return (
-    <div className="space-y-5">
+    <div className="stack-5">
       <section className="mp-panel p-5">
         <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
           <div className="max-w-2xl">
@@ -379,7 +382,7 @@ export function TileImageStudio({ onChanged }: { onChanged?: () => void }) {
         </div>
       ) : null}
 
-      <section className="mp-panel space-y-4 p-5">
+      <section className="mp-panel stack-4 p-5">
         <div>
           <h3 className="flex items-center gap-2 font-semibold"><FileArchive className="h-5 w-5 text-[var(--brand-700)]" />Bulk upload from a ZIP</h3>
           <p className="mt-1 text-sm text-[var(--ink-3)]">Put the photos in one ZIP, named by design code. You will see exactly what matches before anything is uploaded.</p>
@@ -399,7 +402,7 @@ export function TileImageStudio({ onChanged }: { onChanged?: () => void }) {
             <input type="file" accept=".zip,application/zip,application/x-zip-compressed" className="sr-only" disabled={reading} onChange={(event) => { void readZip(event.target.files?.[0]); event.target.value = ""; }} />
           </label>
         ) : (
-          <div className="space-y-4">
+          <div className="stack-4">
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-[var(--line)] bg-[var(--surface)] p-3">
               <div className="min-w-0">
                 <p className="truncate text-sm font-semibold text-[var(--ink)]"><FileArchive className="mr-1 inline h-4 w-4" />{zipName}</p>

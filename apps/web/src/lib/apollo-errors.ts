@@ -1,3 +1,6 @@
+import { LinkError } from '@apollo/client/errors';
+import { graphQLErrorsOf, serverErrorsOf } from './server-errors';
+
 export const APOLLO_ERROR_EVENT = 'marble:apollo-error';
 
 export type ApolloDiagnostic = {
@@ -13,21 +16,21 @@ export type ApolloDiagnostic = {
   remediation?: string;
 };
 
-function graphErrors(error: any) {
-  if (Array.isArray(error?.graphQLErrors) && error.graphQLErrors.length) return error.graphQLErrors;
-  if (Array.isArray(error?.networkError?.result?.errors) && error.networkError.result.errors.length) return error.networkError.result.errors;
-  return [];
+/** The request itself failed (offline, timeout, bad gateway), as opposed to the API refusing it or a fault in the page. */
+export function isNetworkFailure(error: any): boolean {
+  return Boolean(error) && !graphQLErrorsOf(error).length && LinkError.is(error);
 }
 
-export function describeApolloError(error: any, operation?: string): ApolloDiagnostic {
-  const errors = graphErrors(error);
+/** `fromLink`: called by the shared error link, before Apollo has marked the failure as coming from the network. */
+export function describeApolloError(error: any, operation?: string, fromLink = false): ApolloDiagnostic {
+  const errors = serverErrorsOf(error);
   if (errors.length) {
     const primary = errors[0];
-    const codes = errors.map((item: any) => String(item.extensions?.code || '').toUpperCase()).filter(Boolean);
+    const codes = errors.map((item) => String(item.extensions?.code || '').toUpperCase()).filter(Boolean);
     const code = codes[0] || 'GRAPHQL_ERROR';
-    const message = errors.map((item: any) => item.message).filter(Boolean).join(' | ');
+    const message = errors.map((item) => item.message).filter(Boolean).join(' | ');
     const requestId = errors.find((item: any) => item.extensions?.requestId)?.extensions?.requestId;
-    const path = primary.path?.join?.('.') || undefined;
+    const path = primary.path?.join('.') || undefined;
     const field = primary.extensions?.field;
     const lineKey = primary.extensions?.lineKey;
     const remediation = primary.extensions?.remediation;
@@ -53,13 +56,13 @@ export function describeApolloError(error: any, operation?: string): ApolloDiagn
     return { title: 'The request could not be completed', message, hint: 'Retry once. If it repeats, give the reference below to the system owner.', code, requestId, operation, path };
   }
 
-  if (error?.networkError) {
-    const requestId = error.networkError?.response?.headers?.get?.('x-request-id') || undefined;
+  if (fromLink || isNetworkFailure(error)) {
+    const requestId = error.response?.headers?.get?.('x-request-id') || undefined;
     return {
       title: 'Cannot reach the server',
-      message: error.networkError.message || 'The network request failed.',
+      message: error.message || 'The network request failed.',
       hint: 'Check connectivity and retry. Your unconfirmed form data remains on this page.',
-      code: String(error.networkError.statusCode || 'NETWORK_ERROR'),
+      code: String(error.statusCode || 'NETWORK_ERROR'),
       requestId,
       operation,
     };

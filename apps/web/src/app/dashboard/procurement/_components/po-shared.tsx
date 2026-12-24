@@ -1,6 +1,6 @@
 "use client";
 
-import { gql } from "@apollo/client";
+import { gql } from "@/lib/gql";
 import type { StatusTone } from "@/components/ui/status-pill";
 import { isStone, sqftText } from "@/lib/stone";
 import { exactRupees } from "@/lib/payment-reminder";

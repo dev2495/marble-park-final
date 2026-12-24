@@ -27,7 +27,7 @@ export function TripsList({ stage, trips, ticked, onTick, onAction, canAct, sees
   onAction: (action: SlipAction, slips: any[], trip: any) => void; canAct: boolean; /** May open the trip page. */ seesTrips: boolean; busyKey: string | null;
 }) {
   return (
-    <div className="space-y-3">
+    <div className="stack-3">
       {trips.map((trip) => {
         const all = trip.slips.every((slip: any) => ticked[slip.id]);
         const some = trip.slips.some((slip: any) => ticked[slip.id]);
@@ -71,7 +71,7 @@ export function TripsList({ stage, trips, ticked, onTick, onAction, canAct, sees
                     <p className="text-sm font-semibold leading-5 text-[var(--ink)] [overflow-wrap:anywhere]"><CustomerLink id={slip.customer?.id} name={slip.customer?.name} /></p>
                     <p className="text-[13px] leading-5 text-[var(--ink-3)]"><span className="tabular-nums">{slip.challanNumber}</span>, <OrderLink id={slip.salesOrderId} number={slip.orderNumber} />{slip.customer?.city ? `, ${slip.customer.city}` : ""}{slip.lrNumber ? `, LR ${slip.lrNumber}` : ""}</p>
                   </div>
-                  <div className="col-start-2 min-w-0 space-y-1.5 md:col-start-auto md:pt-2">
+                  <div className="col-start-2 min-w-0 stack-1.5 md:col-start-auto md:pt-2">
                     <Goods slip={slip} />
                     <p className="flex flex-wrap gap-1.5">
                       {slip.status === "failed_delivery" ? <Tag tone="danger">Delivery failed{slip.failedReason ? `: ${slip.failedReason}` : ""}</Tag> : null}
@@ -144,7 +144,7 @@ export function DeliveredList({ rows, ticked, onTick }: { rows: any[]; ticked: R
               <Tick label={`Tick ${slip.challanNumber}`} checked={Boolean(ticked[slip.id])} onChange={(on) => onTick([slip], on)} />
               <p className="pt-2 font-semibold leading-5 tabular-nums text-[var(--ink)]">{slip.challanNumber}<span className="block text-[13px] font-normal text-[var(--ink-3)]">{slip.pickup ? "Pickup" : slip.vehicleNumber || "No vehicle"}</span></p>
               <p className="col-start-2 min-w-0 font-medium leading-5 text-[var(--ink)] [overflow-wrap:anywhere] lg:col-start-auto lg:pt-2"><CustomerLink id={slip.customer?.id} name={slip.customer?.name} /><span className="block text-[13px] font-normal"><OrderLink id={slip.salesOrderId} number={slip.orderNumber} /></span></p>
-              <div className="col-start-2 min-w-0 space-y-1 lg:col-start-auto lg:pt-2"><Goods slip={slip} />{short.map((item: any) => <p key={item.dispatchLineId || item.name}><Tag tone="warning">{item.name}: {item.cameBackText}</Tag></p>)}</div>
+              <div className="col-start-2 min-w-0 stack-1 lg:col-start-auto lg:pt-2"><Goods slip={slip} />{short.map((item: any) => <p key={item.dispatchLineId || item.name}><Tag tone="warning">{item.name}: {item.cameBackText}</Tag></p>)}</div>
               <p className="col-start-2 leading-5 text-[var(--ink-2)] lg:col-start-auto lg:pt-2 lg:first-letter:uppercase"><span className="text-[var(--ink-3)] lg:hidden">Delivered </span>{dayText(slip.deliveredAt) || "Date not kept"}</p>
               <p className="col-start-2 leading-5 text-[var(--ink-2)] lg:col-start-auto lg:pt-2">{signed ? `${signed}` : slip.proof?.receivedByName ? `Received by ${slip.proof.receivedByName}` : "Older record"}
                 {slip.proof?.proofUrl ? <a href={slip.proof.proofUrl} target="_blank" rel="noreferrer" className="ml-2 inline-flex items-center gap-1 font-semibold text-[var(--brand-700)] hover:underline"><Camera className="h-4 w-4" aria-hidden="true" />Photo</a> : null}

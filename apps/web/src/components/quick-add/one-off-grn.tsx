@@ -4,7 +4,8 @@
 // Product Master and will not come again (a clearance lot, a single tile lot). The item,
 // its lot and its stock are created by the same GRN, with an OO- code.
 import { useMemo, type ReactNode } from 'react';
-import { gql, useQuery } from '@apollo/client';
+import { gql } from '@/lib/gql';
+import { useQuery } from '@/hooks/use-query';
 import { Plus, Trash2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { inputClass } from './quick-add';
@@ -98,7 +99,7 @@ export function OneOffGrnRows({ rows, setRows, canViewCost, asked = false }: { r
     return next;
   }));
   return (
-    <div className="mt-4 space-y-3">
+    <div className="mt-4 stack-3">
       {rows.map((row) => {
         const tile = isTile(row);
         const chemical = String(row.category || '').toLowerCase() === 'chemicals';

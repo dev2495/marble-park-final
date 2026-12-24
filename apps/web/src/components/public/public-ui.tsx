@@ -5,7 +5,7 @@ import { firstPhone, publicImage, rupees, type PublicPrice, type PublicProductCa
 
 export function PublicHeader({ showroom, scanLink = true }: { showroom: Showroom; scanLink?: boolean }) {
   return (
-    <header className="sticky top-0 z-30 border-b border-[var(--line)] bg-[var(--surface)]/90 backdrop-blur">
+    <header className="sticky top-0 z-30 border-b border-[var(--line)] bg-[var(--surface)]/90 backdrop-blur-sm">
       <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-3 px-4">
         <Link href="/scan" className="flex min-w-0 items-center gap-3" aria-label={`${showroom.companyName} showroom`}>
           <img src={publicImage(showroom.logoUrl) || '/brand/marble-park-logo.png'} alt="" className="h-10 w-10 shrink-0 rounded-md bg-[#ffffff] object-contain p-0.5" />
@@ -33,7 +33,7 @@ export function PublicFooter({ showroom }: { showroom: Showroom }) {
           <p className="font-display text-lg font-semibold text-[var(--ink)]">{showroom.companyName}</p>
           {showroom.tagline ? <p className="mt-1">{showroom.tagline}</p> : null}
         </div>
-        <div className="space-y-2">
+        <div className="stack-2">
           {showroom.address ? <p className="flex gap-2"><MapPin className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />{showroom.address}</p> : null}
           {phone ? <p className="flex gap-2"><Phone className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" /><a className="underline-offset-2 hover:underline" href={`tel:${phone.replace(/[^\d+]/g, '')}`}>{showroom.phone}</a></p> : null}
         </div>

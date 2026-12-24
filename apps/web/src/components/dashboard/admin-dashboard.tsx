@@ -1,7 +1,8 @@
 'use client';
 
 import { useMemo } from 'react';
-import { gql, useQuery } from '@apollo/client';
+import { gql } from '@/lib/gql';
+import { useQuery } from '@/hooks/use-query';
 import Link from 'next/link';
 import {
   BarChart, Bar, ResponsiveContainer, Tooltip, XAxis, YAxis, CartesianGrid, Cell,
@@ -116,7 +117,7 @@ export function AdminDashboard({ effectiveRole, user }: { effectiveRole: string;
   ];
 
   return (
-    <div className="space-y-6">
+    <div className="stack-6">
       {error ? <QueryErrorBanner error={error} onRetry={() => refetch()} /> : null}
 
       <GreetingStrip
@@ -157,7 +158,7 @@ export function AdminDashboard({ effectiveRole, user }: { effectiveRole: string;
         </Panel>
 
         <Panel title="Approval load" subtitle={`${totalApprovals} item${totalApprovals === 1 ? '' : 's'} across queues`} tone="warning">
-          <ul className="space-y-2">
+          <ul className="stack-2">
             {approvalBreakdown.map((b) => (
               <li key={b.label}>
                 <Link
@@ -228,7 +229,7 @@ export function AdminDashboard({ effectiveRole, user }: { effectiveRole: string;
 
         <Panel title="Recent joiners" subtitle="Users added in the last 30 days" tone="violet" rightAction={<Link href="/dashboard/users" className="text-xs font-medium text-[#1d4ed8] hover:underline">All users</Link>}>
           {recentUsers.length ? (
-            <ul className="space-y-1.5">
+            <ul className="stack-1.5">
               {recentUsers.map((u: any) => (
                 <li key={u.id} className="flex items-center justify-between rounded-r3 border border-[#f4f4f5] bg-white px-3 py-2">
                   <div className="flex min-w-0 items-center gap-2.5">
@@ -285,7 +286,7 @@ export function AdminDashboard({ effectiveRole, user }: { effectiveRole: string;
         </Panel>
 
         <Panel title="Security overview" subtitle="Account and access posture" tone="success">
-          <ul className="space-y-2">
+          <ul className="stack-2">
             <li className="flex items-start gap-3 rounded-r3 border border-[#f4f4f5] bg-white p-3">
               <span className="mp-kpi-icon-success grid h-8 w-8 place-items-center rounded-md"><ShieldCheck className="h-4 w-4" /></span>
               <div className="min-w-0">
@@ -311,7 +312,7 @@ export function AdminDashboard({ effectiveRole, user }: { effectiveRole: string;
         </Panel>
 
         <Panel title="System status" subtitle="Infrastructure & integrations" tone="violet">
-          <ul className="space-y-2">
+          <ul className="stack-2">
             {[
               { label: 'Postgres', state: 'Healthy', tone: 'success' as Tone },
               { label: 'GraphQL API', state: 'Healthy', tone: 'success' as Tone },

@@ -2,7 +2,8 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { useMutation, useQuery } from "@apollo/client";
+import { useMutation } from "@apollo/client/react";
+import { useQuery } from "@/hooks/use-query";
 import { CheckCircle2, Search, Truck } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -55,7 +56,7 @@ export function TripsTab({ params, go }: Props) {
   );
   const flags = FLAGS.filter(([key]) => list?.flagCounts?.[key] || value("flag") === key);
   return (
-    <div className="space-y-4">
+    <div className="stack-4">
       <Choices label="Which trips" value={view} options={VIEWS.map(([key, name]) => ({ key: key as string, text: name, count: list?.counts?.[key] }))} onChange={(key) => go({ view: key === "action" ? "" : key, flag: "", page: "" })} />
       <div className="flex flex-wrap items-center gap-2">
         <label className="relative block min-w-0 flex-[1_1_14rem]">
@@ -76,7 +77,7 @@ export function TripsTab({ params, go }: Props) {
       {view === "action" && flags.length > 1 ? <Choices label="What needs doing" value={value("flag")} options={[{ key: "", text: "Everything" }, ...flags.map(([key, name, tone]) => ({ key, text: name, count: list?.flagCounts?.[key] || 0, tone }))]} onChange={(key) => go({ flag: key, page: "" })} /> : null}
       <Saved text={saved} /><Problem text={problem} />
       {error && list ? <QueryErrorBanner error={error} onRetry={() => refetch()} /> : null}
-      {!list || (loading && list.view !== view) ? <div role="status" aria-label="Loading trips" className="space-y-3"><Skeleton className="h-32 w-full rounded-xl" /><Skeleton className="h-32 w-full rounded-xl" /></div>
+      {!list || (loading && list.view !== view) ? <div role="status" aria-label="Loading trips" className="stack-3"><Skeleton className="h-32 w-full rounded-xl" /><Skeleton className="h-32 w-full rounded-xl" /></div>
         : !list.rows.length ? (
           <div className={PANEL}><EmptyState icon={view === "action" ? CheckCircle2 : Truck}
             title={filtered || value("flag") ? "No trip matches" : view === "action" ? "Nothing needs action" : view === "loading" ? "Nothing is loading" : view === "road" ? "No vehicle is out" : "No trips yet"}
@@ -84,7 +85,7 @@ export function TripsTab({ params, go }: Props) {
             action={filtered || value("flag") ? <Button variant="outline" className="h-11" onClick={clear}>Clear search and filters</Button> : <Button asChild variant="outline" className="h-11"><Link href="/dashboard/dispatch">Open the dispatch desk</Link></Button>} /></div>
         ) : (
           <>
-            <ul className="space-y-3">{list.rows.map((trip: any) => <TripCard key={trip.id} trip={trip} busy={busy.isBusy(trip.id)} onBack={() => void back(trip)} />)}</ul>
+            <ul className="stack-3">{list.rows.map((trip: any) => <TripCard key={trip.id} trip={trip} busy={busy.isBusy(trip.id)} onBack={() => void back(trip)} />)}</ul>
             {list.total > list.pageSize ? <Pager page={list.page} pageSize={list.pageSize} total={list.total} itemLabel="trips" onPageChange={(page) => { go({ page: page > 1 ? String(page) : "" }); window.scrollTo({ top: 0, behavior: "smooth" }); }} /> : null}
           </>
         )}
@@ -99,8 +100,8 @@ function TripCard({ trip, busy, onBack }: { trip: any; busy: boolean; onBack: ()
   return (
     <li className={PANEL}>
       <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3 p-4">
-        <div className="min-w-0 flex-[1_1_18rem] space-y-1.5">
-          <h2 className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-base font-semibold leading-6 text-[var(--ink)]"><Link href={tripHref(trip.id)} className="rounded-sm tracking-wide hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)]">{trip.vehicleNumber || trip.loadNumber}</Link><Tag tone={STATE[trip.state].tone}>{STATE[trip.state].text}</Tag></h2>
+        <div className="min-w-0 flex-[1_1_18rem] stack-1.5">
+          <h2 className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-base font-semibold leading-6 text-[var(--ink)]"><Link href={tripHref(trip.id)} className="rounded-sm tracking-wide hover:underline focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-[var(--focus)]">{trip.vehicleNumber || trip.loadNumber}</Link><Tag tone={STATE[trip.state].tone}>{STATE[trip.state].text}</Tag></h2>
           <p className="text-[13px] leading-5 text-[var(--ink-3)] [overflow-wrap:anywhere]">{[trip.loadNumber, trip.driverName, trip.mode === "transporter" ? trip.transporterName : "Our vehicle", when, trip.state === "road" && trip.delivered ? `${trip.delivered} of ${trip.slipCount} slips delivered` : ""].filter(Boolean).join(", ")}</p>
           <p className="text-sm leading-5 text-[var(--ink-2)] [overflow-wrap:anywhere]">{plural(trip.stops, "stop")}: {trip.customers.slice(0, 4).join(", ")}{trip.customers.length > 4 ? ` and ${trip.customers.length - 4} more` : ""}</p>
           {flags.length || trip.overKg > 0 ? <p className="flex flex-wrap gap-1.5">{flags.map((flag: any) => <Tag key={flag.key + flag.text} tone={FLAG_TONE[flag.key]}>{flag.text}</Tag>)}{trip.overKg > 0 ? <Tag tone="warning">{trip.overKg.toLocaleString("en-IN")} kg over the limit</Tag> : null}</p> : null}

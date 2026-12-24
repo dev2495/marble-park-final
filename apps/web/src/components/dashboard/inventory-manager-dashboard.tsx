@@ -1,7 +1,8 @@
 'use client';
 
 import { useMemo } from 'react';
-import { gql, useQuery } from '@apollo/client';
+import { gql } from '@/lib/gql';
+import { useQuery } from '@/hooks/use-query';
 import Link from 'next/link';
 import {
   BarChart, Bar, ResponsiveContainer, Tooltip, XAxis, YAxis, CartesianGrid, Cell,
@@ -82,7 +83,7 @@ export function InventoryManagerDashboard({ effectiveRole, user }: { effectiveRo
   const COLORS = ['#2563eb', '#059669', '#d97706', '#7c3aed', '#0ea5e9', '#db2777', '#dc2626', '#14b8a6'];
 
   return (
-    <div className="space-y-6">
+    <div className="stack-6">
       {error ? <QueryErrorBanner error={error} onRetry={() => refetch()} /> : null}
 
       <GreetingStrip

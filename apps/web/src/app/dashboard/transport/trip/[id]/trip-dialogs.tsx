@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { useMutation } from "@apollo/client";
+import { useMutation } from "@apollo/client/react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Field } from "@/components/ui/field";
@@ -45,7 +45,7 @@ export function CostsDialog({ trip, onClose, onDone }: { trip: any; onClose: () 
           try { await save({ variables: { id: trip.id, input } }); onDone("The cost of this trip is saved and shared over its slips."); } catch (caught) { setError(errorText(caught)); }
         }}>
           <DialogHeader><DialogTitle>Freight and costs</DialogTitle><DialogDescription>{trip.loadNumber}. Amounts have GST in them. Each slip takes its part, by weight when every item has one, else by the value of its goods.</DialogDescription></DialogHeader>
-          <div className="space-y-4">
+          <div className="stack-4">
             <Field label="Who pays the freight"><Select className="h-11" value={value.terms} onChange={(event) => set({ terms: event.target.value })}>{Object.entries(TERMS_TEXT).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</Select></Field>
             {value.terms === "customer_pays" ? <p className="text-sm text-[var(--ink-3)]">Nothing is added to what we have to pay.</p> : (
               <>
@@ -85,7 +85,7 @@ export function PapersDialog({ slips, onClose, onDone }: { slips: any[]; onClose
           <DialogHeader><DialogTitle>LR and e-way bill</DialogTitle><DialogDescription>Write the numbers from the papers. An e-way bill can be extended while the goods are on the way: change its last day here.</DialogDescription></DialogHeader>
           <ul className="divide-y divide-[var(--line)] border-y border-[var(--line)]">
             {slips.map((slip, index) => (
-              <li key={slip.id} className="space-y-3 py-4">
+              <li key={slip.id} className="stack-3 py-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <p className="min-w-0 text-sm font-semibold text-[var(--ink)] [overflow-wrap:anywhere]">{slip.customerName}<span className="block text-[13px] font-normal text-[var(--ink-3)]">{slip.challanNumber}</span></p>
                   {index === 0 && slips.length > 1 ? <Button type="button" variant="link" className="h-11 px-0" onClick={() => setRows(Object.fromEntries(slips.map((row) => [row.id, { ...rows[slip.id] }])))}>Same for all</Button> : null}

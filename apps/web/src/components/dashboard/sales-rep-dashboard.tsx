@@ -2,7 +2,8 @@
 import { statusLabel } from '@/lib/utils';
 
 import { useMemo } from 'react';
-import { gql, useQuery } from '@apollo/client';
+import { gql } from '@/lib/gql';
+import { useQuery } from '@/hooks/use-query';
 import Link from 'next/link';
 import {
   AreaChart, Area, ResponsiveContainer, Tooltip, XAxis, YAxis, CartesianGrid,
@@ -96,7 +97,7 @@ export function SalesRepDashboard({ effectiveRole, user }: { effectiveRole: stri
   ];
 
   return (
-    <div className="space-y-6">
+    <div className="stack-6">
       {error ? <QueryErrorBanner error={error} onRetry={() => refetch()} /> : null}
 
       <GreetingStrip
@@ -159,7 +160,7 @@ export function SalesRepDashboard({ effectiveRole, user }: { effectiveRole: stri
       <section className="grid gap-3 xl:grid-cols-[1.2fr_0.9fr]">
         <Panel title="Follow-ups for today" subtitle="Sorted by due time" tone="warning" rightAction={<Link href="/dashboard/sales" className="text-xs font-medium text-[#1d4ed8] hover:underline">Sales desk</Link>}>
           {todayFollowups.length ? (
-            <ul className="space-y-1.5">
+            <ul className="stack-1.5">
               {todayFollowups.slice(0, 7).map((f: any) => (
                 <li key={f.id} className="flex items-center justify-between gap-3 rounded-r3 border border-[#f4f4f5] bg-white px-3 py-2">
                   <div className="min-w-0">
@@ -177,7 +178,7 @@ export function SalesRepDashboard({ effectiveRole, user }: { effectiveRole: stri
 
         <Panel title="My pipeline stages" subtitle={`${leads.length} open leads`} tone="violet" rightAction={<Link href="/dashboard/leads" className="text-xs font-medium text-[#1d4ed8] hover:underline">Pipeline</Link>}>
           {stageCounts.length ? (
-            <ul className="space-y-1.5">
+            <ul className="stack-1.5">
               {stageCounts.map((s) => (
                 <li key={s.stage} className="flex items-center justify-between rounded-r3 px-3 py-1.5 hover:bg-[#fafafa]">
                   <span className="text-sm text-[#27272a]">{s.stage}</span>

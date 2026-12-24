@@ -1,6 +1,8 @@
 'use client';
 
-import { gql, useMutation, useQuery } from '@apollo/client';
+import { gql } from '@/lib/gql';
+import { useMutation } from '@apollo/client/react';
+import { useQuery } from '@/hooks/use-query';
 import { Clock3, ShieldCheck } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
@@ -224,7 +226,7 @@ export function SessionTimeoutGuard() {
 
   return (
     <div className="fixed inset-0 z-[100] grid place-items-center p-4" >
-      <div aria-hidden="true" className="mp-overlay absolute inset-0 bg-[rgba(15,16,22,0.5)] backdrop-blur-sm" />
+      <div aria-hidden="true" className="mp-overlay absolute inset-0 bg-[rgba(15,16,22,0.5)] backdrop-blur-xs" />
       <div ref={warningRef} role="alertdialog" aria-modal="true" aria-labelledby="session-warning-title" aria-describedby="session-warning-description" className="mp-dialog-panel relative w-full max-w-md rounded-r6 border border-[var(--line)] bg-[var(--surface)] p-6 shadow-[var(--sh-xl)] sm:p-7">
         <p className="sr-only" aria-live="polite" aria-atomic="true">{announcement}</p>
         <div className="flex items-start gap-4">

@@ -4,7 +4,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { isStone } from '@/lib/stone';
 import { createPortal } from 'react-dom';
 import Link from 'next/link';
-import { useQuery, gql } from '@apollo/client';
+import { gql } from '@/lib/gql';
+import { useQuery } from '@/hooks/use-query';
 import { motion, AnimatePresence, useReducedMotion } from 'framer-motion';
 import { ChevronLeft, ChevronRight, FileText, Link2, PackageSearch, Search, X } from 'lucide-react';
 import { Input } from '@/components/ui/input';
@@ -139,7 +140,7 @@ function SkeletonCard() {
   return (
     <li className="overflow-hidden rounded-r4 border border-[var(--line)] bg-[var(--surface)]" aria-hidden="true">
       <div className="aspect-[4/3] animate-pulse bg-[var(--bg-soft)] motion-reduce:animate-none" />
-      <div className="space-y-2 p-4">
+      <div className="stack-2 p-4">
         <div className="h-3 w-1/3 animate-pulse rounded bg-[var(--bg-soft)] motion-reduce:animate-none" />
         <div className="h-5 w-4/5 animate-pulse rounded bg-[var(--bg-soft)] motion-reduce:animate-none" />
         <div className="h-3 w-1/2 animate-pulse rounded bg-[var(--bg-soft)] motion-reduce:animate-none" />
@@ -191,7 +192,7 @@ function ProductDialog({ product, onClose, onOpen, picked, canPick, onTogglePick
 
   return createPortal(
     <motion.div
-      className="fixed inset-0 z-[9999] grid place-items-center bg-black/60 p-3 backdrop-blur-sm sm:p-6"
+      className="fixed inset-0 z-[9999] grid place-items-center bg-black/60 p-3 backdrop-blur-xs sm:p-6"
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
@@ -209,7 +210,7 @@ function ProductDialog({ product, onClose, onOpen, picked, canPick, onTogglePick
         transition={{ duration: 0.3, ease: [0.2, 0.7, 0.2, 1] }}
         className="relative max-h-full w-full max-w-6xl overflow-y-auto rounded-r5 border border-[var(--line)] bg-[var(--surface)] shadow-2xl"
       >
-        <div className="sticky top-0 z-30 flex items-center justify-between gap-3 border-b border-[var(--line)] bg-[var(--surface)]/95 px-4 py-3 backdrop-blur">
+        <div className="sticky top-0 z-30 flex items-center justify-between gap-3 border-b border-[var(--line)] bg-[var(--surface)]/95 px-4 py-3 backdrop-blur-sm">
           <p className="min-w-0 truncate text-sm text-[var(--ink-3)]">{product.category}{product.brand ? ` › ${product.brand}` : ''}</p>
           <button ref={closeRef} type="button" onClick={onClose} aria-label="Close product" className="grid h-11 w-11 shrink-0 place-items-center rounded-full border border-[var(--line)] hover:bg-[var(--bg-soft)]">
             <X className="h-5 w-5" />
@@ -217,7 +218,7 @@ function ProductDialog({ product, onClose, onOpen, picked, canPick, onTogglePick
         </div>
 
         <div className="grid gap-6 p-4 sm:p-6 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]">
-          <div className="min-w-0 space-y-3">
+          <div className="min-w-0 stack-3">
             <div className="relative overflow-hidden rounded-r4 bg-[var(--bg-soft)]">
               <AnimatePresence mode="wait" initial={false}>
                 <motion.div key={photos[photo] || 'none'} initial={reduceMotion ? false : { opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.2 }}>
@@ -226,8 +227,8 @@ function ProductDialog({ product, onClose, onOpen, picked, canPick, onTogglePick
               </AnimatePresence>
               {photos.length > 1 ? (
                 <>
-                  <button type="button" onClick={() => setPhoto((i) => (i + photos.length - 1) % photos.length)} aria-label="Previous photo" className="absolute left-3 top-1/2 z-30 grid h-11 w-11 -translate-y-1/2 place-items-center rounded-full bg-[var(--surface)]/90 shadow"><ChevronLeft className="h-5 w-5" /></button>
-                  <button type="button" onClick={() => setPhoto((i) => (i + 1) % photos.length)} aria-label="Next photo" className="absolute right-3 top-1/2 z-30 grid h-11 w-11 -translate-y-1/2 place-items-center rounded-full bg-[var(--surface)]/90 shadow"><ChevronRight className="h-5 w-5" /></button>
+                  <button type="button" onClick={() => setPhoto((i) => (i + photos.length - 1) % photos.length)} aria-label="Previous photo" className="absolute left-3 top-1/2 z-30 grid h-11 w-11 -translate-y-1/2 place-items-center rounded-full bg-[var(--surface)]/90 shadow-sm"><ChevronLeft className="h-5 w-5" /></button>
+                  <button type="button" onClick={() => setPhoto((i) => (i + 1) % photos.length)} aria-label="Next photo" className="absolute right-3 top-1/2 z-30 grid h-11 w-11 -translate-y-1/2 place-items-center rounded-full bg-[var(--surface)]/90 shadow-sm"><ChevronRight className="h-5 w-5" /></button>
                 </>
               ) : null}
             </div>
@@ -243,7 +244,7 @@ function ProductDialog({ product, onClose, onOpen, picked, canPick, onTogglePick
             {!photos.length ? <p className="text-sm text-[var(--ink-4)]">No photo yet.{isTile ? ' Add one to the design in Tile Master → Images.' : ' Add one in Product Master.'}</p> : null}
           </div>
 
-          <div className="min-w-0 space-y-5">
+          <div className="min-w-0 stack-5">
             <div>
               <p className="text-xs font-semibold uppercase tracking-wider text-[var(--brand-700)]">{product.brand || 'No brand'}</p>
               <h2 id="catalogue-product-title" className="mt-1 font-display text-3xl font-semibold leading-tight text-[var(--ink)] sm:text-4xl">{name}</h2>
@@ -372,7 +373,7 @@ export default function ProductsPage() {
   }, []);
 
   return (
-    <div className="space-y-5 pb-10">
+    <div className="stack-5 pb-10">
       {compositeError ? <QueryErrorBanner error={compositeError} onRetry={() => refetch()} /> : null}
 
       <header className="mp-page-header">
@@ -389,7 +390,7 @@ export default function ProductsPage() {
         </div>
       </header>
 
-      <section aria-label="Search and filters" className="sticky top-2 z-20 space-y-3 rounded-r4 border border-[var(--line)] bg-[var(--surface)]/95 p-3 shadow-sm-soft backdrop-blur">
+      <section aria-label="Search and filters" className="sticky top-2 z-20 stack-3 rounded-r4 border border-[var(--line)] bg-[var(--surface)]/95 p-3 shadow-sm-soft backdrop-blur-sm">
         <div className="relative">
           <Search size={18} className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-[var(--ink-4)]" aria-hidden="true" />
           <label htmlFor="catalogue-search" className="sr-only">Search the catalogue</label>

@@ -5,7 +5,10 @@ import { useMemo, useRef, useState } from "react";
 import { useBusyAction } from "@/hooks/use-busy-action";
 import { useUnsavedChanges } from "@/hooks/use-unsaved-changes";
 import { Skeleton } from "@/components/ui/skeleton";
-import { gql, useLazyQuery, useMutation, useQuery } from "@apollo/client";
+import { gql } from "@/lib/gql";
+import { useMutation } from "@apollo/client/react";
+import { useQuery } from "@/hooks/use-query";
+import { useLazyQuery } from "@/hooks/use-lazy-query";
 import {
   ArrowRight,
   Boxes,
@@ -35,6 +38,7 @@ import { hasImage, isInheritedFromDesign, mediaUrls, thumbnailUrl, toMedia } fro
 import { uploadCompressedImage } from "@/lib/image-upload";
 import { TileImageStudio } from "./image-studio";
 import { ReasonPicker } from "@/components/reasons/reason-picker";
+import { serverMessage } from '@/lib/server-errors';
 
 const WORKSPACE = gql`
   query TileWorkspace(
@@ -415,7 +419,7 @@ export default function TileWorkspacePage() {
       setVariant((current: any) => ({ ...current, media: response.data?.setTileVariantMedia?.media || {} }));
       await refetch();
     } catch (err: any) {
-      setVariantImageError(err?.graphQLErrors?.[0]?.message || err?.message || "Photo update failed");
+      setVariantImageError(serverMessage(err, "Photo update failed"));
     } finally {
       setVariantImageBusy(false);
     }
@@ -506,7 +510,7 @@ export default function TileWorkspacePage() {
       }
       setDesign({ ...design, images: urls, thumbs });
     } catch (err: any) {
-      setImageError(err?.graphQLErrors?.[0]?.message || err?.message || "Image upload failed");
+      setImageError(serverMessage(err, "Image upload failed"));
     } finally {
       setUploading(false);
     }
@@ -781,7 +785,7 @@ export default function TileWorkspacePage() {
   }
 
   return (
-    <div className="space-y-5 pb-10">
+    <div className="stack-5 pb-10">
       {errors.map((item: any, index) => (
         <QueryErrorBanner key={index} error={item} onRetry={index === 0 ? () => void refetch() : undefined} />
       ))}
@@ -1285,7 +1289,7 @@ export default function TileWorkspacePage() {
                 <RotateCcw className="h-4 w-4" />
               </Button>
             </div>
-            <div className="mt-4 space-y-3">
+            <div className="mt-4 stack-3">
               <label className="block text-xs font-semibold text-[var(--ink-4)]">
                 Permanent design code
                 <Input
@@ -1422,7 +1426,7 @@ export default function TileWorkspacePage() {
                   type="button"
                   onClick={() => editDesign(row)}
                   aria-label={`Edit ${row.designCode}`}
-                  className="grid h-16 w-16 place-items-center overflow-hidden rounded-lg bg-[var(--bg-soft)] outline-none ring-offset-2 focus-visible:ring-2 focus-visible:ring-[#a3312d]"
+                  className="grid h-16 w-16 place-items-center overflow-hidden rounded-lg bg-[var(--bg-soft)] outline-hidden ring-offset-2 focus-visible:ring-2 focus-visible:ring-[#a3312d]"
                 >
                   {imageOf(row) ? (
                     <img
@@ -1435,7 +1439,7 @@ export default function TileWorkspacePage() {
                   )}
                 </button>
                 <div className="min-w-0">
-                  <button type="button" onClick={() => editDesign(row)} className="max-w-full text-left outline-none focus-visible:underline">
+                  <button type="button" onClick={() => editDesign(row)} className="max-w-full text-left outline-hidden focus-visible:underline">
                   <p className="truncate font-semibold">
                     {row.designCode} · {row.name}
                   </p>
@@ -1485,7 +1489,7 @@ export default function TileWorkspacePage() {
               );
             })}
             {loading && !designs.length ? (
-              <div className="space-y-2 p-4" aria-busy="true"><Skeleton className="h-16 w-full" /><Skeleton className="h-16 w-full" /><Skeleton className="h-16 w-full" /></div>
+              <div className="stack-2 p-4" aria-busy="true"><Skeleton className="h-16 w-full" /><Skeleton className="h-16 w-full" /><Skeleton className="h-16 w-full" /></div>
             ) : null}
             {!loading && !error && !designs.length ? (
               <div className="grid min-h-52 place-items-center p-8 text-center">
@@ -1561,7 +1565,7 @@ export default function TileWorkspacePage() {
                 </div>
               </div>
             ) : null}
-            <div className="mt-4 space-y-3">
+            <div className="mt-4 stack-3">
               <label className="block text-xs font-semibold text-[var(--ink-4)]">
                 Design
                 <SearchableSelect
@@ -1751,7 +1755,7 @@ export default function TileWorkspacePage() {
                 </label>
                 <label className="block text-xs font-semibold text-[var(--ink-4)]">MRP source<select className="mt-1 h-10 w-full rounded-md border border-[var(--line)] bg-white px-2" value={variant.mrpSource} onChange={(e) => setVariant({ ...variant, mrpSource: e.target.value })}><option value="MANUAL">Verified manually</option><option value="PACKAGE">Printed package</option><option value="BRAND_LIST">Brand price list</option></select></label>
                 <label className="block text-xs font-semibold text-[var(--ink-4)]">Effective from<Input className="mt-1" type="date" value={variant.pricingEffectiveFrom} onChange={(e) => setVariant({ ...variant, pricingEffectiveFrom: e.target.value })}/></label>
-                {variant.id && (variant.originalPriceUom !== variant.priceUom || (variant.originalMrp !== "" && Math.abs(Number(variant.defaultMrpInclusive) - Number(variant.originalMrp)) > 0.0001)) ? <div className="space-y-1.5 sm:col-span-2"><ReasonPicker key={variant.id} use="price_change" label="Why is the price or unit changing?" onChange={(mrpChangeReason) => setVariant((current: any) => ({ ...current, mrpChangeReason }))} /><p className="text-[13px] leading-5 text-[var(--ink-4)]">Kept with the old and new price in this tile's price history.</p></div> : null}
+                {variant.id && (variant.originalPriceUom !== variant.priceUom || (variant.originalMrp !== "" && Math.abs(Number(variant.defaultMrpInclusive) - Number(variant.originalMrp)) > 0.0001)) ? <div className="stack-1.5 sm:col-span-2"><ReasonPicker key={variant.id} use="price_change" label="Why is the price or unit changing?" onChange={(mrpChangeReason) => setVariant((current: any) => ({ ...current, mrpChangeReason }))} /><p className="text-[13px] leading-5 text-[var(--ink-4)]">Kept with the old and new price in this tile's price history.</p></div> : null}
                 </div>
               </div>
               <label className="block text-xs font-semibold text-[var(--ink-4)]">
@@ -1823,7 +1827,7 @@ export default function TileWorkspacePage() {
               </button>
             ))}
             {loading && !variants.length ? (
-              <div className="space-y-2 p-4" aria-busy="true"><Skeleton className="h-16 w-full" /><Skeleton className="h-16 w-full" /><Skeleton className="h-16 w-full" /></div>
+              <div className="stack-2 p-4" aria-busy="true"><Skeleton className="h-16 w-full" /><Skeleton className="h-16 w-full" /><Skeleton className="h-16 w-full" /></div>
             ) : null}
             {!loading && !error && !variants.length ? (
               <Empty text="No matching tile variants." />

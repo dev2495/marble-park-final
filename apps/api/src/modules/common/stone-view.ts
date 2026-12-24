@@ -1,5 +1,5 @@
 import { BadRequestException } from '@nestjs/common';
-import { baseUnit, isAreaStock, stockFactor } from './stock-units';
+import { baseUnit, isAreaStock } from './stock-units';
 import { AREA_PARTS, areaText } from '@marble-park/pricing-contract/box-quantity';
 import { stoneArea, type Slab } from './stone';
 

@@ -1,13 +1,13 @@
 import { randomBytes } from 'node:crypto';
 import { createRequire } from 'node:module';
+import { createPrismaClient } from './lib/prisma-client.cjs';
 
 const require = createRequire(import.meta.url);
-const { PrismaClient } = require('@prisma/client');
 const { ulid } = require('ulid');
 
 const email = String(process.env.PASSWORD_RESET_EMAIL || '').trim().toLowerCase();
 const origin = String(process.env.APP_ORIGIN || '').trim().replace(/\/$/, '');
-const prisma = new PrismaClient();
+const prisma = createPrismaClient();
 
 async function main() {
   if (!email || !origin) throw new Error('PASSWORD_RESET_EMAIL and APP_ORIGIN are required');

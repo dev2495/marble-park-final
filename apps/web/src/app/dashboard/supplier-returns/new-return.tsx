@@ -1,7 +1,9 @@
 'use client';
 
 import { useMemo, useState } from 'react';
-import { gql, useMutation, useQuery } from '@apollo/client';
+import { gql } from '@/lib/gql';
+import { useMutation } from '@apollo/client/react';
+import { useQuery } from '@/hooks/use-query';
 import { Search, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -13,6 +15,7 @@ import { useBusyAction } from '@/hooks/use-busy-action';
 import { useDebouncedValue } from '@/hooks/use-debounced-value';
 import { isStone, stockInput, stockQty, tooPrecise } from '@/lib/stone';
 import { cn } from '@/lib/utils';
+import { serverMessage } from '@/lib/server-errors';
 
 const CHOICES = gql`query SupplierReturnChoices($from: String!, $search: String, $goodsReceiptId: String, $lotId: String) { supplierReturnChoices(from: $from, search: $search, goodsReceiptId: $goodsReceiptId, lotId: $lotId, take: 40) }`;
 const VENDORS = gql`query SupplierReturnVendors { vendors(status: "active", take: 500) }`;
@@ -23,7 +26,7 @@ const FROM = [['damaged', 'Damaged stock'], ['receipt', 'A goods receipt'], ['cu
 const BUCKET: Record<string, string> = { available: 'Good stock', damaged: 'Damaged', hold: 'On hold' };
 type Line = { row: any; takenFrom: string; quantity: string };
 export const newKey = () => globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random()}`;
-export const errorText = (caught: any) => caught?.graphQLErrors?.[0]?.message || caught?.message || 'Could not save. Try again.';
+export const errorText = (caught: any) => serverMessage(caught, 'Could not save. Try again.');
 export const quantityProblem = (value: string, product: any, most: number) => {
   const number = Number(value);
   if (!(number > 0)) return 'Enter how much.';
@@ -85,9 +88,9 @@ export function NewReturn({ start, onClose, onDone }: { start: Start; onClose: (
   return (
     <Dialog open onOpenChange={(open) => { if (!open && !busy.busyKey && (!chosen.length || window.confirm('Close without saving this return?'))) onClose(); }} dismissOnOverlay={false}>
       <DialogContent showClose className="max-w-3xl">
-        <form noValidate onSubmit={(event) => { event.preventDefault(); void submit(); }} className="space-y-5">
+        <form noValidate onSubmit={(event) => { event.preventDefault(); void submit(); }} className="stack-5">
           <DialogHeader><DialogTitle>Send goods back</DialogTitle><DialogDescription>First set the goods aside, so nobody sells them. You send them when the vehicle is here.</DialogDescription></DialogHeader>
-          <fieldset className="space-y-3">
+          <fieldset className="stack-3">
             <legend className="mp-field-label">Where are the goods from?</legend>
             <div className="flex flex-wrap gap-2">
               {FROM.map(([value, label]) => (
@@ -114,7 +117,7 @@ export function NewReturn({ start, onClose, onDone }: { start: Start; onClose: (
             </ul>
           </fieldset>
           {chosen.length ? (
-            <section aria-label="Goods to send back" className="space-y-3">
+            <section aria-label="Goods to send back" className="stack-3">
               <h3 className="text-sm font-semibold text-[var(--ink)]">Going back</h3>
               {chosen.map((line) => {
                 const wrong = asked || line.quantity ? quantityProblem(line.quantity, line.row.product, Number(line.row[line.takenFrom])) : '';
@@ -130,7 +133,7 @@ export function NewReturn({ start, onClose, onDone }: { start: Start; onClose: (
             </section>
           ) : null}
           <div className="grid gap-4 sm:grid-cols-2">
-            <div className="space-y-1.5"><p className="mp-field-label">Supplier</p>
+            <div className="stack-1.5"><p className="mp-field-label">Supplier</p>
               <SearchableSelect value={vendorId} onValueChange={(value) => { setVendorId(value); setError(''); }} options={vendors.map((row) => ({ value: row.id, label: row.name }))} placeholder={nameOnly || 'Choose the supplier'} searchPlaceholder="Search supplier" />
               {otherSupplier.length ? <p className="text-[13px] font-medium text-[var(--warning-fg)]">{otherSupplier[0].row.product?.name} came from {otherSupplier[0].row.vendorName}. Check the supplier.</p> : null}
             </div>

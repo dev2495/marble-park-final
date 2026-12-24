@@ -43,7 +43,9 @@ import { stripSecrets } from './modules/common/public-user';
 /** A Prisma client error (unique key, foreign key, timeout ...) rather than a message meant for staff. */
 export function isDatabaseError(error: any) {
   const name = String(error?.name || error?.constructor?.name || '');
-  return name.startsWith('PrismaClient');
+  // The database driver's own errors reach us unwrapped when a transaction starts or ends.
+  return /^(PrismaClient|DriverAdapter)/.test(name)
+    || /^(timeout exceeded when trying to connect|Connection terminated)/.test(String(error?.message || ''));
 }
 
 @Module({

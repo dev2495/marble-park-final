@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
-import { PrismaClient } from '@prisma/client';
+import { createPrismaClient } from './lib/prisma-client.cjs';
 import { cleanupE2eRecords } from './lib/cleanup-e2e-records.mjs';
 import { createApiClient } from './lib/api-client.mjs';
 
@@ -23,7 +23,7 @@ if (EMAIL !== 'tile-rate-owner@local.test' || !PASSWORD) {
   throw new Error('Set the isolated tile-rate owner credentials in TEST_EMAIL and TEST_PASSWORD.');
 }
 
-const prisma = new PrismaClient();
+const prisma = createPrismaClient();
 const suffix = `${Date.now().toString(36)}${randomBytes(3).toString('hex')}`.toUpperCase();
 const created = { productIds: [], customerIds: [], quoteIds: [], leadIds: [], brandIds: [], labelJobIds: [], labelRunIds: [] };
 const near = (actual, expected, message, tolerance = 0.02) => assert.ok(

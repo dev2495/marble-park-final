@@ -1,6 +1,8 @@
 'use client';
 
-import { gql, useMutation, useQuery } from '@apollo/client';
+import { gql } from '@/lib/gql';
+import { useMutation } from '@apollo/client/react';
+import { useQuery } from '@/hooks/use-query';
 import { useParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { useEffect, useMemo, useState } from 'react';
@@ -207,7 +209,7 @@ export default function LeadDetailPage() {
 
   const mutationError = createError || reviseError || generateError || submitError || cancelError || requestError || pickUpError || releaseError;
 
-  if (loading && !lead) return <div role="status" aria-label="Loading lead" className="space-y-4"><Skeleton className="h-24 w-full" /><Skeleton className="h-40 w-full" /><Skeleton className="h-64 w-full" /></div>;
+  if (loading && !lead) return <div role="status" aria-label="Loading lead" className="stack-4"><Skeleton className="h-24 w-full" /><Skeleton className="h-40 w-full" /><Skeleton className="h-64 w-full" /></div>;
   if (error && !lead) return <div className="p-6"><QueryErrorBanner error={error} onRetry={() => refetch()} /></div>;
   if (!lead) return <EmptyState title="This lead was not found" description="It may have been removed, or the link is old." action={<Button asChild variant="outline"><Link href="/dashboard/leads">Back to leads</Link></Button>} />;
 
@@ -232,13 +234,13 @@ export default function LeadDetailPage() {
   });
 
   return (
-    <div className="space-y-5 pb-12">
+    <div className="stack-5 pb-12">
       {error ? <QueryErrorBanner error={error} onRetry={() => refetch()} /> : null}
       {mutationError ? <QueryErrorBanner error={mutationError} /> : null}
       {notice ? <div role="status" className="rounded-r4 border border-[var(--info)]/25 bg-[var(--info-bg)] px-4 py-2.5 text-sm font-medium text-[var(--info)]">{notice}</div> : null}
 
       {/* Sticky hero — customer + project + state + actions */}
-      <section className="sticky top-[64px] z-10 -mx-4 lg:-mx-8 border-b border-[var(--line)] bg-[var(--surface)]/95 px-4 py-4 backdrop-blur lg:px-8">
+      <section className="sticky top-[64px] z-10 -mx-4 lg:-mx-8 border-b border-[var(--line)] bg-[var(--surface)]/95 px-4 py-4 backdrop-blur-sm lg:px-8">
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-start gap-3 min-w-0">
             <Link href="/dashboard/leads" aria-label="Back to leads" className="mt-1 inline-flex h-11 w-11 shrink-0 sm:h-9 sm:w-9 items-center justify-center rounded-md border border-[var(--line)] bg-[var(--surface)] text-[var(--ink-3)] hover:bg-[var(--bg-soft)]">
@@ -333,7 +335,7 @@ export default function LeadDetailPage() {
       {chains.length ? (
         <section className="rounded-r5 border border-[var(--line)] bg-[var(--surface)] p-4 shadow-sm-soft">
           <h2 className="text-xs font-bold uppercase tracking-widest text-[var(--ink-3)]">Quote versions</h2>
-          <div className="mt-3 space-y-3">
+          <div className="mt-3 stack-3">
             {chains.map((chain: any) => (
               <QuoteChainCard key={chain.headQuoteId} chain={chain} onRevise={(qid) => router.push(`/dashboard/quotes/${qid}`)} revising={revising} />
             ))}
@@ -350,7 +352,7 @@ export default function LeadDetailPage() {
 
         <div className="mt-4 relative">
           <div aria-hidden className="pointer-events-none absolute left-[12px] top-0 bottom-0 hidden w-px bg-[var(--line)] sm:block" />
-          <ul className="space-y-3">
+          <ul className="stack-3">
             {entries.length === 0 ? (
               <li className="rounded-r4 border border-dashed border-[var(--line)] p-6 text-center text-sm text-[var(--ink-4)]">No activity yet on this lead.</li>
             ) : null}
@@ -469,7 +471,7 @@ function QuoteChainCard({ chain, onRevise, revising }: { chain: any; onRevise: (
         </button>
       ) : null}
       {expanded ? (
-        <ul className="mt-2 space-y-1.5">
+        <ul className="mt-2 stack-1.5">
           {olderVersions.map((v: any) => (
             <li key={v.id} className="flex items-center justify-between gap-2 rounded-r3 border border-dashed border-[var(--line)] bg-[var(--surface)] px-3 py-1.5">
               <Link href={`/dashboard/quotes/${v.id}`} className="text-xs font-semibold text-[var(--ink-3)] line-through hover:no-underline hover:text-[var(--brand-700)]">

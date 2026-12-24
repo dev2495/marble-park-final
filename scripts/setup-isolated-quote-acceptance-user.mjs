@@ -1,5 +1,5 @@
 import bcrypt from 'bcrypt';
-import { PrismaClient } from '@prisma/client';
+import { createPrismaClient } from './lib/prisma-client.cjs';
 
 if (process.env.ALLOW_MUTATING_ACCEPTANCE !== 'true') {
   throw new Error('Refusing to provision a test identity outside an isolated acceptance database.');
@@ -11,7 +11,7 @@ if (!email.endsWith('@marblepark.test') || password.length < 16) {
   throw new Error('A .test email and a generated password of at least 16 characters are required.');
 }
 
-const prisma = new PrismaClient();
+const prisma = createPrismaClient();
 try {
   const passwordHash = await bcrypt.hash(password, 12);
   const existing = await prisma.user.findUnique({ where: { email } });

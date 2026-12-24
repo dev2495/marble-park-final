@@ -1,7 +1,9 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { gql, useMutation, useQuery } from '@apollo/client';
+import { gql } from '@/lib/gql';
+import { useMutation } from '@apollo/client/react';
+import { useQuery } from '@/hooks/use-query';
 import { Building2, Check, Lock, Plus, UserRound } from 'lucide-react';
 import { documentParty, gstinStateCode, normalizeBillTo, STATE_CODES, type BillToParty } from '@marble-park/pricing-contract/document-party';
 import { Button } from '@/components/ui/button';
@@ -159,8 +161,8 @@ export function BillToPicker({ customer, value, onChange, disabled = false, lock
       ) : null}
 
       {open && !locked ? (
-        <div className="mt-3 space-y-2 border-t border-[var(--line)] pt-3">
-          <ul className="space-y-1" role="listbox" aria-label="Billing names">
+        <div className="mt-3 stack-2 border-t border-[var(--line)] pt-3">
+          <ul className="stack-1" role="listbox" aria-label="Billing names">
             <li>
               <button type="button" role="option" aria-selected={!otherName} onClick={() => pick(null)} className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-sm hover:bg-[var(--bg-soft)]">
                 <UserRound className="h-4 w-4 shrink-0 text-[var(--ink-4)]" />

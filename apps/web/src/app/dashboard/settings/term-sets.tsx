@@ -25,7 +25,7 @@ export function TermSets({ value, onChange, shopTerms }: { value: TermSet[]; onC
                 <label className="min-w-0 flex-1 text-xs font-semibold text-[var(--ink-3)]">Name<Input className="mt-1 h-11" value={set.name} maxLength={60} placeholder="e.g. Granite and stone" onChange={(event) => change(index, { name: event.target.value })} /></label>
                 <Button type="button" variant="outline" size="icon" className="h-11 w-11 shrink-0" aria-label={`Remove ${set.name || 'these terms'}`} onClick={() => onChange(value.filter((_, at) => at !== index))}><Trash2 className="h-4 w-4" /></Button>
               </div>
-              <label className="mt-3 block text-xs font-semibold text-[var(--ink-3)]">Terms<textarea value={set.text} onChange={(event) => change(index, { text: event.target.value })} className="mt-1 min-h-32 w-full rounded-md border border-[var(--line)] bg-[var(--surface)] px-3 py-2 text-sm font-normal leading-6 text-[var(--ink)] outline-none focus:border-[var(--brand-400)]" /></label>
+              <label className="mt-3 block text-xs font-semibold text-[var(--ink-3)]">Terms<textarea value={set.text} onChange={(event) => change(index, { text: event.target.value })} className="mt-1 min-h-32 w-full rounded-md border border-[var(--line)] bg-[var(--surface)] px-3 py-2 text-sm font-normal leading-6 text-[var(--ink)] outline-hidden focus:border-[var(--brand-400)]" /></label>
             </li>
           ))}
         </ul>

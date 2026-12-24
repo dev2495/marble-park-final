@@ -1,4 +1,4 @@
-import { PrismaClient } from '@prisma/client';
+import { createPrismaClient } from './lib/prisma-client.cjs';
 import { writeFile } from 'node:fs/promises';
 import { cleanupE2eRecords } from './lib/cleanup-e2e-records.mjs';
 import { createApiClient } from './lib/api-client.mjs';
@@ -11,7 +11,7 @@ const API = process.env.API_URL || 'http://127.0.0.1:4100/graphql';
 const APP_URL = process.env.APP_URL || 'http://127.0.0.1:3100';
 const TEST_EMAIL = process.env.TEST_EMAIL || '';
 const TEST_PASSWORD = process.env.TEST_PASSWORD || '';
-const prisma = new PrismaClient();
+const prisma = createPrismaClient();
 const cleanup = { productIds: [], customerIds: [], quoteIds: [], leadIds: [] };
 const designIds = [];
 let acceptanceSizeId = '';

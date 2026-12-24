@@ -3,7 +3,9 @@
 // Users, roles and per-user rights.
 // A role gives a person their default rights. For any single right you can
 // keep the role default, allow it, or deny it for that one person.
-import { gql, useMutation, useQuery } from '@apollo/client';
+import { gql } from '@/lib/gql';
+import { useMutation } from '@apollo/client/react';
+import { useQuery } from '@/hooks/use-query';
 import { Fragment, useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react';
 import { AlertTriangle, Check, Copy, KeyRound, Minus, Search, ShieldCheck, Trash2, UserCheck, UserPlus, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -65,7 +67,7 @@ function effectiveFor(catalog: Catalog | undefined, role: string, overrides: Ove
 function Field({ label, children, className = '' }: { label: string; children: ReactNode; className?: string }) {
   return <label className={cn('flex flex-col gap-1.5', className)}><span className="text-[11px] font-semibold uppercase tracking-[0.12em] text-[var(--ink-4)]">{label}</span>{children}</label>;
 }
-const selectClass = 'h-10 w-full rounded-md border border-[var(--line)] bg-[var(--surface)] px-3 text-sm font-semibold text-[var(--ink)] outline-none focus:border-[var(--brand-400)] focus:ring-2 focus:ring-[var(--ring)]';
+const selectClass = 'h-10 w-full rounded-md border border-[var(--line)] bg-[var(--surface)] px-3 text-sm font-semibold text-[var(--ink)] outline-hidden focus:border-[var(--brand-400)] focus:ring-2 focus:ring-[var(--ring)]';
 
 function RightsEditor({ catalog, role, value, onChange }: { catalog?: Catalog; role: string; value: Overrides; onChange: (next: Overrides) => void }) {
   const [search, setSearch] = useState('');
@@ -275,7 +277,7 @@ export default function UsersPage() {
   const selectedCounts = overrideCounts(editForm.permissionOverrides);
 
   return (
-    <div className="space-y-4 pb-10">
+    <div className="stack-4 pb-10">
       <header className="mp-page-header">
         <div className="min-w-0 flex-1">
           <p className="mp-eyebrow">Staff accounts</p>
@@ -283,7 +285,7 @@ export default function UsersPage() {
           <p className="mp-page-sub">{activeCount} active · {users.length - activeCount} disabled · {overrideUsers} with personal overrides</p>
         </div>
         <div className="flex gap-1 rounded-lg bg-[var(--bg-soft)] p-1">
-          {([['team', 'Team'], ['matrix', 'Role matrix']] as const).map(([value, label]) => <button key={value} type="button" onClick={() => setTab(value)} aria-pressed={tab === value} className={cn('rounded-md px-3 py-1.5 text-sm font-semibold', tab === value ? 'bg-[var(--surface)] text-[var(--ink)] shadow-sm' : 'text-[var(--ink-3)]')}>{label}</button>)}
+          {([['team', 'Team'], ['matrix', 'Role matrix']] as const).map(([value, label]) => <button key={value} type="button" onClick={() => setTab(value)} aria-pressed={tab === value} className={cn('rounded-md px-3 py-1.5 text-sm font-semibold', tab === value ? 'bg-[var(--surface)] text-[var(--ink)] shadow-xs' : 'text-[var(--ink-3)]')}>{label}</button>)}
         </div>
         <Button type="button" onClick={() => { setAdding(true); setTab('team'); }}><UserPlus className="mr-2 h-4 w-4" />Add user</Button>
       </header>
@@ -297,7 +299,7 @@ export default function UsersPage() {
       {tab === 'matrix' ? <RoleMatrix catalog={catalog} users={users} /> : null}
 
       {tab === 'team' && adding ? (
-        <form onSubmit={submitCreate} className="mp-panel space-y-4 p-5">
+        <form onSubmit={submitCreate} className="mp-panel stack-4 p-5">
           <div className="flex items-center gap-3"><div className="grid h-10 w-10 place-items-center rounded-r3 bg-[var(--brand-50)] text-[var(--brand-700)]"><UserPlus className="h-5 w-5" /></div><div className="flex-1"><h2 className="text-lg font-semibold text-[var(--ink)]">Add user</h2><p className="text-sm text-[var(--ink-4)]">Pick a role, then adjust single rights if this person needs something different.</p></div><button type="button" aria-label="Close" onClick={() => setAdding(false)} className="rounded-md p-1.5 text-[var(--ink-4)] hover:bg-[var(--bg-soft)]"><X className="h-4 w-4" /></button></div>
           <div className="grid gap-4 md:grid-cols-4">
             <Field label="Full name"><Input required value={createForm.name} onChange={(event) => setCreateForm({ ...createForm, name: event.target.value })} /></Field>
@@ -317,11 +319,11 @@ export default function UsersPage() {
       {tab === 'team' ? (
         <section className="grid gap-4 lg:grid-cols-[20rem_minmax(0,1fr)]">
           <div className="mp-panel flex max-h-[calc(100vh-12rem)] flex-col overflow-hidden">
-            <div className="space-y-2 border-b border-[var(--line)] p-3">
+            <div className="stack-2 border-b border-[var(--line)] p-3">
               <div className="relative"><Search className="pointer-events-none absolute left-2.5 top-2.5 h-4 w-4 text-[var(--ink-4)]" /><Input aria-label="Search users" value={userSearch} onChange={(event) => setUserSearch(event.target.value)} placeholder="Search name, email, phone" className="pl-8" /></div>
               <select aria-label="Filter by role" value={roleFilter} onChange={(event) => setRoleFilter(event.target.value)} className={cn(selectClass, 'h-9 text-xs')}><option value="all">All roles</option>{ROLES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select>
             </div>
-            <div className="flex-1 space-y-1 overflow-y-auto p-2">
+            <div className="flex-1 stack-1 overflow-y-auto p-2">
               {loading && !users.length ? <p className="p-6 text-center text-sm text-[var(--ink-4)]">Loading users…</p> : null}
               {visibleUsers.map((user) => {
                 const counts = overrideCounts(user.permissionOverrides);
@@ -341,7 +343,7 @@ export default function UsersPage() {
           </div>
 
           {selected ? (
-            <form onSubmit={submitEdit} className="mp-panel space-y-4 p-5">
+            <form onSubmit={submitEdit} className="mp-panel stack-4 p-5">
               <div className="flex flex-wrap items-start gap-4">
                 <UserAvatar user={{ ...selected, avatarUrl: editForm.avatarUrl }} size="xl" ringed />
                 <div className="min-w-0 flex-1">

@@ -3,7 +3,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { gql, useMutation, useQuery } from '@apollo/client';
+import { gql } from '@/lib/gql';
+import { useMutation } from '@apollo/client/react';
+import { useQuery } from '@/hooks/use-query';
 import {
   Bath, Bell, Boxes, Briefcase, ChevronDown, ClipboardCheck, ClipboardList, FileSpreadsheet,
   KeyRound, LayoutDashboard, ListChecks, LogOut, PackageCheck, PackageSearch, Receipt, Settings, Shield,
@@ -384,7 +386,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                 >
                   {section.title}
                 </p>
-                <ul className="space-y-0.5">
+                <ul className="stack-0.5">
                   {section.items.map((item) => {
                     const active = isNavActive(item.href);
                     return (
@@ -639,7 +641,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                 {visibleSections.map((section) => (
                   <div key={section.title} className="pb-4">
                     <p className="px-2 pb-1.5 text-xs font-semibold uppercase tracking-[0.14em] text-[var(--ink-5)]">{section.title}</p>
-                    <ul className="space-y-1">
+                    <ul className="stack-1">
                       {section.items.map((item) => {
                         const active = isNavActive(item.href);
                         return (

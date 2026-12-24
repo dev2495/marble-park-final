@@ -1,6 +1,7 @@
 'use client';
 
-import { gql, useQuery } from '@apollo/client';
+import { gql } from '@/lib/gql';
+import { useQuery } from '@/hooks/use-query';
 import { Field } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { cn } from '@/lib/utils';
@@ -65,7 +66,7 @@ export function ModeButtons({ value, onChange, without = [], legend = 'How they 
       <div className="grid grid-cols-2 gap-2 min-[420px]:grid-cols-4">
         {PAYMENT_MODES.filter((row) => !without.includes(row.value)).map((row) => (
           <button key={row.value} type="button" aria-pressed={value === row.value} onClick={() => onChange(row.value)}
-            className={cn('min-h-11 rounded-lg border px-2 text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)]',
+            className={cn('min-h-11 rounded-lg border px-2 text-sm font-semibold transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-[var(--focus)]',
               value === row.value ? 'border-[var(--brand-600)] bg-[var(--brand-50)] text-[var(--brand-700)]' : 'border-[var(--input-border)] bg-[var(--surface)] text-[var(--ink-2)] hover:border-[var(--input-border-hover)]')}>{row.label}</button>
         ))}
       </div>
@@ -80,14 +81,14 @@ export function PaymentFields({ value, onChange, without, amountLabel = 'Amount 
   const set = (patch: Partial<PaymentDraft>) => onChange({ ...value, ...patch });
   const cash = value.mode === 'cash';
   return (
-    <div className="space-y-4">
+    <div className="stack-4">
       <ModeButtons value={value.mode} onChange={(mode) => set({ mode })} without={without} />
       <div className="grid gap-4 sm:grid-cols-2">
         {showAmount ? <Field label={amountLabel} required hint={amountHint} error={amountError}>
           <Input type="number" inputMode="decimal" min="0.01" step="0.01" value={value.amount} onChange={(event) => set({ amount: event.target.value })} className="h-11 text-lg font-semibold tabular-nums" data-autofocus />
         </Field> : null}
         {cash
-          ? <div className="space-y-1.5"><p className="mp-field-label">Date</p><p className="flex min-h-11 items-center text-sm text-[var(--ink-3)]">Today. Cash is always dated today.</p></div>
+          ? <div className="stack-1.5"><p className="mp-field-label">Date</p><p className="flex min-h-11 items-center text-sm text-[var(--ink-3)]">Today. Cash is always dated today.</p></div>
           : <Field label="Day the money came" required><Input type="date" value={value.receivedAt} max={indiaToday()} onChange={(event) => set({ receivedAt: event.target.value })} className="h-11" /></Field>}
         {cash ? null : <Field label={info?.referenceLabel || 'Reference'} required={Boolean(info?.needsReference)} hint={info?.needsReference ? undefined : 'If there is one'} className="sm:col-span-2">
           <Input value={value.reference} onChange={(event) => set({ reference: event.target.value })} maxLength={120} autoComplete="off" className="h-11" />
@@ -105,7 +106,7 @@ export function AdvanceFields({ value, onChange, rules, max, disabled }: { value
   const amount = Number(value.amount || 0);
   if (rules && !rules.canRecord) return <p className="rounded-lg bg-[var(--bg-soft)] px-3 py-2 text-sm text-[var(--ink-3)]">You can make the order without an advance. Someone who may record payments can enter it later.</p>;
   return (
-    <fieldset disabled={disabled} className="min-w-0 space-y-4">
+    <fieldset disabled={disabled} className="min-w-0 stack-4">
       <Field label="Advance received now (₹)" hint="Leave it empty if nothing was paid." error={amount > max + 0.001 ? `More than the order total (${exactRupees(max)}).` : undefined}>
         <Input type="number" inputMode="decimal" min={0} step="0.01" value={value.amount} onChange={(event) => onChange({ ...value, amount: event.target.value })} className="h-11 tabular-nums" />
       </Field>

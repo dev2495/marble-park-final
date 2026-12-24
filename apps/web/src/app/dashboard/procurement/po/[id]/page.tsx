@@ -3,7 +3,8 @@
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useState } from "react";
-import { useMutation, useQuery } from "@apollo/client";
+import { useMutation } from "@apollo/client/react";
+import { useQuery } from "@/hooks/use-query";
 import { AlertTriangle, ArrowLeft, CalendarClock, CircleDollarSign, Download, History, PackageCheck, Printer, ShoppingBag, Truck, Undo2, XCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ReasonPicker } from "@/components/reasons/reason-picker";
@@ -65,7 +66,7 @@ export default function PurchaseOrderPage() {
   }
 
   return (
-    <div className="space-y-5 pb-12">
+    <div className="stack-5 pb-12">
       <Link href="/dashboard/procurement?view=orders" className="inline-flex min-h-10 items-center gap-1.5 text-sm font-semibold text-[var(--ink-3)] hover:text-[var(--ink)]">
         <ArrowLeft className="h-4 w-4" aria-hidden="true" />All purchase orders
       </Link>
@@ -73,11 +74,11 @@ export default function PurchaseOrderPage() {
       {notice ? <div role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 p-3.5 text-sm font-semibold text-emerald-800 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-200">{notice}</div> : null}
 
       {loading && !po ? (
-        <div className="space-y-4" aria-busy="true"><Skeleton className="h-28 w-full" /><div className="grid gap-3 sm:grid-cols-4">{[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-24" />)}</div><Skeleton className="h-64 w-full" /></div>
+        <div className="stack-4" aria-busy="true"><Skeleton className="h-28 w-full" /><div className="grid gap-3 sm:grid-cols-4">{[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-24" />)}</div><Skeleton className="h-64 w-full" /></div>
       ) : po ? (
         <>
           <header className="mp-panel flex flex-col gap-4 p-5 lg:flex-row lg:items-start lg:justify-between">
-            <div className="min-w-0 space-y-2">
+            <div className="min-w-0 stack-2">
               <div className="flex flex-wrap items-center gap-2.5">
                 <h1 className="text-2xl font-bold tracking-tight text-[var(--ink)]">{po.poNumber}</h1>
                 {status ? <StatusPill tone={status.tone}>{status.label}</StatusPill> : null}
@@ -157,7 +158,7 @@ export default function PurchaseOrderPage() {
                         </div>
                         <div className="flex flex-wrap gap-2">{perms.includes("supplier_returns.manage") ? <Button asChild size="sm" variant="outline"><Link href={`/dashboard/supplier-returns?receipt=${grn.id}`}><Undo2 className="mr-2 h-3.5 w-3.5" aria-hidden="true" />Send back to supplier</Link></Button> : null}<Button asChild size="sm" variant="outline"><Link href={`/dashboard/inventory/labels?grn=${grn.id}`}><Printer className="mr-2 h-3.5 w-3.5" aria-hidden="true" />Labels</Link></Button></div>
                       </div>
-                      <ul className="mt-2 space-y-1">
+                      <ul className="mt-2 stack-1">
                         {(grn.lines || []).map((line: any) => (
                           <li key={line.id} className="flex flex-wrap justify-between gap-x-4 text-sm">
                             <span className="text-[var(--ink-2)]">{line.name}</span>
@@ -175,7 +176,7 @@ export default function PurchaseOrderPage() {
 
             <section className="mp-panel overflow-hidden" aria-labelledby="po-history">
               <h2 id="po-history" className="flex items-center gap-2 border-b border-[var(--line)] px-5 py-4 text-base font-bold text-[var(--ink)]"><History className="h-4 w-4 text-[var(--ink-4)]" aria-hidden="true" />History</h2>
-              <ol className="space-y-3 px-5 py-4">
+              <ol className="stack-3 px-5 py-4">
                 {(po.history || []).map((event: any) => (
                   <li key={event.id} className="text-sm">
                     <p className="font-semibold text-[var(--ink-2)]">{HISTORY_WORDS[event.action] || event.summary}</p>

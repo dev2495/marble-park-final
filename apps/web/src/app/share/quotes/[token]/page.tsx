@@ -26,7 +26,7 @@ export default async function SharedQuotePage({ params }: { params: Promise<{ to
       </div>
     </header>
     <section className="mx-auto h-[calc(100vh-4.5rem)] max-w-[100rem] p-2 sm:p-4">
-      <iframe title="Marble Park quotation" src={documentUrl} className="h-full w-full rounded-md border border-[#d4d4d8] bg-white shadow-sm" />
+      <iframe title="Marble Park quotation" src={documentUrl} className="h-full w-full rounded-md border border-[#d4d4d8] bg-white shadow-xs" />
       <a href={documentUrl} target="_blank" rel="noreferrer" className="fixed bottom-5 right-5 inline-flex h-11 items-center rounded-md border border-[#d4d4d8] bg-white px-4 text-sm font-semibold shadow-lg sm:hidden"><ExternalLink className="mr-2 h-4 w-4" />Open PDF</a>
     </section>
   </main>;

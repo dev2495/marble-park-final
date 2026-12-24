@@ -1,7 +1,9 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { gql, useMutation, useQuery } from '@apollo/client';
+import { gql } from '@/lib/gql';
+import { useMutation } from '@apollo/client/react';
+import { useQuery } from '@/hooks/use-query';
 import { CheckCircle2, ImagePlus, KeyRound, Loader2, ShieldCheck, Trash2, UserCircle } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -146,20 +148,16 @@ export default function ProfilePage() {
       return;
     }
     try {
-      const { data: result, errors } = await changePassword({
+      const { data: result } = await changePassword({
         variables: { input: { currentPassword: pwd.currentPassword, newPassword: pwd.newPassword } },
       });
-      if (errors?.length) {
-        setPasswordValidationError(errors.map((e) => e.message).join(' • '));
-        return;
-      }
       if (result?.changeMyPassword?.ok) {
         setPasswordSaved(Date.now());
         setPwd({ currentPassword: '', newPassword: '', confirm: '' });
         refetch();
       }
     } catch (err) {
-      // Apollo mutate throws on network failure; the passwordError is shown by the banner.
+      // A refused or failed change throws; the passwordError is shown by the banner.
       // eslint-disable-next-line no-console
       console.error(err);
     }
@@ -170,7 +168,7 @@ export default function ProfilePage() {
   }
 
   return (
-    <div className="space-y-6">
+    <div className="stack-6">
       <GreetingStrip
         role={me?.role || 'user'}
         name={me?.name}
@@ -207,29 +205,29 @@ export default function ProfilePage() {
         {/* ── Personal details form ── */}
         <Panel title="Personal details" subtitle="Update your name, contact and short bio" tone="brand">
           <form onSubmit={handleProfileSubmit} className="grid gap-4 md:grid-cols-2">
-            <label className="block space-y-1.5">
+            <label className="block stack-1.5">
               <span className="text-xs font-medium text-[#52525b]">Full name</span>
               <Input value={profile.name} onChange={(e) => setProfile({ ...profile, name: e.target.value })} required />
             </label>
-            <label className="block space-y-1.5">
+            <label className="block stack-1.5">
               <span className="text-xs font-medium text-[#52525b]">Email</span>
               <Input value={profile.email} onChange={(e) => setProfile({ ...profile, email: e.target.value })} type="email" required />
             </label>
             {emailChanged ? (
-              <label className="block space-y-1.5 md:col-span-2">
+              <label className="block stack-1.5 md:col-span-2">
                 <span className="text-xs font-medium text-[#52525b]">Your current password (needed to change your login email)</span>
                 <Input value={emailPassword} onChange={(e) => setEmailPassword(e.target.value)} type="password" autoComplete="current-password" required />
               </label>
             ) : null}
-            <label className="block space-y-1.5">
+            <label className="block stack-1.5">
               <span className="text-xs font-medium text-[#52525b]">Phone</span>
               <Input value={profile.phone} onChange={(e) => setProfile({ ...profile, phone: e.target.value })} />
             </label>
-            <label className="block space-y-1.5">
+            <label className="block stack-1.5">
               <span className="text-xs font-medium text-[#52525b]">Role</span>
               <Input value={(me?.role || '').replace('_', ' ')} disabled />
             </label>
-            <label className="block space-y-1.5 md:col-span-2">
+            <label className="block stack-1.5 md:col-span-2">
               <span className="text-xs font-medium text-[#52525b]">Short bio</span>
               <textarea
                 value={profile.bio}
@@ -237,7 +235,7 @@ export default function ProfilePage() {
                 rows={3}
                 maxLength={280}
                 placeholder="One sentence about you (≤ 280 chars). Shown on the team page."
-                className="min-h-[5rem] w-full rounded-md border border-[#e4e4e7] bg-white px-3 py-2 text-sm text-[#18181b] placeholder:text-[var(--ink-4)] focus:border-[#60a5fa] focus:outline-none focus:ring-2 focus:ring-[rgba(37,99,235,0.35)]"
+                className="min-h-[5rem] w-full rounded-md border border-[#e4e4e7] bg-white px-3 py-2 text-sm text-[#18181b] placeholder:text-[var(--ink-4)] focus:border-[#60a5fa] focus:outline-hidden focus:ring-2 focus:ring-[rgba(37,99,235,0.35)]"
               />
               <p className="text-xs text-[var(--ink-4)]">{profile.bio.length}/280</p>
             </label>
@@ -252,17 +250,17 @@ export default function ProfilePage() {
 
       <section className="grid gap-3 xl:grid-cols-2">
         <Panel title="Change password" subtitle={`Last changed ${daysAgo(me?.passwordChangedAt)}`} tone="warning">
-          <form onSubmit={handlePasswordSubmit} className="space-y-4">
-            <label className="block space-y-1.5">
+          <form onSubmit={handlePasswordSubmit} className="stack-4">
+            <label className="block stack-1.5">
               <span className="text-xs font-medium text-[#52525b]">Current password</span>
               <Input value={pwd.currentPassword} onChange={(e) => setPwd({ ...pwd, currentPassword: e.target.value })} type="password" required />
             </label>
-            <label className="block space-y-1.5">
+            <label className="block stack-1.5">
               <span className="text-xs font-medium text-[#52525b]">New password</span>
               <Input value={pwd.newPassword} onChange={(e) => setPwd({ ...pwd, newPassword: e.target.value })} type="password" required minLength={12} />
               <p className="text-xs text-[var(--ink-4)]">At least 12 characters. Use a long, unique phrase with numbers and a symbol.</p>
             </label>
-            <label className="block space-y-1.5">
+            <label className="block stack-1.5">
               <span className="text-xs font-medium text-[#52525b]">Confirm new password</span>
               <Input value={pwd.confirm} onChange={(e) => setPwd({ ...pwd, confirm: e.target.value })} type="password" required minLength={12} />
             </label>
@@ -276,7 +274,7 @@ export default function ProfilePage() {
         </Panel>
 
         <Panel title="Security & sessions" subtitle="Account safety overview" tone="success">
-          <ul className="space-y-3">
+          <ul className="stack-3">
             <li className="flex items-start gap-3 rounded-r3 border border-[#f4f4f5] bg-white p-3">
               <span className="grid h-8 w-8 shrink-0 place-items-center rounded-md bg-[#d1fae5] text-[#047857]">
                 <ShieldCheck className="h-4 w-4" />

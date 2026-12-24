@@ -1,7 +1,9 @@
 'use client';
 
 import { useMemo, useState } from 'react';
-import { gql, useMutation, useQuery } from '@apollo/client';
+import { gql } from '@/lib/gql';
+import { useMutation } from '@apollo/client/react';
+import { useQuery } from '@/hooks/use-query';
 import { ArrowDown, ArrowUp, Pencil, Plus, Search } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -14,6 +16,7 @@ import { NoAccessState, isAccessRefused } from '@/components/no-access-state';
 import { QueryErrorBanner } from '@/components/query-state';
 import { useBusyAction } from '@/hooks/use-busy-action';
 import { cn } from '@/lib/utils';
+import { serverMessage } from '@/lib/server-errors';
 
 const DATA = gql`query ReasonMaster { reasonMaster }`;
 const SAVE = gql`mutation SaveReasonCode($input: SaveReasonCodeInput!) { saveReasonCode(input: $input) }`;
@@ -42,7 +45,7 @@ export default function ReasonsPage() {
 
   if (error && isAccessRefused(error) && !data) return <NoAccessState area="reasons" pageTitle="Reasons" />;
 
-  const text = (caught: any) => caught?.graphQLErrors?.[0]?.message || caught?.message || 'Could not save. Try again.';
+  const text = (caught: any) => serverMessage(caught, 'Could not save. Try again.');
   const change = (key: string, inputs: Array<Record<string, unknown>>) => busy.run(key, async () => {
     setActionError('');
     try { for (const input of inputs) await save({ variables: { input } }); } catch (caught) { setActionError(text(caught)); }
@@ -68,7 +71,7 @@ export default function ReasonsPage() {
   });
 
   return (
-    <div className="space-y-5 pb-10">
+    <div className="stack-5 pb-10">
       <PageHeader title="Reasons" description="Staff pick from these lists when they cancel, return, correct or explain something. “Other” is always there and asks them to write the reason." />
       {error && data ? <QueryErrorBanner error={error} onRetry={() => refetch()} /> : null}
       {actionError ? <p role="alert" className="rounded-lg bg-[var(--danger-bg)] px-4 py-3 text-sm font-medium text-[var(--danger-fg)]">{actionError}</p> : null}
@@ -78,7 +81,7 @@ export default function ReasonsPage() {
         <div className="grid gap-4 lg:grid-cols-[300px_minmax(0,1fr)]" role="status" aria-label="Loading"><Skeleton className="h-96 w-full" /><Skeleton className="h-96 w-full" /></div>
       ) : (
         <div className="grid items-start gap-4 lg:grid-cols-[300px_minmax(0,1fr)]">
-          <div className="space-y-3">
+          <div className="stack-3">
             <label className="relative block">
               <span className="sr-only">Search reasons</span>
               <Search aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--ink-5)]" />
@@ -99,7 +102,7 @@ export default function ReasonsPage() {
                   <div key={group} className="pb-2">
                     <h2 className="px-3 pb-1 pt-2 text-[13px] font-semibold text-[var(--ink-4)]">{group}</h2>
                     {rows.map((row) => (
-                      <button key={row.key} type="button" aria-current={row.key === current?.key ? 'true' : undefined} onClick={() => setUseKey(row.key)} className={cn('flex min-h-10 w-full items-center justify-between gap-2 rounded-lg px-3 text-left text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)]', row.key === current?.key ? 'bg-[var(--brand-50)] font-semibold text-[var(--brand-700)]' : 'font-medium text-[var(--ink-2)] hover:bg-[var(--bg-soft)]')}>
+                      <button key={row.key} type="button" aria-current={row.key === current?.key ? 'true' : undefined} onClick={() => setUseKey(row.key)} className={cn('flex min-h-10 w-full items-center justify-between gap-2 rounded-lg px-3 text-left text-sm focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-[var(--focus)]', row.key === current?.key ? 'bg-[var(--brand-50)] font-semibold text-[var(--brand-700)]' : 'font-medium text-[var(--ink-2)] hover:bg-[var(--bg-soft)]')}>
                         {row.label}<span className="tabular-nums text-[13px] text-[var(--ink-4)]">{row.reasons.filter((reason) => reason.status === 'active').length}</span>
                       </button>
                     ))}
@@ -146,7 +149,7 @@ export default function ReasonsPage() {
       <Dialog open={Boolean(form)} onOpenChange={(open) => { if (!open && !busy.isBusy('save')) setForm(null); }}>
         <DialogContent className="max-w-md">
           {form ? (
-            <form noValidate onSubmit={(event) => { event.preventDefault(); void submit(); }} className="space-y-4">
+            <form noValidate onSubmit={(event) => { event.preventDefault(); void submit(); }} className="stack-4">
               <DialogHeader>
                 <DialogTitle>{form.id ? 'Edit reason' : 'Add reason'}</DialogTitle>
                 <DialogDescription>For: {current?.label}. Records already saved keep the old wording.</DialogDescription>

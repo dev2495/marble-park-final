@@ -2,7 +2,8 @@
 
 import { useMemo, useState } from 'react';
 import Link from 'next/link';
-import { gql, useQuery } from '@apollo/client';
+import { gql } from '@/lib/gql';
+import { useQuery } from '@/hooks/use-query';
 import { ArrowRight, Box, CheckCircle2, ClipboardCheck, Clock, DoorOpen, HeartPulse, PhoneCall, Truck } from 'lucide-react';
 import { QueryErrorBanner } from '@/components/query-state';
 import { Banner, ChartCard, KpiGrid, PeriodSwitch, Chip, inr, pct } from '@/components/owner/kit';
@@ -31,7 +32,7 @@ export function OwnerDashboard({ user }: { effectiveRole?: string; user?: any })
   const maxConf = Math.max(...(d?.leaderboard || []).map((row: any) => Math.max(row.conf, row.sent)), 1);
   const maxDemand = Math.max(...(d?.demand || []).map((row: any) => row.v), 1);
   return (
-    <div className="ox space-y-[18px] pb-12">
+    <div className="ox stack-[18px] pb-12">
       <section className="ox-card ox-hero p-5 sm:p-7">
         <div className="flex flex-wrap items-end justify-between gap-4">
           <div className="min-w-0">
@@ -47,7 +48,7 @@ export function OwnerDashboard({ user }: { effectiveRole?: string; user?: any })
       </section>
       {error ? <QueryErrorBanner error={error} onRetry={() => refetch()} /> : null}
       {!d && loading ? <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">{Array.from({ length: 6 }, (_, i) => <div key={i} className="ox-card h-[116px] animate-pulse bg-[var(--bg-soft)] motion-reduce:animate-none" />)}</div> : null}
-      {d ? <div className={`ox-enter space-y-[18px] transition-opacity ${loading ? 'opacity-80' : ''}`}>
+      {d ? <div className={`ox-enter stack-[18px] transition-opacity ${loading ? 'opacity-80' : ''}`}>
         <section aria-labelledby="needs-title">
           <h2 id="needs-title" className="mb-2.5 font-display text-lg font-medium text-[var(--ink)]">Needs you today</h2>
           <div className="ox-stagger grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">

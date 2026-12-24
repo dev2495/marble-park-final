@@ -2,7 +2,9 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { gql, useApolloClient, useQuery } from '@apollo/client';
+import { gql } from '@/lib/gql';
+import { useApolloClient } from '@apollo/client/react';
+import { useQuery } from '@/hooks/use-query';
 import { Check, ChevronLeft, ChevronRight, Download, Loader2, Search, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useDebouncedValue } from '@/hooks/use-debounced-value';
@@ -114,7 +116,7 @@ export function CountSheetBuilder({ onClose }: { onClose: () => void }) {
 
   const tooMany = sheetCount > MAX_ROWS;
   return createPortal(
-    <div className="fixed inset-0 z-[10000] grid place-items-center bg-black/60 p-3 backdrop-blur-sm" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
+    <div className="fixed inset-0 z-[10000] grid place-items-center bg-black/60 p-3 backdrop-blur-xs" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
       <div ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="count-sheet-title" className="flex max-h-full w-full max-w-5xl flex-col overflow-hidden rounded-r5 border border-[var(--line)] bg-[var(--surface)] shadow-2xl">
         <div className="flex items-center justify-between gap-3 border-b border-[var(--line)] px-5 py-3">
           <div>
@@ -124,10 +126,10 @@ export function CountSheetBuilder({ onClose }: { onClose: () => void }) {
           <button type="button" onClick={onClose} aria-label="Close" className="grid h-11 w-11 place-items-center rounded-full border border-[var(--line)] hover:bg-[var(--bg-soft)]"><X className="h-5 w-5" /></button>
         </div>
         <div className="grid min-h-0 flex-1 gap-0 overflow-hidden lg:grid-cols-[19rem_minmax(0,1fr)]">
-          <aside className="space-y-5 overflow-y-auto border-b border-[var(--line)] p-5 lg:border-b-0 lg:border-r">
+          <aside className="stack-5 overflow-y-auto border-b border-[var(--line)] p-5 lg:border-b-0 lg:border-r">
             <label className="block">
               <span className="text-xs font-bold uppercase tracking-wider text-[var(--ink-4)]">Search</span>
-              <span className="mt-2 flex h-10 items-center rounded-md border border-[var(--line)] px-3"><Search className="mr-2 h-4 w-4 text-[var(--ink-4)]" aria-hidden="true" /><input aria-label="Code, name or brand" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Code, name or brand" className="min-w-0 flex-1 bg-transparent text-sm text-[var(--ink)] outline-none" /></span>
+              <span className="mt-2 flex h-10 items-center rounded-md border border-[var(--line)] px-3"><Search className="mr-2 h-4 w-4 text-[var(--ink-4)]" aria-hidden="true" /><input aria-label="Code, name or brand" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Code, name or brand" className="min-w-0 flex-1 bg-transparent text-sm text-[var(--ink)] outline-hidden" /></span>
             </label>
             <Chips label="Category" items={optionData?.countSheetOptions?.categories || []} selected={categories} onToggle={(name) => toggle(categories, setCategories, name)} />
             <Chips label="Brand" items={optionData?.countSheetOptions?.brands || []} selected={brands} onToggle={(name) => toggle(brands, setBrands, name)} />

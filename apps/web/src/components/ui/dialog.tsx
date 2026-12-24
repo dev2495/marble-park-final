@@ -77,7 +77,7 @@ const Dialog: React.FC<DialogProps> = ({
               aria-labelledby={titleId}
               aria-describedby={hasDescription ? descriptionId : undefined}
               tabIndex={-1}
-              className="relative z-50 flex max-h-[100dvh] w-full justify-center overflow-y-auto p-3 outline-none sm:p-6"
+              className="relative z-50 flex max-h-[100dvh] w-full justify-center overflow-y-auto p-3 outline-hidden sm:p-6"
               onClick={(e) => {
                 if (dismissOnOverlay && e.target === e.currentTarget) close()
               }}
@@ -107,7 +107,7 @@ const DialogContent: React.FC<React.HTMLAttributes<HTMLDivElement> & { showClose
           type="button"
           onClick={ctx.close}
           aria-label="Close"
-          className="mp-icon-btn absolute right-3 top-3 inline-flex h-8 w-8 items-center justify-center rounded-md text-[var(--ink-4)] hover:bg-[var(--bg-soft)] hover:text-[var(--ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
+          className="mp-icon-btn absolute right-3 top-3 inline-flex h-8 w-8 items-center justify-center rounded-md text-[var(--ink-4)] hover:bg-[var(--bg-soft)] hover:text-[var(--ink)] focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
         >
           <X className="h-4 w-4" aria-hidden="true" />
         </button>
@@ -118,7 +118,7 @@ const DialogContent: React.FC<React.HTMLAttributes<HTMLDivElement> & { showClose
 }
 
 const DialogHeader: React.FC<React.HTMLAttributes<HTMLDivElement>> = ({ className, ...props }) => (
-  <div className={cn("mb-4 space-y-1 pr-8", className)} {...props} />
+  <div className={cn("mb-4 stack-1 pr-8", className)} {...props} />
 )
 
 const DialogTitle: React.FC<React.HTMLAttributes<HTMLHeadingElement>> = ({ className, id, ...props }) => {

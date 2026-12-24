@@ -31,7 +31,7 @@ export default function HelpCenterPage() {
   }), [query, role]);
   const selected = HELP_GUIDES.find((guide) => guide.id === selectedId);
 
-  return <div className="space-y-8 pb-12">
+  return <div className="stack-8 pb-12">
     <section className="border-b border-[var(--line)] pb-7 pt-2">
       <div className="flex flex-col gap-6 xl:flex-row xl:items-end xl:justify-between">
         <div className="max-w-3xl">
@@ -72,7 +72,7 @@ export default function HelpCenterPage() {
     <section>
       <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
         <div><p className="text-xs font-semibold text-[var(--ink-4)]">Find an answer</p><h2 className="mt-1 text-xl font-semibold text-[var(--ink)]">Workflow library</h2></div>
-        <div className="flex flex-col gap-2 sm:flex-row"><label className="flex h-10 min-w-72 items-center rounded-md border border-[var(--line)] bg-[var(--surface)] px-3"><Search className="mr-2 h-4 w-4 text-[var(--ink-4)]"/><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search action, page or outcome" className="w-full bg-transparent text-sm outline-none"/></label><div className="flex max-w-full gap-1 overflow-x-auto rounded-md border border-[var(--line)] bg-[var(--surface)] p-1">{ROLES.map((item) => <button key={item} onClick={() => setRole(item)} className={`h-8 shrink-0 rounded px-3 text-xs font-semibold ${role === item ? 'bg-[var(--ink)] text-[var(--surface)]' : 'text-[var(--ink-3)] hover:bg-[var(--bg-soft)]'}`}>{item}</button>)}</div></div>
+        <div className="flex flex-col gap-2 sm:flex-row"><label className="flex h-10 min-w-72 items-center rounded-md border border-[var(--line)] bg-[var(--surface)] px-3"><Search className="mr-2 h-4 w-4 text-[var(--ink-4)]"/><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search action, page or outcome" className="w-full bg-transparent text-sm outline-hidden"/></label><div className="flex max-w-full gap-1 overflow-x-auto rounded-md border border-[var(--line)] bg-[var(--surface)] p-1">{ROLES.map((item) => <button key={item} onClick={() => setRole(item)} className={`h-8 shrink-0 rounded px-3 text-xs font-semibold ${role === item ? 'bg-[var(--ink)] text-[var(--surface)]' : 'text-[var(--ink-3)] hover:bg-[var(--bg-soft)]'}`}>{item}</button>)}</div></div>
       </div>
       <div className="mt-5 grid items-start gap-4 xl:grid-cols-2">
         {guides.map((guide) => <details id={guide.id} key={guide.id} open={selectedId === guide.id} className="group scroll-mt-24 rounded-md border border-[var(--line)] bg-[var(--surface)] open:border-[var(--brand-300)]">
@@ -81,7 +81,7 @@ export default function HelpCenterPage() {
             <div className="flex flex-wrap items-center gap-2">{guide.flow.map((step, index) => <div key={step} className="flex items-center gap-2"><span className="rounded bg-[var(--brand-50)] px-2 py-1 text-[11px] font-semibold text-[var(--brand-800)]">{step}</span>{index < guide.flow.length - 1 ? <ArrowRight className="h-3.5 w-3.5 text-[var(--ink-5)]"/> : null}</div>)}</div>
             {guide.image ? <a href={guide.image} target="_blank" rel="noreferrer" className="mt-4 block overflow-hidden rounded-md border border-[var(--line)]"><img src={guide.image} alt={`Screen: ${guide.title}`} loading="lazy" className="block h-auto w-full"/></a> : null}
             {guide.examples?.length ? <div className="mt-5 rounded-md border border-amber-200 bg-amber-50 p-4"><p className="text-xs font-semibold text-amber-900">Worked example - training data only</p>{guide.examples.map((example) => <p key={example} className="mt-2 text-sm leading-6 text-amber-950">{example}</p>)}</div> : null}
-            <ol className="mt-5 space-y-3">{guide.steps.map((step, index) => <li key={step} className="grid grid-cols-[1.75rem_1fr] gap-2 text-sm leading-6 text-[var(--ink-2)]"><span className="grid h-6 w-6 place-items-center rounded-full bg-[var(--ink)] text-xs font-semibold text-[var(--surface)]">{index + 1}</span><span>{step}</span></li>)}</ol>
+            <ol className="mt-5 stack-3">{guide.steps.map((step, index) => <li key={step} className="grid grid-cols-[1.75rem_1fr] gap-2 text-sm leading-6 text-[var(--ink-2)]"><span className="grid h-6 w-6 place-items-center rounded-full bg-[var(--ink)] text-xs font-semibold text-[var(--surface)]">{index + 1}</span><span>{step}</span></li>)}</ol>
             <div className="mt-5 border-l-2 border-emerald-500 pl-4"><p className="text-xs font-semibold text-emerald-800">Before you finish</p>{guide.checks.map((check) => <p key={check} className="mt-2 flex gap-2 text-xs leading-5 text-[var(--ink-3)]"><CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600"/>{check}</p>)}</div>
             <div className="mt-5 flex flex-wrap gap-2"><Link href={guide.href} className="inline-flex h-9 items-center rounded-md bg-[var(--brand-700)] px-3 text-sm font-semibold text-white">Open workspace<ArrowRight className="ml-2 h-4 w-4"/></Link>{guide.video ? <a href={guide.video} target="_blank" rel="noreferrer" className="inline-flex h-9 items-center rounded-md border border-[var(--line)] px-3 text-sm font-semibold text-[var(--ink)]"><PlayCircle className="mr-2 h-4 w-4"/>Watch video</a> : null}</div>
           </div>

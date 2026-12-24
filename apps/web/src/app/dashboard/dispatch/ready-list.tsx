@@ -84,7 +84,7 @@ function PartSend({ entry, rules, onChange }: { entry: PickedOrder; rules: Rules
   const missing = entry.order.left.filter((row) => row.quantity > (entry.lines[row.id]?.quantity || 0)).map((row) => row.name);
   const said = missing.length > 3 ? `${missing.slice(0, 3).join(", ")} and ${missing.length - 3} more` : missing.join(", ");
   return (
-    <div className="m-3 space-y-3 rounded-lg border border-[var(--warning-border)] bg-[var(--warning-bg)] p-3.5">
+    <div className="m-3 stack-3 rounded-lg border border-[var(--warning-border)] bg-[var(--warning-bg)] p-3.5">
       <p className="flex items-start gap-2 text-sm font-semibold text-[var(--warning-fg)]"><AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" /><span>This customer wants everything together. Not on this load in full: {said}.</span></p>
       {rules.isOwner
         ? <ReasonPicker use="part_send" label="Why part of it may go now" onChange={(reason) => onChange((current) => (current[entry.order.salesOrderId] ? { ...current, [entry.order.salesOrderId]: { ...current[entry.order.salesOrderId], partSendReason: reason } } : current))} />
@@ -150,7 +150,7 @@ export function QuantityBox({ line, quantity, onChange, className }: { line: Des
     onChange(next);
     setText(shown(next));
   };
-  const button = "grid h-11 place-items-center bg-[var(--bg-soft)] text-[var(--ink-2)] hover:bg-[var(--line-soft)] focus-visible:relative focus-visible:z-10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--focus)] disabled:cursor-not-allowed disabled:opacity-40";
+  const button = "grid h-11 place-items-center bg-[var(--bg-soft)] text-[var(--ink-2)] hover:bg-[var(--line-soft)] focus-visible:relative focus-visible:z-10 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--focus)] disabled:cursor-not-allowed disabled:opacity-40";
   return (
     <div className={cn("w-full", className)}>
       <div className="grid grid-cols-[2.75rem_minmax(0,1fr)_2.75rem] overflow-hidden rounded-lg border border-[var(--input-border)] bg-[var(--surface)] focus-within:border-[var(--brand-500)]">
@@ -158,7 +158,7 @@ export function QuantityBox({ line, quantity, onChange, className }: { line: Des
         <input
           aria-label={`Send now, ${line.name}, in ${line.unit}`}
           inputMode={line.isStone ? "decimal" : "numeric"}
-          className="h-11 w-full min-w-0 bg-transparent text-center text-[15px] font-bold tabular-nums text-[var(--ink)] outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--focus)]"
+          className="h-11 w-full min-w-0 bg-transparent text-center text-[15px] font-bold tabular-nums text-[var(--ink)] outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--focus)]"
           value={text}
           onFocus={(event) => event.target.select()}
           onChange={(event) => setText(event.target.value)}
@@ -194,7 +194,7 @@ function ShadeWarning({ order, line, entry, rules, onChange, onSwap }: {
   const sayWhy = (reason: string) => onChange((current) => (current[order.salesOrderId] ? { ...current, [order.salesOrderId]: { ...current[order.salesOrderId], mixedShadeReason: reason } } : current));
   const mayMix = rules.isOwner || !rules.ownerOnlyMix;
   return (
-    <div role="group" aria-label={`Shades of ${line.name}`} className="col-span-full ml-2.5 space-y-3 rounded-lg border border-[var(--warning-border)] bg-[var(--warning-bg)] p-3.5 md:ml-[3.5rem]">
+    <div role="group" aria-label={`Shades of ${line.name}`} className="col-span-full ml-2.5 stack-3 rounded-lg border border-[var(--warning-border)] bg-[var(--warning-bg)] p-3.5 md:ml-[3.5rem]">
       <p className="flex items-start gap-2 text-sm font-semibold leading-5 text-[var(--warning-fg)]">
         <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
         <span>{already.length ? `Shade ${already.join(" and ")} already went to this customer. Going now: ${now}.` : `Two shades of one item: ${now}.`} They may not match when laid.</span>

@@ -1,7 +1,9 @@
 'use client';
 
 import { useEffect, useState, type ReactElement } from 'react';
-import { gql, useMutation, useQuery } from '@apollo/client';
+import { gql } from '@/lib/gql';
+import { useMutation } from '@apollo/client/react';
+import { useQuery } from '@/hooks/use-query';
 import { AlertTriangle, Building2, MoreHorizontal, Truck } from 'lucide-react';
 import { documentParty } from '@marble-park/pricing-contract/document-party';
 import { BillToPicker, billToFromDocument, billToInput, type BillToValue } from '@/components/bill-to/bill-to-picker';

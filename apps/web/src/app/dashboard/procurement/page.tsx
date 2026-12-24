@@ -3,7 +3,9 @@
 import Link from "next/link";
 import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { gql, useMutation, useQuery } from "@apollo/client";
+import { gql } from "@/lib/gql";
+import { useMutation } from "@apollo/client/react";
+import { useQuery } from "@/hooks/use-query";
 import {
   AlertTriangle,
   ArrowRight,
@@ -507,7 +509,7 @@ function ProcurementSuitePage() {
   }
 
   return (
-    <div className="space-y-5 pb-10">
+    <div className="stack-5 pb-10">
       {errors.map((item: any, index) => (
         <QueryErrorBanner key={index} error={item} />
       ))}
@@ -541,7 +543,7 @@ function ProcurementSuitePage() {
         </div>
       </header>
       <nav
-        className="grid grid-cols-2 gap-1 overflow-hidden rounded-xl border border-[var(--line)] bg-[var(--surface)] p-1 shadow-sm sm:grid-cols-4"
+        className="grid grid-cols-2 gap-1 overflow-hidden rounded-xl border border-[var(--line)] bg-[var(--surface)] p-1 shadow-xs sm:grid-cols-4"
         aria-label="Procurement sections"
       >
         {(
@@ -558,7 +560,7 @@ function ProcurementSuitePage() {
             onClick={() => setTab(id)}
             aria-current={tab === id ? "page" : undefined}
             aria-label={count !== undefined ? `${label}, ${Number(count || 0).toLocaleString("en-IN")}` : label}
-            className={`relative flex min-h-12 items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-[13px] font-semibold leading-tight sm:gap-2 sm:px-3 sm:text-sm transition-all duration-200 ${tab === id ? "bg-[var(--brand-700)] text-white shadow-sm" : "text-[var(--ink-3)] hover:bg-[var(--brand-50)] hover:text-[var(--brand-700)]"}`}
+            className={`relative flex min-h-12 items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-[13px] font-semibold leading-tight sm:gap-2 sm:px-3 sm:text-sm transition-all duration-200 ${tab === id ? "bg-[var(--brand-700)] text-white shadow-xs" : "text-[var(--ink-3)] hover:bg-[var(--brand-50)] hover:text-[var(--brand-700)]"}`}
           >
             <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
             <span className="text-center">{label}</span>
@@ -603,7 +605,7 @@ function ProcurementSuitePage() {
       ) : null}
 
       {tab === "overview" && loading && !data?.procurementSummary ? (
-        <div className="space-y-4" aria-busy="true" aria-label="Loading procurement overview">
+        <div className="stack-4" aria-busy="true" aria-label="Loading procurement overview">
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
             {[0, 1, 2, 3, 4].map((i) => <Skeleton key={i} className="h-24 w-full" />)}
           </div>
@@ -619,7 +621,7 @@ function ProcurementSuitePage() {
       ) : null}
 
       {tab === "demand" ? (
-        <section className="space-y-5">
+        <section className="stack-5">
           <div className="mp-panel overflow-hidden">
             <ListToolbar
               search={dSearch}
@@ -685,7 +687,7 @@ function ProcurementSuitePage() {
               </span>
             </div>
             {selectedDemand.length ? (
-              <div className="sticky top-[4.5rem] z-10 border-b border-[#edc7bd] bg-[#fff8f5]/95 p-4 shadow-sm backdrop-blur">
+              <div className="sticky top-[4.5rem] z-10 border-b border-[#edc7bd] bg-[#fff8f5]/95 p-4 shadow-xs backdrop-blur-sm">
                 <div className="grid gap-3 lg:grid-cols-[1fr_160px_130px_130px_auto] lg:items-end">
                   <Field label="Supplier for selected lines">
                     <SearchableSelect
@@ -940,7 +942,7 @@ function ProcurementSuitePage() {
       ) : null}
 
       {tab === "orders" ? (
-        <section className="space-y-5">
+        <section className="stack-5">
           {showComposer ? (
             <>
               <div className="flex items-center justify-between">
@@ -1282,29 +1284,29 @@ function ProcurementOverview({ summary, loading, onTab }: any) {
     {
       label: "Demand ready",
       value: Number(summary.openDemand || 0),
-      color: "bg-gradient-to-r from-rose-600 to-rose-400",
+      color: "bg-linear-to-r from-rose-600 to-rose-400",
     },
     {
       label: "Draft purchase orders",
       value: Number(summary.draftPurchaseOrders || 0),
-      color: "bg-gradient-to-r from-amber-600 to-amber-400",
+      color: "bg-linear-to-r from-amber-600 to-amber-400",
     },
     {
       label: "Sent / in motion",
       value:
         Number(summary.orderedPurchaseOrders || 0) +
         Number(summary.partialPurchaseOrders || 0),
-      color: "bg-gradient-to-r from-blue-600 to-cyan-400",
+      color: "bg-linear-to-r from-blue-600 to-cyan-400",
     },
     {
       label: "Due for receipt today",
       value: Number(summary.dueTodayPurchaseOrders || 0),
-      color: "bg-gradient-to-r from-emerald-700 to-emerald-400",
+      color: "bg-linear-to-r from-emerald-700 to-emerald-400",
     },
     {
       label: "Completed today",
       value: Number(summary.receiptsToday || 0),
-      color: "bg-gradient-to-r from-teal-700 to-teal-400",
+      color: "bg-linear-to-r from-teal-700 to-teal-400",
     },
   ];
   const maxWork = Math.max(1, ...work.map((row) => row.value));
@@ -1381,7 +1383,7 @@ function ProcurementOverview({ summary, loading, onTab }: any) {
     },
   ];
   return (
-    <section className="space-y-5 animate-in fade-in slide-in-from-bottom-1 duration-300">
+    <section className="stack-5 animate-slide-in">
       <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
         <div>
           <p className="text-xs font-bold uppercase tracking-[.18em] text-[#a2322e] dark:text-[var(--brand-700)]">
@@ -1424,7 +1426,7 @@ function ProcurementOverview({ summary, loading, onTab }: any) {
               <ArrowRight className="ml-2 h-4 w-4" />
             </Button>
           </div>
-          <div className="space-y-5 p-5">
+          <div className="stack-5 p-5">
             {work.map((row, index) => (
               <button
                 key={row.label}
@@ -1464,7 +1466,7 @@ function ProcurementOverview({ summary, loading, onTab }: any) {
               Ordered by operational risk
             </p>
           </div>
-          <div className="space-y-2.5 p-4">
+          <div className="stack-2.5 p-4">
             {priorities.map((item: any) => (
               <button
                 key={item.title}
@@ -1585,23 +1587,23 @@ function ProcurementOverview({ summary, loading, onTab }: any) {
 function KpiCard({ label, value, detail, tone, icon: Icon }: any) {
   const styles: any = {
     rose: [
-      "border-rose-100 bg-gradient-to-br from-white to-rose-50/80",
+      "border-rose-100 bg-linear-to-br from-white to-rose-50/80",
       "bg-rose-100 text-rose-700",
     ],
     amber: [
-      "border-amber-100 bg-gradient-to-br from-white to-amber-50/80",
+      "border-amber-100 bg-linear-to-br from-white to-amber-50/80",
       "bg-amber-100 text-amber-700",
     ],
     emerald: [
-      "border-emerald-100 bg-gradient-to-br from-white to-emerald-50/70",
+      "border-emerald-100 bg-linear-to-br from-white to-emerald-50/70",
       "bg-emerald-100 text-emerald-700",
     ],
     red: [
-      "border-red-100 bg-gradient-to-br from-white to-red-50/70",
+      "border-red-100 bg-linear-to-br from-white to-red-50/70",
       "bg-red-100 text-red-700",
     ],
     blue: [
-      "border-blue-100 bg-gradient-to-br from-white to-blue-50/70",
+      "border-blue-100 bg-linear-to-br from-white to-blue-50/70",
       "bg-blue-100 text-blue-700",
     ],
   };

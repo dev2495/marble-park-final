@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useState } from 'react';
-import { useMutation } from '@apollo/client';
+import { useMutation } from '@apollo/client/react';
 import { Receipt } from 'lucide-react';
 import { ReasonPicker } from '@/components/reasons/reason-picker';
 import { Button } from '@/components/ui/button';
@@ -68,7 +68,7 @@ export function TodaySales({ today, onChanged }: { today: any; onChanged: () => 
         title={`Cancel ${target?.orderNumber || 'this sale'}?`} description={target ? `Take the goods back first. They go back into stock, and you give back ${howPaid(target)}.` : undefined}
         confirmLabel="Cancel sale" cancelLabel="Keep it" busy={state.loading} confirmDisabled={!reason} onConfirm={confirm}
       >
-        <div className="space-y-3">
+        <div className="stack-3">
           <ReasonPicker use="order_cancel" onChange={setReason} label="Why is it cancelled?" />
           {error ? <p role="alert" className="rounded-lg bg-[var(--danger-bg)] px-3 py-2 text-sm font-medium text-[var(--danger-fg)]">{error}</p> : null}
         </div>

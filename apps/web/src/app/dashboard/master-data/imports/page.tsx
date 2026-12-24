@@ -3,7 +3,10 @@
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import type { ReactNode } from "react";
-import { gql, useLazyQuery, useMutation, useQuery } from "@apollo/client";
+import { gql } from "@/lib/gql";
+import { useMutation } from "@apollo/client/react";
+import { useQuery } from "@/hooks/use-query";
+import { useLazyQuery } from "@/hooks/use-lazy-query";
 import {
   AlertTriangle,
   CheckCircle2,
@@ -106,7 +109,7 @@ const READINESS = gql`
 `;
 
 const inputClass =
-  "h-10 w-full rounded-md border border-[var(--line)] bg-[var(--surface)] px-3 text-sm text-[var(--ink)] outline-none focus:border-[var(--brand-500)]";
+  "h-10 w-full rounded-md border border-[var(--line)] bg-[var(--surface)] px-3 text-sm text-[var(--ink)] outline-hidden focus:border-[var(--brand-500)]";
 const requiredReviewFields = new Set([
   "SKU",
   "Unique internal code",
@@ -161,7 +164,7 @@ function Field({
     ? `${label} *`
     : `${label} (optional)`;
   return (
-    <label className={wide ? "space-y-1.5 md:col-span-2" : "space-y-1.5"}>
+    <label className={wide ? "stack-1.5 md:col-span-2" : "stack-1.5"}>
       <span className="text-xs font-semibold uppercase tracking-[0.12em] text-[var(--ink-5)]">
         {displayLabel}
       </span>
@@ -522,7 +525,7 @@ export default function ImportCenterPage() {
   }
 
   return (
-    <div className="space-y-6 pb-10">
+    <div className="stack-6 pb-10">
       {readinessState.error ? (
         <QueryErrorBanner
           error={readinessState.error}
@@ -659,7 +662,7 @@ export default function ImportCenterPage() {
       </section>
 
       <section className="grid gap-5 xl:grid-cols-[0.72fr_1.28fr]">
-        <div className="space-y-5">
+        <div className="stack-5">
           <div className="mp-panel p-6">
             <div className="grid h-12 w-12 place-items-center rounded-r3 bg-[var(--brand-50)] text-[var(--brand-700)]">
               <FileSpreadsheet className="h-6 w-6" />
@@ -789,7 +792,7 @@ export default function ImportCenterPage() {
                 After creation
               </h2>
             </div>
-            <div className="mt-4 space-y-3 text-sm text-[var(--ink-3)]">
+            <div className="mt-4 stack-3 text-sm text-[var(--ink-3)]">
               <p>
                 <b>Saleable SKU:</b> Product identity only; stock remains zero.
               </p>
@@ -817,7 +820,7 @@ export default function ImportCenterPage() {
           </div>
         </div>
 
-        <div className="space-y-5">
+        <div className="stack-5">
           <div className="grid gap-3 md:grid-cols-5">
             <Stat label="Rows read" value={active?.total ?? 0} />
             <Stat label="Ready" value={active?.ready ?? active?.applied ?? 0} />
@@ -839,7 +842,7 @@ export default function ImportCenterPage() {
               </div>
             </div>
             {reviewRows.length ? (
-              <div className="mt-5 space-y-3">
+              <div className="mt-5 stack-3">
                 {visibleReviewRows.map(({ row, index }) => {
                   const source: any =
                     sourceByIdentity.get(rowIdentity(row)) || {};

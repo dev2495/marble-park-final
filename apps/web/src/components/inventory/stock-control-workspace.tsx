@@ -54,7 +54,7 @@ export function StockControlWorkspace({
   const pathname = usePathname();
 
   return (
-    <div className="space-y-5 pb-10">
+    <div className="stack-5 pb-10">
       <section className="overflow-hidden rounded-r6 border border-[var(--line)] bg-[var(--surface)] shadow-sm-soft">
         <div className="relative border-b border-[var(--line)] px-5 py-5 sm:px-6">
           <div className="pointer-events-none absolute inset-y-0 right-0 w-1/3 bg-[radial-gradient(circle_at_90%_10%,rgba(157,42,36,0.10),transparent_64%)]" />
@@ -79,9 +79,9 @@ export function StockControlWorkspace({
                   href={item.href}
                   aria-current={active ? 'page' : undefined}
                   className={cn(
-                    'group relative flex min-h-[4.25rem] items-center gap-3 overflow-hidden rounded-r3 border px-3.5 text-sm font-bold transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-500)]',
+                    'group relative flex min-h-[4.25rem] items-center gap-3 overflow-hidden rounded-r3 border px-3.5 text-sm font-bold transition-all focus:outline-hidden focus-visible:ring-2 focus-visible:ring-[var(--brand-500)]',
                     active
-                      ? 'border-[var(--brand-700)] bg-[var(--brand-700)] text-white shadow-sm'
+                      ? 'border-[var(--brand-700)] bg-[var(--brand-700)] text-white shadow-xs'
                       : 'border-transparent bg-transparent text-[var(--ink-3)] hover:border-[var(--line)] hover:bg-[var(--surface)] hover:text-[var(--ink)]',
                   )}
                 >

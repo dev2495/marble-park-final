@@ -2,7 +2,9 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { gql, useMutation, useQuery } from '@apollo/client';
+import { gql } from '@/lib/gql';
+import { useMutation } from '@apollo/client/react';
+import { useQuery } from '@/hooks/use-query';
 import { Search } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/ui/empty-state';
@@ -23,6 +25,7 @@ import { cn } from '@/lib/utils';
 import { StockCountExcel } from './stock-count-excel';
 import { CountRow, STOCK_COUNT_REASONS, WASTAGE_ID, signed, wastageOf, type CountedLine, type StoneSum } from './count-row';
 import { SentCounts, isWaiting } from './sent-counts';
+import { serverMessage } from '@/lib/server-errors';
 
 const DATA = gql`
   query StockCountPage($search: String, $locationId: String, $recordId: String) {
@@ -41,7 +44,7 @@ const FILTERS = [['all', 'All'], ['uncounted', 'Not counted'], ['entered', 'Coun
 const LINKS = [['Stock overview', '/dashboard/inventory/control'], ['Check stock against movements', '/dashboard/inventory/reconciliation'], ['Stock movements', '/dashboard/inventory/ledger'], ['Opening stock and month close', '/dashboard/inventory/opening-stock'], ['Transfers', '/dashboard/inventory/transfers'], ['Returns', '/dashboard/returns']] as const;
 const selectClass = 'h-11 w-full rounded-md border border-[var(--input-border)] bg-[var(--surface)] px-3 text-sm text-[var(--ink)]';
 const batches = (count: number) => `${count} ${count === 1 ? 'batch' : 'batches'}`;
-const errorText = (caught: any) => caught?.graphQLErrors?.[0]?.message || caught?.message || 'Could not send the count. Try again.';
+const errorText = (caught: any) => serverMessage(caught, 'Could not send the count. Try again.');
 
 export default function StockCountPage() {
   const [view, setView] = useState<'count' | 'sent'>('count');
@@ -172,13 +175,13 @@ export default function StockCountPage() {
   if (error && isAccessRefused(error) && !data) return <NoAccessState area="stock counts" pageTitle="Count stock" />;
   if (data && !canCount) return <NoAccessState area="stock counts" pageTitle="Count stock" />;
   return (
-    <div className="space-y-5 pb-10">
+    <div className="stack-5 pb-10">
       <PageHeader title="Count stock" description="Count what is really there and give a reason for each difference. Stock changes only when the count is approved." />
       {error && data ? <QueryErrorBanner error={error} onRetry={() => refetch()} /> : null}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div role="group" aria-label="What to show" className="flex flex-wrap gap-2">
           {([['count', 'New count'], ['sent', waiting ? `Sent counts, ${waiting} waiting` : 'Sent counts']] as const).map(([value, label]) => (
-            <button key={value} type="button" aria-pressed={view === value} onClick={() => setView(value)} className={cn('min-h-11 rounded-lg border px-4 text-sm font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)]', view === value ? 'border-[var(--brand-600)] bg-[var(--brand-50)] text-[var(--brand-700)]' : 'border-[var(--input-border)] bg-[var(--surface)] text-[var(--ink-2)]')}>{label}</button>
+            <button key={value} type="button" aria-pressed={view === value} onClick={() => setView(value)} className={cn('min-h-11 rounded-lg border px-4 text-sm font-semibold focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-[var(--focus)]', view === value ? 'border-[var(--brand-600)] bg-[var(--brand-50)] text-[var(--brand-700)]' : 'border-[var(--input-border)] bg-[var(--surface)] text-[var(--ink-2)]')}>{label}</button>
           ))}
         </div>
         {lastClose ? <p className="text-[13px] text-[var(--ink-4)]">Last closed: {lastClose.periodKey}</p> : null}
@@ -186,13 +189,13 @@ export default function StockCountPage() {
       {sent ? <p role="status" className="rounded-lg bg-[var(--success-bg)] px-4 py-3 text-sm font-medium text-[var(--success-fg)]">{sent}</p> : null}
 
       {error && !data ? <div className="mp-panel"><EmptyState title="Could not load the stock" description="Check your connection and try again." action={<Button variant="outline" onClick={() => refetch()}>Try again</Button>} /></div>
-        : loading && !data ? <div className="space-y-3" role="status" aria-label="Loading"><Skeleton className="h-28 w-full" /><Skeleton className="h-96 w-full" /></div>
+        : loading && !data ? <div className="stack-3" role="status" aria-label="Loading"><Skeleton className="h-28 w-full" /><Skeleton className="h-96 w-full" /></div>
         : view === 'sent' ? <SentCounts sessions={sessions} selectedId={selectedId} onSelect={(id) => { setSelectedId(id); setSent(''); }} isOwner={['owner', 'admin'].includes(data?.me?.role)} onChanged={() => refetch()} />
         : (
           <>
             <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_22rem]">
               <section className="mp-panel overflow-hidden" aria-label="Batches to count">
-                <div className="space-y-4 border-b border-[var(--line)] p-4 sm:p-5">
+                <div className="stack-4 border-b border-[var(--line)] p-4 sm:p-5">
                   <div className="grid gap-4 sm:grid-cols-3">
                     <Field label="Godown"><select className={selectClass} value={location?.id || ''} onChange={(event) => changeLocation(event.target.value)}>{locations.map((row) => <option key={row.id} value={row.id}>{row.name}</option>)}</select></Field>
                     <Field label="Kind of count"><select className={selectClass} value={countType} onChange={(event) => { setCountType(event.target.value); if (event.target.value === 'cycle') setPeriodKey(''); }}><option value="cycle">Spot count</option><option value="monthly">Month-end count</option><option value="year_end">Year-end count</option></select></Field>
@@ -200,7 +203,7 @@ export default function StockCountPage() {
                   </div>
                   <label className="relative block"><span className="sr-only">Search the batches</span><Search aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--ink-5)]" /><Input className="h-11 pl-10" value={search} onChange={(event) => { setSearch(event.target.value); setPage(1); }} placeholder="Item, code, batch or receipt number" /></label>
                   <div role="group" aria-label="Show" className="flex flex-wrap gap-2">
-                    {FILTERS.map(([value, label]) => <button key={value} type="button" aria-pressed={filter === value} onClick={() => { setFilter(value); setPage(1); }} className={cn('min-h-11 rounded-full border px-3.5 text-[13px] font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)]', filter === value ? 'border-[var(--brand-600)] bg-[var(--brand-50)] text-[var(--brand-700)]' : 'border-[var(--line)] text-[var(--ink-3)] hover:bg-[var(--bg-soft)]')}>{label}</button>)}
+                    {FILTERS.map(([value, label]) => <button key={value} type="button" aria-pressed={filter === value} onClick={() => { setFilter(value); setPage(1); }} className={cn('min-h-11 rounded-full border px-3.5 text-[13px] font-medium focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-[var(--focus)]', filter === value ? 'border-[var(--brand-600)] bg-[var(--brand-50)] text-[var(--brand-700)]' : 'border-[var(--line)] text-[var(--ink-3)] hover:bg-[var(--bg-soft)]')}>{label}</button>)}
                   </div>
                 </div>
                 {sheet.error ? <div className="p-4"><QueryErrorBanner error={sheet.error} onRetry={() => sheet.refetch()} /></div> : null}
@@ -221,7 +224,7 @@ export default function StockCountPage() {
                 {rows.length >= 500 ? <p className="border-t border-[var(--line)] px-5 py-3 text-[13px] text-[var(--ink-4)]">Only the first 500 batches are listed. Search to find the others.</p> : null}
               </section>
 
-              <section className="mp-panel space-y-4 p-4 sm:p-5 xl:sticky xl:top-4" aria-labelledby="your-count">
+              <section className="mp-panel stack-4 p-4 sm:p-5 xl:sticky xl:top-4" aria-labelledby="your-count">
                 <div>
                   <h2 id="your-count" className="text-lg font-semibold text-[var(--ink)]">Your count</h2>
                   <p className="mt-0.5 text-sm text-[var(--ink-3)]" aria-live="polite">{counted.length ? <>{batches(counted.length)} counted, {counted.length - different.length} {counted.length - different.length === 1 ? 'matches' : 'match'}, {different.length} {different.length === 1 ? 'differs' : 'differ'}{different.length ? ` by ${splitText(gap(false), gap(true))}` : ''}.</> : 'Nothing counted yet. Start with any batch in the list.'}</p>

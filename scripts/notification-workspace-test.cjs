@@ -1,13 +1,14 @@
 /* Disposable PostgreSQL integration gate. Never run against a business database. */
 const assert = require('node:assert/strict');
-const { PrismaClient, Prisma } = require('@prisma/client');
+const { Prisma } = require('@prisma/client');
+const { createPrismaClient } = require('./lib/prisma-client.cjs');
 const bcrypt = require('bcrypt');
 const { NotificationsService } = require('../apps/api/dist/src/modules/notifications/notifications.service');
 const { NotificationsWorker } = require('../apps/api/dist/src/modules/notifications/notifications.worker');
 const { LeadsService } = require('../apps/api/dist/src/modules/leads/leads.service');
 const { effectivePermissionsForUser } = require('../apps/api/dist/src/modules/auth/rbac');
 if (!process.env.DATABASE_URL?.includes('/marble_notifications_test_')) throw Error('Disposable notification test database required');
-const db = new PrismaClient();
+const db = createPrismaClient();
 const service = new NotificationsService(db), worker = new NotificationsWorker(db);
 const now = new Date(), yesterday = new Date(Date.now() - 86400000);
 let passed = 0;

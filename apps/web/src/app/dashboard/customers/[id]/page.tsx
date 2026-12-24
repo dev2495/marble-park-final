@@ -3,7 +3,8 @@
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { useState } from 'react';
-import { gql, useQuery } from '@apollo/client';
+import { gql } from '@/lib/gql';
+import { useQuery } from '@/hooks/use-query';
 import { ArrowLeft, FileText, MessageCircle, Phone } from 'lucide-react';
 import { BillingNames } from '@/components/bill-to/billing-names';
 import { RecordPaymentDialog, type CashTarget } from '@/components/cash-orders/cash-money-dialogs';
@@ -50,14 +51,14 @@ export default function CustomerPage() {
     if (isAccessRefused(error)) {
       if (!/no quote, order or lead/i.test(error.message)) return <NoAccessState area="customer pages" pageTitle="Customer" />;
       return (
-        <div className="space-y-4 pb-10">{back}
+        <div className="stack-4 pb-10">{back}
           <div className="mp-panel"><EmptyState title="This customer is not one of yours yet" description="This page opens when you have a quote, an order or a lead with them. If you need it sooner, ask the owner." action={<Button asChild className="h-11"><Link href={`/dashboard/quotes/new?customer=${encodeURIComponent(id)}`}>New quote</Link></Button>} /></div>
         </div>
       );
     }
-    return <div className="space-y-4 pb-10">{back}<QueryErrorBanner error={error} onRetry={() => refetch()} /></div>;
+    return <div className="stack-4 pb-10">{back}<QueryErrorBanner error={error} onRetry={() => refetch()} /></div>;
   }
-  if (!page) return loading ? <div role="status" aria-label="Loading the customer" className="space-y-5 pb-10"><Skeleton className="h-20 w-full" /><Skeleton className="h-24 w-full" /><Skeleton className="h-64 w-full" /></div> : null;
+  if (!page) return loading ? <div role="status" aria-label="Loading the customer" className="stack-5 pb-10"><Skeleton className="h-20 w-full" /><Skeleton className="h-24 w-full" /><Skeleton className="h-64 w-full" /></div> : null;
 
   const { customer, money, openOrders, quotes, returns, cashWaiting, can, sees } = page;
   const target = (row: any): CashTarget => ({ salesOrderId: row.id, orderNumber: row.orderNumber, customer: { name: customer.name, mobile: customer.phone }, whatsappNumber: customer.whatsapp, bill: row.bill, received: row.received, credits: row.credits, balance: row.balance, cashWaiting: row.cashWaiting });
@@ -72,7 +73,7 @@ export default function CustomerPage() {
   ];
 
   return (
-    <div className="space-y-5 pb-10">
+    <div className="stack-5 pb-10">
       {back}
       <PageHeader
         title={<span className="[overflow-wrap:anywhere]">{customer.name}</span>}
@@ -106,7 +107,7 @@ export default function CustomerPage() {
 
       <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_22rem]">
         <CustomerTimeline id={customer.id} ownOnly={sees.ownOnly} showQuotes={sees.quotes} showNotes={sees.quotes} refreshKey={changed} />
-        <div className="min-w-0 space-y-5 max-lg:order-first">
+        <div className="min-w-0 stack-5 max-lg:order-first">
           {money.orders.length ? (
             <Panel title="Still to pay">
               {money.orders.map((row: any) => (
@@ -143,7 +144,7 @@ export default function CustomerPage() {
           {customer.walkIn ? null : (
             <section aria-label="Details" className="mp-panel p-4 text-sm sm:p-5">
               <h2 className="text-base font-semibold text-[var(--ink)]">Details</h2>
-              <dl className="mt-2 space-y-2 [overflow-wrap:anywhere]">
+              <dl className="mt-2 stack-2 [overflow-wrap:anywhere]">
                 {([['Address', customer.address], ['Email', customer.email], ['GSTIN', customer.gstNo], ['Note', customer.notes]] as Array<[string, string]>).filter(([, value]) => value).map(([label, value]) => <div key={label}><dt className="text-[13px] text-[var(--ink-3)]">{label}</dt><dd className="whitespace-pre-line text-[var(--ink)]">{value}</dd></div>)}
                 <div><dt className="text-[13px] text-[var(--ink-3)]">Billing names</dt><dd className="text-[var(--ink)]">{customer.billingNames.length ? customer.billingNames.map((row: any) => [row.name, row.gstin].filter(Boolean).join(', ')).join('; ') : 'Own name only'}</dd></div>
               </dl>
@@ -157,7 +158,7 @@ export default function CustomerPage() {
       <Dialog open={choosing} onOpenChange={setChoosing}>
         <DialogContent showClose className="max-w-md">
           <DialogHeader><DialogTitle>Which order is this payment for?</DialogTitle></DialogHeader>
-          <ul className="space-y-2">{cashOrders.map((row: any) => <li key={row.id}><Button type="button" variant="outline" className="h-auto min-h-12 w-full justify-between gap-3 whitespace-normal px-4 text-left" onClick={() => { setChoosing(false); setPaying(target(row)); }}><span>{row.orderNumber}, {dayLabel(row.createdAt)}</span><b className="tabular-nums">{exactRupees(row.balance)}</b></Button></li>)}</ul>
+          <ul className="stack-2">{cashOrders.map((row: any) => <li key={row.id}><Button type="button" variant="outline" className="h-auto min-h-12 w-full justify-between gap-3 whitespace-normal px-4 text-left" onClick={() => { setChoosing(false); setPaying(target(row)); }}><span>{row.orderNumber}, {dayLabel(row.createdAt)}</span><b className="tabular-nums">{exactRupees(row.balance)}</b></Button></li>)}</ul>
         </DialogContent>
       </Dialog>
       <Dialog open={editing} onOpenChange={setEditing} dismissOnOverlay={false}>

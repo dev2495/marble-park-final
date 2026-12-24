@@ -5,7 +5,9 @@
 // left (a quote may still be saved), and "Supplier can get more" when an order is
 // refused, which turns the item into a regular one so the order can wait for stock.
 import { useMemo, useState } from 'react';
-import { gql, useMutation, useQuery } from '@apollo/client';
+import { gql } from '@/lib/gql';
+import { useMutation } from '@apollo/client/react';
+import { useQuery } from '@/hooks/use-query';
 import { AlertTriangle, Loader2, PackagePlus } from 'lucide-react';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { StatusPill } from '@/components/ui/status-pill';
@@ -55,7 +57,7 @@ export function OneOffShortageNote({ shortages, saving }: { shortages: OneOffSho
   return (
     <div role="status" className="flex items-start gap-2 rounded-lg border border-[var(--warning)]/40 bg-[var(--warning-bg)] px-3 py-2 text-xs text-[var(--warning)]">
       <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-      <div className="min-w-0 space-y-0.5">
+      <div className="min-w-0 stack-0.5">
         {shortages.map((row) => (
           <p key={row.productId}><b>{row.name}</b>: {row.wanted} {row.unit} asked, only {row.available} {row.unit} left. It is a one-off item and will not be restocked.</p>
         ))}

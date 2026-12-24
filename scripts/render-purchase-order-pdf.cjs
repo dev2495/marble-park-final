@@ -1,6 +1,7 @@
 /* eslint-disable */
 const React = require('react');
-const { Document, Page, Text, View, StyleSheet, Image, renderToBuffer } = require('@react-pdf/renderer');
+const { Document, Page, Text, View, StyleSheet, Image } = require('@react-pdf/renderer');
+const { renderToBuffer } = require('./lib/render-pdf.cjs');
 const { isAreaStock, areaText } = require('../packages/pricing-contract/box-quantity');
 
 // Long codes have no spaces; a hair-space break point after each separator

@@ -2,7 +2,9 @@
 
 import { useState } from 'react';
 import Link from 'next/link';
-import { gql, useMutation, useQuery } from '@apollo/client';
+import { gql } from '@/lib/gql';
+import { useMutation } from '@apollo/client/react';
+import { useQuery } from '@/hooks/use-query';
 import { ArrowLeft, Printer } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
@@ -57,9 +59,9 @@ export function ReturnPanel({ id, onClose, onChanged }: { id: string; onClose: (
     <section className="mp-panel overflow-hidden xl:sticky xl:top-4" aria-label="Supplier return">
       <div className="border-b border-[var(--line)] px-3 py-2 xl:hidden"><Button variant="ghost" className="h-11" onClick={onClose}><ArrowLeft className="mr-2 h-4 w-4" aria-hidden="true" />All returns</Button></div>
       {error && !row ? <div className="p-4"><QueryErrorBanner error={error} onRetry={() => refetch()} /></div> : null}
-      {loading && !row ? <div className="space-y-3 p-5" role="status" aria-label="Loading"><Skeleton className="h-8 w-2/3" /><Skeleton className="h-40 w-full" /></div> : null}
+      {loading && !row ? <div className="stack-3 p-5" role="status" aria-label="Loading"><Skeleton className="h-8 w-2/3" /><Skeleton className="h-40 w-full" /></div> : null}
       {row ? (
-        <div className="space-y-5 p-4 sm:p-5">
+        <div className="stack-5 p-4 sm:p-5">
           <div>
             <div className="flex flex-wrap items-center gap-2"><h2 className="text-lg font-semibold text-[var(--ink)]">{row.returnNumber}</h2><StatusPill tone={RETURN_STATUS[row.status]?.tone || 'neutral'}>{RETURN_STATUS[row.status]?.label || row.status}</StatusPill></div>
             <p className="text-sm text-[var(--ink-3)]">{row.vendorName}</p>
@@ -82,7 +84,7 @@ export function ReturnPanel({ id, onClose, onChanged }: { id: string; onClose: (
           </div>
           {row.settlements.length ? (
             <div><h3 className="text-sm font-semibold text-[var(--ink)]">What came back</h3>
-              <ul className="mt-1 space-y-2">{row.settlements.map((entry: any, index: number) => <li key={`${entry.at}-${index}`} className="text-sm text-[var(--ink-2)]"><p>{entry.text}</p><p className="text-[13px] text-[var(--ink-4)]">{[day(entry.at), entry.byName, entry.note].filter(Boolean).join(', ')}{entry.goodsReceiptId ? <>. <Link className="font-medium text-[var(--brand-700)] underline underline-offset-2" href={`/dashboard/inventory/labels?grn=${entry.goodsReceiptId}`}>Print stickers for {entry.goodsReceiptNumber}</Link></> : null}</p></li>)}</ul></div>
+              <ul className="mt-1 stack-2">{row.settlements.map((entry: any, index: number) => <li key={`${entry.at}-${index}`} className="text-sm text-[var(--ink-2)]"><p>{entry.text}</p><p className="text-[13px] text-[var(--ink-4)]">{[day(entry.at), entry.byName, entry.note].filter(Boolean).join(', ')}{entry.goodsReceiptId ? <>. <Link className="font-medium text-[var(--brand-700)] underline underline-offset-2" href={`/dashboard/inventory/labels?grn=${entry.goodsReceiptId}`}>Print stickers for {entry.goodsReceiptNumber}</Link></> : null}</p></li>)}</ul></div>
           ) : null}
           <dl className="grid gap-x-4 gap-y-1.5 text-sm sm:grid-cols-[8rem_minmax(0,1fr)]">{facts.map(([label, value]) => <div key={label} className="contents"><dt className="text-[13px] text-[var(--ink-4)]">{label}</dt><dd className="mb-1.5 whitespace-pre-line break-words text-[var(--ink-2)] sm:mb-0">{value}</dd></div>)}</dl>
           <div className="flex flex-wrap gap-2 border-t border-[var(--line)] pt-4">
@@ -109,7 +111,7 @@ function SendForm({ row, onDone }: { row: any; onDone: () => Promise<unknown> })
   const [send] = useMutation(SEND);
   const busy = useBusyAction();
   return (
-    <form className="space-y-3 rounded-lg bg-[var(--bg-soft)] p-4" onSubmit={(event) => { event.preventDefault(); void busy.run('send', async () => { setError(''); try { await send({ variables: { input: { id: row.id, vehicleNumber: vehicleNumber.trim() || undefined, lrNumber: lrNumber.trim() || undefined } } }); await onDone(); } catch (caught) { setError(errorText(caught)); } }); }}>
+    <form className="stack-3 rounded-lg bg-[var(--bg-soft)] p-4" onSubmit={(event) => { event.preventDefault(); void busy.run('send', async () => { setError(''); try { await send({ variables: { input: { id: row.id, vehicleNumber: vehicleNumber.trim() || undefined, lrNumber: lrNumber.trim() || undefined } } }); await onDone(); } catch (caught) { setError(errorText(caught)); } }); }}>
       <div><h3 className="text-[15px] font-semibold text-[var(--ink)]">Next: send the goods</h3><p className="text-[13px] text-[var(--ink-3)]">Do this when they leave. They come off your stock then.</p></div>
       <div className="grid gap-3 sm:grid-cols-2">
         <Field label="Vehicle number (if known)"><Input className="h-11 uppercase" maxLength={40} value={vehicleNumber} onChange={(event) => setVehicle(event.target.value)} /></Field>
@@ -168,8 +170,8 @@ function SettleForm({ row, onDone }: { row: any; onDone: () => Promise<unknown> 
     } catch (caught) { setError(errorText(caught)); }
   });
   return (
-    <form noValidate className="space-y-4 rounded-lg bg-[var(--bg-soft)] p-4" onSubmit={(event) => { event.preventDefault(); void submit(); }}>
-      <fieldset className="space-y-2"><legend className="text-[15px] font-semibold text-[var(--ink)]">Next: what did the supplier do?</legend>
+    <form noValidate className="stack-4 rounded-lg bg-[var(--bg-soft)] p-4" onSubmit={(event) => { event.preventDefault(); void submit(); }}>
+      <fieldset className="stack-2"><legend className="text-[15px] font-semibold text-[var(--ink)]">Next: what did the supplier do?</legend>
         <div className="flex flex-wrap gap-2">
           {([['goods', 'Sent new goods'], ['money', 'Gave money back'], ['refused', 'Did not accept']] as const).map(([value, label]) => (
             <label key={value} className={cn('relative inline-flex min-h-11 cursor-pointer items-center rounded-lg border px-3.5 text-sm font-medium focus-within:ring-2 focus-within:ring-[var(--focus)] focus-within:ring-offset-1', came === value ? 'border-[var(--brand-600)] bg-[var(--brand-50)] text-[var(--brand-700)]' : 'border-[var(--input-border)] bg-[var(--surface)] text-[var(--ink-2)]')}>
@@ -179,15 +181,15 @@ function SettleForm({ row, onDone }: { row: any; onDone: () => Promise<unknown> 
         </div>
       </fieldset>
       {came === 'money' ? <Field label="Money received ₹" hint={row.owed ? `Still owed: ${rupees(row.owed)}` : undefined}><Input className="h-11 max-w-56" type="number" min="0" step="0.01" inputMode="decimal" value={money} onChange={(event) => { setMoney(event.target.value); setError(''); }} /></Field> : (
-        <ul className="space-y-4">
+        <ul className="stack-4">
           {open.map((line: any) => {
             const draft = drafts[line.id]; const stone = isStone(line.product);
             const wrong = asked && draft.on ? wrongOf(line) : '';
             return (
-              <li key={line.id} className="space-y-3 border-t border-[var(--line)] pt-3">
+              <li key={line.id} className="stack-3 border-t border-[var(--line)] pt-3">
                 <label className="flex min-h-11 cursor-pointer items-center gap-3 text-sm"><input type="checkbox" className="h-5 w-5 shrink-0 accent-[var(--brand-600)]" checked={draft.on} onChange={(event) => change(line.id, { on: event.target.checked })} /><span><b className="block text-[var(--ink)]">{line.name}</b><span className="text-[13px] text-[var(--ink-4)]">{line.leftText} with the supplier</span></span></label>
                 {draft.on ? (
-                  <div className="space-y-3">
+                  <div className="stack-3">
                     {stone && came === 'goods' ? <StoneEntryField value={draft.entry} name="the new stone" missing={Boolean(wrong)} onChange={(entry) => change(line.id, { entry })} />
                       : <Field label={stone ? 'Sq ft' : `Quantity (${line.product?.baseUom || line.product?.unit || 'PC'})`} error={wrong || undefined}><Input className="h-11 max-w-40" type="number" min="0" {...stockInput(line.product)} value={draft.quantity} onChange={(event) => change(line.id, { quantity: event.target.value })} /></Field>}
                     {stone && came === 'goods' && wrong ? <p role="alert" className="text-[13px] font-medium text-[var(--danger-fg)]">{wrong}</p> : null}

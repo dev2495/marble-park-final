@@ -33,7 +33,7 @@ export function StoneEntryField({ value, onChange, name, missing }: { value: Sto
   };
   const unit = value.inches ? 'in' : 'ft';
   return (
-    <div className="space-y-3">
+    <div className="stack-3">
       <fieldset>
         <legend className="mp-field-label">How do you want to enter {name}?</legend>
         <div className="mt-1.5 flex flex-wrap gap-2">
@@ -50,10 +50,10 @@ export function StoneEntryField({ value, onChange, name, missing }: { value: Sto
           <Input className="mt-1" type="number" min="0" step="0.01" inputMode="decimal" value={value.total} onChange={(event) => set({ total: event.target.value })} placeholder="For example 210.50" data-needs-value={missing || undefined} />
         </label>
       ) : (
-        <div ref={table} className="space-y-2">
+        <div ref={table} className="stack-2">
           <label className="inline-flex min-h-11 items-center gap-2 text-sm text-[var(--ink-2)]"><input type="checkbox" className="h-5 w-5" checked={value.inches} onChange={(event) => set({ inches: event.target.checked })} />Sizes are in inches</label>
           <div className="grid grid-cols-[1.75rem_minmax(0,1fr)_minmax(0,1fr)_4.5rem_2.75rem] items-center gap-2 text-[13px] font-medium text-[var(--ink-4)]" aria-hidden="true"><span /><span>Length ({unit})</span><span>Width ({unit})</span><span className="text-right">Sq ft</span><span /></div>
-          <ol className="max-h-80 space-y-2 overflow-y-auto">
+          <ol className="max-h-80 stack-2 overflow-y-auto">
             {value.slabs.map((slab, index) => (
               <li key={slab.id} className="grid grid-cols-[1.75rem_minmax(0,1fr)_minmax(0,1fr)_4.5rem_2.75rem] items-center gap-2">
                 <span className="text-[13px] tabular-nums text-[var(--ink-4)]">{index + 1}</span>

@@ -95,7 +95,7 @@ export function SearchableSelect({
           aria-haspopup="listbox"
           aria-expanded={open}
           className={cn(
-            "mp-control flex h-10 w-full items-center justify-between gap-3 rounded-lg border border-[var(--input-border)] bg-[var(--surface)] px-3 text-left text-sm text-[var(--ink)] shadow-sm-soft outline-none transition-[border-color,box-shadow,background-color] duration-150",
+            "mp-control flex h-10 w-full items-center justify-between gap-3 rounded-lg border border-[var(--input-border)] bg-[var(--surface)] px-3 text-left text-sm text-[var(--ink)] shadow-sm-soft outline-hidden transition-[border-color,box-shadow,background-color] duration-150",
             "hover:bg-[var(--surface-2)] focus-visible:border-[var(--brand-500)] focus-visible:ring-[3px] focus-visible:ring-[var(--ring)] disabled:cursor-not-allowed disabled:bg-[var(--bg-soft)] disabled:opacity-60",
             open && "border-[var(--brand-500)] ring-[3px] ring-[var(--ring)]",
             className,
@@ -150,7 +150,7 @@ export function SearchableSelect({
                 aria-autocomplete="list"
                 aria-controls={listId}
                 aria-activedescendant={filtered[active] ? `${listId}-${active}` : undefined}
-                className="h-9 w-full rounded-lg border border-[var(--input-border)] bg-[var(--surface-2)] pl-9 pr-3 text-sm text-[var(--ink)] outline-none placeholder:text-[var(--ink-5)] focus:border-[var(--brand-500)] focus:ring-[3px] focus:ring-[var(--ring)]"
+                className="h-9 w-full rounded-lg border border-[var(--input-border)] bg-[var(--surface-2)] pl-9 pr-3 text-sm text-[var(--ink)] outline-hidden placeholder:text-[var(--ink-5)] focus:border-[var(--brand-500)] focus:ring-[3px] focus:ring-[var(--ring)]"
               />
             </label>
           </div>
@@ -173,7 +173,7 @@ export function SearchableSelect({
                 onMouseEnter={() => setActive(index)}
                 onClick={() => choose(option)}
                 className={cn(
-                  "flex w-full items-start gap-2.5 rounded-lg px-2.5 py-2 text-left text-sm outline-none transition-colors",
+                  "flex w-full items-start gap-2.5 rounded-lg px-2.5 py-2 text-left text-sm outline-hidden transition-colors",
                   index === active ? "bg-[var(--brand-50)] text-[var(--brand-800)] dark:text-[var(--ink)]" : "text-[var(--ink-2)] hover:bg-[var(--bg-soft)]",
                   option.disabled && "cursor-not-allowed opacity-40",
                 )}

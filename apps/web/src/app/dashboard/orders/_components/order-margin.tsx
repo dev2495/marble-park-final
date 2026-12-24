@@ -9,7 +9,7 @@ export function OrderMargin({ margin }: { margin: any }) {
   return (
     <Block title="Margin">
       <div className="rounded-xl border border-[var(--line)] bg-[var(--surface)] p-4">
-        <dl className="max-w-md space-y-1.5 text-sm">
+        <dl className="max-w-md stack-1.5 text-sm">
           {rows.filter(([, value], index) => value || index === 0 || index === 2).map(([label, value]) => <div key={label} className="flex justify-between gap-4"><dt className="text-[var(--ink-3)]">{label}</dt><dd className="tabular-nums text-[var(--ink)]">{amount(value)}</dd></div>)}
           <div className="flex justify-between gap-4 border-t border-[var(--line)] pt-2 text-base font-semibold text-[var(--ink)]"><dt>Margin</dt><dd className={`tabular-nums ${margin.margin < 0 ? 'text-[var(--danger-fg)]' : ''}`}>{margin.margin == null ? 'Not known yet' : `${amount(margin.margin)}${margin.percent == null ? '' : ` (${margin.percent}%)`}`}</dd></div>
         </dl>

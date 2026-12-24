@@ -3,6 +3,7 @@
 import { Lock } from 'lucide-react';
 import { EmptyState } from '@/components/ui/empty-state';
 import { PageHeader } from '@/components/ui/page-header';
+import { serverErrorsOf } from '@/lib/server-errors';
 
 /**
  * True when the API refused a query because this user's role or rights do not cover it
@@ -10,10 +11,7 @@ import { PageHeader } from '@/components/ui/page-header';
  * the shared error link already sends that user back to sign in.
  */
 export function isAccessRefused(error: any): boolean {
-  const errors: any[] = [
-    ...(Array.isArray(error?.graphQLErrors) ? error.graphQLErrors : []),
-    ...(Array.isArray(error?.networkError?.result?.errors) ? error.networkError.result.errors : []),
-  ];
+  const errors: any[] = serverErrorsOf(error);
   return errors.some((item) => String(item?.extensions?.code || '').toUpperCase() === 'FORBIDDEN'
     || /this action is restricted|permission required/i.test(String(item?.message || '')));
 }
@@ -36,7 +34,7 @@ export function NoAccessState({ area, pageTitle }: { area: string; pageTitle?: s
   );
   if (!pageTitle) return message;
   return (
-    <div className="space-y-5 pb-10">
+    <div className="stack-5 pb-10">
       <PageHeader title={pageTitle} />
       {message}
     </div>

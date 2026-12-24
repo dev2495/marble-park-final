@@ -1,7 +1,8 @@
 'use client';
 
 import { useMemo } from 'react';
-import { gql, useQuery } from '@apollo/client';
+import { gql } from '@/lib/gql';
+import { useQuery } from '@/hooks/use-query';
 import Link from 'next/link';
 import {
   AreaChart, Area, BarChart, Bar, ResponsiveContainer, Tooltip, XAxis, YAxis, CartesianGrid, Cell,
@@ -94,7 +95,7 @@ export function SalesManagerDashboard({ effectiveRole, user }: { effectiveRole: 
   }, [team]);
 
   return (
-    <div className="space-y-6">
+    <div className="stack-6">
       {error ? <QueryErrorBanner error={error} onRetry={() => refetch()} /> : null}
 
       <GreetingStrip
@@ -192,7 +193,7 @@ export function SalesManagerDashboard({ effectiveRole, user }: { effectiveRole: 
 
         <Panel title="At-risk leads" subtitle="No activity in > 7 days, still open" tone="warning" rightAction={<Link href="/dashboard/leads" className="text-xs font-medium text-[#1d4ed8] hover:underline">Pipeline</Link>}>
           {staleLeads.length ? (
-            <ul className="space-y-1.5">
+            <ul className="stack-1.5">
               {staleLeads.map((l: any) => (
                 <li key={l.id} className="flex items-center justify-between rounded-r3 border border-[#fde68a] bg-[#fffbf2] px-3 py-2">
                   <div className="flex min-w-0 items-center gap-2.5">

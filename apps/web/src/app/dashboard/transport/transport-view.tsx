@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { usePathname, useSearchParams } from "next/navigation";
-import { useQuery } from "@apollo/client";
+import { useQuery } from "@/hooks/use-query";
 import { Truck } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { PageHeader } from "@/components/ui/page-header";
@@ -49,22 +49,22 @@ export default function TransportView() {
     if (open && row.current) row.current.scrollTo({ left: open.offsetLeft - row.current.offsetLeft - 16 });
   }, [tab?.id]);
 
-  if (error && !data) return <div className="space-y-5"><PageHeader title="Transport" /><QueryErrorBanner error={error} onRetry={() => refetch()} /></div>;
+  if (error && !data) return <div className="stack-5"><PageHeader title="Transport" /><QueryErrorBanner error={error} onRetry={() => refetch()} /></div>;
   if (rights && !tabs.length) return <NoAccessState area="transport" pageTitle="Transport" />;
   const props = { params: new URLSearchParams(params.toString()), go };
   return (
-    <div className="space-y-4 pb-10">
+    <div className="stack-4 pb-10">
       <PageHeader
         title="Transport"
         description={<span className="hidden sm:inline">Vehicles that are out, what they cost, and what is still to pay for them.</span>}
         actions={rights?.includes("dispatch.manage") ? <Button asChild variant="outline" className="h-11"><Link href="/dashboard/dispatch"><Truck className="mr-2 h-4 w-4" aria-hidden="true" />Make a load</Link></Button> : null}
       />
-      {!tab ? <div role="status" aria-label="Loading" className="space-y-3"><Skeleton className="h-11 w-full" /><Skeleton className="h-40 w-full rounded-xl" /></div> : (
+      {!tab ? <div role="status" aria-label="Loading" className="stack-3"><Skeleton className="h-11 w-full" /><Skeleton className="h-40 w-full rounded-xl" /></div> : (
         <>
           <div ref={row} role="tablist" aria-label="Transport" className="flex gap-1 overflow-x-auto border-b border-[var(--line)] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
             {tabs.map((row) => (
               <button key={row.id} type="button" role="tab" id={`transport-tab-${row.id}`} aria-selected={row.id === tab.id} aria-controls="transport-panel" onClick={() => go({ tab: row.id === "trips" ? "" : row.id }, true)}
-                className={cn("-mb-px min-h-11 whitespace-nowrap border-b-2 px-3 text-sm font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--focus)]", row.id === tab.id ? "border-[var(--brand-600)] text-[var(--brand-700)]" : "border-transparent text-[var(--ink-3)] hover:text-[var(--ink)]")}>{row.label}</button>
+                className={cn("-mb-px min-h-11 whitespace-nowrap border-b-2 px-3 text-sm font-semibold focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--focus)]", row.id === tab.id ? "border-[var(--brand-600)] text-[var(--brand-700)]" : "border-transparent text-[var(--ink-3)] hover:text-[var(--ink)]")}>{row.label}</button>
             ))}
           </div>
           <div role="tabpanel" id="transport-panel" aria-labelledby={`transport-tab-${tab.id}`}>

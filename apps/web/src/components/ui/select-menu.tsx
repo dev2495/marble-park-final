@@ -30,7 +30,7 @@ const SelectMenuTrigger = React.forwardRef<
   <SelectPrimitive.Trigger
     ref={ref}
     className={cn(
-      'mp-control flex h-9 w-full items-center justify-between gap-2 rounded-md border border-[var(--input-border)] bg-[var(--surface)] px-3 py-1.5 text-sm text-[var(--ink)] shadow-sm-soft outline-none transition-[border-color,box-shadow] duration-150',
+      'mp-control flex h-9 w-full items-center justify-between gap-2 rounded-md border border-[var(--input-border)] bg-[var(--surface)] px-3 py-1.5 text-sm text-[var(--ink)] shadow-sm-soft outline-hidden transition-[border-color,box-shadow] duration-150',
       'focus:border-[var(--brand-500)] focus:ring-[3px] focus:ring-[var(--ring)] data-[state=open]:border-[var(--brand-500)] data-[state=open]:ring-[3px] data-[state=open]:ring-[var(--ring)]',
       'data-[placeholder]:text-[var(--ink-5)] disabled:cursor-not-allowed disabled:bg-[var(--bg-soft)] disabled:opacity-60 [&[data-state=open]>svg]:rotate-180',
       className,
@@ -73,7 +73,7 @@ const SelectMenuItem = React.forwardRef<
   <SelectPrimitive.Item
     ref={ref}
     className={cn(
-      'relative flex min-h-8 cursor-pointer select-none items-center gap-2 rounded-md py-1.5 pl-7 pr-2.5 text-sm outline-none transition-colors',
+      'relative flex min-h-8 cursor-pointer select-none items-center gap-2 rounded-md py-1.5 pl-7 pr-2.5 text-sm outline-hidden transition-colors',
       'focus:bg-[var(--bg-soft)] focus:text-[var(--ink)] data-[highlighted]:bg-[var(--bg-soft)] data-[highlighted]:text-[var(--ink)] data-[state=checked]:font-medium data-[state=checked]:text-[var(--ink)]',
       'data-[disabled]:pointer-events-none data-[disabled]:opacity-50',
       className,

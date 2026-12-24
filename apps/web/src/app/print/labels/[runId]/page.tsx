@@ -2,7 +2,9 @@
 
 import { use, useEffect, useState } from 'react';
 import Link from 'next/link';
-import { gql, useMutation, useQuery } from '@apollo/client';
+import { gql } from '@/lib/gql';
+import { useMutation } from '@apollo/client/react';
+import { useQuery } from '@/hooks/use-query';
 import { ArrowLeft, CheckCircle2, Download, Printer, XCircle } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { QueryErrorBanner } from '@/components/query-state';
@@ -587,7 +589,7 @@ export default function LabelPrintPage({ params }: { params: Promise<{ runId: st
         <Link href="/dashboard/inventory/labels?tab=print" className="mb-4 inline-flex items-center gap-2 text-sm text-white/80"><ArrowLeft className="h-4 w-4"/>Back to label selection</Link>
         <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
           <div><p className="text-xs font-bold uppercase tracking-[.16em] text-[#e38a7f]">Sticker print - {run?.runNumber}</p>
-            <h1 className="mt-2 text-2xl font-black !text-white">{historical ? 'Historical sticker preview' : `${bulkRun ? 'Bulk ' : ''}${currentLabelSize !== '4x2_in' ? (portrait ? `${currentSize.portrait} portrait` : `${currentSize.landscape} landscape`) : (portrait ? '2 × 4 inch portrait' : '4 × 2 inch landscape')} stickers`}</h1>
+            <h1 className="mt-2 text-2xl font-black text-white!">{historical ? 'Historical sticker preview' : `${bulkRun ? 'Bulk ' : ''}${currentLabelSize !== '4x2_in' ? (portrait ? `${currentSize.portrait} portrait` : `${currentSize.landscape} landscape`) : (portrait ? '2 × 4 inch portrait' : '4 × 2 inch landscape')} stickers`}</h1>
             <p className="print-meta mt-1 text-sm">{labels.length} sticker {labels.length === 1 ? 'page' : 'pages'} · {uniqueLabelCount} unique {uniqueLabelCount === 1 ? 'label' : 'labels'} · {sourceJobCount} {sourceJobCount === 1 ? 'job' : 'jobs'} · {run?.copies || 1} {Number(run?.copies || 1) === 1 ? 'copy' : 'copies'} each.</p>
           </div>
           <div className="flex shrink-0 flex-col gap-2">
@@ -612,7 +614,7 @@ export default function LabelPrintPage({ params }: { params: Promise<{ runId: st
         </div> : null}
         {historical ? <p className="mt-4 rounded-lg bg-amber-50 p-3 text-sm font-semibold text-amber-950">This saved run uses an older fixed layout. Create a new run below for finish, correct orientation and multi-page PDF.</p> : null}
         {printError ? <p role="alert" className="mt-4 rounded-lg bg-red-50 p-3 text-sm font-semibold text-red-900">{printError}</p> : null}
-        {dialogOpened && !settled ? <div className="mt-4 rounded-lg border border-blue-200 bg-blue-50 p-4 text-blue-950"><p className="font-bold">Did every sticker print correctly?</p><p className="mt-1 text-xs">Downloading is not confirmation. Check the physical stickers and scan a QR before confirming. Cancel if output was clipped, incomplete or did not print.</p><div className="mt-3"><Button disabled={confirmState.loading || cancelState.loading} onClick={() => { void confirm({ variables: { id: runId } }).catch(() => {}); }}><CheckCircle2 className="mr-2 h-4 w-4"/>Confirm printed</Button></div><div className="mt-3 space-y-3 rounded-md bg-[var(--surface)] p-3"><ReasonPicker use="label_print" label="If it did not print, why?" onChange={setCancelReason} /><Button variant="outline" disabled={cancelState.loading || confirmState.loading || !cancelReason} onClick={() => { void cancel({ variables: { id: runId, reason: cancelReason } }).catch(() => {}); }}><XCircle className="mr-2 h-4 w-4"/>Cancel / failed</Button></div></div> : null}
+        {dialogOpened && !settled ? <div className="mt-4 rounded-lg border border-blue-200 bg-blue-50 p-4 text-blue-950"><p className="font-bold">Did every sticker print correctly?</p><p className="mt-1 text-xs">Downloading is not confirmation. Check the physical stickers and scan a QR before confirming. Cancel if output was clipped, incomplete or did not print.</p><div className="mt-3"><Button disabled={confirmState.loading || cancelState.loading} onClick={() => { void confirm({ variables: { id: runId } }).catch(() => {}); }}><CheckCircle2 className="mr-2 h-4 w-4"/>Confirm printed</Button></div><div className="mt-3 stack-3 rounded-md bg-[var(--surface)] p-3"><ReasonPicker use="label_print" label="If it did not print, why?" onChange={setCancelReason} /><Button variant="outline" disabled={cancelState.loading || confirmState.loading || !cancelReason} onClick={() => { void cancel({ variables: { id: runId, reason: cancelReason } }).catch(() => {}); }}><XCircle className="mr-2 h-4 w-4"/>Cancel / failed</Button></div></div> : null}
         {settled ? <div aria-live="polite" className={`mt-4 rounded-lg p-3 text-sm font-bold ${runStatus === 'confirmed' ? 'bg-emerald-50 text-emerald-800' : 'bg-amber-50 text-amber-800'}`}>{runStatus === 'confirmed' ? 'Print confirmed and audited. Use a new run for more copies.' : 'Run cancelled; print counts unchanged. Create a new run to retry.'}</div> : null}
         {run ? <details className="mt-4 rounded-lg border border-white/20 p-3" open={historical || settled}>
           <summary className="cursor-pointer text-sm font-bold">Change sticker size, orientation, copies or reprint</summary>

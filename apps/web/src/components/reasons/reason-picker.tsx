@@ -1,7 +1,8 @@
 'use client';
 
 import { useEffect, useId, useRef, useState } from 'react';
-import { gql, useQuery } from '@apollo/client';
+import { gql } from '@/lib/gql';
+import { useQuery } from '@/hooks/use-query';
 import { Input } from '@/components/ui/input';
 import { cn } from '@/lib/utils';
 
@@ -66,7 +67,7 @@ export function ReasonPicker({ use, onChange, label = 'Reason', required = true,
 
   if (loadError && !data) {
     return (
-      <div className={cn('space-y-1.5', className)}>
+      <div className={cn('stack-1.5', className)}>
         <label htmlFor={`${id}-text`} className="mp-field-label">{title}</label>
         <Input id={`${id}-text`} maxLength={300} disabled={disabled} aria-required={required || undefined} onChange={(event) => { const text = event.target.value.trim(); onChange(text.length >= 3 ? `Other: ${text}` : ''); }} />
         <p className="text-[13px] text-[var(--ink-4)]">The list of reasons did not load. Write the reason instead.</p>
@@ -79,7 +80,7 @@ export function ReasonPicker({ use, onChange, label = 'Reason', required = true,
   const noteNeeded = picked === OTHER || Boolean(chosen?.needsNote);
   const options = [...choices, { id: OTHER, code: '', label: 'Other', needsNote: true }];
   return (
-    <fieldset disabled={disabled} className={cn('min-w-0 space-y-2', className)} aria-describedby={error ? `${id}-error` : undefined}>
+    <fieldset disabled={disabled} className={cn('min-w-0 stack-2', className)} aria-describedby={error ? `${id}-error` : undefined}>
       <legend className="mp-field-label">{title}</legend>
       {loading && !data ? (
         <p role="status" className="text-sm text-[var(--ink-4)]">Loading reasons…</p>
@@ -100,7 +101,7 @@ export function ReasonPicker({ use, onChange, label = 'Reason', required = true,
         </div>
       )}
       {picked ? (
-        <div className="space-y-1.5">
+        <div className="stack-1.5">
           <label htmlFor={`${id}-note`} className="mp-field-label">{picked === OTHER ? 'Write the reason' : noteNeeded ? 'Add a short note' : 'Note (if needed)'}</label>
           <Input id={`${id}-note`} value={note} maxLength={300} aria-required={noteNeeded || undefined} onChange={(event) => write(event.target.value)} />
         </div>

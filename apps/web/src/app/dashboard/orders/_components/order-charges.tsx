@@ -1,7 +1,8 @@
 'use client';
 
 import { useState } from 'react';
-import { gql, useMutation } from '@apollo/client';
+import { gql } from '@/lib/gql';
+import { useMutation } from '@apollo/client/react';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { ReasonPicker } from '@/components/reasons/reason-picker';
@@ -42,7 +43,7 @@ export function OrderCharges({ detail, onChanged }: { detail: any; onChanged?: (
     <section className="rounded-xl border border-[var(--line)] bg-[var(--surface)] p-4" aria-label="Order total">
       {notice ? <p role="status" className="mb-3 text-sm font-medium text-[var(--success-fg)]">{notice}</p> : null}
       <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
-        <div className="w-full max-w-sm space-y-1">
+        <div className="w-full max-w-sm stack-1">
           <div className="flex justify-between gap-3 text-sm"><span className="text-[var(--ink-3)]">Goods, with GST</span><span className="tabular-nums text-[var(--ink)]">{exactRupees(goods)}</span></div>
           <ChargeLines charges={order.charges} />
           {!total ? <p className="text-sm text-[var(--ink-4)]">No freight, loading or unloading is charged.</p> : null}
@@ -52,7 +53,7 @@ export function OrderCharges({ detail, onChanged }: { detail: any; onChanged?: (
       </div>
       <Dialog open={rows !== null} onOpenChange={(open) => { if (!open && !state.loading) setRows(null); }} dismissOnOverlay={false}>
         <DialogContent showClose className="max-w-lg">
-          {rows ? <form onSubmit={submit} className="space-y-4">
+          {rows ? <form onSubmit={submit} className="stack-4">
             <DialogHeader>
               <DialogTitle>Charges on {order.orderNumber}</DialogTitle>
               <DialogDescription>What the customer pays for freight, loading and unloading. It is part of the order total and of what is still to pay.</DialogDescription>

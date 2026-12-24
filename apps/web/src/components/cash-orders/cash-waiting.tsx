@@ -2,7 +2,9 @@
 
 import { useState } from 'react';
 import Link from 'next/link';
-import { gql, useMutation, useQuery } from '@apollo/client';
+import { gql } from '@/lib/gql';
+import { useMutation } from '@apollo/client/react';
+import { useQuery } from '@/hooks/use-query';
 import { Banknote, FileText } from 'lucide-react';
 import { CustomerLink } from '@/components/customers/customer-link';
 import { Button } from '@/components/ui/button';
@@ -121,7 +123,7 @@ export function CashWaitingRows({ rows, onChanged, showOrder = true }: { rows: a
       </ul>
       <ConfirmDialog open={Boolean(action)} onOpenChange={(next) => { if (!next) setAction(null); }} title={words.title} description={words.text} confirmLabel={words.button} cancelLabel="Go back"
         tone={action?.kind === 'confirm' ? 'default' : 'danger'} busy={busy} confirmDisabled={action?.kind === 'refuse' && !reason} onConfirm={run}>
-        <div className="space-y-3">
+        <div className="stack-3">
           {row && action?.kind === 'confirm' ? <p className="text-sm text-[var(--ink-2)]">From {row.customer?.name || 'the customer'}{row.order ? ` for ${row.order.orderNumber}` : ''}, taken by {row.requestedBy?.name || 'a colleague'}.{overText(row) ? ` ${overText(row)}` : ''}</p> : null}
           {row && action?.kind === 'refuse' ? <ReasonPicker key={row.id} use="cash_not_received" onChange={setReason} /> : null}
           {error ? <p role="alert" className="rounded-lg border border-[var(--danger-border)] bg-[var(--danger-bg)] px-3 py-2 text-sm font-medium text-[var(--danger-fg)]">{error}</p> : null}
@@ -165,7 +167,7 @@ export function CashWaitingSection({ customerId, hideWhenEmpty = false, onChange
         {rows.length ? <p className="text-sm font-semibold tabular-nums text-[var(--ink-2)]">{list.total} waiting, {exactRupees(list.totalAmount)}</p> : null}
       </header>
       {error ? <div className="p-4"><QueryErrorBanner error={error} onRetry={() => refetch()} /></div> : null}
-      {loading && !list ? <div role="status" aria-label="Loading cash waiting" className="space-y-3 p-4"><Skeleton className="h-14 w-full" /><Skeleton className="h-14 w-full" /></div> : null}
+      {loading && !list ? <div role="status" aria-label="Loading cash waiting" className="stack-3 p-4"><Skeleton className="h-14 w-full" /><Skeleton className="h-14 w-full" /></div> : null}
       {list && !rows.length && !touched ? <EmptyState icon={Banknote} title="No cash is waiting" description="Cash entered by sales shows here until someone in the office confirms it." /> : null}
       {list && (rows.length || touched) ? <CashWaitingRows rows={rows} onChanged={async () => { setTouched(true); await Promise.all([refetch(), onChanged?.()]); }} /> : null}
       {list && list.total > rows.length ? <p className="border-t border-[var(--line)] px-4 py-3 text-sm text-[var(--ink-4)]">Showing the oldest {rows.length} of {list.total}.</p> : null}

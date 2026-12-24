@@ -45,7 +45,7 @@ export function Field({ label, htmlFor, hint, error, required, className, childr
   }
 
   return (
-    <div className={cn("mp-field space-y-1.5", className)} data-invalid={error ? "" : undefined}>
+    <div className={cn("mp-field stack-1.5", className)} data-invalid={error ? "" : undefined}>
       <label htmlFor={controlId} className="mp-field-label">
         {label}
         {required ? (

@@ -1,7 +1,8 @@
 'use client';
 
 import Link from 'next/link';
-import { gql, useQuery } from '@apollo/client';
+import { gql } from '@/lib/gql';
+import { useQuery } from '@/hooks/use-query';
 
 // Read-only "Held for" list on an inventory row: which orders hold this item's stock that is not
 // on a pick list yet. Moving it is done on the order page (Move stock to another order).

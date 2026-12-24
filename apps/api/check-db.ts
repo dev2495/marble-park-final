@@ -1,5 +1,6 @@
 import { PrismaClient } from '@prisma/client';
-const prisma = new PrismaClient();
+import { prismaAdapter } from './src/modules/prisma/create-prisma-client';
+const prisma = new PrismaClient({ adapter: prismaAdapter() });
 async function main() {
   const products = await prisma.product.count();
   const leads = await prisma.lead.count();

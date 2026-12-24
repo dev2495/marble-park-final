@@ -1,8 +1,9 @@
 /* eslint-disable */
 /** Exact-size thermal sticker pages. Downloading never confirms a print run. */
 const React = require('react');
-const { Document, Page, Text, View, Image, renderToBuffer } = require('@react-pdf/renderer');
-const PDFDocument = require('@react-pdf/pdfkit').default;
+const { Document, Page, Text, View, Image } = require('@react-pdf/renderer');
+const { renderToBuffer } = require('../../../scripts/lib/render-pdf.cjs');
+const PDFDocument = require('pdfkit');
 const sharp = require('sharp');
 const { compactTileSize } = require('@marble-park/pricing-contract/tile-size');
 

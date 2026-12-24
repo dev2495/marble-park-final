@@ -3,7 +3,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
-import { useApolloClient, useMutation, useQuery } from "@apollo/client";
+import { useApolloClient, useMutation } from "@apollo/client/react";
+import { useQuery } from "@/hooks/use-query";
 import { AlertTriangle, Check, CheckCircle2, Download, PackageOpen, Search, SlidersHorizontal, Truck, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -20,7 +21,7 @@ import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { useDocumentTitle } from "@/hooks/use-document-title";
 import { useMediaQuery } from "@/hooks/use-media-query";
 import { cn } from "@/lib/utils";
-import { gql } from "@apollo/client";
+import { gql } from "@/lib/gql";
 import { DESK, DESK_LIST, MAKE_LOAD, MARK_LEFT, STAGES, TRANSPORT_CHOICES, errorText, plural, slipsUrl, tripHref, tripSheetUrl, type Stage } from "./desk-parts";
 import { EMPTY_TRANSPORT, loadOrdersInput, moveStop, papersInput, pickedOrders, reconcile, setQuantity, transportInput, type DeskLine, type DeskOrder, type Picked, type Transport } from "./load-state";
 import { LoadPanel } from "./load-panel";
@@ -269,7 +270,7 @@ export default function DispatchDesk() {
   );
 
   return (
-    <div className={cn("space-y-4", (orders.length && !wide) || tickedSlips.length ? "pb-32" : "pb-10")}>
+    <div className={cn("stack-4", (orders.length && !wide) || tickedSlips.length ? "pb-32" : "pb-10")}>
       <PageHeader
         title="Dispatch"
         description={<span className="hidden sm:inline">{canAct || !mounted ? "Tick what is going, fill one vehicle, print every slip together." : "What is here to send, what is on the road, and what was delivered."}</span>}
@@ -303,9 +304,9 @@ export default function DispatchDesk() {
       ) : null}
 
       <div className={cn(stage === "ready" && canAct && "xl:grid xl:grid-cols-[minmax(0,1fr)_22rem] xl:items-start xl:gap-5")}>
-        <section aria-label={STAGES.find((row) => row.id === stage)?.label} aria-busy={firstLoad || waitingForStage} className="min-w-0 space-y-3">
+        <section aria-label={STAGES.find((row) => row.id === stage)?.label} aria-busy={firstLoad || waitingForStage} className="min-w-0 stack-3">
           {firstLoad || waitingForStage ? (
-            <div role="status" aria-label="Loading" className="space-y-3"><Skeleton className="h-40 w-full rounded-xl" /><Skeleton className="h-40 w-full rounded-xl" /><Skeleton className="h-40 w-full rounded-xl" /></div>
+            <div role="status" aria-label="Loading" className="stack-3"><Skeleton className="h-40 w-full rounded-xl" /><Skeleton className="h-40 w-full rounded-xl" /><Skeleton className="h-40 w-full rounded-xl" /></div>
           ) : error && !desk ? (
             <EmptyState icon={AlertTriangle} title="Dispatch did not load" description="Check the connection and try again." action={<Button variant="outline" className="h-11" onClick={() => refetch()}>Try again</Button>} />
           ) : !rows.length ? (
@@ -385,7 +386,7 @@ function SideLoad({ children }: { children: React.ReactNode }) {
 }
 
 function CloseButton({ onClick }: { onClick: () => void }) {
-  return <button type="button" aria-label="Close message" onClick={onClick} className="grid h-11 w-11 shrink-0 place-items-center rounded-md hover:bg-black/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)] dark:hover:bg-white/10"><X className="h-4 w-4" aria-hidden="true" /></button>;
+  return <button type="button" aria-label="Close message" onClick={onClick} className="grid h-11 w-11 shrink-0 place-items-center rounded-md hover:bg-black/5 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-[var(--focus)] dark:hover:bg-white/10"><X className="h-4 w-4" aria-hidden="true" /></button>;
 }
 
 function NoticeBar({ notice, seesTrips, onClose }: { notice: Notice; seesTrips: boolean; onClose: () => void }) {
@@ -415,7 +416,7 @@ function StageBar({ stage, counts, onSelect }: { stage: Stage; counts?: Record<S
         const on = item.id === stage;
         return (
           <button key={item.id} ref={on ? active : undefined} type="button" aria-pressed={on} onClick={() => onSelect(item.id)}
-            className={cn("relative flex min-w-[8.75rem] snap-start flex-col items-start border-r border-[var(--line)] px-4 pb-3.5 pt-3 text-left last:border-r-0 focus-visible:z-10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--focus)] md:min-w-0", on ? "bg-[var(--brand-50)]" : "hover:bg-[var(--bg-soft)]")}>
+            className={cn("relative flex min-w-[8.75rem] snap-start flex-col items-start border-r border-[var(--line)] px-4 pb-3.5 pt-3 text-left last:border-r-0 focus-visible:z-10 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--focus)] md:min-w-0", on ? "bg-[var(--brand-50)]" : "hover:bg-[var(--bg-soft)]")}>
             <span className={cn("block text-[22px] font-bold leading-7 tabular-nums", on ? "text-[var(--brand-700)]" : "text-[var(--ink)]")}>{counts ? counts[item.id].toLocaleString("en-IN") : <span className="text-[var(--ink-5)]">…</span>}</span>
             <span className={cn("block text-sm font-semibold leading-5", on ? "text-[var(--brand-700)]" : "text-[var(--ink-2)]")}>{item.label}</span>
             <span className="hidden text-[13px] leading-[1.35] text-[var(--ink-3)] sm:block">{item.sub}</span>
@@ -436,11 +437,11 @@ function FilterControls({ filters, choices, stage, onChange, stacked }: { filter
         {options.map(([value, text]) => <option key={value} value={value}>{text}</option>)}
       </Select>
     );
-    return stacked ? <div key={name} className="space-y-1.5"><label htmlFor={`filter-${name}`} className="mp-field-label">{label}</label>{select}</div> : <span key={name}>{select}</span>;
+    return stacked ? <div key={name} className="stack-1.5"><label htmlFor={`filter-${name}`} className="mp-field-label">{label}</label>{select}</div> : <span key={name}>{select}</span>;
   };
   const chip = (name: "due" | "complete", label: string) => (
     <button key={name} type="button" aria-pressed={filters[name] === "yes"} onClick={() => onChange({ [name]: filters[name] === "yes" ? "" : "yes" })}
-      className={cn("min-h-11 rounded-full border px-4 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)]", filters[name] === "yes" ? "border-[var(--brand-600)] bg-[var(--brand-50)] font-semibold text-[var(--brand-700)]" : "border-[var(--line-strong)] bg-[var(--surface)] text-[var(--ink-2)] hover:border-[var(--input-border-hover)]")}>{label}</button>
+      className={cn("min-h-11 rounded-full border px-4 text-sm font-medium focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-[var(--focus)]", filters[name] === "yes" ? "border-[var(--brand-600)] bg-[var(--brand-50)] font-semibold text-[var(--brand-700)]" : "border-[var(--line-strong)] bg-[var(--surface)] text-[var(--ink-2)] hover:border-[var(--input-border-hover)]")}>{label}</button>
   );
   const since = stage === "ready" ? "Here" : stage === "waiting" ? "Waiting" : "Made";
   return (
@@ -497,7 +498,7 @@ function SlipBar({ stage, slips, canAct, busyKey, onClear, onLeft, onDeliver }: 
     <BottomBar label="Ticked slips">
       <p className="text-sm font-semibold" aria-live="polite">{plural(slips.length, "slip")} ticked</p>
       <Button asChild variant="ghost" className={cn("h-11", light)}><a href={slipsUrl(slips.map((slip) => slip.id))} target="_blank" rel="noreferrer">Print</a></Button>
-      <button type="button" aria-label="Untick all" onClick={onClear} className={cn("ml-auto grid h-11 w-11 place-items-center sm:order-last sm:ml-0 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--surface)]", light)}><X className="h-4 w-4" aria-hidden="true" /></button>
+      <button type="button" aria-label="Untick all" onClick={onClear} className={cn("ml-auto grid h-11 w-11 place-items-center sm:order-last sm:ml-0 rounded-md focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-[var(--surface)]", light)}><X className="h-4 w-4" aria-hidden="true" /></button>
       {canAct && stage === "loading" ? (pickup ? <span className="text-[13px]">Use Handed over for a pickup.</span> : <Button className="h-11 w-full sm:w-auto" loading={busyKey === "bulk-left"} disabled={Boolean(busyKey)} onClick={onLeft}>Vehicle has left</Button>) : null}
       {canAct && stage === "road" ? (failed ? <span className="max-w-[16rem] text-[13px]">One of these failed. Send it again before marking it delivered.</span> : <Button variant="success" className="h-11 w-full sm:w-auto" disabled={Boolean(busyKey)} onClick={onDeliver}>Mark delivered</Button>) : null}
     </BottomBar>

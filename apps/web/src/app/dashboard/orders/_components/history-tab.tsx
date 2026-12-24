@@ -11,7 +11,7 @@ export function HistoryTab({ detail }: { detail: any }) {
   const [group, setGroup] = useState('all');
   const entries: any[] = (detail.timeline || []).filter((entry: any) => group === 'all' || entry.group === group);
   return (
-    <div className="space-y-4">
+    <div className="stack-4">
       <div className="flex flex-wrap gap-2" role="group" aria-label="Show">
         {GROUPS.map(([value, label]) => <button key={value} type="button" aria-pressed={group === value} onClick={() => setGroup(value)} className={`min-h-9 rounded-xl px-3 py-1.5 text-xs font-black uppercase tracking-wider ${group === value ? 'bg-[var(--ink)] text-[var(--surface)]' : 'bg-[var(--muted)] text-[var(--ink-3)]'}`}>{label}</button>)}
       </div>

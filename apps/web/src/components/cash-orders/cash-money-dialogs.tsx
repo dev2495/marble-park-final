@@ -1,7 +1,8 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
-import { gql, useMutation } from '@apollo/client';
+import { gql } from '@/lib/gql';
+import { useMutation } from '@apollo/client/react';
 import { CalendarCheck, CheckCircle2, Clock, FileText, MessageCircle } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -99,7 +100,7 @@ export function RecordPaymentDialog({ target, onClose, onDone }: { target: CashT
     <Dialog open={Boolean(target)} onOpenChange={(open) => { if (!open) onClose(); }} dismissOnOverlay={false}>
       <DialogContent showClose className="max-w-lg">
         {target && done && !receipt ? (
-          <div className="space-y-4">
+          <div className="stack-4">
             <DialogHeader>
               <DialogTitle className="flex items-center gap-2"><Clock className="h-5 w-5 text-[var(--warning-fg)]" aria-hidden="true" />Sent to the office</DialogTitle>
               <DialogDescription>{exactRupees(done.request?.amount)} for {target.orderNumber} waits until someone in the office confirms it.</DialogDescription>
@@ -108,7 +109,7 @@ export function RecordPaymentDialog({ target, onClose, onDone }: { target: CashT
             <DialogFooter><Button type="button" className="min-h-11" onClick={onClose}>Done</Button></DialogFooter>
           </div>
         ) : target && done ? (
-          <div className="space-y-4">
+          <div className="stack-4">
             <DialogHeader>
               <DialogTitle className="flex items-center gap-2"><CheckCircle2 className="h-5 w-5 text-[var(--success-fg)]" aria-hidden="true" />Payment recorded</DialogTitle>
               <DialogDescription>Receipt {receipt?.receiptNumber}, {exactRupees(receipt?.amount)} for {target.orderNumber}.</DialogDescription>
@@ -126,7 +127,7 @@ export function RecordPaymentDialog({ target, onClose, onDone }: { target: CashT
             </DialogFooter>
           </div>
         ) : target ? (
-          <form onSubmit={submit} className="space-y-4">
+          <form onSubmit={submit} className="stack-4">
             <DialogHeader>
               <DialogTitle>Record a payment</DialogTitle>
               <DialogDescription>{target.billToLabel || target.customer?.name || 'Customer'}, {target.orderNumber}. Still to pay {exactRupees(target.balance)}{waiting > 0 ? `, of which ${exactRupees(waiting)} is waiting for the office` : ''}.</DialogDescription>
@@ -182,7 +183,7 @@ export function ReminderDialog({ target, onClose, onDone }: { target: CashTarget
     <Dialog open={Boolean(target)} onOpenChange={(open) => { if (!open) onClose(); }}>
       <DialogContent showClose className="max-w-lg">
         {target ? (
-          <div className="space-y-4">
+          <div className="stack-4">
             <DialogHeader>
               <DialogTitle>Payment reminder · {target.orderNumber}</DialogTitle>
               <DialogDescription>
@@ -238,7 +239,7 @@ export function PromiseDialog({ target, onClose, onDone }: { target: CashTarget 
     <Dialog open={Boolean(target)} onOpenChange={(open) => { if (!open) onClose(); }}>
       <DialogContent showClose className="max-w-md">
         {target ? (
-          <form onSubmit={submit} className="space-y-4">
+          <form onSubmit={submit} className="stack-4">
             <DialogHeader>
               <DialogTitle>Promise to pay · {target.orderNumber}</DialogTitle>
               <DialogDescription>{rupees(target.balance)} due from {target.billToLabel || target.customer?.name || 'the customer'}.</DialogDescription>

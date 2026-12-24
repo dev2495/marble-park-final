@@ -2,7 +2,8 @@
 
 import { use, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { gql, useQuery } from '@apollo/client';
+import { gql } from '@/lib/gql';
+import { useQuery } from '@/hooks/use-query';
 import { RefreshCw, Search } from 'lucide-react';
 import { Banner, ChartCard, Chip, DataTable, EmptyState, KpiGrid, PeriodSwitch } from '@/components/owner/kit';
 import { QueryErrorBanner } from '@/components/query-state';
@@ -45,7 +46,7 @@ export default function ReportPage({ params }: { params: Promise<{ slug: string 
   const paired = charts.filter((chart) => chart.span !== 'full');
   const even = paired.some((chart) => chart.span === 'even') || (paired.length === 2 && paired[0].span !== 2);
   return (
-    <div className="space-y-[18px] pb-12" key={slug}>
+    <div className="stack-[18px] pb-12" key={slug}>
       <header>
         <p className="mb-1.5 text-xs text-[var(--ink-4)]">{config.group}</p>
         <div className="flex items-start justify-between gap-3">
@@ -73,13 +74,13 @@ export default function ReportPage({ params }: { params: Promise<{ slug: string 
       {error ? <QueryErrorBanner error={error} onRetry={() => refetch()} /> : null}
       {customPending ? <p className="text-sm text-[var(--ink-3)]">Choose both dates to see this period.</p> : null}
       {!live && loading ? <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">{[0, 1, 2, 3, 4].map((i) => <div key={i} className="ox-card h-[116px] animate-pulse bg-[var(--bg-soft)] motion-reduce:animate-none" />)}</div> : null}
-      {live ? <div className={`space-y-[18px] transition-opacity ${loading ? 'opacity-70' : ''}`}>
+      {live ? <div className={`stack-[18px] transition-opacity ${loading ? 'opacity-70' : ''}`}>
         {(live.notices || []).map((notice: any, index: number) => <Banner key={index} notice={notice} />)}
         <KpiGrid kpis={live.kpis} />
         {live.empty ? <EmptyState empty={live.empty} /> : <>
           {live.tabs?.length ? <div className="flex gap-1 overflow-x-auto border-b border-[var(--line)]" role="tablist">{live.tabs.map((tab: any) => <button key={tab.id} type="button" role="tab" aria-selected={tab.id === live.tab} onClick={() => update({ tab: tab.id })} className={`-mb-px min-h-11 whitespace-nowrap border-b-2 px-3 text-[13.5px] ${tab.id === live.tab ? 'border-[var(--ox-brand)] font-medium text-[var(--ox-brand-text)]' : 'border-transparent text-[var(--ink-3)]'}`}>{tab.label}{tab.count != null ? <span className="ml-1 text-[var(--ink-4)]">{Number(tab.count).toLocaleString('en-IN')}</span> : null}</button>)}</div> : null}
           {live.tabNote ? <div className="flex items-center gap-2"><Chip value={live.tabNote.severity} /><span className="text-xs text-[var(--ink-4)]">{live.tabNote.text}</span></div> : null}
-          <div className="ox-enter space-y-[18px]" key={`${live.tab || ''}`}>
+          <div className="ox-enter stack-[18px]" key={`${live.tab || ''}`}>
             {paired.length ? <div className={`grid gap-4 ${paired.length > 1 ? (even ? 'lg:grid-cols-2' : 'lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]') : ''}`}>{paired.map((chart) => <ChartCard key={chart.key} chart={chart} />)}</div> : null}
             {full.map((chart) => <ChartCard key={chart.key} chart={chart} onHeat={(brand, category) => router.push(`/dashboard/inventory?brand=${encodeURIComponent(brand)}&category=${encodeURIComponent(category)}`)} />)}
             {live.table ? <DataTable kind={slug} filters={clean} table={live.table} /> : null}
@@ -107,7 +108,7 @@ function SearchBox({ value, onChange }: { value: string; onChange: (value: strin
   return (
     <label className="flex min-h-11 min-w-0 flex-1 basis-full items-center rounded-[10px] border border-[var(--line)] bg-[var(--surface)] px-3 sm:basis-auto md:max-w-[280px]">
       <Search className="mr-2 h-4 w-4 shrink-0 text-[var(--ink-4)]" aria-hidden="true" />
-      <input type="search" value={text} onChange={(event) => setText(event.target.value)} placeholder="Customer, mobile or order no." aria-label="Search customer or order" className="w-full min-w-0 bg-transparent text-[13px] text-[var(--ink)] outline-none" />
+      <input type="search" value={text} onChange={(event) => setText(event.target.value)} placeholder="Customer, mobile or order no." aria-label="Search customer or order" className="w-full min-w-0 bg-transparent text-[13px] text-[var(--ink)] outline-hidden" />
     </label>
   );
 }

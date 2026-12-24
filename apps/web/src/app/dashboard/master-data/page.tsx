@@ -20,7 +20,7 @@ const modules = [
 
 export default function MasterDataIndex() {
   return (
-    <div className="space-y-7 pb-10">
+    <div className="stack-7 pb-10">
       <section className="mp-page-header">
         <div className="min-w-0">
         <p className="mp-eyebrow">Master data modules</p>

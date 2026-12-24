@@ -8,7 +8,9 @@ import { CustomerLink } from '@/components/customers/customer-link';
 import { maskedMobile } from '@/lib/customer-display';
 import { documentParty } from '@marble-park/pricing-contract/document-party';
 import Link from 'next/link';
-import { gql, useMutation, useQuery } from '@apollo/client';
+import { gql } from '@/lib/gql';
+import { useMutation } from '@apollo/client/react';
+import { useQuery } from '@/hooks/use-query';
 import { ArrowDownAZ, Bath, CalendarClock, Download, Eye, FileSpreadsheet, Layers3, Search, Send, ShieldCheck, SlidersHorizontal, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -117,7 +119,7 @@ export default function QuotesRegisterPage() {
   const chooseSort = (next: string) => { setSort(next); setPage(0); };
 
   return (
-    <div className="space-y-5 pb-10">
+    <div className="stack-5 pb-10">
       <section className="mp-page-header">
         <div className="contents">
           <div className="min-w-0 max-w-3xl">
@@ -151,12 +153,12 @@ export default function QuotesRegisterPage() {
           {QUOTE_TABS.filter(([item]) => item === 'all' || status === item || Number(summary[item]?.count || 0) > 0 || ['draft', 'sent', 'confirmed'].includes(item)).map(([item, label]) => { const count = item === 'all' ? Object.values(summary).reduce((sum: number, row: any) => sum + Number(row?.count || 0), 0) : Number(summary[item]?.count || 0); return <button key={item} type="button" aria-pressed={status === item} onClick={() => { setStatus(item); setPage(0); }} className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-4 py-3 sm:py-2 text-[11px] font-black uppercase tracking-wider transition ${status === item ? 'bg-[#18181b] text-white' : 'bg-[#f4f4f5] text-[#52525b] hover:bg-[#e4e4e7]'}`}>{label}{data ? <span className={`rounded-full px-1.5 text-[10px] ${status === item ? 'bg-white/20' : 'bg-white text-[var(--ink-4)]'}`}>{count.toLocaleString('en-IN')}</span> : null}</button>; })}
         </div>
         {filtersOpen ? <div className="mt-4 grid gap-3 rounded-xl border border-[#e4e4e7] bg-[#fafafa] p-4 md:grid-cols-2 xl:grid-cols-6">
-          <label className="space-y-1"><span className="text-xs font-bold uppercase tracking-wider text-[var(--ink-4)]">Customer contains</span><Input value={customerSearch} onChange={(event) => { setCustomerSearch(event.target.value); setPage(0); }} placeholder="Customer name or mobile"/></label>
-          <label className="space-y-1"><span className="text-xs font-bold uppercase tracking-wider text-[var(--ink-4)]">Owner contains</span><Input value={ownerSearch} onChange={(event) => { setOwnerSearch(event.target.value); setPage(0); }} placeholder="Sales user"/></label>
-          <label className="space-y-1"><span className="text-xs font-bold uppercase tracking-wider text-[var(--ink-4)]">Architect</span><select value={architectId} onChange={(event) => { setArchitectId(event.target.value); setPage(0); }} className="h-10 w-full rounded-md border border-[#d4d4d8] bg-white px-3 text-sm"><option value="all">All architects</option>{architects.map((architect: any) => <option key={architect.id} value={architect.id}>{architect.name}</option>)}</select></label>
-          <label className="space-y-1"><span className="text-xs font-bold uppercase tracking-wider text-[var(--ink-4)]">Quote type</span><select value={quoteType} onChange={(event) => { setQuoteType(event.target.value); setPage(0); }} className="h-10 w-full rounded-md border border-[#d4d4d8] bg-white px-3 text-sm"><option value="all">All quote types</option><option value="tile">Tile & Chemical</option><option value="cp_sanitary">CP & Sanitary</option></select></label>
-          <label className="space-y-1"><span className="text-xs font-bold uppercase tracking-wider text-[var(--ink-4)]">Created from</span><Input type="date" value={dateFrom} onChange={(event) => { setDateFrom(event.target.value); setPage(0); }}/></label>
-          <label className="space-y-1"><span className="text-xs font-bold uppercase tracking-wider text-[var(--ink-4)]">Created to</span><Input type="date" value={dateTo} onChange={(event) => { setDateTo(event.target.value); setPage(0); }}/></label>
+          <label className="stack-1"><span className="text-xs font-bold uppercase tracking-wider text-[var(--ink-4)]">Customer contains</span><Input value={customerSearch} onChange={(event) => { setCustomerSearch(event.target.value); setPage(0); }} placeholder="Customer name or mobile"/></label>
+          <label className="stack-1"><span className="text-xs font-bold uppercase tracking-wider text-[var(--ink-4)]">Owner contains</span><Input value={ownerSearch} onChange={(event) => { setOwnerSearch(event.target.value); setPage(0); }} placeholder="Sales user"/></label>
+          <label className="stack-1"><span className="text-xs font-bold uppercase tracking-wider text-[var(--ink-4)]">Architect</span><select value={architectId} onChange={(event) => { setArchitectId(event.target.value); setPage(0); }} className="h-10 w-full rounded-md border border-[#d4d4d8] bg-white px-3 text-sm"><option value="all">All architects</option>{architects.map((architect: any) => <option key={architect.id} value={architect.id}>{architect.name}</option>)}</select></label>
+          <label className="stack-1"><span className="text-xs font-bold uppercase tracking-wider text-[var(--ink-4)]">Quote type</span><select value={quoteType} onChange={(event) => { setQuoteType(event.target.value); setPage(0); }} className="h-10 w-full rounded-md border border-[#d4d4d8] bg-white px-3 text-sm"><option value="all">All quote types</option><option value="tile">Tile & Chemical</option><option value="cp_sanitary">CP & Sanitary</option></select></label>
+          <label className="stack-1"><span className="text-xs font-bold uppercase tracking-wider text-[var(--ink-4)]">Created from</span><Input type="date" value={dateFrom} onChange={(event) => { setDateFrom(event.target.value); setPage(0); }}/></label>
+          <label className="stack-1"><span className="text-xs font-bold uppercase tracking-wider text-[var(--ink-4)]">Created to</span><Input type="date" value={dateTo} onChange={(event) => { setDateTo(event.target.value); setPage(0); }}/></label>
         </div> : null}
       </section>
 
@@ -169,7 +171,7 @@ export default function QuotesRegisterPage() {
           <button onClick={() => chooseSort('customer')} className="text-left">Customer</button><button onClick={() => chooseSort('architect')} className="text-left">Architect</button><button onClick={() => chooseSort('status')} className="text-left">Status</button><button onClick={() => chooseSort('validity')} className="text-left">Validity</button><button onClick={() => chooseSort(sort === 'value_desc' ? 'value_asc' : 'value_desc')} className="text-right">Value</button><div className="text-right">Actions</div>
         </div>
         <div className="divide-y divide-[#e4e4e7]">
-          {loading && !quotes.length ? <div role="status" aria-label="Loading quotes" className="space-y-3 p-5"><Skeleton className="h-16 w-full" /><Skeleton className="h-16 w-full" /><Skeleton className="h-16 w-full" /><Skeleton className="h-16 w-full" /></div> : null}
+          {loading && !quotes.length ? <div role="status" aria-label="Loading quotes" className="stack-3 p-5"><Skeleton className="h-16 w-full" /><Skeleton className="h-16 w-full" /><Skeleton className="h-16 w-full" /><Skeleton className="h-16 w-full" /></div> : null}
           {!loading && !error && quotes.length === 0 ? <EmptyState icon={FileSpreadsheet} title="No quotes match these filters" description="Reset the filters or build a new quotation." action={activeFilters || status !== 'all' ? <Button type="button" variant="outline" onClick={resetFilters}>Reset filters</Button> : <Button asChild><Link href="/dashboard/quotes/new">New quote</Link></Button>} /> : null}
           {quotes.map((quote: any) => {
             const commercial = quote.commercial || {};

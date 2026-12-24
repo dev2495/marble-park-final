@@ -1,7 +1,9 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { gql, useMutation, useQuery } from "@apollo/client";
+import { gql } from "@/lib/gql";
+import { useMutation } from "@apollo/client/react";
+import { useQuery } from "@/hooks/use-query";
 import { PackagePlus, UserPlus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -100,7 +102,7 @@ export function ManualGrnDrawer({ open, onClose, onPosted }: { open: boolean; on
           <DialogTitle className="flex items-center gap-2"><PackagePlus className="h-5 w-5 text-[var(--brand-700)]" aria-hidden="true" />Receive without a PO</DialogTitle>
           <DialogDescription>For a real delivery that has no purchase order. Stock goes in and waiting orders get it first.</DialogDescription>
         </DialogHeader>
-        <div className="space-y-4">
+        <div className="stack-4">
           <Field label="Supplier">
             <Input list="manual-grn-suppliers" value={supplier} onChange={(e) => { setSupplier(e.target.value); setError(""); }} placeholder="Pick from the list or type any name" autoComplete="off" />
             <datalist id="manual-grn-suppliers">

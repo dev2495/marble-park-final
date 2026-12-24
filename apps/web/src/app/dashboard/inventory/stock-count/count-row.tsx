@@ -1,7 +1,7 @@
 'use client';
 
 import { useId, useState } from 'react';
-import { useQuery } from '@apollo/client';
+import { useQuery } from '@/hooks/use-query';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { StatusPill } from '@/components/ui/status-pill';
@@ -40,7 +40,7 @@ export function CountRow({ row, line, value, entry, onValue, onEntry, sum, limit
   const variance = line?.variance || 0;
   const others = [Number(row.hold) ? `${stockQty(row.hold, row.product)} on hold` : '', Number(row.damaged) ? `${stockQty(row.damaged, row.product)} damaged` : ''].filter(Boolean);
   return (
-    <li className="space-y-3 px-4 py-4 sm:px-5">
+    <li className="stack-3 px-4 py-4 sm:px-5">
       <div className="flex flex-wrap items-start gap-x-5 gap-y-3">
         <div className="min-w-0 flex-[1_1_16rem]">
           <p className="break-words text-[15px] font-semibold text-[var(--ink)]">{row.product?.name}</p>
@@ -63,7 +63,7 @@ export function CountRow({ row, line, value, entry, onValue, onEntry, sum, limit
       {stone && entry ? (
         <div className="grid gap-x-8 gap-y-4 border-t border-[var(--line)] pt-4 lg:grid-cols-[minmax(0,17rem)_minmax(0,1fr)]">
           <StoneSumList sum={sum} />
-          <div className="space-y-3">
+          <div className="stack-3">
             <StoneEntryField value={entry} onChange={onEntry} name="what is there" />
             <div className="flex flex-wrap gap-1">
               <Button type="button" variant="ghost" className="h-11" onClick={() => onEntry(newStoneEntry(Number(row.onHand || 0)))}>Same as system</Button>
@@ -102,7 +102,7 @@ function StoneResult({ line, used, lost, limit }: { line: CountedLine; used: num
   const short = Math.max(0, -line.variance);
   const percent = short ? wastageOf(used, short + lost) : 0;
   return (
-    <div className="space-y-1.5 border-t border-[var(--line)] pt-3 text-sm" aria-live="polite">
+    <div className="stack-1.5 border-t border-[var(--line)] pt-3 text-sm" aria-live="polite">
       <p className="text-[var(--ink)]">Counted {sqftText(line.counted)}. {line.variance ? <>Difference <b className="tabular-nums">{sqftText(Math.abs(line.variance))} {line.variance > 0 ? 'more' : 'less'}</b>.</> : 'It matches.'}{short ? ` ${lost ? `With the ${sqftText(lost)} already lost since then, that` : 'That'} is ${percent}% of the stone used since the last count.` : ''}</p>
       {short && percent > limit ? <p className="font-medium text-[var(--warning-fg)]">Above the {limit}% limit. You can send it, but only the owner or an admin can approve it.</p> : null}
     </div>
@@ -143,7 +143,7 @@ function SurplusReason({ onChange }: { onChange: (reason: string) => void }) {
   };
   return (
     <div className="flex flex-wrap gap-3">
-      <div className="min-w-0 flex-[1_1_14rem] space-y-1.5">
+      <div className="min-w-0 flex-[1_1_14rem] stack-1.5">
         <label htmlFor={id} className="mp-field-label">Why is there more?</label>
         <select id={id} value={picked} onChange={(event) => send(event.target.value, note)} className="h-11 w-full rounded-md border border-[var(--input-border)] bg-[var(--surface)] px-3 text-sm text-[var(--ink)]">
           <option value="">Choose a reason</option>
@@ -152,7 +152,7 @@ function SurplusReason({ onChange }: { onChange: (reason: string) => void }) {
         </select>
       </div>
       {picked ? (
-        <div className="min-w-0 flex-[1_1_14rem] space-y-1.5">
+        <div className="min-w-0 flex-[1_1_14rem] stack-1.5">
           <label htmlFor={`${id}-note`} className="mp-field-label">{picked === 'other' ? 'Write the reason' : 'Note'}</label>
           <Input id={`${id}-note`} className="h-11" value={note} maxLength={300} onChange={(event) => send(picked, event.target.value)} />
         </div>

@@ -3,7 +3,9 @@
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { gql, useApolloClient, useMutation, useQuery } from '@apollo/client';
+import { gql } from '@/lib/gql';
+import { useApolloClient, useMutation } from '@apollo/client/react';
+import { useQuery } from '@/hooks/use-query';
 import { BellRing, CheckCircle2, Download, Loader2, Save } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { QueryErrorBanner } from '@/components/query-state';
@@ -385,7 +387,7 @@ export default function StockAlertPolicyPage() {
   }
 
   return (
-    <div className="space-y-5 pb-10">
+    <div className="stack-5 pb-10">
       {error ? <QueryErrorBanner error={error} onRetry={() => refetch()} /> : null}
       {actionError ? <QueryErrorBanner error={new Error(actionError)} /> : null}
       {statusMessage ? (
@@ -444,7 +446,7 @@ export default function StockAlertPolicyPage() {
             value={search}
             onChange={(e) => resetPage(() => setSearch(e.target.value))}
             placeholder="Search SKU, name, brand…"
-            className="h-[42px] min-w-[240px] rounded-xl border border-[var(--line)] bg-white px-3 text-sm outline-none focus:border-[var(--brand-500)]"
+            className="h-[42px] min-w-[240px] rounded-xl border border-[var(--line)] bg-white px-3 text-sm outline-hidden focus:border-[var(--brand-500)]"
           />
           <select aria-label="Category"
             value={category}

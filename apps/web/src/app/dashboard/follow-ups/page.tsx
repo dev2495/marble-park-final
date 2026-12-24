@@ -4,7 +4,9 @@
 // architects, vendors, brands, categories, finishes, tile sizes) with the
 // details it still misses. Fill them in place and mark the record complete.
 import Link from 'next/link';
-import { gql, useMutation, useQuery } from '@apollo/client';
+import { gql } from '@/lib/gql';
+import { useMutation } from '@apollo/client/react';
+import { useQuery } from '@/hooks/use-query';
 import { useEffect, useMemo, useState } from 'react';
 import { CheckCircle2, ExternalLink, ImagePlus, Loader2, Search } from 'lucide-react';
 import { QueryErrorBanner } from '@/components/query-state';
@@ -126,7 +128,7 @@ export default function FollowUpsPage() {
   };
 
   return (
-    <div className="space-y-4 pb-10">
+    <div className="stack-4 pb-10">
       <header className="mp-page-header">
         <div className="min-w-0">
           <p className="mp-eyebrow">People & data</p>
@@ -147,7 +149,7 @@ export default function FollowUpsPage() {
           {TYPE_LABELS.map(([value, label]) => {
             const count = value === 'all' ? items.length : counts[value] || 0;
             if (value !== 'all' && !count) return null;
-            return <button key={value} type="button" onClick={() => setType(value)} aria-pressed={type === value} className={cn('rounded-md px-3 py-1.5 text-xs font-semibold', type === value ? 'bg-[var(--surface)] text-[var(--ink)] shadow-sm' : 'text-[var(--ink-3)]')}>{label} <span className="font-mono text-[var(--ink-4)]">{count}</span></button>;
+            return <button key={value} type="button" onClick={() => setType(value)} aria-pressed={type === value} className={cn('rounded-md px-3 py-1.5 text-xs font-semibold', type === value ? 'bg-[var(--surface)] text-[var(--ink)] shadow-xs' : 'text-[var(--ink-3)]')}>{label} <span className="font-mono text-[var(--ink-4)]">{count}</span></button>;
           })}
         </div>
         <div className="relative ml-auto w-full max-w-xs">
@@ -157,14 +159,14 @@ export default function FollowUpsPage() {
         <select aria-label="Sort" value={sort} onChange={(event) => setSort(event.target.value as any)} className={cn(inputClass, 'h-9 w-auto')}><option value="oldest">Oldest first</option><option value="newest">Newest first</option><option value="most">Most missing</option></select>
       </div>
 
-      {loading && !items.length ? <div role="status" aria-label="Loading follow-ups" className="grid gap-4 lg:grid-cols-[minmax(18rem,26rem)_minmax(0,1fr)]"><div className="space-y-2"><Skeleton className="h-16 w-full" /><Skeleton className="h-16 w-full" /><Skeleton className="h-16 w-full" /></div><Skeleton className="h-72 w-full" /></div> : null}
+      {loading && !items.length ? <div role="status" aria-label="Loading follow-ups" className="grid gap-4 lg:grid-cols-[minmax(18rem,26rem)_minmax(0,1fr)]"><div className="stack-2"><Skeleton className="h-16 w-full" /><Skeleton className="h-16 w-full" /><Skeleton className="h-16 w-full" /></div><Skeleton className="h-72 w-full" /></div> : null}
       {!loading && !error && !items.length ? (
         <EmptyState icon={CheckCircle2} className="rounded-r5 border border-dashed border-[var(--line-strong)] bg-[var(--surface)]" title="Nothing waiting" description="Customers, SKUs and masters added with Quick add will appear here until their details are complete." />
       ) : null}
 
       {items.length ? (
         <div className="grid gap-4 lg:grid-cols-[minmax(18rem,26rem)_minmax(0,1fr)]">
-          <ul className="max-h-[calc(100vh-17rem)] space-y-1.5 overflow-y-auto pr-1" aria-label="Records to follow up">
+          <ul className="max-h-[calc(100vh-17rem)] stack-1.5 overflow-y-auto pr-1" aria-label="Records to follow up">
             {visible.map((item) => {
               const active = selected && keyOf(item) === keyOf(selected);
               return (

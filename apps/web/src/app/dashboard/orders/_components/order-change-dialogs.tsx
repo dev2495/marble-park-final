@@ -1,7 +1,9 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
-import { gql, useMutation, useQuery } from '@apollo/client';
+import { gql } from '@/lib/gql';
+import { useMutation } from '@apollo/client/react';
+import { useQuery } from '@/hooks/use-query';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { Field } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
@@ -91,11 +93,11 @@ export function MoveStockDialog({ open, line, order, onChanged, notify, onClose 
       confirmDisabled={!valid}
       onConfirm={confirm}
     >
-      <div className="space-y-3">
+      <div className="stack-3">
         <Field label="Order waiting for this item" htmlFor="move-search">
           <Input id="move-search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search order number or customer" />
         </Field>
-        <ul className="max-h-48 space-y-1 overflow-y-auto" role="listbox" aria-label="Orders waiting for this item">
+        <ul className="max-h-48 stack-1 overflow-y-auto" role="listbox" aria-label="Orders waiting for this item">
           {targets.map((row) => (
             <li key={row.salesOrderLineId}>
               <button type="button" role="option" aria-selected={row.salesOrderLineId === targetId} onClick={() => { setTargetId(row.salesOrderLineId); if (qty > Number(row.waitingQuantity)) setQuantity(String(row.waitingQuantity)); }}
@@ -155,7 +157,7 @@ export function ReleaseStockDialog({ open, line, order, onChanged, notify, onClo
       confirmDisabled={!valid}
       onConfirm={confirm}
     >
-      <div className="space-y-3">
+      <div className="stack-3">
         <Field label={`Quantity (${line?.unitLabel || 'units'})`} htmlFor="release-qty" hint={`Up to ${mostOf(line?.ready, line)} ${line?.unitLabel || ''} not on a pick list`}>
           <Input id="release-qty" type="number" min={smallest(line)} {...boxProps(line)} value={quantity} onChange={(event) => setQuantity(event.target.value)} />
         </Field>
@@ -213,7 +215,7 @@ export function ReduceLineDialog({ open, line, order, onChanged, notify, onClose
       confirmDisabled={!valid}
       onConfirm={confirm}
     >
-      <div className="space-y-3">
+      <div className="stack-3">
         <Field label={`New quantity (${line?.unitLabel || 'units'})`} htmlFor="reduce-qty">
           <Input id="reduce-qty" type="number" min={lowest} max={Math.max(0, ordered - smallest(line))} {...boxProps(line)} value={quantity} onChange={(event) => setQuantity(event.target.value)} />
         </Field>
@@ -270,7 +272,7 @@ export function IncreaseLineDialog({ open, line, order, onChanged, notify, onClo
       confirmDisabled={!more || !reason}
       onConfirm={confirm}
     >
-      <div className="space-y-3">
+      <div className="stack-3">
         <Field label={`New total quantity (${line?.unitLabel || 'units'})`} htmlFor="increase-qty" hint={more ? `${qtyText(qty - ordered, line)} more` : `Enter more than ${ordered}`}>
           <Input id="increase-qty" type="number" min={ordered + smallest(line)} {...boxProps(line)} value={quantity} onChange={(event) => setQuantity(event.target.value)} />
         </Field>

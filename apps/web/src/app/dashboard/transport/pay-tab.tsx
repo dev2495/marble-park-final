@@ -2,7 +2,8 @@
 
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useMutation, useQuery } from "@apollo/client";
+import { useMutation } from "@apollo/client/react";
+import { useQuery } from "@/hooks/use-query";
 import { CheckCircle2, Receipt, Search, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
@@ -34,7 +35,7 @@ export function PayTab({ params, go, canPay, seesTrips }: Props) {
   useEffect(() => { if (typed !== search) go({ search: typed, page: "" }); }, [typed]); // eslint-disable-line react-hooks/exhaustive-deps
   const [saved, setSaved] = useState("");
   return (
-    <div className="space-y-4">
+    <div className="stack-4">
       <div className="flex flex-wrap items-center gap-2">
         <Choices label="Freight" value={show} options={[{ key: "due", text: "Still to pay" }, { key: "paid", text: "Paid" }]} onChange={(key) => { setSaved(""); go({ show: key === "due" ? "" : key, page: "" }); }} />
         <label className="relative block min-w-0 flex-[1_1_14rem]">
@@ -65,11 +66,11 @@ function Dues({ search, canPay, seesTrips, onPaid }: { search: string; canPay: b
     return { payee: group.key, rows: next };
   });
   if (error && !dues) return isAccessRefused(error) ? <NoAccessState area="freight payments" /> : <QueryErrorBanner error={error} onRetry={() => refetch()} />;
-  if (!dues) return <div role="status" aria-label="Loading freight" className="space-y-3"><Skeleton className="h-20 w-full rounded-xl" /><Skeleton className="h-40 w-full rounded-xl" /></div>;
+  if (!dues) return <div role="status" aria-label="Loading freight" className="stack-3"><Skeleton className="h-20 w-full rounded-xl" /><Skeleton className="h-40 w-full rounded-xl" /></div>;
   if (!dues.groups.length) return <div className={PANEL}><EmptyState icon={CheckCircle2} title={search ? "Nothing to pay matches" : "No freight is waiting to be paid"} description={search ? "Try another name or number." : "Trips show here once their vehicle has left, and incoming goods when we pay their freight."} /></div>;
   const group = dues.groups.find((row: any) => row.key === ticked.payee);
   return (
-    <div className={cn("space-y-4", rows.length && "pb-28")}>
+    <div className={cn("stack-4", rows.length && "pb-28")}>
       {error ? <QueryErrorBanner error={error} onRetry={() => refetch()} /> : null}
       <section aria-label="Total" className={cn(PANEL, "grid gap-x-8 gap-y-3 p-4 sm:grid-cols-[auto_1fr] sm:items-center")}>
         <p><span className="block text-[13px] text-[var(--ink-3)]">{search ? "Still to pay, for this search" : "Still to pay"}</span><b className="text-2xl font-bold tabular-nums text-[var(--ink)]">{exactRupees(dues.total)}</b></p>
@@ -110,7 +111,7 @@ function Dues({ search, canPay, seesTrips, onPaid }: { search: string; canPay: b
           <div role="region" aria-label="Ticked freight" className="pointer-events-auto mx-auto flex max-w-full flex-wrap items-center gap-x-4 gap-y-1 rounded-xl bg-[var(--ink)] py-2 pl-4 pr-2 text-[var(--surface)] shadow-[var(--sh-xl)] sm:w-fit">
             <p className="min-w-0 flex-1 text-sm font-semibold" aria-live="polite">{plural(rows.length, "item")} of {group?.name || rows[0].payeeName}, <span className="tabular-nums">{exactRupees(sum)}</span></p>
             <Button className="h-11" onClick={() => setPaying({ name: rows[0].payeeName, rows })}>Mark as paid</Button>
-            <button type="button" aria-label="Untick all" onClick={() => setTicked({ payee: "", rows: {} })} className="grid h-11 w-11 place-items-center rounded-md hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--surface)] dark:hover:bg-black/10"><X className="h-4 w-4" aria-hidden="true" /></button>
+            <button type="button" aria-label="Untick all" onClick={() => setTicked({ payee: "", rows: {} })} className="grid h-11 w-11 place-items-center rounded-md hover:bg-white/10 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-[var(--surface)] dark:hover:bg-black/10"><X className="h-4 w-4" aria-hidden="true" /></button>
           </div>
         </div>
       ) : null}
@@ -158,10 +159,10 @@ function PayDialog({ name, rows, onClose, onDone }: { name: string; rows: any[];
             ))}
           </ul>
           <p className="flex items-baseline justify-between py-3 text-sm font-semibold text-[var(--ink)]">Total<b className="text-lg tabular-nums">{exactRupees(total)}</b></p>
-          <div className="space-y-4">
+          <div className="stack-4">
             <ModeButtons value={mode} onChange={setMode} legend="How it was paid" />
             <div className="grid gap-4 sm:grid-cols-2">
-              {mode === "cash" ? <div className="space-y-1.5"><p className="mp-field-label">Paid on</p><p className="flex min-h-11 items-center text-sm text-[var(--ink-3)]">Today. Cash is always dated today.</p></div>
+              {mode === "cash" ? <div className="stack-1.5"><p className="mp-field-label">Paid on</p><p className="flex min-h-11 items-center text-sm text-[var(--ink-3)]">Today. Cash is always dated today.</p></div>
                 : <Field label="Paid on" required><Input type="date" className="h-11 dark:[color-scheme:dark]" min={from || undefined} max={indiaToday()} value={paidOn} onChange={(event) => setPaidOn(event.target.value)} /></Field>}
               {mode === "cash" ? null : <Field label={info?.referenceLabel || "Reference"} required={Boolean(info?.needsReference)}><Input className="h-11" maxLength={120} autoComplete="off" value={reference} onChange={(event) => setReference(event.target.value)} /></Field>}
               <Field label="Transporter's bill number" hint="If there is one"><Input className="h-11" maxLength={60} autoComplete="off" value={bill} onChange={(event) => setBill(event.target.value)} /></Field>
@@ -183,7 +184,7 @@ function Paid({ search, page, go, canPay, onCancelled }: { search: string; page:
   const [cancel, state] = useMutation(CANCEL_PAYMENT);
   const list = (data || previousData)?.freightPayments;
   if (error && !list) return <QueryErrorBanner error={error} onRetry={() => refetch()} />;
-  if (!list) return <div role="status" aria-label="Loading payments" className="space-y-3"><Skeleton className="h-24 w-full rounded-xl" /><Skeleton className="h-24 w-full rounded-xl" /></div>;
+  if (!list) return <div role="status" aria-label="Loading payments" className="stack-3"><Skeleton className="h-24 w-full rounded-xl" /><Skeleton className="h-24 w-full rounded-xl" /></div>;
   if (!list.rows.length) return <div className={PANEL}><EmptyState icon={Receipt} title={search ? "No payment matches" : "No freight has been paid yet"} description={search ? "Try the transporter, bill number or trip." : "Tick trips under Still to pay and mark them as paid."} /></div>;
   return (
     <>

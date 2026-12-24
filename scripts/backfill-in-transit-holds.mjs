@@ -15,12 +15,12 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import url from 'node:url';
 import fs from 'node:fs';
+import { createPrismaClient } from './lib/prisma-client.cjs';
 
 const root = path.resolve(path.dirname(url.fileURLToPath(import.meta.url)), '..');
 const apiRequire = createRequire(path.join(root, 'apps/api/package.json'));
-const { PrismaClient } = apiRequire('@prisma/client');
 const apply = process.argv.includes('--apply');
-const prisma = new PrismaClient();
+const prisma = createPrismaClient();
 
 function loadPosting() {
   const candidates = [

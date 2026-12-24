@@ -2,7 +2,10 @@
 
 import { Suspense, useEffect, useRef, useState } from 'react';
 import { isStone } from '@/lib/stone';
-import { gql, useLazyQuery, useMutation, useQuery } from '@apollo/client';
+import { gql } from '@/lib/gql';
+import { useMutation } from '@apollo/client/react';
+import { useQuery } from '@/hooks/use-query';
+import { useLazyQuery } from '@/hooks/use-lazy-query';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import {
@@ -100,7 +103,7 @@ function ProductIdentity({ row, selectable, checked, onToggle }: { row:any; sele
     </div>
   </>;
   if (!selectable) return <div className="flex min-w-0 items-center gap-3">{body}</div>;
-  return <button type="button" onClick={onToggle} aria-pressed={checked} className="flex min-w-0 items-center gap-3 rounded-lg text-left outline-none focus-visible:ring-2 focus-visible:ring-[#962f29]/30">{body}</button>;
+  return <button type="button" onClick={onToggle} aria-pressed={checked} className="flex min-w-0 items-center gap-3 rounded-lg text-left outline-hidden focus-visible:ring-2 focus-visible:ring-[#962f29]/30">{body}</button>;
 }
 
 function PricingRow({ row, onSaved }: { row:any; onSaved:() => Promise<any> }) {
@@ -268,7 +271,7 @@ function ProductMrpControlPage(){
   if(bootError&&!boot?.me)return <ErrorBlock message={bootError.message}/>;
   if(boot?.me&&!privileged)return <AccessState/>;
 
-  return <div className="space-y-5 pb-12">
+  return <div className="stack-5 pb-12">
     <header className="mp-page-header">
         <div className="min-w-0"><p className="mp-eyebrow">Owner pricing control</p><h1 className="mp-page-title">MRP changes, ready for the next brand price list.</h1><p className="mp-page-sub">Select Product Master SKUs, work in one protected Excel packet, preview every change, then post only MRP with permanent history and audit.</p></div>
         <div className="mp-page-actions grid grid-cols-3 gap-2"><Metric value={result.totalMissing??'—'} label="MRP missing"/><Metric value={`${progress}%`} label="Ready"/><Metric value={result.totalActive??'—'} label="Active SKUs"/></div>
@@ -305,10 +308,10 @@ function ProductMrpControlPage(){
           {rows.map(row=><div key={row.id} className={cn('grid gap-3 border-b border-[var(--line)] p-4 last:border-0 md:grid-cols-[minmax(0,1fr)_210px] md:items-center',isSelected(row.id)&&'bg-[#fff8f4]')}><ProductIdentity row={row} selectable checked={isSelected(row.id)} onToggle={()=>toggle(row.id)}/><div className="text-left md:text-right"><p className={cn('text-base font-black tabular-nums',row.defaultMrpInclusive?'text-[var(--ink)]':'text-amber-800')}>{money(row.defaultMrpInclusive)}{row.defaultMrpInclusive?<span className="ml-1 text-xs font-black text-[var(--ink-4)]">/{String(row.priceUom||row.salesUom||row.unit||'PC').toUpperCase()}</span>:null}</p><p className="mt-1 text-xs font-bold uppercase tracking-wider text-[var(--ink-4)]">Current Product Master MRP</p></div></div>)}
           <Pager page={page} previous={!!result.hasPreviousPage} next={!!result.hasNextPage} onPage={setPage}/>
         </section>
-        <aside className="space-y-4 2xl:sticky 2xl:top-5 2xl:self-start">
+        <aside className="stack-4 2xl:sticky 2xl:top-5 2xl:self-start">
           <section className="overflow-hidden rounded-2xl border border-[#cdaaa0] bg-[#fffaf7] shadow-[0_18px_42px_-32px_rgba(75,35,28,.65)]">
             <div className="border-b border-[#ead8d2] bg-[#fbede8] p-4"><p className="text-xs font-black uppercase tracking-[.18em] text-[#8f332d]">Selection packet</p><div className="mt-2 flex items-end justify-between"><p className="text-4xl font-black tabular-nums text-[#34211d]">{selectedCount.toLocaleString('en-IN')}</p>{selectedCount?<button type="button" onClick={clearSelection} className="text-xs font-black text-[#8f332d]">Clear</button>:null}</div><p className="mt-1 text-xs font-semibold text-[#79635d]">SKU(s) ready for Excel export</p></div>
-            <div className="space-y-3 p-4">
+            <div className="stack-3 p-4">
               {selectAllMatching?<p className="rounded-lg border border-blue-200 bg-blue-50 p-3 text-xs font-semibold text-blue-900">All matching filtered products selected{excluded.size?`, except ${excluded.size}`:''}. Changing a filter clears this selection.</p>:null}
               <Button className="w-full" onClick={exportSelected} disabled={!selectedCount||downloading}>{downloading?<Loader2 className="mr-2 h-4 w-4 animate-spin"/>:<Download className="mr-2 h-4 w-4"/>}Download selected Excel</Button>
               <div className="relative py-1 text-center text-xs font-black uppercase tracking-widest text-[var(--ink-4)]"><span className="relative z-10 bg-[#fffaf7] px-2">then</span><span className="absolute left-0 right-0 top-1/2 border-t border-[#ead8d2]"/></div>

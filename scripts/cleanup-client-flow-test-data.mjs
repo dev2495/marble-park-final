@@ -1,6 +1,6 @@
-import { PrismaClient } from '@prisma/client';
+import { createPrismaClient } from './lib/prisma-client.cjs';
 
-const prisma = new PrismaClient();
+const prisma = createPrismaClient();
 
 async function ids(model, where) {
   return (await prisma[model].findMany({ where, select: { id: true } }).catch(() => [])).map((row) => row.id);

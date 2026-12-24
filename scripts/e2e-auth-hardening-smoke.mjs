@@ -1,10 +1,10 @@
 import { randomBytes } from 'node:crypto';
 import bcrypt from 'bcrypt';
-import { PrismaClient } from '@prisma/client';
+import { createPrismaClient } from './lib/prisma-client.cjs';
 import { ulid } from 'ulid';
 import { assert } from './lib/api-client.mjs';
 
-const prisma = new PrismaClient();
+const prisma = createPrismaClient();
 const API_URL = process.env.API_URL || 'http://127.0.0.1:4011/graphql';
 const APP_ORIGIN = process.env.APP_ORIGIN || 'http://127.0.0.1:3011';
 const EMAIL = process.env.TEST_LOGIN_EMAIL || '';

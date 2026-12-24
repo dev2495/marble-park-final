@@ -2,7 +2,8 @@
 // One page for the driver: the stops in order, what goes to each, what to collect and where to sign.
 // It never carries a price of goods or what we pay for the vehicle.
 const React = require('react');
-const { Document, Page, Text, View, StyleSheet, renderToBuffer } = require('@react-pdf/renderer');
+const { Document, Page, Text, View, StyleSheet } = require('@react-pdf/renderer');
+const { renderToBuffer } = require('./lib/render-pdf.cjs');
 
 const s = StyleSheet.create({
   page: { paddingTop: 26, paddingHorizontal: 28, paddingBottom: 40, fontFamily: 'Helvetica', color: '#202020', fontSize: 9, lineHeight: 1.35 },

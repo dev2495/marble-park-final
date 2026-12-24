@@ -1,6 +1,7 @@
 /* eslint-disable */
 const React = require('react');
-const { Document, Page, Text, View, StyleSheet, Image, renderToBuffer } = require('@react-pdf/renderer');
+const { Document, Page, Text, View, StyleSheet, Image } = require('@react-pdf/renderer');
+const { renderToBuffer } = require('./render-pdf.cjs');
 
 const styles = StyleSheet.create({
   page: { padding: 34, fontFamily: 'Helvetica', color: '#18181b', backgroundColor: '#fffefd' },
