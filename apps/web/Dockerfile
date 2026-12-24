@@ -6,7 +6,7 @@ COPY package*.json ./
 COPY apps/api/package.json ./apps/api/package.json
 COPY apps/web/package.json ./apps/web/package.json
 COPY packages/pricing-contract/package.json ./packages/pricing-contract/package.json
-RUN npm ci --legacy-peer-deps --workspace=apps/web --include-workspace-root
+RUN npm ci --workspace=apps/web --include-workspace-root
 
 COPY apps/web ./apps/web
 COPY packages/pricing-contract ./packages/pricing-contract
