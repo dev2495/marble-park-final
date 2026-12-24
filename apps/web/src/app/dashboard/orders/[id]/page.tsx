@@ -106,6 +106,8 @@ export default function OrderPage() {
   }
 
   const order = detail.order;
+  // A credit order is followed for dispatch only: no received, no balance.
+  const onCredit = detail.money?.tracked === false;
   const customer = detail.customer || {};
   const party = detail.party || {};
   const step = detail.nextStep;
@@ -164,11 +166,11 @@ export default function OrderPage() {
         {[
           ['Status', statusLabel(order.status)],
           ['Promise date', order.promisedDate ? dateText(order.promisedDate) : 'Not set'],
-          ['Payment', `${statusLabel(order.paymentMode)} · ${statusLabel(order.paymentStatus)}`],
-          ['Received', money(detail.money?.received ?? order.advanceAmount)],
+          ['Payment', onCredit ? 'On credit' : `${statusLabel(order.paymentMode)} · ${statusLabel(order.paymentStatus)}`],
+          ...(onCredit ? [['Terms', order.paymentTerms || 'Not set']] : [['Received', money(detail.money?.received ?? order.advanceAmount)]]),
           ['Order value', money(order.totalAmount)],
           ...(Number(order.chargesTotal) > 0 ? [['With freight and charges of', money(order.chargesTotal)]] : []),
-          ['Balance due', money(order.due)],
+          ...(onCredit ? [] : [['Balance due', money(order.due)]]),
         ].map(([label, value]) => (
           <div key={label} className="min-w-0">
             <p className="text-[11px] font-black uppercase tracking-[0.12em] text-[var(--ink-5)]">{label}</p>

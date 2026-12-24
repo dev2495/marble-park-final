@@ -138,6 +138,7 @@ export class SystemService {
         confirmSalesNonCash: input.confirmSalesNonCash ?? current.confirmSalesNonCash,
         mixedShadeOwnerOnly: input.mixedShadeOwnerOnly ?? current.mixedShadeOwnerOnly,
         showBalanceOnSlip: input.showBalanceOnSlip ?? current.showBalanceOnSlip,
+        trackCreditMoney: input.trackCreditMoney ?? current.trackCreditMoney,
         ewayReminderValue: input.ewayReminderValue == null ? current.ewayReminderValue : this.settingNumber(input.ewayReminderValue, 0, 100000000, 'The e-way bill value'),
         stoneWastageLimit: input.stoneWastageLimit == null ? current.stoneWastageLimit : this.settingNumber(input.stoneWastageLimit, 0, 100, 'The wastage limit'),
         updatedAt: new Date(),

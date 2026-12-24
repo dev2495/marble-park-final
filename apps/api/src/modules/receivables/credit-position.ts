@@ -1,8 +1,11 @@
 import { BadRequestException } from '@nestjs/common';
+import { creditMoneyTracked } from './credit-tracking';
 
 // What a customer already owes or has committed on credit, against their limit.
 export async function customerCreditPositionTx(tx: any, customerId: string) {
   const profile = await tx.customerCreditProfile.findUnique({ where: { customerId } });
+  // Without payments on credit orders nobody can tell what is still owed, so a limit would only ever fill up. The hold still works.
+  if (!(await creditMoneyTracked(tx))) return { tracked: false, creditHold: Boolean(profile?.creditHold), holdReason: profile?.holdReason || '', creditLimit: 0, exposure: 0, balance: 0, available: null };
   const creditLimit = Number(profile?.creditLimit || 0);
   const [ledger, creditOrders] = await Promise.all([
     tx.customerLedgerEntry.aggregate({
@@ -31,7 +34,7 @@ export async function customerCreditPositionTx(tx: any, customerId: string) {
   const balance = ledgerExposure + unbilledCommitment;
   const exposure = Math.max(0, balance);
   return {
-    creditHold: Boolean(profile?.creditHold),
+    tracked: true, creditHold: Boolean(profile?.creditHold),
     holdReason: profile?.holdReason || '',
     creditLimit,
     exposure: Number(exposure.toFixed(2)),

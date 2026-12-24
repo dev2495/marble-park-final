@@ -7,6 +7,7 @@ import type { SessionUser } from '../auth/session-context';
 import { withSerializableRetry } from '../common/serializable-retry';
 import { readReason, saveReasonUse } from '../reasons/reasons';
 import { loadOrderMoney } from './order-money';
+import { creditMoneyTracked, refuseMoneyOnCreditOrder } from './credit-tracking';
 import { PAYMENT_MODES, UNPROVEN_MODES, indiaDay, paymentMode, paymentReference } from './payment-date';
 import { ReceivablesService, asDate, assertSamePayment, type PaymentInput } from './receivables.service';
 import { CONFIRM_RIGHT, cashTaskKey, cashWork } from './cash-work';
@@ -33,6 +34,8 @@ export class PaymentRequestsService {
     const canConfirm = hasPermission(user, CONFIRM_RIGHT);
     const setting = !canConfirm && user.role === 'sales' ? await db.appSetting.findFirst({ orderBy: { updatedAt: 'desc' }, select: { confirmSalesNonCash: true } }) : null;
     return {
+      // Whether payments are recorded on credit orders at all (Settings).
+      creditOrders: await creditMoneyTracked(db),
       canRecord: hasPermission(user, 'payments.record'), canRecordOnAccount: hasPermission(user, 'payments.manage'), canConfirm,
       /** Modes that wait for the office when this person enters them. */
       waitingModes: canConfirm ? [] : setting?.confirmSalesNonCash ? PAYMENT_MODES : UNPROVEN_MODES,
@@ -94,17 +97,19 @@ export class PaymentRequestsService {
       if (!closedNow) throw new ForbiddenException('You may not enter money. Leave the amount empty and hand the money to the office.');
     }
     const order = slip.salesOrderId ? await tx.salesOrder.findUnique({ where: { id: slip.salesOrderId }, select: { id: true, orderNumber: true, status: true } }) : null;
-    const balance = order ? paise((await loadOrderMoney(tx, [order.id])).get(order.id)?.balance) : 0;
+    const reading = order ? (await loadOrderMoney(tx, [order.id])).get(order.id) : undefined;
+    const balance = paise(reading?.balance);
     const alreadyWaiting = order ? paise(await this.waitingOnOrderTx(tx, order.id)) : 0;
     const needed = Math.max(0, balance - alreadyWaiting);
     if (amount > needed && !money.keepOnAccount) {
-      const short = !order || needed <= 0 ? `${order?.orderNumber || slip.challanNumber} needs no more money` : `${order.orderNumber} needs only ${rupees(needed / 100)} more`;
+      const short = reading && !reading.tracked ? `${order!.orderNumber} is a credit order, so no money is asked for on it` : !order || needed <= 0 ? `${order?.orderNumber || slip.challanNumber} needs no more money` : `${order.orderNumber} needs only ${rupees(needed / 100)} more`;
       throw new BadRequestException({ code: 'ABOVE_BALANCE', message: `${short}${alreadyWaiting ? ` (${rupees(alreadyWaiting / 100)} is already waiting for the office)` : ''}. Check the amount, or tick that ${needed > 0 ? `the other ${rupees((amount - needed) / 100)}` : 'it'} goes to the customer's account.` });
     }
     const base = { customerId: slip.customerId, paymentMode: mode, reference, notes: `Collected on delivery of ${slip.challanNumber}.`, autoAllocate: true, source: 'delivery', receivedAt: null };
     if (!mayRecord || (await this.waitsTx(tx, mode, actorUserId))) {
-      // Whole on the order: whoever confirms it is asked again about what the order does not need.
-      const { request } = await this.waitTx(tx, { ...base, amount: amount / 100, salesOrderId: order?.id || null, idempotencyKey: key }, actorUserId);
+      // Whole on the order: whoever confirms it is asked again about what the order does not need. A credit
+      // order takes no money, so there it is the customer's from the start.
+      const { request } = await this.waitTx(tx, { ...base, amount: amount / 100, salesOrderId: reading && !reading.tracked ? null : order?.id || null, idempotencyKey: key }, actorUserId);
       return { receivedNow: 0, waiting: Number(request.amount), receipts: [] };
     }
     const receipts: any[] = [];
@@ -133,6 +138,7 @@ export class PaymentRequestsService {
     const invoice = input.salesInvoiceId ? await tx.salesInvoice.findUnique({ where: { id: input.salesInvoiceId }, select: { customerId: true, salesOrderId: true } }) : null;
     if (input.salesInvoiceId && invoice?.customerId !== input.customerId) throw new BadRequestException('The selected invoice is not open for this customer.');
     const salesOrderId = invoice?.salesOrderId || input.salesOrderId || null;
+    await refuseMoneyOnCreditOrder(tx, salesOrderId);
     const [customer, order, actor] = await Promise.all([
       tx.customer.findUnique({ where: { id: input.customerId }, select: { name: true } }),
       salesOrderId ? tx.salesOrder.findUnique({ where: { id: salesOrderId }, select: { customerId: true, orderNumber: true } }) : null,
@@ -182,11 +188,12 @@ export class PaymentRequestsService {
       const meta = (request.metadata as any) || {};
       const amount = paise(request.amount);
       const order = request.salesOrderId ? await tx.salesOrder.findUnique({ where: { id: request.salesOrderId }, select: { id: true, orderNumber: true, status: true, ownerId: true } }) : null;
-      const needed = order ? paise((await loadOrderMoney(tx, [order.id])).get(order.id)?.balance) : 0;
+      const reading = order ? (await loadOrderMoney(tx, [order.id])).get(order.id) : undefined;
+      const needed = paise(reading?.balance); const tracked = reading?.tracked !== false;
       const onOrder = order ? Math.min(amount, needed) : 0;
       const onAccount = amount - onOrder;
       if (order && onAccount > 0 && !keepOnAccount) {
-        throw new BadRequestException({ code: 'CASH_ABOVE_BALANCE', message: `${this.whyLess(order, needed)} If you have the money, confirm it and keep ${onOrder > 0 ? `the other ${rupees(onAccount / 100)}` : 'it'} on the customer's account.` });
+        throw new BadRequestException({ code: 'CASH_ABOVE_BALANCE', message: `${this.whyLess(order, needed, tracked)} If you have the money, confirm it and keep ${onOrder > 0 ? `the other ${rupees(onAccount / 100)}` : 'it'} on the customer's account.` });
       }
       const taken = await tx.user.findUnique({ where: { id: request.requestedBy }, select: { name: true } });
       const cash = request.paymentMode === 'cash';
@@ -204,7 +211,7 @@ export class PaymentRequestsService {
         notes: request.notes, autoAllocate: meta.autoAllocate !== false, idempotencyKey: request.idempotencyKey,
       }, user.id) : null;
       const forAccount = onAccount > 0 ? await this.receivables.recordCustomerPaymentTx(tx, {
-        ...base, amount: onAccount / 100, notes: [request.notes, order ? `Kept on the customer's account. ${this.whyLess(order, needed)}` : ''].filter(Boolean).join(' '),
+        ...base, amount: onAccount / 100, notes: [request.notes, order ? `Kept on the customer's account. ${this.whyLess(order, needed, tracked)}` : ''].filter(Boolean).join(' '),
         autoAllocate: meta.autoAllocate !== false, idempotencyKey: forOrder ? `${request.idempotencyKey}:account` : request.idempotencyKey,
       }, user.id) : null;
       const now = new Date();
@@ -312,7 +319,7 @@ export class PaymentRequestsService {
         id: row.id, status: row.status, amount: Number(row.amount), paymentMode: row.paymentMode, reference: row.reference, notes: row.notes,
         receivedAt: iso(row.receivedAt), requestedAt: iso(row.requestedAt), requestedBy: personBy.get(row.requestedBy) || { id: row.requestedBy, name: null },
         decidedBy: personBy.get(row.decidedBy) || null, decidedAt: iso(row.decidedAt), reason: row.decisionReason,
-        customer: customerBy.get(row.customerId) || null, order: order ? { id: order.id, orderNumber: order.orderNumber } : null, orderCancelled: order?.status === 'cancelled', orderBalance: balance,
+        customer: customerBy.get(row.customerId) || null, order: order ? { id: order.id, orderNumber: order.orderNumber } : null, orderCancelled: order?.status === 'cancelled', orderOnCredit: Boolean(order) && money.get(order!.id)?.tracked === false, orderBalance: balance,
         // What the order no longer needs: confirming keeps this part on the customer's account.
         overOrder: waiting && balance !== null ? Math.max(0, paise(row.amount) - paise(balance)) / 100 : 0,
         canConfirm: waiting && confirms && row.requestedBy !== user.id, canWithdraw: waiting && row.requestedBy === user.id,
@@ -331,7 +338,8 @@ export class PaymentRequestsService {
     return request.paymentMode === 'cash' ? 'cash' : request.paymentMode === 'other' ? 'payment' : `${String(request.paymentMode).replaceAll('_', ' ').toUpperCase()} payment`;
   }
 
-  private whyLess(order: { orderNumber: string; status: string }, needed: number) {
+  private whyLess(order: { orderNumber: string; status: string }, needed: number, tracked = true) {
+    if (!tracked) return `${order.orderNumber} is a credit order, so no payment is recorded on it.`;
     if (order.status === 'cancelled') return `${order.orderNumber} was cancelled after this money was entered.`;
     return needed > 0 ? `${order.orderNumber} now needs only ${rupees(needed / 100)}.` : `${order.orderNumber} is already paid in full.`;
   }

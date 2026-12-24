@@ -23,7 +23,7 @@ const TAKE = gql`mutation TakeCustomerAdvance($input: CustomerAdvanceInput!) { t
 const USE = gql`mutation UseAdvanceOnOrder($id: ID!, $amount: Float!, $key: String!) { useAdvanceOnOrder(salesOrderId: $id, amount: $amount, idempotencyKey: $key) }`;
 const PUT_BACK = gql`mutation PutAdvanceBack($id: ID!, $reason: String!) { putAdvanceBack(paymentId: $id, reason: $reason) }`;
 
-export type AdvanceHeld = { available: number; waiting: number };
+export type AdvanceHeld = { available: number; waiting: number; /** A credit order may use it too (Settings). */ onCredit?: boolean };
 const two = (value: number) => Math.round(value * 100) / 100;
 
 function ErrorLine({ text }: { text: string }) {
@@ -46,16 +46,18 @@ export const noAdvanceChoice: AdvanceChoice = { customerId: '', on: null, amount
 export function advanceToUse(choice: AdvanceChoice, customerId: string | null | undefined, held: AdvanceHeld | null, rules: PaymentRules | null, orderTotal: number, paymentMode: string) {
   const own = choice.customerId === customerId ? choice : noAdvanceChoice;
   const most = two(Math.min(Number(held?.available || 0), Math.max(0, orderTotal)));
-  const can = Boolean(rules?.canRecord) && Number(held?.available || 0) > 0;
+  // A credit order takes no money here, so the advance waits for a cash order.
+  const off = paymentMode === 'credit' && !held?.onCredit;
+  const can = !off && Boolean(rules?.canRecord) && Number(held?.available || 0) > 0;
   const on = can && (own.on ?? paymentMode === 'cash');
   const typed = own.amount === null ? most : Number(own.amount || 0);
   const issue = !on || own.amount === null ? '' : !(typed >= 0) ? 'Enter how much of the advance to use.' : typed > Number(held?.available || 0) + 0.001 ? `Only ${exactRupees(held?.available)} is with us.` : typed > orderTotal + 0.001 ? `More than the order total (${exactRupees(orderTotal)}).` : '';
-  return { can, on, most, amount: on && !issue ? two(typed) : 0, text: own.amount ?? (most > 0 ? String(most) : ''), issue };
+  return { off, can, on, most, amount: on && !issue ? two(typed) : 0, text: own.amount ?? (most > 0 ? String(most) : ''), issue };
 }
 
 /** "Advance with us" on a new order: use it or keep it, and how much. */
 export function AdvanceHeldField({ held, use, choice, customerId, onChange, disabled }: { held: AdvanceHeld | null; use: ReturnType<typeof advanceToUse>; choice: AdvanceChoice; customerId: string; onChange: (next: AdvanceChoice) => void; disabled?: boolean }) {
-  if (!held || (!(held.available > 0) && !(held.waiting > 0))) return null;
+  if (!held || use.off || (!(held.available > 0) && !(held.waiting > 0))) return null;
   const own = choice.customerId === customerId ? choice : { ...noAdvanceChoice, customerId };
   const left = two(held.available - use.amount);
   return (
@@ -166,7 +168,7 @@ export function TakeAdvanceDialog({ customer, owing = [], open, onClose, onDone,
           <form onSubmit={submit} className="stack-4">
             <DialogHeader>
               <DialogTitle>Take an advance</DialogTitle>
-              <DialogDescription>From {customer.name}, before there is an order.</DialogDescription>
+              <DialogDescription>From {customer.name}, before there is an order.{rules && !rules.creditOrders ? ' Money for a credit order is not entered here.' : ''}</DialogDescription>
             </DialogHeader>
             {owing.length ? (
               <div className="rounded-lg border border-[var(--warning-border)]/40 bg-[var(--warning-bg)] px-3 py-2 text-sm">

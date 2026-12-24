@@ -5,6 +5,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { MoneyAmount, TextLimit } from '../common/input-rules';
 import { CashOrdersService } from './cash-orders.service';
 import { CustomerAdvancesService } from './customer-advances.service';
+import { creditMoneyTracked } from './credit-tracking';
 
 @InputType()
 class CustomerAdvanceInput {
@@ -27,7 +28,8 @@ export class CustomerAdvancesResolver {
     const user = await requireRolesOrPermission(this.prisma, ctx, ['admin', 'owner', 'sales_manager', 'office_staff'], ['payments.record']);
     await this.advances.mine(customerId, user);
     const { available, waiting } = await this.advances.held(customerId);
-    return { available, waiting };
+    // Whether a credit order may use it too (Settings).
+    return { available, waiting, onCredit: await creditMoneyTracked(this.prisma) };
   }
 
   @Mutation(() => GraphQLJSON, { description: 'Money from a customer before there is an order. It may wait for the office: see `request` in the reply.' })

@@ -26,7 +26,7 @@ describe('customer advances', () => {
   const refused = (reply: { errors?: any[] }) => Boolean(reply.errors?.length);
   const said = (reply: { errors?: any[] }) => String(reply.errors?.[0]?.message || '');
   const take = async (s: Session, w: World, amount: number, extra: Record<string, any> = {}) => (await s.gql(TAKE, { input: { customerId: w.customer.id, amount, paymentMode: 'cash', idempotencyKey: `HT-ADV-${stamp()}`, ...extra } })).takeCustomerAdvance;
-  const held = async (w: World, s = admin) => (await s.gql(HELD, { id: w.customer.id })).customerAdvance;
+  const held = async (w: World, s = admin) => { const { available, waiting } = (await s.gql(HELD, { id: w.customer.id })).customerAdvance; return { available, waiting }; };
   const ledger = async (w: World, args: Record<string, any> = {}) => (await admin.gql(LEDGER, { id: w.customer.id, ...args })).customerLedger;
   const orderMoney = async (id: string, s = admin) => (await s.gql(`query($id: ID!) { orderMoney(salesOrderId: $id) }`, { id })).orderMoney;
   const direct = (s: Session, w: World, qty: number, extra: Record<string, any> = {}) => s.gqlRaw(DIRECT, { input: { customerId: w.customer.id, ownerId: w.ownerId, paymentMode: 'cash', idempotencyKey: `HT-DO-${stamp()}`, lines: JSON.stringify([w.line({ qty })]), ...extra } });

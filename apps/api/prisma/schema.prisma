@@ -67,6 +67,8 @@ model AppSetting {
   mixedShadeOwnerOnly               Boolean  @default(false)
   /// Print what the customer still has to pay on the dispatch slip.
   showBalanceOnSlip                 Boolean  @default(true)
+  /// Off: a credit order is a tag and a dispatch job only, with no payments, balance, ledger or invoice.
+  trackCreditMoney                  Boolean  @default(false)
   /// Goods on one slip above this value show "e-way bill number missing". 0 turns the reminder off.
   ewayReminderValue                 Int      @default(50000)
   /// Stone counted short: wastage above this % of what was used needs an owner.

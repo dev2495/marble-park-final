@@ -117,7 +117,7 @@ export function CloseSlipsDialog({ slips, handover, moneyRule, onClose, onDone }
               <li key={slip.id} className="stack-3 py-3.5">
                 <p className="text-sm font-semibold leading-5 text-[var(--ink)] [overflow-wrap:anywhere]">{who(slip)}<span className="block text-[13px] font-normal text-[var(--ink-3)]">{[slip.challanNumber, slip.orderNumber].filter(Boolean).join(", ")}</span></p>
                 {slip.ewayText ? <Tag tone={slip.ewayUrgent ? "danger" : "warning"}>{slip.ewayText}</Tag> : null}
-                {first.has(slip.id) ? <DoorMoney draft={money[slip.id]} due={toCollect(slip)} waits={num(slip.due) - toCollect(slip)} who={who(slip)} rule={moneyRule} onChange={(draft) => setMoney((now) => ({ ...now, [slip.id]: draft }))} />
+                {slip.creditOnly ? <p className="text-[13px] leading-5 text-[var(--ink-3)]">On credit. No money to collect.</p> : first.has(slip.id) ? <DoorMoney draft={money[slip.id]} due={toCollect(slip)} waits={num(slip.due) - toCollect(slip)} who={who(slip)} rule={moneyRule} onChange={(draft) => setMoney((now) => ({ ...now, [slip.id]: draft }))} />
                   : moneyRule === "no" ? null : <p className="text-[13px] leading-5 text-[var(--ink-3)]">Same order as above. Enter its money there.</p>}
               </li>
             ))}
@@ -234,7 +234,7 @@ export function PartDeliveryDialog({ slip, moneyRule, onClose, onDone }: { slip:
           <div className="mt-4 stack-3">
             <ReasonPicker use="delivery_short" label="Why was it not all delivered?" onChange={setReason} />
             <CheckRow checked={signed} onChange={setSigned}>Signed slips are back from the party and the driver</CheckRow>
-            <DoorMoney draft={money} due={toCollect(slip)} waits={num(slip.due) - toCollect(slip)} who={slip.customer?.name || slip.challanNumber} rule={moneyRule} onChange={setMoney} />
+            {slip.creditOnly ? null : <DoorMoney draft={money} due={toCollect(slip)} waits={num(slip.due) - toCollect(slip)} who={slip.customer?.name || slip.challanNumber} rule={moneyRule} onChange={setMoney} />}
             <PhotoButton url={photo} onChange={setPhoto} />
             <Problem text={error} />
           </div>

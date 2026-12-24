@@ -44,6 +44,7 @@ class UpdateSettingsInput {
   @Field({ nullable: true }) confirmSalesNonCash?: boolean;
   @Field({ nullable: true }) mixedShadeOwnerOnly?: boolean;
   @Field({ nullable: true }) showBalanceOnSlip?: boolean;
+  @Field({ nullable: true }) trackCreditMoney?: boolean;
   @Field(() => Number, { nullable: true }) ewayReminderValue?: number;
   @Field(() => Number, { nullable: true }) stoneWastageLimit?: number;
 }

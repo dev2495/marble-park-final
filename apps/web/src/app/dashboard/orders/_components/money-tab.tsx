@@ -35,6 +35,18 @@ const KIND_TONE: Record<string, string> = {
 export function MoneyTab({ detail, onChanged }: { detail: any; onChanged?: () => void | Promise<unknown> }) {
   const m = detail.money || {};
   const isCash = String(detail.order?.paymentMode || m.paymentMode) === 'cash';
+  // Marked Credit and followed for dispatch. Freight stays, as it is part of the order's value.
+  if (m.tracked === false) return (
+    <div className="stack-8">
+      <OrderCharges detail={detail} onChanged={onChanged} />
+      <section aria-label="On credit" className="rounded-xl border border-[var(--line)] bg-[var(--surface)] p-5">
+        <p className="text-sm font-medium text-[var(--ink-3)]">On credit</p>
+        <p className="mt-1 text-3xl font-black tabular-nums text-[var(--ink)]">{rupees(m.orderTotal)}</p>
+        <p className="mt-2 text-sm text-[var(--ink-3)]">{m.paymentTerms ? `Terms: ${m.paymentTerms}. ` : ''}Payments are not recorded on credit orders. They are followed for dispatch and listed under <Link href="/dashboard/reports/credit-orders" className="font-semibold text-[var(--brand-700)] underline">Credit orders</Link>.</p>
+      </section>
+      {m.seesMargin ? <OrderMargin margin={m.margin} /> : null}
+    </div>
+  );
   return (
     <div className="stack-8">
       <OrderCharges detail={detail} onChanged={onChanged} />

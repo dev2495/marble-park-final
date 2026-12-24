@@ -73,7 +73,7 @@ export default function CustomerPage() {
   const startPaying = () => { if (cashOrders.length === 1) setPaying(target(cashOrders[0])); else setChoosing(true); };
   const figures: Array<{ value: string; label: string; note: string; warn?: boolean; good?: boolean }> = [
     { value: exactRupees(money.toPay), label: 'Still to pay', note: money.orderCount ? `On ${plural(money.orderCount, 'order')}, since ${dayLabel(money.since)}` : 'Nothing is due', warn: money.toPay > 0 },
-    ...(advance?.available > 0 ? [{ value: exactRupees(advance.available), label: 'Advance with us', note: advance.waiting > 0 ? `${exactRupees(advance.waiting)} more waits for the office` : 'To use on any order', good: true }] : []),
+    ...(advance?.available > 0 ? [{ value: exactRupees(advance.available), label: 'Advance with us', note: advance.waiting > 0 ? `${exactRupees(advance.waiting)} more waits for the office` : 'To use on their next order', good: true }] : []),
     { value: String(openOrders.count), label: openOrders.count === 1 ? 'Open order' : 'Open orders', note: openOrders.readyCount ? `${openOrders.readyCount} ${openOrders.readyCount === 1 ? 'has' : 'have'} goods ready` : openOrders.rows.some((row: any) => row.onRoad) ? 'Goods are on the road' : openOrders.count ? 'No goods ready yet' : 'Nothing left to send' },
     ...(sees.quotes ? [{ value: String(quotes.count), label: quotes.count === 1 ? 'Quote waiting' : 'Quotes waiting', note: quotes.rows[0] ? `${quotes.rows[0].sent ? 'Sent' : 'Made'} ${daysAgo(quotes.rows[0].at)}` : 'None open' }] : []),
     { value: String(returns.count), label: returns.count === 1 ? 'Return' : 'Returns', note: returns.last ? `Last on ${dayLabel(returns.last.at)}` : 'Nothing came back' },
@@ -134,7 +134,7 @@ export default function CustomerPage() {
             <Panel title="Open orders">
               {openOrders.rows.map((row: any) => { const state = orderState(row); return (
                 <li key={row.id} className="flex items-start justify-between gap-3 py-2.5">
-                  <div className="min-w-0 text-sm"><OrderNumber row={row} /><p className="text-[13px] text-[var(--ink-3)]">{row.promisedDate ? `Promised ${dayLabel(row.promisedDate)}` : `Placed ${dayLabel(row.createdAt)}`}</p></div>
+                  <div className="min-w-0 text-sm"><OrderNumber row={row} /><p className="text-[13px] text-[var(--ink-3)]">{row.promisedDate ? `Promised ${dayLabel(row.promisedDate)}` : `Placed ${dayLabel(row.createdAt)}`}{row.onCredit ? '. On credit' : ''}</p></div>
                   <StatusPill tone={state.tone}>{state.text}</StatusPill>
                 </li>
               ); })}

@@ -441,7 +441,7 @@ export class OrderDetailService {
     return {
       orderTotal: n(order.totalAmount), chargesTotal: n(order.chargesTotal), advanceAmount: state.money ? state.money.advance : n(order.advanceAmount), received: state.money ? state.money.received : n(order.advanceAmount), credits: state.money?.credits ?? state.creditNoteTotal, extraPaid: state.money?.extraPaid ?? 0, moneyStatus: state.money?.status ?? null,
       invoicedTotal: round(live.reduce((sum, row) => sum + n(row.totalAmount), 0)), openOnInvoices: round(live.reduce((sum, row) => sum + n(row.openAmount), 0)),
-      creditNoteTotal: state.creditNoteTotal, due: state.due, paymentMode: order.paymentMode, paymentStatus: order.paymentStatus, paymentTerms: order.paymentTerms,
+      creditNoteTotal: state.creditNoteTotal, tracked: state.money?.tracked ?? true, due: state.due, paymentMode: order.paymentMode, paymentStatus: order.paymentStatus, paymentTerms: order.paymentTerms,
       receipts,
       invoices: invoices.map((row) => ({ id: row.id, invoiceNumber: row.invoiceNumber, status: row.status, issueDate: iso(row.issueDate), dueDate: iso(row.dueDate), totalAmount: n(row.totalAmount), openAmount: n(row.openAmount) })),
       creditNotes: creditNotes.map((row) => ({ id: row.id, creditNoteNumber: row.creditNoteNumber, status: row.status, amount: n(row.amount), unappliedAmount: n(row.unappliedAmount), issuedAt: iso(row.issuedAt), refundMode: row.refundMode })),

@@ -3,6 +3,7 @@
 // The month, customer by customer: opening, ordered, received, returned, closing. Built on the
 // server from orders and receipts (customer-months.ts), so it does not need invoices.
 
+import Link from 'next/link';
 import { gql } from '@/lib/gql';
 import { useQuery } from '@/hooks/use-query';
 import { useLazyQuery } from '@/hooks/use-lazy-query';
@@ -77,6 +78,7 @@ export function CustomerMonth({ search, onOpen }: { search: string; onOpen: (cus
     {exportError ? <QueryErrorBanner error={exportError} onRetry={download} /> : null}
     {loading && !view ? <QueryLoading label="Loading the month..." /> : null}
     {view ? <>
+      {view.creditLeftOut ? <p className="text-[13px] text-[var(--ink-3)]">Credit orders are not in these figures. See <Link href="/dashboard/reports/credit-orders" className="font-semibold text-[var(--brand-700)] underline">Credit orders</Link>.</p> : null}
       <div className="grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-[var(--line)] bg-[var(--line)] lg:grid-cols-4">{[
         ['Ordered', money(totals.ordered), `${Number(totals.orders || 0).toLocaleString('en-IN')} order${totals.orders === 1 ? '' : 's'}, with GST`],
         ['Received', money(totals.received), Number(totals.refunded) > 0 ? `After ${money(totals.refunded)} paid back` : 'All payment modes'],

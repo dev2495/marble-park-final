@@ -278,10 +278,11 @@ export default function DirectSalesOrderPage() {
             {(['cash', 'credit'] as const).map((mode) => <button key={mode} type="button" onClick={() => { setPaymentMode(mode); setPaymentTerms(mode === 'credit' ? 'Net 30' : 'Cash on order'); }} className={`h-9 rounded-md text-xs font-bold uppercase tracking-wider ${paymentMode === mode ? 'bg-[var(--ink)] text-[var(--surface)]' : 'text-[var(--ink-3)]'}`}>{mode}</button>)}
           </div>
           {paymentMode === 'credit' ? (
-            !customer ? <p className="text-xs text-[var(--ink-4)]">Choose the customer to see their credit room.</p>
+            !customer ? <p className="text-xs text-[var(--ink-4)]">Choose the customer first.</p>
               : credit.loading ? <p className="text-xs text-[var(--ink-4)]">Checking credit…</p>
               : creditPosition ? <div className={`rounded-lg p-3 text-xs ${creditShort ? 'bg-[var(--danger-bg,#fef2f2)] text-[var(--danger,#b91c1c)]' : 'bg-[var(--surface-2)] text-[var(--ink-3)]'}`}>
                 {creditPosition.creditHold ? <b>On credit hold{creditPosition.holdReason ? `: ${creditPosition.holdReason}` : ''}</b>
+                  : creditPosition.tracked === false ? <span>The order is marked Credit and followed for dispatch. No payments are recorded on it.</span>
                   : creditPosition.available == null ? <span>No credit limit set. Outstanding {money(creditPosition.exposure)}.</span>
                   : <span>Credit room <b>{money(creditPosition.available)}</b> of {money(creditPosition.creditLimit)} · outstanding {money(creditPosition.exposure)}</span>}
               </div> : null

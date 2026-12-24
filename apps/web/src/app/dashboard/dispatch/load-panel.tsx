@@ -237,7 +237,7 @@ export function LoadPanel({ picked, transport, leavesNow, busy, error, seesCost,
   const stopCount = Object.keys(stops).length;
   const customerOf = (entry: (typeof orders)[number]) => String(entry.order.customer?.id || entry.order.salesOrderId);
   const paysNow = pickup && leavesNow && moneyRule !== "no";
-  const moneyProblem = paysNow ? orders.map((entry) => moneyIssue(money[entry.order.salesOrderId], entry.order.due, entry.order.orderNumber)).find(Boolean) || "" : "";
+  const moneyProblem = paysNow ? orders.filter((entry) => !entry.order.creditOnly).map((entry) => moneyIssue(money[entry.order.salesOrderId], entry.order.due, entry.order.orderNumber)).find(Boolean) || "" : "";
   const weight = preview ? weightText(preview.weightKg, preview.about) : "";
   return (
     <form
@@ -289,7 +289,7 @@ export function LoadPanel({ picked, transport, leavesNow, busy, error, seesCost,
             {preview.eway.length && !transport.eway.trim() ? <Warn>Check if an e-way bill is needed for {preview.eway.map((row) => row.customerName).join(", ")}. You can write its number now or later.</Warn> : null}
           </div>
         ) : null}
-        {paysNow ? orders.map((entry) => (
+        {paysNow ? orders.filter((entry) => !entry.order.creditOnly).map((entry) => (
           <div key={entry.order.salesOrderId} className="border-t border-[var(--line)] pt-3">
             {orders.length > 1 ? <p className="mb-2 text-sm font-semibold text-[var(--ink)]">{entry.order.orderNumber}</p> : null}
             <DoorMoney draft={money[entry.order.salesOrderId]} due={entry.order.due} who={entry.order.orderNumber} rule={moneyRule} onChange={(draft) => onMoney(entry.order.salesOrderId, draft)} />

@@ -15,7 +15,7 @@ export type DeskLine = {
   ordered: Amount; sent: Amount; onSlips: Amount; ready: Amount; toCome: Amount; batches: Batch[]; sentShades: string[];
 };
 export type DeskOrder = {
-  salesOrderId: string; orderNumber: string; customer: any; area: string; salesperson: { id: string; name: string } | null; deliverComplete: boolean; due: number; nothingToPay: boolean;
+  salesOrderId: string; orderNumber: string; customer: any; area: string; salesperson: { id: string; name: string } | null; deliverComplete: boolean; due: number; nothingToPay: boolean; creditOnly?: boolean;
   daysHere: number; arrivedAt: string; promisedDate: string | null; lines: DeskLine[]; hiddenLines: number; waitingLines: number; left: Array<{ id: string; name: string; quantity: number }>;
 };
 /** `shade`: staff chose to send this shade only (the batch's shadeText). */

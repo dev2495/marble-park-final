@@ -33,6 +33,7 @@ const word = (row: any) => (row.paymentMode === 'cash' ? 'cash' : row.paymentMod
 function overText(row: any) {
   if (!(Number(row.overOrder) > 0) || !row.order) return '';
   if (row.orderCancelled) return `${row.order.orderNumber} was cancelled after this was entered. If you confirm it, the money is kept as their advance.`;
+  if (row.orderOnCredit) return `${row.order.orderNumber} is a credit order, so no payment is recorded on it. If you confirm it, the money is kept as their advance.`;
   if (!(Number(row.orderBalance) > 0)) return `${row.order.orderNumber} is already paid. If you confirm it, the money is kept as their advance.`;
   return `${row.order.orderNumber} now needs only ${exactRupees(row.orderBalance)}. The other ${exactRupees(row.overOrder)} is kept as their advance.`;
 }

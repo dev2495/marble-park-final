@@ -1,6 +1,7 @@
 import { BadRequestException } from '@nestjs/common';
 import { documentParty } from '@marble-park/pricing-contract/document-party';
 import { ADVANCE_KEY_PREFIX, returnsBeforeInvoice } from './order-money';
+import { creditOrdersWithoutMoney } from './credit-tracking';
 import { dayText } from './payment-date';
 import { refundedFrom } from './receivables.service';
 
@@ -11,6 +12,7 @@ import { refundedFrom } from './receivables.service';
 //   balance = orders - money received + money paid back - goods returned
 //   above zero the customer owes it, below zero the shop holds it for them.
 //
+// A credit order is not in it when credit orders carry no money (credit-tracking.ts).
 // An order counts with its value as it stands today, on the day it was made. A cancelled order is not in it.
 // Money that was moved between orders is still one payment on the day it came, with where it went beneath it.
 
@@ -98,7 +100,9 @@ export async function customerLedger(db: any, customer: any, args: { from?: stri
     db.creditNote.findMany({ where: { customerId: customer.id, status: 'issued' }, select: { id: true, creditNoteNumber: true, amount: true, issuedAt: true, salesOrderId: true } }),
   ]);
   const orderBy = new Map(orders.map((row) => [row.id, row]));
-  const live = orders.filter((row) => row.status !== 'cancelled');
+  // A credit order that is only a tag and a dispatch job is told in one line, never counted.
+  const onlyTag = await creditOrdersWithoutMoney(db, { customerId: customer.id, status: { not: 'cancelled' } });
+  const live = orders.filter((row) => row.status !== 'cancelled' && !onlyTag.has(row.id));
   const returned = live.length ? await returnsBeforeInvoice(db, live.map((row) => row.id)) : [];
   const billedAs = (order: any) => { if (!order) return null; const party = documentParty(order, customer); return party.isOtherName ? party.billTo.name : null; };
   const onOrder = (id: string | null | undefined) => { const order = id ? orderBy.get(id) : null; return { orderId: order?.id || null, orderNumber: order?.orderNumber || null }; };
@@ -129,6 +133,7 @@ export async function customerLedger(db: any, customer: any, args: { from?: stri
     totals: { ordered: total(['order'], 'debit'), received: total(['advance', 'payment'], 'credit'), returned: total(['return'], 'credit'), paidBack: total(['refund'], 'debit') },
     entries: within.slice(skip, skip + take).map((row) => { running += row.debit - row.credit; return { ...row, at: row.at.toISOString(), debit: row.debit / 100, credit: row.credit / 100, balance: running / 100 }; }),
     total: within.length, skip, take,
+    creditOrders: { count: onlyTag.size, value: [...onlyTag.values()].reduce((sum, row) => sum + paise(row.total), 0) / 100 },
   };
 }
 

@@ -82,6 +82,7 @@ const defaults = {
   confirmSalesNonCash: false,
   mixedShadeOwnerOnly: false,
   showBalanceOnSlip: true,
+  trackCreditMoney: false,
   ewayReminderValue: 50000,
   stoneWastageLimit: 5,
   approvalDiscountThreshold: 15,
@@ -259,6 +260,7 @@ export default function SettingsPage() {
           confirmSalesNonCash: form.confirmSalesNonCash === true,
           mixedShadeOwnerOnly: form.mixedShadeOwnerOnly === true,
           showBalanceOnSlip: form.showBalanceOnSlip !== false,
+          trackCreditMoney: form.trackCreditMoney === true,
           ewayReminderValue: Number(form.ewayReminderValue ?? 50000),
           stoneWastageLimit: Number(form.stoneWastageLimit ?? 5),
           approvalDiscountThreshold: Number(form.approvalDiscountThreshold || defaults.approvalDiscountThreshold),
@@ -539,6 +541,10 @@ export default function SettingsPage() {
             <label className="flex items-start gap-3 rounded-md border border-[var(--line)] p-4">
               <input type="checkbox" className="mt-1 h-5 w-5 accent-[#9d2a24]" checked={form.showBalanceOnSlip !== false} onChange={(e) => setForm({ ...form, showBalanceOnSlip: e.target.checked })} />
               <span><span className="block font-semibold text-[var(--ink)]">Print the money still to pay on the dispatch slip</span><span className="block text-xs leading-5 text-[var(--ink-4)]">Helps the driver collect it. Turn off if the amount should not be seen on the slip.</span></span>
+            </label>
+            <label className="flex items-start gap-3 rounded-md border border-[var(--line)] p-4">
+              <input type="checkbox" className="mt-1 h-5 w-5 accent-[#9d2a24]" checked={form.trackCreditMoney === true} onChange={(e) => setForm({ ...form, trackCreditMoney: e.target.checked })} />
+              <span><span className="block font-semibold text-[var(--ink)]">Track payments on credit orders</span><span className="block text-xs leading-5 text-[var(--ink-4)]">Off means a credit order is only marked Credit and followed for dispatch: no payments, and not in the ledger or money due. Turning it on brings every credit order into those figures.</span></span>
             </label>
             <label className="block rounded-md border border-[var(--line)] p-4">
               <span className="block font-semibold text-[var(--ink)]">Remind about an e-way bill above (₹)</span>

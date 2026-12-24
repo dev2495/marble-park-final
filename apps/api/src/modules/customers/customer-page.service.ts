@@ -78,7 +78,7 @@ export class CustomerPageService {
       }),
       this.prisma.$queryRaw<any[]>(Prisma.sql`
         SELECT o.*, COUNT(*) OVER ()::int AS "count", COUNT(*) FILTER (WHERE o."ready") OVER ()::int AS "readyCount" FROM (
-          SELECT so."id", so."orderNumber", so."createdAt", so."promisedDate", so."totalAmount"::float8 AS "total",
+          SELECT so."id", so."orderNumber", so."createdAt", so."promisedDate", so."paymentMode", so."totalAmount"::float8 AS "total",
             SUM(l."reservedQuantity" + l."allocatedQuantity") > 0 AS "ready", SUM(l."backorderedQuantity") > 0 AS "waiting",
             SUM(l."dispatchedQuantity") > SUM(l."deliveredQuantity") AS "onRoad", SUM(l."dispatchedQuantity") > 0 AS "partSent"
           FROM "SalesOrder" so JOIN "SalesOrderLine" l ON l."salesOrderId" = so."id" AND l."status" <> 'cancelled'
@@ -115,7 +115,7 @@ export class CustomerPageService {
         // What a new order could use now. The receipts behind it are for people who see the whole account.
         advance: advance ? { available: advance.available, waiting: advance.waiting, receipts: scope.account ? advance.receipts : [] } : null,
       },
-      openOrders: { count: num(open[0]?.count), readyCount: num(open[0]?.readyCount), rows: open.map((row) => ({ id: row.id, orderNumber: row.orderNumber, createdAt: iso(row.createdAt), promisedDate: iso(row.promisedDate), total: num(row.total), ready: Boolean(row.ready), waiting: Boolean(row.waiting), onRoad: Boolean(row.onRoad), partSent: Boolean(row.partSent) })) },
+      openOrders: { count: num(open[0]?.count), readyCount: num(open[0]?.readyCount), rows: open.map((row) => ({ id: row.id, orderNumber: row.orderNumber, createdAt: iso(row.createdAt), promisedDate: iso(row.promisedDate), onCredit: row.paymentMode === 'credit', total: num(row.total), ready: Boolean(row.ready), waiting: Boolean(row.waiting), onRoad: Boolean(row.onRoad), partSent: Boolean(row.partSent) })) },
       quotes: { count: quoteCount, rows: (quotes as any[]).map((row) => ({ id: row.id, quoteNumber: row.quoteNumber, status: row.status, total: num(row.commercialTotal), at: iso(row.sentAt || row.createdAt), sent: Boolean(row.sentAt) })) },
       returns: { count: returnCount, last: lastReturn ? { number: lastReturn.returnNumber, at: iso(lastReturn.createdAt) } : null },
       cashWaiting: { count: waiting.length, amount: sumOf(waiting) },

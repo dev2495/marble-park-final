@@ -8,6 +8,7 @@ import { isPrivileged, type SessionUser } from '../auth/session-context';
 import { indianMobile } from '../common/phone';
 import { withSerializableRetry } from '../common/serializable-retry';
 import { ADVANCE_KEY_PREFIX, loadOrderMoney, resyncCashPaymentStatuses, type OrderMoney } from './order-money';
+import { refuseMoneyOnCreditOrder } from './credit-tracking';
 import { ReceivablesService, correctionRefusal, refundEntries } from './receivables.service';
 import { PaymentRequestsService } from './payment-requests.service';
 import { CustomerAdvancesService, canPutBack } from './customer-advances.service';
@@ -122,7 +123,7 @@ export class CashOrdersService implements OnApplicationBootstrap {
   }
 
   private moneyFields(money: OrderMoney) {
-    return { bill: money.bill, orderTotal: money.orderTotal, chargesTotal: money.chargesTotal, returnedBeforeInvoice: money.returnedBeforeInvoice, advance: money.advance, received: money.received, refunded: money.refunded, credits: money.credits, balance: money.balance, extraPaid: money.extraPaid, moneyStatus: money.status, lastPaymentAt: iso(money.lastPaymentAt) };
+    return { tracked: money.tracked, bill: money.bill, orderTotal: money.orderTotal, chargesTotal: money.chargesTotal, returnedBeforeInvoice: money.returnedBeforeInvoice, advance: money.advance, received: money.received, refunded: money.refunded, credits: money.credits, balance: money.balance, extraPaid: money.extraPaid, moneyStatus: money.status, lastPaymentAt: iso(money.lastPaymentAt) };
   }
 
   /**
@@ -224,7 +225,7 @@ export class CashOrdersService implements OnApplicationBootstrap {
     const [stage, follow] = await Promise.all([this.stages([order.id]), this.followUps([order.id])]);
     const st = stage.get(order.id)!;
     const party = documentParty(order, customer);
-    const canRecordPayment = hasPermission(user, 'payments.record') && order.status !== 'cancelled';
+    const canRecordPayment = hasPermission(user, 'payments.record') && order.status !== 'cancelled' && money.tracked;
     const held = canRecordPayment && money.balance > 0 ? await this.advances.held(order.customerId) : null;
     return {
       salesOrderId: order.id, orderNumber: order.orderNumber, paymentMode: order.paymentMode, paymentStatus: order.paymentStatus, paymentTerms: order.paymentTerms || '',
@@ -240,7 +241,7 @@ export class CashOrdersService implements OnApplicationBootstrap {
       advanceHeld: held ? { available: held.available, waiting: held.waiting } : null,
       // Money entered but not confirmed: shown, never counted. Refused money stays in sight for whoever entered it.
       cashWaiting: requests.filter((row) => row.status === 'waiting'), cashNotReceived: requests.filter((row) => row.status === 'not_received'),
-      canRemind: REMINDER_ROLES.includes(user.role) && order.status !== 'cancelled',
+      canRemind: REMINDER_ROLES.includes(user.role) && order.status !== 'cancelled' && money.tracked,
     };
   }
 
@@ -369,6 +370,7 @@ export class CashOrdersService implements OnApplicationBootstrap {
       const repeated = await this.requests.repeatedTx(tx, entry);
       if (repeated) return repeated;
       if (order.status === 'cancelled') throw new BadRequestException(`${order.orderNumber} is cancelled. Nothing is due on it.`);
+      await refuseMoneyOnCreditOrder(tx, order.id);
       const money = (await loadOrderMoney(tx, [order.id])).get(order.id)!;
       if (money.balance <= 0) throw new BadRequestException(`${order.orderNumber} is already paid in full.`);
       if (paise(amount) > paise(money.balance)) throw new BadRequestException(`That is more than the balance due (₹${money.balance.toLocaleString('en-IN')}). Record the extra on the customer account instead.`);
@@ -401,6 +403,7 @@ export class CashOrdersService implements OnApplicationBootstrap {
         return;
       }
       if (order.status === 'cancelled') throw new BadRequestException(`${order.orderNumber} is cancelled. Nothing is due on it.`);
+      await refuseMoneyOnCreditOrder(tx, order.id, 'an advance or payment cannot be used on it');
       const money = (await loadOrderMoney(tx, [order.id])).get(order.id)!;
       const waiting = await this.requests.waitingOnOrderTx(tx, order.id);
       if (paise(amount) + paise(waiting) > paise(money.balance)) {

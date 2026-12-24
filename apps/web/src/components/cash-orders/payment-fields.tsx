@@ -11,7 +11,7 @@ import { PAYMENT_MODES, exactRupees, indiaToday } from '@/lib/payment-reminder';
 // a new order and a correction. How they paid comes first, because it decides the rest: cash has no
 // date, the others need the day the money came and usually a reference.
 
-export type PaymentRules = { canRecord: boolean; canRecordOnAccount: boolean; canConfirm: boolean; waitingModes: string[] };
+export type PaymentRules = { canRecord: boolean; canRecordOnAccount: boolean; canConfirm: boolean; waitingModes: string[]; /** Payments are recorded on credit orders too (Settings). */ creditOrders?: boolean };
 export type PaymentDraft = { mode: string; amount: string; reference: string; receivedAt: string };
 
 const PAYMENT_RULES = gql`query PaymentRules { paymentRules }`;

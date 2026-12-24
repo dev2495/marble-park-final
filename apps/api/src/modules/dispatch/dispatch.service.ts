@@ -1841,7 +1841,9 @@ export class DispatchService {
     if (!salesOrderId) return null;
     const settings = await this.prisma.appSetting.findFirst({ orderBy: { updatedAt: 'desc' }, select: { showBalanceOnSlip: true } });
     if (settings && !settings.showBalanceOnSlip) return null;
-    return Number((await loadOrderMoney(this.prisma, [salesOrderId])).get(salesOrderId)?.balance || 0);
+    const money = (await loadOrderMoney(this.prisma, [salesOrderId])).get(salesOrderId);
+    // A credit order carries no money here, so the slip says nothing about it.
+    return money && !money.tracked ? null : Number(money?.balance || 0);
   }
 
   /** The shade of each line's batch as it is written now (it may be filled in after the slip was made). */

@@ -79,8 +79,14 @@ export class Harness {
     h.app.useGlobalPipes(new ValidationPipe({ whitelist: false, transform: true }));
     await h.app.init();
     h.prisma = new PrismaClient({ adapter: prismaAdapter() });
+    // Most specs follow the money of credit orders too, so they run with that switched on. How the shop runs
+    // it (off: a tag and a dispatch job) is in credit-orders-no-money.spec.ts. CREDIT_MONEY=off runs all that way.
+    await h.creditMoney(process.env.CREDIT_MONEY !== 'off');
     return h;
   }
+
+  /** Settings: track payments on credit orders. */
+  creditMoney(on: boolean) { return this.prisma.appSetting.updateMany({ data: { trackCreditMoney: on } }); }
 
   async close() {
     await this.prisma?.$disconnect();

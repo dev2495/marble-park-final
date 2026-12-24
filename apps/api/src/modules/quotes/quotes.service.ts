@@ -36,6 +36,7 @@ import { PaymentRequestsService } from '../receivables/payment-requests.service'
 import { paymentDate, paymentReference } from '../receivables/payment-date';
 import { addMoney, parseCharges } from '../common/charges';
 import { assertCustomerCreditAvailableTx, customerCreditPositionTx } from '../receivables/credit-position';
+import { creditOrdersWithoutMoney } from '../receivables/credit-tracking';
 import { indiaDateWhere } from '../common/india-time';
 import { CUSTOMER_MOBILE_KEY_SQL, mobileKey } from '../common/phone';
 import { readCuts } from '@marble-park/pricing-contract/stone-cuts';
@@ -2151,6 +2152,8 @@ export class QuotesService {
         customer: customerMap.get(order.customerId) || null,
         owner: ownerMap.get(order.ownerId) || null,
         fulfillmentStatus: status,
+        // False for a credit order: it is tracked for dispatch, not for money.
+        moneyTracked: towerMoney.get(order.id)?.tracked ?? true,
         balanceDue: towerMoney.get(order.id)?.balance ?? 0,
         receivedAmount: towerMoney.get(order.id)?.received ?? 0,
         quantities: { ...metrics, leftToDispatch, readyToPick },
@@ -2243,6 +2246,8 @@ export class QuotesService {
     const totalOrders = Number((orderAggregate as any)?._count || 0);
     const totalAmount = Number((orderAggregate as any)?._sum?.totalAmount || 0);
     const advanceAmount = Number((orderAggregate as any)?._sum?.advanceAmount || 0);
+    // Credit orders that carry no money are in the order value, not in what is still to pay.
+    const onCreditOnly = [...(await creditOrdersWithoutMoney(this.prisma, where)).values()].reduce((sum, row) => sum + row.total, 0);
     return {
       items,
       nextCursor,
@@ -2251,7 +2256,7 @@ export class QuotesService {
         orders: totalOrders,
         totalValue: totalAmount,
         advanceValue: advanceAmount,
-        balanceValue: Math.max(0, totalAmount - advanceAmount),
+        balanceValue: Math.max(0, Math.round((totalAmount - onCreditOnly - advanceAmount) * 100) / 100), creditOnlyValue: Math.round(onCreditOnly * 100) / 100,
         reservedQty: Number(summaryMetrics.reservedQuantity || 0),
         readyToPickQty: tidyQuantity(Math.max(0, Math.min(Number(summaryMetrics.orderedQuantity || 0) - Number(summaryMetrics.dispatchedQuantity || 0), Number(summaryMetrics.reservedQuantity || 0) + Number(summaryMetrics.allocatedQuantity || 0)))),
         leftToDispatchQty: tidyQuantity(Math.max(0, Number(summaryMetrics.orderedQuantity || 0) - Number(summaryMetrics.dispatchedQuantity || 0))),
@@ -2380,7 +2385,7 @@ export class QuotesService {
       const factor = factorById.get(row.productId) || 1;
       return { ...row, factor, sellingQuantity: Number(row.quantity || 0) / factor, ...tileBoxReading(reservedProductById.get(row.productId)) };
     });
-    return { ...order, customer, owner, reservations };
+    return { ...order, customer, owner, reservations, moneyTracked: (await loadOrderMoney(this.prisma, [order.id])).get(order.id)?.tracked ?? true };
   }
 
   async salesOrderStats(args?: { range?: string }) {

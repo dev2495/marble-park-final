@@ -24,6 +24,7 @@
         "Freight"
       ],
       "steps": [
+        "Credit orders are now a tag and a dispatch job only. No payments are recorded on them, and they are not in the ledger or Money due. See “Credit orders: the tag, the list and dispatch”.",
         "New: take an advance from a customer who has no order yet. It shows in their ledger at once and is offered when you make their order. See “Take an advance, and use it on an order”.",
         "Dispatch is one page with five steps: Waiting for goods, Ready to send, Loading, On the road and Delivered. Send full or part quantities, put several customers on one vehicle, and print all their slips together. See “Send goods from the Dispatch page”.",
         "Customer pickup needs no vehicle number. The slip is closed when the goods are handed over.",
@@ -87,7 +88,7 @@
         "Choose how they paid, type the amount, and add the reference for UPI, bank or cheque. Press Save advance. Print the receipt or send it on WhatsApp from the next screen.",
         "If the customer still has to pay on an order, the form asks whether the money is for that order. Press the order if it is.",
         "Cash taken by a salesperson waits for the office first. It joins the ledger, and can be used, once the office confirms it. See “Cash that waits for the office”.",
-        "Make the order in the usual way, directly or from the quote. When the customer has money with you, the form shows Advance with us and how much. On a cash order it is already ticked, up to the order total. Change the amount, or untick it to keep the money for later.",
+        "Make the order in the usual way, directly or from the quote. When the customer has money with you, the form shows Advance with us and how much. On a cash order it is already ticked, up to the order total. Change the amount, or untick it to keep the money for later. A credit order does not use an advance.",
         "Below it you see the order total, the advance used, anything taken now, and what is left to pay. What is not used stays with you for the next order.",
         "The order is already made? Open its Money tab and press Use advance.",
         "Used it on the wrong order? On that order’s Money tab an owner, admin or sales manager presses Put back. The money is the customer’s advance again.",
@@ -636,6 +637,7 @@
       ],
       "related": [
         "customer-advance",
+        "credit-orders-report",
         "partial-order",
         "counter-sale",
         "order-page",
@@ -898,13 +900,13 @@
       ],
       "steps": [
         "Open Customer Accounts, press Accounts, and open the customer.",
-        "Under Credit control type the Credit limit and the Default terms, and press Save. Leave the limit at 0 for no limit.",
+        "Under Credit control type the Default terms, and press Save. A Credit limit is checked only while Track payments on credit orders is on in Settings.",
         "To stop credit, tick Stop new credit sales to this customer, pick why and save. Cash orders still work.",
         "An advance that is not on a bill yet: press Allocate advance beside it, choose the invoice, type the amount and press Allocate credit.",
         "To chase a bill, press Follow up on the invoice, set the due date and priority, and write the next step. Press Mark completed when it is done."
       ],
       "checks": [
-        "A new credit order that would pass the limit is refused, and the message shows the figures.",
+        "While payments on credit orders are tracked, a new credit order that would pass the limit is refused, and the message shows the figures.",
         "Orders already made are not changed by a new limit or a stop."
       ],
       "related": [
@@ -939,7 +941,7 @@
         "Payment due: Orders has a new view, Payment due · cash orders, that opens on Dispatched · payment pending. Customer Accounts opens on Cash orders due with the same list, totals and filters.",
         "Dispatch without full payment is allowed as before. The challan and dispatch screens now show the balance due on a cash order so the team knows before the goods leave.",
         "Reminders: Send reminder opens WhatsApp with a polite message filled in (bill, received, balance, optional pay-by date). You press send in WhatsApp. The system notes who reminded and when: the order shows “Last reminded …” and the lists show “Reminded … ago”.",
-        "Credit orders: credit orders are not chased here. Reports → Credit orders (owner, admin and sales manager) lists every credit order with order date, status, dispatch, invoiced, received and outstanding, filtered by date, salesperson, status and customer, and downloads to Excel with the same filters. See “Credit orders report”.",
+        "Credit orders: credit orders are not chased here. Reports → Credit orders (owner, admin and sales manager) lists every credit order with its date, status, value and dispatch state, filtered by date, salesperson, status and customer, and downloads to Excel with the same filters. See “Credit orders: the tag, the list and dispatch”.",
         "Purchase orders: open Purchase orders, To order. A ticked waiting item has a quantity box. Put part of it on a PO (for example 100 of 200); the rest stays on the list for a later PO, from the same or another supplier. Leave the box as it is to order everything, as before. See “Part purchase orders”.",
         "Fixed: Create pick list failed with a “Unique constraint” message when an order line held the same batch in two parts (for example 4 at order time and 2 more later). The parts are now added into one pick line.",
         "Fixed: the sales order PDF cut items off when one area had more items than fit on a page. Long areas now continue on the next page, and every page is numbered.",
@@ -988,7 +990,7 @@
         "Promise: when the customer says when they will pay, note the date and a line of detail. It shows in the lists so the next call can follow it up.",
         "Payment due list: Orders → Payment due · cash orders (everyone who sees orders), or Customer Accounts → Cash orders due (people with the Payments and receivables right). Filter by stage (dispatched · payment pending, not dispatched yet, delivered), salesperson, days since dispatch, or search. Each row has Record payment, WhatsApp, Call, Promise and Open order.",
         "When the balance reaches zero the order reads Paid and leaves the list.",
-        "Money due: Customer Accounts → Accounts shows what each customer owes for goods already sent, cash and credit orders together, billed or not. Open a customer to see the orders behind the figure.",
+        "Money due: Customer Accounts → Accounts shows what each customer owes for goods already sent on cash orders, billed or not. Credit orders are not counted. Open a customer to see the orders behind the figure.",
         "Extra money: when an order is reduced after it was paid, or cancelled, open the customer in Customer Accounts. Money not needed by its order lists the amount. Use on another order counts it as received there; Refund (owner and admin) records money paid back.",
         "Monthly: Customer Accounts → Monthly lists every customer for a month with opening balance, ordered, received, returned and closing balance. Download for Excel saves the same list."
       ],
@@ -1007,34 +1009,41 @@
     },
     {
       "id": "credit-orders-report",
-      "title": "Credit orders report",
+      "title": "Credit orders: the tag, the list and dispatch",
       "duration": "3 min",
       "href": "/dashboard/reports/credit-orders",
       "roles": [
         "Owner",
-        "Sales Manager"
+        "Sales Manager",
+        "Office",
+        "Dispatch"
       ],
-      "summary": "Every order taken on credit, in one list you can filter and download in Excel.",
+      "summary": "A credit order is marked Credit and followed until the goods are delivered. Payments are not recorded on it.",
       "flow": [
-        "Reports",
-        "Credit orders",
-        "Filter",
+        "Make the order on Credit",
+        "Send the goods",
+        "Follow it in the list",
         "Download Excel"
       ],
       "steps": [
-        "Open Reports → Credit orders.",
-        "Choose the period (or All time). Filter by salesperson, status (all but cancelled is the default), money due (due on goods sent, outstanding invoices only, overdue only) and search a customer, mobile, order number or billing name.",
-        "Each row shows the order, date, customer and billing name, salesperson, status, value with GST, terms, dispatch state, invoiced, received, due on goods sent, outstanding, due date and days overdue.",
-        "Due on goods sent is what the customer owes for goods that have left the shop, billed or not. Money due in Customer Accounts also counts cash orders and takes off money held for the customer. Outstanding counts invoices only.",
-        "Press Excel above the list: the file has the filters you chose at the top, a totals row, and real dates and rupee numbers you can sort and filter."
+        "On a new order, or when a quote becomes an order, choose Credit and write the payment terms. The order is marked On credit everywhere.",
+        "Dispatch, delivery and returns work the same as for a cash order. The Dispatch page shows On credit in place of the money still to pay, and the slip and trip sheet ask for no money.",
+        "The order’s Money tab shows its value and terms. There is no Record payment and no Use advance.",
+        "A credit order is not in the customer’s ledger, the monthly figures, Money due or Still to pay. The ledger says how many credit orders were left out and their value.",
+        "If a credit customer leaves an advance, it stays with you as their advance and is offered on their next cash order.",
+        "For the list, open Reports, then Credit orders. Choose the period, salesperson or status, or search a customer. Each row shows the order value, the value of the goods sent, the dispatch state and the terms. Press Excel to download it."
       ],
       "checks": [
-        "Open to the owner, admin and sales manager, and to anyone given the Finance reports right. Excel needs the Export reports right.",
-        "The Excel file follows the filters on screen."
+        "Money still to come on credit orders is not shown in this system. Keep it where you keep it today.",
+        "Stop new credit sales, under Credit control, still works. A credit limit is not checked, because payments are not recorded.",
+        "An owner can turn on Track payments on credit orders in Settings. Every credit order then counts in the ledger and Money due, and payments can be recorded on it.",
+        "The report is open to the owner, admin and sales manager, and to anyone given the Finance reports right."
       ],
       "related": [
-        "reports-audit",
-        "whats-new-2026-12-01"
+        "dispatch-return",
+        "direct-order",
+        "customer-advance",
+        "reports-audit"
       ]
     },
     {
@@ -1157,7 +1166,7 @@
         "The top shows the order number, its status (for example partial ready), the customer, the quote or Direct sales order, and the sales person. If the order is made out to a company it also reads Bill to … Customer … .",
         "The strip under it shows Status, Promise date, Payment, Received, Order value and Balance due. Freight and other charges show there too when the order has them.",
         "Lines: one row for each item, in the item’s own unit. Tiles read in boxes with the pieces beside them. The columns are Ordered, Ready (with the lot and the location), Picked, Sent, Delivered, Returned and Waiting. A waiting line says what it waits for, for example PO/2026/0012, ETA 2 Dec, or no purchase order yet.",
-        "The next step button at the top right is worked out from the order. Buttons for picking, sending and delivering open Dispatch on this order only. People who cannot dispatch see With the dispatch team instead of a button. Raise PO opens Purchase orders, To order, for the people who may buy. Collect ₹36,659 opens the Money tab of a cash order, or the customer’s account for a credit order. When everything is waiting on a purchase order there is no button, only the text, for example Waiting: PO/2026/0012, ETA 2 Dec.",
+        "The next step button at the top right is worked out from the order. Buttons for picking, sending and delivering open Dispatch on this order only. People who cannot dispatch see With the dispatch team instead of a button. Raise PO opens Purchase orders, To order, for the people who may buy. Collect ₹36,659 opens the Money tab of a cash order. A credit order has no such step: it is complete when the goods are delivered. When everything is waiting on a purchase order there is no button, only the text, for example Waiting: PO/2026/0012, ETA 2 Dec.",
         "Reserve now: if free stock sits on the shelf while the order waits, a button in warning colour comes first, for example Reserve 100 Box now. Press it. The stock goes by the usual order of filling, so an earlier order may get it first, and the message says where it went. The line has the same Reserve now button.",
         "On a line, Pick opens Dispatch on this order. Only people who may dispatch see it. Change opens a menu to move stock, release it or reduce the line. See “Move, release, increase, reduce or cancel a line”.",
         "Header buttons: PDF; Bill to · Change and Deliver complete only for people who may change an order; Cancel order for the owner, admins and sales managers.",
@@ -1260,7 +1269,7 @@
         "Move stock to another order: search for the order that waits for the same item and pick it. Only orders waiting for that item are listed. Enter the quantity (whole units, up to what is held and what the other order waits for), pick the reason and press Move stock. The same lots move, so lot, shade and location do not change. The first order now waits for what moved, marked owed, and a purchase need is raised for it.",
         "Release to free stock: enter the quantity and the reason, press Release stock. The stock goes back on the shelf and the line waits for it again. Other orders waiting for the item get it first by the usual rule; this line sits that run out so it does not take the stock straight back. What nobody waits for stays free.",
         "The owed rule: an order that gave up stock to a move is owed it. Owed orders get the next stock that comes in before the earliest promise date and before older orders, after the order a receipt was bought for. A released line is not owed; it waits in the normal order.",
-        "Increase quantity: enter the new total quantity and the reason. Do this instead of cancelling the order and making it again. The extra is added at the rate already on the order. Free stock is held first, goods already coming on this line’s purchase order are used next, and only the rest shows under Purchase orders, To order. On a credit order the customer’s limit is checked. Once everything on the order has left, or for a special-order item, make a new order for the extra.",
+        "Increase quantity: enter the new total quantity and the reason. Do this instead of cancelling the order and making it again. The extra is added at the rate already on the order. Free stock is held first, goods already coming on this line’s purchase order are used next, and only the rest shows under Purchase orders, To order. Once everything on the order has left, or for a special-order item, make a new order for the extra.",
         "Reduce or cancel line: enter the new quantity (0 cancels the line) and the reason. The window shows the line and order value before and after, and what happens to stock. Waiting quantity is removed first (ordinary waiting before owed), then held stock goes back on the shelf and on to other waiting orders. If the shortage is already on a purchase order, that quantity still arrives as free stock and the message says so.",
         "A reduce is refused below what has already been sent, once an invoice covers the line (raise a credit note instead), while the stock is on a slip that has not left (cancel the slip on the Dispatch page first), on a line that is already cancelled, and on a cancelled order.",
         "After a reduce the order value, the line and the quote follow: the quote offers the quantity again under Order remaining. If the customer has paid more than the new order value, the message says so. Refund it or use it on another order, from Customer Accounts. If it was the last open line, use Cancel order. If everything left is already sent, the order becomes dispatched or delivered.",
@@ -2532,7 +2541,7 @@
         "Sales and office staff record payments on the order. Customer Accounts needs the right “Payments and receivables”.",
         "Receipt posting is idempotent.",
         "Amount cannot exceed the order balance.",
-        "Credit orders remain visible until settled.",
+        "Payments are not recorded on credit orders. They are followed for dispatch only.",
         "An issued invoice never changes if the customer or a billing name is edited later."
       ],
       "related": [

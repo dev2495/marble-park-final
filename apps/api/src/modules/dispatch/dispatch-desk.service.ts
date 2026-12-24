@@ -313,6 +313,8 @@ export class DispatchDeskService {
       salesOrderId: order.id, orderNumber: order.orderNumber, customer: order.customer, area: clean(order.customer?.city), placedAt: order.createdAt, promisedDate: order.promisedDate,
       salesperson: order.owner ? { id: order.owner.id, name: order.owner.name } : null, deliverComplete: Boolean(order.deliverComplete),
       due: num(reading?.balance), nothingToPay: Boolean(reading) && num(reading.balance) <= 0,
+      /** A credit order: no money is asked for or taken on it. */
+      creditOnly: reading?.tracked === false,
     };
   }
 
@@ -459,7 +461,7 @@ export class DispatchDeskService {
         driverPhone: /^0*$/.test(String(row.contactPhone || '')) ? null : row.contactPhone, transporterName: row.transporterName === 'Store vehicle' ? null : row.transporterName,
         customer: row.customer, salesOrderId: row.salesOrder?.id || row.salesOrderId, orderNumber: row.salesOrder?.orderNumber || null,
         salesperson: row.salesOrder?.owner ? { id: row.salesOrder.owner.id, name: row.salesOrder.owner.name } : null,
-        due: num(money.get(String(row.salesOrderId))?.balance),
+        due: num(money.get(String(row.salesOrderId))?.balance), creditOnly: money.get(String(row.salesOrderId))?.tracked === false,
         /** What to ask the customer for: money already waiting for the office is not asked for twice. */
         collect: Math.max(0, Math.round((num(money.get(String(row.salesOrderId))?.balance) - (waiting.get(String(row.salesOrderId)) || 0)) * 100) / 100),
         failedReason: row.status === 'failed_delivery' && failed ? failed.slice('Delivery failed: '.length) : null,

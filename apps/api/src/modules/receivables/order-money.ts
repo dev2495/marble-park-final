@@ -1,5 +1,6 @@
 import { stockFactor } from '../common/stock-units';
 import { withSerializableRetry } from '../common/serializable-retry';
+import { creditOrdersWithoutMoney } from './credit-tracking';
 // One reading of "where does this order stand for money", used by the order page, the
 // order book, the dispatch screens and the cash collections desk. Worked out in paise,
 // for many orders at once with a fixed number of queries, straight from the receipts,
@@ -18,6 +19,8 @@ import { withSerializableRetry } from '../common/serializable-retry';
 //   credits   = credit notes for goods returned on this order, plus credit from elsewhere
 //               applied to its invoices, less its own credit used on other orders
 //   balance   = bill - credits - received (never below zero; the rest is "extra paid")
+//
+// A credit order normally carries no money here (credit-tracking.ts): `tracked` is false and nothing is due on it.
 
 const paise = (value: unknown) => Math.round((Number(value || 0) || 0) * 100);
 const rupees = (value: number) => value / 100;
@@ -28,6 +31,8 @@ export type OrderMoney = {
   salesOrderId: string;
   paymentMode: string;
   cancelled: boolean;
+  /** False for a credit order that is only a tag and a dispatch job: balance is 0 and says nothing about what is owed. */
+  tracked: boolean;
   /** The order total as stored (after reductions and cancelled lines, with GST and charges). */
   orderTotal: number;
   /** Freight, loading and unloading inside orderTotal. */
@@ -48,7 +53,7 @@ export type OrderMoney = {
   hasInvoices: boolean;
   lastPaymentAt: Date | null;
   /** Order-level payment word for a cash order. */
-  status: 'paid' | 'part_paid' | 'not_paid' | 'cancelled';
+  status: 'paid' | 'part_paid' | 'not_paid' | 'cancelled' | 'credit';
 };
 
 export async function loadOrderMoney(db: any, orderIds: string[]): Promise<Map<string, OrderMoney>> {
@@ -116,8 +121,14 @@ export async function loadOrderMoney(db: any, orderIds: string[]): Promise<Map<s
     if (fromOrder) at(fromOrder).credits -= paise(row.amount); // this order's credit was used elsewhere
   }
 
+  const withMoney = new Set([...(invoices as any[]), ...(payments as any[]), ...(creditNotes as any[])].map((row) => row.salesOrderId));
+  // Read only for credit orders with nothing on them, so lists of cash orders cost nothing more.
+  const bare = (orders as any[]).filter((order) => order.paymentMode !== 'cash' && !withMoney.has(order.id)).map((order) => order.id);
+  const onlyTag = bare.length ? await creditOrdersWithoutMoney(db, { id: { in: bare } }) : new Map();
+
   for (const order of orders as any[]) {
     const sum = at(order.id);
+    const tracked = !onlyTag.has(order.id);
     const cancelled = order.status === 'cancelled';
     const orderTotal = paise(order.totalAmount);
     // Goods that came back are not owed; the freight that took them there still is.
@@ -126,11 +137,11 @@ export async function loadOrderMoney(db: any, orderIds: string[]): Promise<Map<s
     const bill = orderTotal - returned;
     const received = sum.received - sum.refunded;
     const open = bill - sum.credits - received;
-    const balance = cancelled ? 0 : Math.max(0, open);
-    const extraPaid = cancelled ? 0 : Math.max(0, -open);
-    const status: OrderMoney['status'] = cancelled ? 'cancelled' : balance <= 0 ? 'paid' : received > 0 || sum.credits > 0 ? 'part_paid' : 'not_paid';
+    const balance = cancelled || !tracked ? 0 : Math.max(0, open);
+    const extraPaid = cancelled || !tracked ? 0 : Math.max(0, -open);
+    const status: OrderMoney['status'] = cancelled ? 'cancelled' : !tracked ? 'credit' : balance <= 0 ? 'paid' : received > 0 || sum.credits > 0 ? 'part_paid' : 'not_paid';
     result.set(order.id, {
-      salesOrderId: order.id, paymentMode: order.paymentMode, cancelled,
+      salesOrderId: order.id, paymentMode: order.paymentMode, cancelled, tracked,
       orderTotal: rupees(orderTotal), chargesTotal: rupees(charges), returnedBeforeInvoice: rupees(returned), bill: rupees(bill), advance: rupees(sum.advance), received: rupees(received), refunded: rupees(sum.refunded), credits: rupees(sum.credits),
       balance: rupees(balance), extraPaid: rupees(extraPaid), hasInvoices: sum.invoices > 0, lastPaymentAt: sum.last, status,
     });
@@ -181,8 +192,8 @@ export async function loadReturnedBeforeInvoice(db: any, orderIds: string[]): Pr
 }
 
 /** The same returns for every order that is not cancelled, each with its customer and the day it came back. */
-export async function listReturnedBeforeInvoice(db: any): Promise<Array<{ customerId: string; at: Date; value: number }>> {
-  const rows = await returnsBeforeInvoice(db, null);
+export async function listReturnedBeforeInvoice(db: any, leaveOut: { has(id: string): boolean } = new Set<string>()): Promise<Array<{ customerId: string; at: Date; value: number }>> {
+  const rows = (await returnsBeforeInvoice(db, null)).filter((row) => !leaveOut.has(row.orderId));
   const ids = Array.from(new Set(rows.map((row) => row.orderId)));
   const orders: any[] = ids.length ? await db.salesOrder.findMany({ where: { id: { in: ids }, status: { not: 'cancelled' } }, select: { id: true, customerId: true } }) : [];
   const customerOf = new Map(orders.map((row) => [row.id, row.customerId]));

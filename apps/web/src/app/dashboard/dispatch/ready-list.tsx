@@ -62,7 +62,7 @@ export function ReadyOrder({ order, picked, onChange, onSwap, rules }: {
           </p>
         </div>
         <p className="shrink-0 pt-0.5 text-right text-[13px] leading-5 text-[var(--ink-3)]">
-          {order.due > 0 ? <>Still to pay<b className="block text-[15px] tabular-nums text-[var(--warning-fg)]">{rupees(order.due)}</b></> : <>Money<b className="block text-[15px] text-[var(--success-fg)]">Fully paid</b></>}
+          {order.creditOnly ? <>Payment<b className="block text-[15px] text-[var(--ink)]">On credit</b></> : order.due > 0 ? <>Still to pay<b className="block text-[15px] tabular-nums text-[var(--warning-fg)]">{rupees(order.due)}</b></> : <>Money<b className="block text-[15px] text-[var(--success-fg)]">Fully paid</b></>}
         </p>
       </div>
       <ul>

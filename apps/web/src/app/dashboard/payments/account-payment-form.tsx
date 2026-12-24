@@ -26,9 +26,10 @@ export function AccountPaymentForm({ customer, account, onClose, onDone }: { cus
   const [key] = useState(() => requestKey(`account-pay:${customer.id}`));
   const [record, state] = useMutation(RECORD_PAYMENT);
   const rules = usePaymentRules();
-  const orders: any[] = account?.salesOrders || [];
   const invoices: any[] = (account?.invoices || []).filter((row: any) => Number(row.openAmount) > 0);
   const balanceOf = new Map<string, number>((account?.ordersWithBalance || []).map((row: any) => [row.id, Number(row.balance)]));
+  // A credit order is offered only when it has something to pay here (Settings).
+  const orders: any[] = (account?.salesOrders || []).filter((row: any) => row.paymentMode === 'cash' || balanceOf.has(row.id));
   const waits = paymentWaits(rules, draft.mode);
 
   async function submit(event: React.FormEvent) {
@@ -54,7 +55,7 @@ export function AccountPaymentForm({ customer, account, onClose, onDone }: { cus
             <DialogDescription>From {customer.name}.</DialogDescription>
           </DialogHeader>
           <PaymentFields value={draft} onChange={setDraft} />
-          {orders.length ? <Field label="For which order" hint="Keep it as an advance when it is not for one order.">
+          {orders.length ? <Field label="For which order" hint={`Keep it as an advance when it is not for one order.${rules && !rules.creditOrders ? ' Money for a credit order is not entered here.' : ''}`}>
             <select value={orderId} onChange={(event) => { setOrderId(event.target.value); setInvoiceId(''); }} className={SELECT}>
               <option value="">No order, keep it as an advance</option>
               {orders.map((order) => <option key={order.id} value={order.id}>{order.orderNumber}, {balanceOf.has(order.id) ? `${exactRupees(balanceOf.get(order.id))} still to pay` : 'nothing to pay'}</option>)}

@@ -350,6 +350,7 @@ function buildDocument(payload, requestUrl) {
   // A bill without GST: chosen on the order, or every priced line at 0%.
   const withoutGst = order.documents?.taxMode === 'non_gst'
     || (exact && lines.length > 0 && lines.every((line) => line.taxRate != null && Number(line.taxRate) === 0));
+  const onCredit = order.moneyTracked === false;
   const advance = Number(order.advanceAmount || 0);
   const balance = Math.max(0, Number(order.totalAmount || subtotal) - advance);
   // Freight, loading and unloading, typed with GST in them. Already inside the order total.
@@ -487,9 +488,10 @@ function buildDocument(payload, requestUrl) {
           showGst ? e(View, { style: styles.totalRow }, e(Text, { style: styles.totalLabel }, gstOnTop ? 'Add: GST' : 'GST (included)'), e(Text, { style: styles.totalValue }, money(gst, exact))) : null,
           showGst ? null : e(View, { style: styles.totalRow }, e(Text, { style: styles.totalLabel }, 'Subtotal'), e(Text, { style: styles.totalValue }, money(subtotal, exact))),
           ...charges.map((row, index) => e(View, { key: `charge-${index}`, style: styles.totalRow }, e(Text, { style: styles.totalLabel }, row.label), e(Text, { style: styles.totalValue }, money(row.amount, exact)))),
-          e(View, { style: styles.totalRow }, e(Text, { style: styles.totalLabel }, 'Order total'), e(Text, { style: styles.totalValue }, money(order.totalAmount || subtotal, exact))),
-          e(View, { style: styles.totalRow }, e(Text, { style: styles.totalLabel }, 'Advance'), e(Text, { style: styles.totalValue }, money(advance, exact))),
-          e(View, { style: styles.grand }, e(View, { style: styles.totalRow }, e(Text, { style: styles.grandText }, 'Balance'), e(Text, { style: styles.grandText }, money(balance, exact)))),
+          // On credit: the paper says what was ordered, and nothing about money received or due.
+          onCredit ? null : e(View, { style: styles.totalRow }, e(Text, { style: styles.totalLabel }, 'Order total'), e(Text, { style: styles.totalValue }, money(order.totalAmount || subtotal, exact))),
+          onCredit ? null : e(View, { style: styles.totalRow }, e(Text, { style: styles.totalLabel }, 'Advance'), e(Text, { style: styles.totalValue }, money(advance, exact))),
+          e(View, { style: styles.grand }, e(View, { style: styles.totalRow }, e(Text, { style: styles.grandText }, onCredit ? 'Total' : 'Balance'), e(Text, { style: styles.grandText }, money(onCredit ? order.totalAmount || subtotal : balance, exact)))),
         ),
       ),
       e(View, { style: styles.footer, fixed: true },

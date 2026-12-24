@@ -18,6 +18,7 @@ import { hasPermission } from '../auth/rbac';
 import { CONFIRM_RIGHT } from './cash-work';
 import { readOptionalReason, readReason, saveReasonUse } from '../reasons/reasons';
 import { loadHeldMoney, loadSentDue } from './sent-due';
+import { creditOrdersWithoutMoney, refuseMoneyOnCreditOrder } from './credit-tracking';
 import { PAYMENT_MODES, indiaDay, paymentDate, paymentMode as readPaymentMode, paymentReference } from './payment-date';
 
 type InvoiceInput = {
@@ -381,6 +382,8 @@ export class ReceivablesService {
     const customerById = new Map((customers as any[]).map((row) => [row.id, row]));
     const groups = new Map<string, any[]>();
     for (const row of candidates) groups.set(row.salesOrderId!, [...(groups.get(row.salesOrderId!) || []), row]);
+    // Credit orders that carry no money here are not invoiced here either.
+    for (const id of (await creditOrdersWithoutMoney(this.prisma, { id: { in: [...groups.keys()] } })).keys()) groups.delete(id);
     return [...groups.entries()].slice(0, take).map(([salesOrderId, rows]) => {
       const order = orderById.get(salesOrderId);
       return {
@@ -406,6 +409,7 @@ export class ReceivablesService {
       }
       const order = await tx.salesOrder.findUnique({ where: { id: input.salesOrderId } });
       if (!order) throw new NotFoundException('Sales order not found.');
+      await refuseMoneyOnCreditOrder(tx, order.id, 'no invoice is made for it here');
       // An invoice carries goods only. Until it can carry freight too, mixing them would leave the customer's statement short.
       if (Number(order.chargesTotal || 0) > 0) throw new BadRequestException(`${order.orderNumber} has freight or other charges, and an invoice cannot carry them yet. Leave it without an invoice: what the customer has to pay is already right on the order.`);
       const dispatchWhere: any = {
@@ -568,6 +572,7 @@ export class ReceivablesService {
     if (salesOrderId) {
       const order = await tx.salesOrder.findUnique({ where: { id: salesOrderId } });
       if (!order || order.customerId !== input.customerId) throw new BadRequestException('The selected sales order does not belong to this customer.');
+      await refuseMoneyOnCreditOrder(tx, order.id);
     }
     const receivedAt = asDate(input.receivedAt) || new Date();
     const paymentMode = readPaymentMode(input.paymentMode);
@@ -985,6 +990,7 @@ export class ReceivablesService {
    * The caller has checked that the money is spare and that the order needs it.
    */
   async placeOnOrderTx(tx: any, payment: any, from: { id: string; orderNumber: string } | null, target: { id: string; orderNumber: string }, amount: number, note: { reason: string; advanceUse?: boolean }, actorUserId: string) {
+    await refuseMoneyOnCreditOrder(tx, target.id, 'an advance or payment cannot be used on it');
     const now = new Date();
     const trail = { amount, fromSalesOrderId: from?.id || null, fromOrderNumber: from?.orderNumber || null, toSalesOrderId: target.id, toOrderNumber: target.orderNumber, at: now.toISOString(), by: actorUserId, ...note };
     const onTarget = amount === roundMoney(Number(payment.amount || 0))
@@ -1028,6 +1034,7 @@ export class ReceivablesService {
         if (again) return again; // a double click: the money has just been moved there
         throw kind === 'extra' ? this.liveOrderRefusal(payment, order) : new BadRequestException(`Receipt ${payment.receiptNumber} has no unused money left to move.`);
       }
+      await refuseMoneyOnCreditOrder(tx, target.id, 'an advance or payment cannot be used on it');
       const due = Number((await loadOrderMoney(tx, [target.id])).get(target.id)?.balance || 0);
       if (due <= 0) { if (again) return again; throw new BadRequestException(`${target.orderNumber} is already paid in full.`); }
       const amount = roundMoney(Math.min(spare, due));

@@ -1,6 +1,7 @@
 import { BadRequestException } from '@nestjs/common';
 import { loadSentDue } from './sent-due';
 import { listReturnedBeforeInvoice } from './order-money';
+import { creditOrdersWithoutMoney } from './credit-tracking';
 
 // The month, customer by customer: what they owed at the start, what they ordered, what they
 // paid, what came back, and what they owe at the end. Built from orders, receipts, refunds,
@@ -9,7 +10,7 @@ import { listReturnedBeforeInvoice } from './order-money';
 // closing = opening + ordered - received - returned, always. For the current month the closing
 // of a customer equals the sum of their open order balances less any extra or unused money.
 // "Ordered" uses each order's value as it stands today, so an order changed or cancelled later
-// also changes the month it was made in.
+// also changes the month it was made in. Credit orders that carry no money (credit-tracking.ts) are not in it.
 
 const paise = (value: unknown) => Math.round((Number(value || 0) || 0) * 100);
 const IST = 330 * 60000;
@@ -32,7 +33,8 @@ export async function customerMonths(db: any, args: { month?: string | null; sea
   const range = monthRange(args.month, now);
   const before = { lt: range.from };
   const within = { gte: range.from, lt: range.to };
-  const live = { status: { not: 'cancelled' } };
+  const onlyTag = await creditOrdersWithoutMoney(db, { status: { not: 'cancelled' } });
+  const live = { status: { not: 'cancelled' }, ...(onlyTag.size ? { id: { notIn: [...onlyTag.keys()] } } : {}) };
   const refundTypes = { in: ['AdvanceRefund', 'CreditNoteRefund'] };
   const by = ['customerId'];
   const orders = (createdAt: any) => db.salesOrder.groupBy({ by, where: { ...live, createdAt }, _sum: { totalAmount: true }, _count: { _all: true } });
@@ -41,7 +43,7 @@ export async function customerMonths(db: any, args: { month?: string | null; sea
   const credits = (issuedAt: any) => db.creditNote.groupBy({ by, where: { status: 'issued', customerId: { not: null }, issuedAt }, _sum: { amount: true } });
   const [ordersBefore, ordersIn, receiptsBefore, receiptsIn, refundsBefore, refundsIn, creditsBefore, creditsIn, returns]: any[] = await Promise.all([
     orders(before), orders(within), receipts(before), receipts(within), refunds(before), refunds(within), credits(before), credits(within),
-    listReturnedBeforeInvoice(db),
+    listReturnedBeforeInvoice(db, onlyTag),
   ]);
   const rows = new Map<string, Sums>();
   const at = (id: string) => { if (!rows.has(id)) rows.set(id, { opening: 0, ordered: 0, orders: 0, received: 0, refunded: 0, returned: 0 }); return rows.get(id)!; };
@@ -74,6 +76,7 @@ export async function customerMonths(db: any, args: { month?: string | null; sea
   const take = Math.min(Math.max(Math.trunc(Number(args.take || 50)), 1), 5000);
   const skip = Math.max(Math.trunc(Number(args.skip || 0)), 0);
   return {
+    creditLeftOut: onlyTag.size > 0,
     month: range.month, isCurrent: range.isCurrent, from: range.from.toISOString(), to: range.to.toISOString(), total: all.length,
     totals: {
       opening: total((row) => row.opening), ordered: total((row) => row.ordered), orders: all.reduce((sum, row) => sum + row.orders, 0),
