@@ -234,7 +234,7 @@ export class CashOrdersService implements OnApplicationBootstrap {
       billToLabel: party.label, whatsappNumber: indianMobile(customer?.mobile) ? `91${indianMobile(customer?.mobile)}` : null,
       owner, ...this.moneyFields(money),
       stage: st.stage, firstDispatchedAt: iso(st.firstDispatchedAt), deliveredAt: iso(st.deliveredAt),
-      ledger, ledgerBalance: running / 100,
+      ledger, ledgerBalance: money.tracked ? running / 100 : 0,
       lastReminder: follow.get(order.id)?.lastReminder || null, reminderCount: follow.get(order.id)?.reminderCount || 0, promise: follow.get(order.id)?.promise || null,
       canRecordPayment,
       // Money the customer left with the shop that this order could use.

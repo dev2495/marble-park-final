@@ -1,0 +1,6 @@
+/** One cell of a CSV that opens in Excel. A text that starts like a formula gets a ' in front, so it is shown and never run. */
+export function sheetCell(value: unknown) {
+  const text = String(value ?? '');
+  const safe = typeof value === 'string' && /^[=+\-@\t\r]/.test(text) ? `'${text}` : text;
+  return `"${safe.replaceAll('"', '""')}"`;
+}

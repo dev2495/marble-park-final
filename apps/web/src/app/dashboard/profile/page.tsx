@@ -97,7 +97,7 @@ export default function ProfilePage() {
       bio: me.bio || '',
       avatarUrl: me.avatarUrl || '',
     });
-  }, [me]);
+  }, [me?.id]); // eslint-disable-line react-hooks/exhaustive-deps -- a refresh must not clear what was typed
 
   async function handleAvatarUpload(file: File | null) {
     if (!file) return;
@@ -133,7 +133,7 @@ export default function ProfilePage() {
           avatarUrl: profile.avatarUrl || null,
         },
       },
-    });
+    }).catch(() => undefined); // shown through saveError
   }
 
   async function handlePasswordSubmit(event: React.FormEvent) {

@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { ulid } from 'ulid';
+import { sheetCell } from '../common/sheet-cell';
 
 /**
  * Audit log query service.
@@ -303,21 +304,17 @@ export class AuditService {
     const byId = new Map(actors.map((a: any) => [a.id, a]));
 
     const header = ['timestamp', 'actor_name', 'actor_email', 'action', 'entity_type', 'entity_id', 'summary'];
-    const escape = (v: any) => {
-      const s = v == null ? '' : String(v);
-      return /["\n,]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-    };
     const lines = [header.join(',')];
     for (const r of rows) {
       const a: any = byId.get(r.actorUserId) || {};
       lines.push([
         new Date(r.createdAt).toISOString(),
-        escape(a.name || ''),
-        escape(a.email || ''),
-        escape(r.action),
-        escape(r.entityType),
-        escape(r.entityId),
-        escape(r.summary),
+        sheetCell(a.name || ''),
+        sheetCell(a.email || ''),
+        sheetCell(r.action),
+        sheetCell(r.entityType),
+        sheetCell(r.entityId),
+        sheetCell(r.summary),
       ].join(','));
     }
     return lines.join('\n');

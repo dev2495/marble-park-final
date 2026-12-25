@@ -65,7 +65,7 @@ export function MoveStockDialog({ open, line, order, onChanged, notify, onClose 
     if (!open) return;
     setSearch(''); setTargetId(''); setReason(''); setError(''); setKey(newKey());
     setQuantity(String(mostOf(line?.ready, line)));
-  }, [open, line?.id, line?.ready]);
+  }, [open, line?.id]); // eslint-disable-line react-hooks/exhaustive-deps -- a refresh behind the form must not clear what was typed
   const qty = typedQuantity(quantity, line);
   const max = Math.min(mostOf(line?.ready, line), target ? Number(target.waitingQuantity || 0) : Infinity);
   const valid = Boolean(target) && qty > 0 && qty <= max && Boolean(reason);
@@ -131,7 +131,7 @@ export function ReleaseStockDialog({ open, line, order, onChanged, notify, onClo
   useEffect(() => {
     if (!open) return;
     setReason(''); setError(''); setKey(newKey()); setQuantity(String(mostOf(line?.ready, line)));
-  }, [open, line?.id, line?.ready]);
+  }, [open, line?.id]); // eslint-disable-line react-hooks/exhaustive-deps -- a refresh behind the form must not clear what was typed
   const qty = typedQuantity(quantity, line);
   const valid = qty > 0 && qty <= mostOf(line?.ready, line) && Boolean(reason);
   const confirm = () => busy.run('release', async () => {
@@ -179,7 +179,7 @@ export function ReduceLineDialog({ open, line, order, onChanged, notify, onClose
   useEffect(() => {
     if (!open) return;
     setReason(''); setError(''); setKey(newKey()); setQuantity(String(Number(line?.ordered || 0)));
-  }, [open, line?.id, line?.ordered]);
+  }, [open, line?.id]); // eslint-disable-line react-hooks/exhaustive-deps -- a refresh behind the form must not clear what was typed
   const ordered = Number(line?.ordered || 0);
   // From the server, in pieces and rounded up: a part box the customer kept still needs its full box here.
   const lowest = Number(line?.lowestQuantity ?? line?.sent ?? 0);
@@ -243,7 +243,7 @@ export function IncreaseLineDialog({ open, line, order, onChanged, notify, onClo
   useEffect(() => {
     if (!open) return;
     setReason(''); setError(''); setKey(newKey()); setQuantity(String(Number(line?.ordered || 0)));
-  }, [open, line?.id, line?.ordered]);
+  }, [open, line?.id]); // eslint-disable-line react-hooks/exhaustive-deps -- a refresh behind the form must not clear what was typed
   const ordered = Number(line?.ordered || 0);
   const qty = typedQuantity(quantity, line);
   const more = qty > ordered;

@@ -5,7 +5,7 @@ import { hasPermission } from '../auth/rbac';
 import { isPrivileged, rightIsOff, type SessionUser } from '../auth/session-context';
 import { sellingText } from '../common/backorder-fill';
 import { indianMobile } from '../common/phone';
-import { ADVANCE_KEY_PREFIX, loadOrderMoney } from '../receivables/order-money';
+import { ADVANCE_KEY_PREFIX, loadOrderMoney, MAY_STILL_OWE } from '../receivables/order-money';
 import { CustomerAdvancesService } from '../receivables/customer-advances.service';
 import { loadHeldMoney } from '../receivables/sent-due';
 
@@ -71,9 +71,8 @@ export class CustomerPageService {
     const returnWhere: any = { customerId: customer.id, ...(ownIds ? { salesOrderId: { in: ownIds } } : {}) };
     const waitingWhere: any = { customerId: customer.id, status: 'waiting', ...(scope.waiting ? {} : { OR: [{ requestedBy: user.id }, { salesOrderId: ownIds ? { in: ownIds } : { not: null } }] }) };
     const [unpaid, open, quoteCount, quotes, lastReturn, returnCount, waiting, held, lastOrder, lastQuote, advance] = await Promise.all([
-      // A paid order is skipped, as on the money lists; one with goods returned is read again.
       this.prisma.salesOrder.findMany({
-        where: { customerId: customer.id, ...ownOrders, status: { not: 'cancelled' }, OR: [{ paymentStatus: { not: 'paid' } }, { lineItems: { some: { returnedQuantity: { gt: 0 } } } }] },
+        where: { customerId: customer.id, ...ownOrders, status: { not: 'cancelled' }, OR: MAY_STILL_OWE },
         select: { id: true, orderNumber: true, createdAt: true, promisedDate: true, paymentMode: true }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
       }),
       this.prisma.$queryRaw<any[]>(Prisma.sql`

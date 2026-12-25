@@ -364,22 +364,6 @@ export class DocumentsService {
     return { share, asset: share.asset, filePath };
   }
 
-  async generateQuotePdf(quoteId: string): Promise<any> {
-    const quote = await this.prisma.quote.findUnique({
-      where: { id: quoteId },
-      include: { customer: true },
-    });
-
-    if (!quote) throw new Error('Quote not found');
-
-    return {
-      id: quoteId,
-      url: `/api/pdf/quote/${quoteId}`,
-      contentType: 'application/pdf',
-      success: true,
-    };
-  }
-
   async sendQuoteEmail(input: SendEmailInput) {
     const { quoteId, ...emailData } = input;
     

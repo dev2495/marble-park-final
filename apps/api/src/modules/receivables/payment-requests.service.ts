@@ -7,7 +7,7 @@ import type { SessionUser } from '../auth/session-context';
 import { withSerializableRetry } from '../common/serializable-retry';
 import { readReason, saveReasonUse } from '../reasons/reasons';
 import { loadOrderMoney } from './order-money';
-import { creditMoneyTracked, refuseMoneyOnCreditOrder } from './credit-tracking';
+import { creditMoneyTracked, refuseMoneyOnCancelledOrder, refuseMoneyOnCreditOrder } from './credit-tracking';
 import { PAYMENT_MODES, UNPROVEN_MODES, indiaDay, paymentMode, paymentReference } from './payment-date';
 import { ReceivablesService, asDate, assertSamePayment, type PaymentInput } from './receivables.service';
 import { CONFIRM_RIGHT, cashTaskKey, cashWork } from './cash-work';
@@ -135,17 +135,18 @@ export class PaymentRequestsService {
   private async waitTx(tx: any, input: PaymentInput, actorUserId: string): Promise<Taken> {
     const amount = paise(input.amount) / 100;
     if (!(amount > 0)) throw new BadRequestException('Enter the amount received.');
-    const invoice = input.salesInvoiceId ? await tx.salesInvoice.findUnique({ where: { id: input.salesInvoiceId }, select: { customerId: true, salesOrderId: true } }) : null;
-    if (input.salesInvoiceId && invoice?.customerId !== input.customerId) throw new BadRequestException('The selected invoice is not open for this customer.');
+    const invoice = input.salesInvoiceId ? await tx.salesInvoice.findUnique({ where: { id: input.salesInvoiceId }, select: { customerId: true, salesOrderId: true, status: true } }) : null;
+    if (input.salesInvoiceId && (invoice?.customerId !== input.customerId || !['posted', 'partial'].includes(invoice.status))) throw new BadRequestException('The selected invoice is not open for this customer.');
     const salesOrderId = invoice?.salesOrderId || input.salesOrderId || null;
     await refuseMoneyOnCreditOrder(tx, salesOrderId);
     const [customer, order, actor] = await Promise.all([
       tx.customer.findUnique({ where: { id: input.customerId }, select: { name: true } }),
-      salesOrderId ? tx.salesOrder.findUnique({ where: { id: salesOrderId }, select: { customerId: true, orderNumber: true } }) : null,
+      salesOrderId ? tx.salesOrder.findUnique({ where: { id: salesOrderId }, select: { customerId: true, orderNumber: true, status: true } }) : null,
       tx.user.findUnique({ where: { id: actorUserId }, select: { name: true } }),
     ]);
     if (!customer) throw new NotFoundException('Customer not found.');
     if (salesOrderId && order?.customerId !== input.customerId) throw new BadRequestException('The selected sales order does not belong to this customer.');
+    if (order) refuseMoneyOnCancelledOrder(order, Boolean(invoice));
     const now = new Date();
     const request = await tx.paymentRequest.create({
       data: {

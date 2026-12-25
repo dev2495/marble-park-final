@@ -7,6 +7,7 @@ import { gql } from '@/lib/gql';
 import { useMutation } from '@apollo/client/react';
 import { AlertTriangle, ArrowRight, ArrowUpRight, Clock, Download, Inbox, Loader2, Search } from 'lucide-react';
 import { saveBase64File } from '@/components/inventory/count-sheet-builder';
+import { sheetCell } from '@/lib/csv';
 import { BarsChart, DonutChart, HBarChart, Heatmap, Legend, ScatterPlot } from './charts';
 
 const EXPORT = gql`mutation ExportOwnerReport($kind: String!, $filters: OwnerReportFilters) { exportOwnerReport(kind: $kind, filters: $filters) }`;
@@ -151,7 +152,7 @@ export function DataTable({ kind, filters, table }: { kind: string; filters: any
   }
   function csv() {
     const cols = table.columns.flatMap((c: any) => (c.sub ? [c, { key: c.sub, label: c.sub }] : [c]));
-    const text = [cols.map((c: any) => JSON.stringify(c.label)).join(','), ...rows.map((row: any) => cols.map((c: any) => JSON.stringify(row[c.key] ?? '')).join(','))].join('\n');
+    const text = [cols.map((c: any) => sheetCell(c.label)).join(','), ...rows.map((row: any) => cols.map((c: any) => sheetCell(row[c.key])).join(','))].join('\n');
     const url = URL.createObjectURL(new Blob([`﻿${text}`], { type: 'text/csv' }));
     const a = document.createElement('a'); a.href = url; a.download = `marble-park-${table.exportName}.csv`; a.click(); URL.revokeObjectURL(url);
   }

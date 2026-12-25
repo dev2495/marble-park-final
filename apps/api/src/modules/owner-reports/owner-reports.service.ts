@@ -9,6 +9,7 @@ import { isQuoteConfirmed, isQuoteDraft, isQuoteSent, quoteValue } from './quote
 import { receivablePosition } from '../receivables/receivable-position';
 import { loadSentDue, sentValueOf } from '../receivables/sent-due';
 import { creditMoneyTracked } from '../receivables/credit-tracking';
+import { refundsAsReceipts } from '../receivables/refunds';
 import { documentParty } from '@marble-park/pricing-contract/document-party';
 import { BACK_FROM_CUSTOMER, SENT_TO_CUSTOMER } from '../common/stock-movement';
 import { reasonsReport } from './reasons-report';
@@ -925,12 +926,13 @@ export class OwnerReportsService {
   async dashboard(filters: ReportFilters, viewer: Viewer) {
     const range = this.range(filters);
     const today = istDay(new Date());
-    const [quotes, previous, stock, visits, prevVisits, demand, waiting, orders, invoices, payments, leads, prevLeads, followUps, openPo, recentGrn, lastOpening]: any[] = await Promise.all([
+    const [quotes, previous, stock, visits, prevVisits, demand, waiting, orders, invoices, payments, refunds, leads, prevLeads, followUps, openPo, recentGrn, lastOpening]: any[] = await Promise.all([
       this.loadQuotes(range.from, range.to, {}, viewer), this.loadQuotes(range.prevFrom, range.prevTo, {}, viewer), this.loadStock({}, viewer), this.loadVisits(range.from, range.to), (this.prisma as any).showroomVisit.count({ where: { createdAt: { gte: range.prevFrom, lt: range.prevTo } } }), this.demandRows(range, {}, viewer),
       (this.prisma as any).openingStockSession.count({ where: { status: 'submitted' } }),
       this.prisma.salesOrder.aggregate({ where: { createdAt: { gte: range.from, lt: range.to }, status: { not: 'cancelled' } }, _sum: { totalAmount: true }, _count: { _all: true } } as any),
       this.prisma.salesInvoice.aggregate({ where: { issueDate: { gte: range.from, lt: range.to }, voidedAt: null }, _sum: { totalAmount: true }, _count: { _all: true } } as any),
       this.prisma.customerPayment.aggregate({ where: { receivedAt: { gte: range.from, lt: range.to }, voidedAt: null }, _sum: { amount: true }, _count: { _all: true } } as any),
+      refundsAsReceipts(this.prisma, { gte: range.from, lt: range.to }),
       this.prisma.lead.count({ where: { createdAt: { gte: range.from, lt: range.to } } }), this.prisma.lead.count({ where: { createdAt: { gte: range.prevFrom, lt: range.prevTo } } }),
       this.prisma.lead.count({ where: { nextActionAt: { lt: new Date(Date.now() + DAY) }, stage: { notIn: ['won', 'lost', 'closed'] } } }),
       (this.prisma as any).purchaseOrderLine.findMany({ where: { purchaseOrder: { status: { in: ['ordered', 'sent', 'partial_received'] } } }, select: { orderedQuantity: true, receivedQuantity: true, cancelledQuantity: true, netUnitCost: true, unitCost: true, purchaseOrder: { select: { id: true, expectedDate: true } } } }),
@@ -938,6 +940,7 @@ export class OwnerReportsService {
       (this.prisma as any).openingStockSession.findFirst({ where: { status: 'posted' }, orderBy: { postedAt: 'desc' }, select: { sessionNumber: true, postedAt: true } }),
     ]);
     const a = this.salesAgg(quotes); const p = this.salesAgg(previous); const t = this.stockTotals(stock.stocked, viewer.canCost);
+    const paidBack = round(refunds.reduce((total: number, row: any) => total - n(row.amount), 0));
     const walkToday = visits.filter((visit: any) => istDay(new Date(visit.createdAt)) === today).length;
     const open = visits.filter((visit: any) => visit.outcome === 'Open').length; const gotQuote = visits.filter((visit: any) => ['Quoted', 'Confirmed'].includes(visit.outcome)).length; const walkConfirmed = visits.filter((visit: any) => visit.outcome === 'Confirmed').length;
     const ranOut = stock.items.filter((item: any) => item.status === 'Ran out').length; const low = stock.items.filter((item: any) => item.status === 'Running low').length; const healthy = stock.items.filter((item: any) => item.status === 'Healthy').length; const catalogue = stock.items.filter((item: any) => item.status === 'Catalogue only').length;
@@ -965,7 +968,7 @@ export class OwnerReportsService {
         { key: 'walk', label: 'Walk-ins today', value: walkToday, format: 'num', sub: `${visits.length} ${range.label} · ${open} waiting`, href: `${R}/walk-ins` }, { key: 'disc', label: 'Discount given', value: a.given, format: 'inr', sub: `average ${pct(a.disc, 1)} below MRP`, href: `${R}/salespeople` },
       ],
       moreKpis: [
-        { key: 'orders', label: 'Orders booked', value: n(orders._sum?.totalAmount), format: 'inr', sub: `${orders._count?._all || 0} orders`, href: `${R}/orders-invoices` }, { key: 'inv', label: 'Invoiced', value: n(invoices._sum?.totalAmount), format: 'inr', sub: `${invoices._count?._all || 0} invoices`, href: `${R}/orders-invoices` }, { key: 'paid', label: 'Payments received', value: n(payments._sum?.amount), format: 'inr', sub: `${payments._count?._all || 0} receipts`, href: `${R}/orders-invoices` },
+        { key: 'orders', label: 'Orders booked', value: n(orders._sum?.totalAmount), format: 'inr', sub: `${orders._count?._all || 0} orders`, href: `${R}/orders-invoices` }, { key: 'inv', label: 'Invoiced', value: n(invoices._sum?.totalAmount), format: 'inr', sub: `${invoices._count?._all || 0} invoices`, href: `${R}/orders-invoices` }, { key: 'paid', label: 'Payments received', value: round(n(payments._sum?.amount) - paidBack), format: 'inr', sub: paidBack > 0 ? `${payments._count?._all || 0} receipts, less ${inr(paidBack)} paid back` : `${payments._count?._all || 0} receipts`, href: `${R}/orders-invoices` },
         { key: 'avg', label: 'Average quote', value: a.avg, format: 'inr', sub: 'per quote sent', href: `${R}/sales-quotes` }, { key: 'drafts', label: 'Quotes in draft', value: a.drafts, format: 'num', sub: `${a.incomplete} need pricing`, href: '/dashboard/quotes' }, { key: 'leads', label: 'New leads', value: leads, format: 'num', sub: `${followUps} follow-ups due`, delta: delta(leads, prevLeads), href: '/dashboard/leads' },
         { key: 'low', label: 'Running low', value: low, format: 'num', sub: 'below own threshold', warn: low > 0, href: `${R}/movers?tab=low` }, { key: 'ran', label: 'Ran out', value: ranOut, format: 'num', sub: 'had stock, now 0', warn: ranOut > 0, href: `${R}/movers?tab=out` }, ...(viewer.canCost ? [{ key: 'po', label: 'On order', value: pendingPo, format: 'inr', sub: `${po} open purchase orders`, href: `${R}/open-orders` }] : []), { key: 'gap', label: 'Asked, not stocked', value: demand.filter((row: any) => row.available <= 0).length, format: 'num', sub: `products ${range.label}`, href: `${R}/demand-gap` },
         { key: 'walkc', label: 'Walk-ins to quote', value: visits.length ? gotQuote / visits.length : null, format: 'pct', sub: `${gotQuote} of ${visits.length} visitors`, delta: delta(visits.length, prevVisits), href: `${R}/walk-ins` }, { key: 'arch', label: 'Architects active', value: archRows.length, format: 'num', sub: `${archRows.length ? inr(archRows.reduce((s, r) => s + r.v, 0)) : '₹0'} quoted`, href: `${R}/architects` },

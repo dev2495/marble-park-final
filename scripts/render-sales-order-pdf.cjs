@@ -451,7 +451,7 @@ function buildDocument(payload, requestUrl) {
           e(Text, { style: styles.small }, `Sales: ${owner?.name || 'Sales user'}`),
           e(View, { style: styles.badgeRow },
             e(Text, { style: styles.badge }, String(order.paymentMode || '').toUpperCase()),
-            e(Text, { style: styles.badge }, String(order.paymentStatus || '').toUpperCase()),
+            onCredit || !order.paymentStatus || order.paymentStatus === order.paymentMode ? null : e(Text, { style: styles.badge }, String(order.paymentStatus).replaceAll('_', ' ').toUpperCase()),
             withoutGst ? e(Text, { style: styles.badge }, 'WITHOUT GST') : null,
           ),
         ),

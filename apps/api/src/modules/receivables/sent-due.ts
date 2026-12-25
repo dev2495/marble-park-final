@@ -1,4 +1,4 @@
-import { loadOrderMoney } from './order-money';
+import { loadOrderMoney, MAY_STILL_OWE } from './order-money';
 
 // One definition of "money due": what customers owe for goods that have already left the shop,
 // whether or not an invoice was made. Built on the same money reading as the order page, so an
@@ -49,9 +49,7 @@ export async function loadSentDue(db: any, scope: { customerId?: string; salesOr
       ...(scope.customerId ? { customerId: scope.customerId } : {}),
       ...(scope.salesOrderIds ? { id: { in: scope.salesOrderIds } } : {}),
       lineItems: { some: { dispatchedQuantity: { gt: 0 } } },
-      // A paid cash order is skipped, the same as on the cash collections list. A credit order is
-      // always read: its stored status follows invoices only, and the goods may not be billed.
-      OR: [{ paymentMode: { not: 'cash' } }, { paymentStatus: { not: 'paid' } }, { lineItems: { some: { returnedQuantity: { gt: 0 } } } }],
+      OR: MAY_STILL_OWE,
     },
     select: {
       id: true, orderNumber: true, customerId: true, paymentMode: true, createdAt: true, billTo: true,

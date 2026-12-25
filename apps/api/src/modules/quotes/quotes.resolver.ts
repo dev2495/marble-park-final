@@ -696,8 +696,9 @@ export class QuotesResolver {
 
   @Query(() => GraphQLJSON)
   async salesOrderStats(@Context() ctx: GraphqlRequestContext, @Args('range', { nullable: true }) range?: string) {
-    await requireRoles(this.prisma, ctx, ['admin', 'owner', 'sales_manager', 'sales', 'office_staff', 'dispatch_ops']);
-    return this.quotes.salesOrderStats({ range });
+    const user = await requireRoles(this.prisma, ctx, ['admin', 'owner', 'sales_manager', 'sales', 'office_staff', 'dispatch_ops']);
+    // The same people see the same orders as in the orders list: a salesperson only their own.
+    return this.quotes.salesOrderStats({ range, ownerId: isPrivileged(user) || user.role === 'office_staff' || user.role === 'dispatch_ops' ? undefined : user.id });
   }
 
   /** Salespeople who own orders, for the order book's salesperson filter. Empty for users who see only their own. */

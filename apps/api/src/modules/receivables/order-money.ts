@@ -150,6 +150,31 @@ export async function loadOrderMoney(db: any, orderIds: string[]): Promise<Map<s
 }
 
 /**
+ * Orders that may still owe money; the rest need not be read. A paid cash order is left out, one with goods
+ * returned is read again. A credit order is always read: its stored status follows its invoices only, so it says
+ * "paid" while goods that are not billed yet are still to pay.
+ */
+export const MAY_STILL_OWE = [{ paymentMode: { not: 'cash' } }, { paymentStatus: { not: 'paid' } }, { lineItems: { some: { returnedQuantity: { gt: 0 } } } }];
+
+/**
+ * What is still to pay over every order of `where`, by the same reading as each row, and the value of credit
+ * orders that carry no money (known from the order alone, so their money is not read). Cancelled orders owe nothing.
+ */
+export async function openBalanceOf(db: any, where: Record<string, any>, batch = 1000): Promise<{ balance: number; creditOnly: number }> {
+  const live = { AND: [where, { status: { not: 'cancelled' } }] };
+  const [orders, onlyTag]: [Array<{ id: string }>, Map<string, { total: number }>] = await Promise.all([
+    db.salesOrder.findMany({ where: { AND: [live, { OR: MAY_STILL_OWE }] }, select: { id: true } }),
+    creditOrdersWithoutMoney(db, live),
+  ]);
+  const ids = orders.map((order) => order.id).filter((id) => !onlyTag.has(id));
+  let balance = 0;
+  for (let start = 0; start < ids.length; start += batch) {
+    for (const row of (await loadOrderMoney(db, ids.slice(start, start + batch))).values()) balance += paise(row.balance);
+  }
+  return { balance: rupees(balance), creditOnly: rupees([...onlyTag.values()].reduce((sum, row) => sum + paise(row.total), 0)) };
+}
+
+/**
  * paymentStatus stored on a cash order, from its money reading: paid when nothing is due,
  * advance / partial when part is in (before / after an invoice), pending_cash /
  * awaiting_payment when nothing is in yet.

@@ -233,7 +233,8 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
 
   useEffect(() => {
     const stored = localStorage.getItem('user');
-    if (stored) setUser(JSON.parse(stored));
+    // A copy that cannot be read is dropped; who is signed in comes from the server right after.
+    try { if (stored) setUser(JSON.parse(stored)); } catch { localStorage.removeItem('user'); }
     setRoleOverride(localStorage.getItem('role_override') || '');
   }, []);
 

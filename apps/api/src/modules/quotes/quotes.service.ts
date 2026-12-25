@@ -30,13 +30,12 @@ import { cancelOrderItemsOnPoTx, openPurchaseOrdersOfOrder } from '../common/inc
 import { ACTIVE_DEMAND_STATUSES, demandNotOnPoQuantity, demandOnPurchaseOrder, settleDemandOfCancelledOrderTx } from '../common/demand-status';
 import { addToUnits, loadWaitingSupply, unitLabel, unitsText, waitingDetail, type UnitQuantity } from '../fulfilment/order-readings';
 import { takeStockForNewOrderTx } from '../fulfilment/order-changes.service';
-import { loadOrderMoney } from '../receivables/order-money';
+import { loadOrderMoney, openBalanceOf } from '../receivables/order-money';
 import { CustomerAdvancesService } from '../receivables/customer-advances.service';
 import { PaymentRequestsService } from '../receivables/payment-requests.service';
 import { paymentDate, paymentReference } from '../receivables/payment-date';
 import { addMoney, parseCharges } from '../common/charges';
 import { assertCustomerCreditAvailableTx, customerCreditPositionTx } from '../receivables/credit-position';
-import { creditOrdersWithoutMoney } from '../receivables/credit-tracking';
 import { indiaDateWhere } from '../common/india-time';
 import { CUSTOMER_MOBILE_KEY_SQL, mobileKey } from '../common/phone';
 import { readCuts } from '@marble-park/pricing-contract/stone-cuts';
@@ -2207,8 +2206,12 @@ export class QuotesService {
     // KPI totals are database aggregates over the exact filtered population;
     // only the visible page is hydrated with customer, line and document data.
     const lineScope: any = { order: { is: where } };
-    const [orderAggregate, lineAggregate, overdueOrders, dueSoonOrders, missingPromiseOrders, unpricedOrders] = await Promise.all([
-      this.prisma.salesOrder.aggregate({ where, _count: true, _sum: { totalAmount: true, advanceAmount: true } } as any),
+    // A cancelled order is no sale, so its value is left out, except on the Cancelled tab, which shows only those.
+    const valued = requestedStatus === 'cancelled' ? where : { AND: [where, { status: { not: 'cancelled' } }] };
+    const [totalOrders, orderAggregate, openMoney, lineAggregate, overdueOrders, dueSoonOrders, missingPromiseOrders, unpricedOrders] = await Promise.all([
+      this.prisma.salesOrder.count({ where } as any),
+      this.prisma.salesOrder.aggregate({ where: valued, _count: true, _sum: { totalAmount: true, advanceAmount: true } } as any),
+      openBalanceOf(this.prisma, where),
       this.prisma.salesOrderLine.aggregate({ where: lineScope, _sum: { orderedQuantity: true, reservedQuantity: true, allocatedQuantity: true, backorderedQuantity: true, dispatchedQuantity: true, deliveredQuantity: true } } as any),
       this.prisma.salesOrder.count({ where: { AND: [where, { promisedDate: { lt: now } }, { status: { notIn: ['delivered', 'cancelled'] } }] } } as any),
       this.prisma.salesOrder.count({ where: { AND: [where, { promisedDate: { gte: now, lte: weekFromNow } }, { status: { notIn: ['delivered', 'cancelled'] } }] } } as any),
@@ -2243,11 +2246,8 @@ export class QuotesService {
       const status = statusById.get(row.id) || 'open';
       for (const [key, statuses] of Object.entries(ORDER_TAB_STATUSES)) if (statuses.includes(status)) tabCounts[key] += 1;
     }
-    const totalOrders = Number((orderAggregate as any)?._count || 0);
     const totalAmount = Number((orderAggregate as any)?._sum?.totalAmount || 0);
     const advanceAmount = Number((orderAggregate as any)?._sum?.advanceAmount || 0);
-    // Credit orders that carry no money are in the order value, not in what is still to pay.
-    const onCreditOnly = [...(await creditOrdersWithoutMoney(this.prisma, where)).values()].reduce((sum, row) => sum + row.total, 0);
     return {
       items,
       nextCursor,
@@ -2256,7 +2256,10 @@ export class QuotesService {
         orders: totalOrders,
         totalValue: totalAmount,
         advanceValue: advanceAmount,
-        balanceValue: Math.max(0, Math.round((totalAmount - onCreditOnly - advanceAmount) * 100) / 100), creditOnlyValue: Math.round(onCreditOnly * 100) / 100,
+        // Orders whose value is left out of the total because they were cancelled.
+        cancelledOrders: totalOrders - Number((orderAggregate as any)?._count || 0),
+        // The sum of what each order still owes. Credit orders that carry no money are in the value, not in this.
+        balanceValue: openMoney.balance, creditOnlyValue: openMoney.creditOnly,
         reservedQty: Number(summaryMetrics.reservedQuantity || 0),
         readyToPickQty: tidyQuantity(Math.max(0, Math.min(Number(summaryMetrics.orderedQuantity || 0) - Number(summaryMetrics.dispatchedQuantity || 0), Number(summaryMetrics.reservedQuantity || 0) + Number(summaryMetrics.allocatedQuantity || 0)))),
         leftToDispatchQty: tidyQuantity(Math.max(0, Number(summaryMetrics.orderedQuantity || 0) - Number(summaryMetrics.dispatchedQuantity || 0))),
@@ -2279,7 +2282,7 @@ export class QuotesService {
       nextCursor: null,
       total: 0,
       summary: {
-        orders: 0, totalValue: 0, advanceValue: 0, balanceValue: 0,
+        orders: 0, totalValue: 0, advanceValue: 0, cancelledOrders: 0, balanceValue: 0, creditOnlyValue: 0,
         reservedQty: 0, readyToPickQty: 0, leftToDispatchQty: 0, pendingInwardQty: 0, deliveredQty: 0,
         overdueOrders: 0, dueSoonOrders: 0, missingPromiseOrders: 0, unpricedOrders: 0,
         statusCounts: {},
@@ -2388,10 +2391,13 @@ export class QuotesService {
     return { ...order, customer, owner, reservations, moneyTracked: (await loadOrderMoney(this.prisma, [order.id])).get(order.id)?.tracked ?? true };
   }
 
-  async salesOrderStats(args?: { range?: string }) {
+  /** Orders booked in a period. A cancelled order is not a booking. */
+  async salesOrderStats(args?: { range?: string; ownerId?: string }) {
     const createdAt = this.rangeWhere(args?.range);
-    const where: any = createdAt ? { createdAt } : {};
-    const orders = await this.prisma.salesOrder.findMany({ where });
+    const orders = await this.prisma.salesOrder.findMany({
+      where: { status: { not: 'cancelled' }, ...(createdAt ? { createdAt } : {}), ...(args?.ownerId ? { ownerId: args.ownerId } : {}) },
+      select: { paymentMode: true, totalAmount: true, advanceAmount: true },
+    });
     const cashOrders = orders.filter((order) => order.paymentMode === 'cash');
     const creditOrders = orders.filter((order) => order.paymentMode === 'credit');
     return {

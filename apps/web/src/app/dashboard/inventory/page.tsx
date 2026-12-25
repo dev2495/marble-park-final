@@ -23,6 +23,7 @@ import { HeldForList } from '../orders/_components/held-for';
 import { ReasonPicker } from '@/components/reasons/reason-picker';
 import { isStone, splitText, sqftText, stockNumber } from '@/lib/stone';
 import { LotShade, SHADE_RIGHTS, isTileProduct } from '@/components/inventory/lot-shade';
+import { sheetCell } from '@/lib/csv';
 
 const ME = gql`
   query InventoryPageMe {
@@ -193,8 +194,7 @@ export default function InventoryPage() {
     } finally {
       setExporting(false);
     }
-    const cells = (value: unknown) => `"${String(value ?? '').replaceAll('"', '""')}"`;
-    const csv = [['SKU','Product','Brand','Category','Unit','On hand','Available','Reserved','Hold','Damaged','Cost value','Retail value'], ...allRows.map((row: any) => [row.product?.sku,row.product?.name,row.product?.brand,row.product?.category,isStone(row.product) ? 'sq ft' : row.product?.baseUom || row.product?.unit || 'PC',row.onHand,row.available,row.reserved,row.hold,row.damaged,row.onHandValue,row.retailValue])].map((line) => line.map(cells).join(',')).join('\n');
+    const csv = [['SKU','Product','Brand','Category','Unit','On hand','Available','Reserved','Hold','Damaged','Cost value','Retail value'], ...allRows.map((row: any) => [row.product?.sku,row.product?.name,row.product?.brand,row.product?.category,isStone(row.product) ? 'sq ft' : row.product?.baseUom || row.product?.unit || 'PC',row.onHand,row.available,row.reserved,row.hold,row.damaged,row.onHandValue,row.retailValue])].map((line) => line.map(sheetCell).join(',')).join('\n');
     const link = document.createElement('a'); link.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' })); link.download = 'marble-park-inventory-view.csv'; link.click(); URL.revokeObjectURL(link.href);
   };
 

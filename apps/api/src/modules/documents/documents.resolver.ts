@@ -1,29 +1,8 @@
-import { Resolver, Mutation, Query, Args, ID, InputType, Field, ObjectType, Context } from '@nestjs/graphql';
+import { Resolver, Mutation, Query, Args, ID, InputType, Field, Context } from '@nestjs/graphql';
 import { DocumentsService } from './documents.service';
-import { GraphqlRequestContext, requirePermission, requireSession } from '../auth/session-context';
+import { GraphqlRequestContext, requirePermission } from '../auth/session-context';
 import { PrismaService } from '../prisma/prisma.service';
 import { GraphQLJSON } from 'graphql-scalars';
-
-@ObjectType()
-export class DocumentOutput {
-  @Field({ nullable: true })
-  id?: string;
-
-  @Field({ nullable: true })
-  data?: string;
-
-  @Field({ nullable: true })
-  contentType?: string;
-
-  @Field({ nullable: true })
-  url?: string;
-
-  @Field(() => Boolean, { nullable: true })
-  success?: boolean;
-
-  @Field({ nullable: true })
-  messageId?: string;
-}
 
 @InputType()
 export class SendEmailInput {
@@ -47,12 +26,7 @@ export class DocumentsResolver {
     private prisma: PrismaService,
   ) {}
 
-  @Mutation(() => DocumentOutput)
-  async generateQuotePdf(@Args('quoteId', { type: () => ID }) quoteId: string, @Context() ctx: GraphqlRequestContext) {
-    await requireSession(this.prisma, ctx);
-    return this.documents.generateQuotePdf(quoteId);
-  }
-
+  // generateQuotePdf was removed too: it made no PDF, only a link to a page that does not exist.
   // sendQuoteEmail was removed from the API: no screen used it, it sent an empty mail to any
   // address and marked any quote sent without an ownership check. Quotes are shared by link or PDF.
 

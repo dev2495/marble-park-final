@@ -18,7 +18,7 @@ import { hasPermission } from '../auth/rbac';
 import { CONFIRM_RIGHT } from './cash-work';
 import { readOptionalReason, readReason, saveReasonUse } from '../reasons/reasons';
 import { loadHeldMoney, loadSentDue } from './sent-due';
-import { creditOrdersWithoutMoney, refuseMoneyOnCreditOrder } from './credit-tracking';
+import { creditOrdersWithoutMoney, refuseMoneyOnCancelledOrder, refuseMoneyOnCreditOrder } from './credit-tracking';
 import { PAYMENT_MODES, indiaDay, paymentDate, paymentMode as readPaymentMode, paymentReference } from './payment-date';
 
 type InvoiceInput = {
@@ -572,6 +572,7 @@ export class ReceivablesService {
     if (salesOrderId) {
       const order = await tx.salesOrder.findUnique({ where: { id: salesOrderId } });
       if (!order || order.customerId !== input.customerId) throw new BadRequestException('The selected sales order does not belong to this customer.');
+      refuseMoneyOnCancelledOrder(order, Boolean(selectedInvoice));
       await refuseMoneyOnCreditOrder(tx, order.id);
     }
     const receivedAt = asDate(input.receivedAt) || new Date();

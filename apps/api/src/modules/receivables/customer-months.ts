@@ -34,7 +34,7 @@ export async function customerMonths(db: any, args: { month?: string | null; sea
   const before = { lt: range.from };
   const within = { gte: range.from, lt: range.to };
   const onlyTag = await creditOrdersWithoutMoney(db, { status: { not: 'cancelled' } });
-  const live = { status: { not: 'cancelled' }, ...(onlyTag.size ? { id: { notIn: [...onlyTag.keys()] } } : {}) };
+  const live = { status: { not: 'cancelled' } };
   const refundTypes = { in: ['AdvanceRefund', 'CreditNoteRefund'] };
   const by = ['customerId'];
   const orders = (createdAt: any) => db.salesOrder.groupBy({ by, where: { ...live, createdAt }, _sum: { totalAmount: true }, _count: { _all: true } });
@@ -52,6 +52,11 @@ export async function customerMonths(db: any, args: { month?: string | null; sea
   for (const row of refundsBefore) at(row.customerId).opening += paise(row._sum.debit);
   for (const row of creditsBefore) at(row.customerId).opening -= paise(row._sum.amount);
   for (const row of ordersIn) { const sum = at(row.customerId); sum.ordered += paise(row._sum.totalAmount); sum.orders += row._count._all; }
+  // Credit orders that carry no money come out again, each from the month it was made in.
+  for (const row of onlyTag.values()) {
+    if (row.createdAt < range.from) at(row.customerId).opening -= paise(row.total);
+    else if (row.createdAt < range.to) { const sum = at(row.customerId); sum.ordered -= paise(row.total); sum.orders -= 1; }
+  }
   for (const row of receiptsIn) at(row.customerId).received += paise(row._sum.amount);
   for (const row of refundsIn) at(row.customerId).refunded += paise(row._sum.debit);
   for (const row of creditsIn) at(row.customerId).returned += paise(row._sum.amount);

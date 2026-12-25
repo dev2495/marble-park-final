@@ -14,6 +14,7 @@ import { cn } from '@/lib/utils';
 import { useBusyAction } from '@/hooks/use-busy-action';
 import { useUnsavedChanges } from '@/hooks/use-unsaved-changes';
 import { ScrollTable } from '@/components/dashboard/scroll-table';
+import { sheetCell } from '@/lib/csv';
 
 const ME = gql`
   query StockAlertPolicyMe {
@@ -354,7 +355,6 @@ export default function StockAlertPolicyPage() {
   };
 
   const exportCsv = () => {
-    const cells = (value: unknown) => `"${String(value ?? '').replaceAll('"', '""')}"`;
     const csv = [
       ['SKU', 'Product', 'Brand', 'Category', 'Available', 'Warning', 'Critical', 'Status'],
       ...rows.map((row) => {
@@ -370,7 +370,7 @@ export default function StockAlertPolicyPage() {
           row.alertState,
         ];
       }),
-    ].map((line) => line.map(cells).join(',')).join('\n');
+    ].map((line) => line.map(sheetCell).join(',')).join('\n');
     const link = document.createElement('a');
     link.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));
     link.download = 'marble-park-stock-alert-policy.csv';

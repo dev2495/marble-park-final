@@ -11,6 +11,8 @@ import { applyLotStockPostingTx, holdsAllFreeStock, syncExcludedLocationHoldsTx 
 import { fillBackordersForProductsTx, fillBackordersTx } from '../common/backorder-fill';
 import { PrismaService } from '../prisma/prisma.service';
 import { ReceivablesService } from '../receivables/receivables.service';
+import { refundsAsReceipts } from '../receivables/refunds';
+import { refuseMoneyOnCreditOrder } from '../receivables/credit-tracking';
 import { refuseCreditForWalkIn } from '../common/counter-orders';
 import { baseUnit, isAreaStock, sameUnitTotal, stockFactor, toSellingQtyFloor } from '../common/stock-units';
 import { readQty, readUnit, splitUnits, stockText, stoneView, typedStock, typedStone } from '../common/stone-view';
@@ -90,9 +92,10 @@ export class OperationsService {
     if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime()) || from > to) throw new BadRequestException('Report date range is invalid');
     const dateRange = { gte: from, lte: to };
     const [orders, invoices, payments, creditNotes, ledgerBalances, lotBalances, demands, purchaseOrders, grnLines, challans, returns, closes] = await Promise.all([
-      this.prisma.salesOrder.findMany({ where: { createdAt: dateRange }, orderBy: { createdAt: 'asc' } }),
+      this.prisma.salesOrder.findMany({ where: { createdAt: dateRange, status: { not: 'cancelled' } }, orderBy: { createdAt: 'asc' } }),
       (this.prisma as any).salesInvoice.findMany({ where: { issueDate: dateRange, status: { not: 'void' } }, orderBy: { issueDate: 'asc' } }),
-      (this.prisma as any).customerPayment.findMany({ where: { receivedAt: dateRange, status: 'posted' }, orderBy: { receivedAt: 'asc' } }),
+      // Receipts, less money paid back on the day it went out.
+      Promise.all([(this.prisma as any).customerPayment.findMany({ where: { receivedAt: dateRange, status: 'posted' }, orderBy: { receivedAt: 'asc' } }), refundsAsReceipts(this.prisma, dateRange)]).then((lists) => lists.flat()),
       (this.prisma as any).creditNote.findMany({ where: { issuedAt: dateRange, status: 'issued' }, orderBy: { issuedAt: 'asc' } }),
       (this.prisma as any).customerLedgerEntry.groupBy({ by: ['customerId'], _sum: { debit: true, credit: true } }),
       (this.prisma as any).inventoryLotBalance.findMany({ include: { lot: { include: { product: true } } } }),
@@ -1307,7 +1310,10 @@ export class OperationsService {
         throw new BadRequestException('This return belongs to a different customer than the one selected. Refresh and pick the item again.');
       }
       const returnCustomerId = returnSalesOrder?.customerId || input.customerId || null;
-      if (Number(input.refundAmount || 0) > 0) refuseCreditForWalkIn(returnCustomerId, input.refundMode);
+      if (Number(input.refundAmount || 0) > 0) {
+        refuseCreditForWalkIn(returnCustomerId, input.refundMode);
+        await refuseMoneyOnCreditOrder(tx, returnSalesOrderId, 'nothing is refunded on it');
+      }
       const order = await tx.returnOrder.create({
         data: {
           id: ulid(),

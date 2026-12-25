@@ -1,6 +1,6 @@
 import { Args, Context, Field, ID, InputType, Mutation, Query, Resolver } from '@nestjs/graphql';
 import { GraphQLJSON } from 'graphql-scalars';
-import { GraphqlRequestContext, requireSession } from '../auth/session-context';
+import { GraphqlRequestContext, requireRolesOrPermission } from '../auth/session-context';
 import { PrismaService } from '../prisma/prisma.service';
 import { allowLookup, clientIp } from '../products/public-catalogue.resolver';
 import { ShowroomVisitsService } from './showroom-visits.service';
@@ -17,6 +17,11 @@ class ShowroomCheckInInput {
 @Resolver()
 export class ShowroomVisitsResolver {
   constructor(private visits: ShowroomVisitsService, private prisma: PrismaService) {}
+
+  /** Visitors' names and mobile numbers are for the people who serve them: the roles that have Walk-ins in their menu. */
+  private staff(ctx: GraphqlRequestContext) {
+    return requireRolesOrPermission(this.prisma, ctx, ['admin', 'owner', 'sales_manager', 'sales', 'office_staff'], ['quotes.manage']);
+  }
 
   @Mutation(() => GraphQLJSON)
   publicShowroomCheckIn(@Args('input') input: ShowroomCheckInInput, @Context() ctx: GraphqlRequestContext) {
@@ -35,19 +40,19 @@ export class ShowroomVisitsResolver {
     @Args('day', { nullable: true }) day?: string,
     @Args('status', { nullable: true }) status?: string,
   ) {
-    await requireSession(this.prisma, ctx);
+    await this.staff(ctx);
     return this.visits.list({ day, status });
   }
 
   @Mutation(() => GraphQLJSON)
   async startWalkInQuote(@Args('visitId', { type: () => ID }) visitId: string, @Context() ctx: GraphqlRequestContext) {
-    const user = await requireSession(this.prisma, ctx);
+    const user = await this.staff(ctx);
     return this.visits.startQuote(visitId, user.id);
   }
 
   @Mutation(() => GraphQLJSON)
   async setWalkInStatus(@Args('visitId', { type: () => ID }) visitId: string, @Args('status') status: string, @Context() ctx: GraphqlRequestContext) {
-    const user = await requireSession(this.prisma, ctx);
+    const user = await this.staff(ctx);
     return this.visits.setStatus(visitId, status, user.id);
   }
 }

@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { FileText } from 'lucide-react';
 import { gql } from '@/lib/gql';
@@ -29,8 +29,12 @@ export function CustomerLedger({ customerId, refreshKey = 0 }: { customerId: str
   const [page, setPage] = useState(1);
   const wrong = Boolean(from && to && from > to);
   const { data, loading, error, refetch } = useQuery(LEDGER, { variables: { id: customerId, from: from || null, to: to || null, skip: (page - 1) * PAGE, take: PAGE }, skip: !customerId || wrong, fetchPolicy: 'cache-and-network' });
-  const [seen, setSeen] = useState(refreshKey);
-  if (seen !== refreshKey) { setSeen(refreshKey); void refetch().catch(() => undefined); }
+  const seen = useRef(refreshKey);
+  useEffect(() => {
+    if (seen.current === refreshKey) return;
+    seen.current = refreshKey;
+    if (customerId && !wrong) void refetch().catch(() => undefined);
+  }, [refreshKey, refetch, customerId, wrong]);
   const ledger = data?.customerLedger;
   const query = new URLSearchParams({ ...(from ? { from } : {}), ...(to ? { to } : {}) }).toString();
   const totals = ledger?.totals || {};

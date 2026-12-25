@@ -18,6 +18,8 @@ node_modules
 
 reports
 output
+graphify-out
+tmp
 *.log
 *.png
 .DS_Store
