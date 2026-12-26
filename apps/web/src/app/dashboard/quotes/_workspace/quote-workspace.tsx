@@ -1234,7 +1234,7 @@ export function QuoteWorkspace({ quoteId }: { quoteId?: string }) {
                     </div>
                   </>
                 ) : null}
-                {displayMode === 'selection' ? null : <p className="text-[11px] text-[var(--ink-4)]">Footer brand logos follow the {quoteType === 'tile' ? 'Tile & Chemical' : 'CP & Sanitary'} policy in Settings ({quoteFamilyBrandIds(settings, brands, quoteType).length} logos) and are locked on the quote when it is saved.</p>}
+                <p className="text-[11px] text-[var(--ink-4)]">Footer brand logos follow the {quoteType === 'tile' ? 'Tile & Chemical' : 'CP & Sanitary'} policy in Settings ({quoteFamilyBrandIds(settings, brands, quoteType).length} logos) and are locked on the quote when it is saved.</p>
               </div>
             </details>
           </Card>

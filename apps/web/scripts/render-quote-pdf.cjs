@@ -537,22 +537,24 @@ function customerName(line) {
   return name || line.sku || line.tileCode || 'Selection item';
 }
 
-// Only on the quote with prices: a selection and the architect bundle carry no brands (client, Dec 2026).
-function BrandStrip({ payload, quoteMeta, requestUrl }) {
+// On every quote, with or without prices. Never on the architect bundle (client, Dec 2026).
+function BrandStrip({ payload, quoteMeta, requestUrl, dark = false, small = false }) {
   const e = React.createElement;
   const brands = selectedBrands(payload, quoteMeta);
   if (!brands.length) return null;
-  return e(View, { style: styles.brandStrip, wrap: false },
+  // On the dark closing page the heading is light so it can be read.
+  // Small: one-page selection quotes, where full-size tiles would push the logos onto a page of their own.
+  return e(View, { style: [styles.brandStrip, dark ? { borderTopColor: '#5a5a5a' } : null, small ? { marginTop: 5, paddingTop: 5 } : null], wrap: false },
     e(View, { style: styles.brandStripTitleRow },
-      e(Text, { style: styles.brandStripTitle }, 'Brands we serve'),
-      e(Text, { style: styles.brandStripHint }, `${brands.length} brand${brands.length === 1 ? '' : 's'}`),
+      e(Text, { style: [styles.brandStripTitle, dark ? { color: '#f1dfd6' } : null] }, 'Brands we serve'),
+      e(Text, { style: [styles.brandStripHint, dark ? { color: '#bdbdbd' } : null] }, `${brands.length} brand${brands.length === 1 ? '' : 's'}`),
     ),
-    e(View, { style: styles.brandLogoGrid },
+    e(View, { style: [styles.brandLogoGrid, small ? { gap: 4 } : null] },
       ...brands.map((brand) => {
         const src = buildAbsoluteUrl(safeJson(brand.metadata, {}).logoUrl, requestUrl);
         if (!src) return null;
-        return e(View, { key: String(brand.id), style: styles.brandLogoTile },
-          e(Image, { src, style: styles.brandLogo }),
+        return e(View, { key: String(brand.id), style: [styles.brandLogoTile, small ? { width: 42, height: 22, padding: 2 } : null] },
+          e(Image, { src, style: [styles.brandLogo, small ? { width: 38, height: 16 } : null] }),
         );
       }),
     ),
@@ -728,13 +730,12 @@ function CoverPage({ quote, settings, requestUrl, quoteMeta }) {
  * from the user's sample. Kept on a 2-column grid so 4 cards fit per page on
  * portrait A4 (with the area title above).
  */
-function SelectionCard({ row, requestUrl, compact = false, tight = false }) {
+function SelectionCard({ row, requestUrl, brands, compact = false, tight = false }) {
   const e = React.createElement;
   const utilize = row.area || row.room || 'General Selection';
   const size = row.tileSize || row.size || row.dimensions || (row.unit && row.qty ? `${row.qty} ${row.unit}` : '—');
   const designName = row.tileCode || row.sku || row.name || row.designName || '—';
-  // No brand on a selection; the showroom code only when it is not the design name above it.
-  const identityCodes = productCodeFor(row) === designName ? '' : breakable(productCodeFor(row));
+  const identityCodes = identityCodesFor(row, brands);
   const src = imageSrc(row, requestUrl);
   return e(View, { style: [styles.selectionCard, compact ? styles.selectionCardCompact : null], wrap: false },
     e(Text, { style: styles.cardLabelRow },
@@ -796,9 +797,10 @@ function CompactSelectionDocument({ payload, requestUrl }) {
       ].filter(Boolean).join('\n')),
     ),
     e(View, { style: styles.cardGrid },
-      ...rows.map((row, index) => e(SelectionCard, { key: row.sku || row.tileCode || index, row, requestUrl, compact: true, tight: Boolean(banner) })),
+      ...rows.map((row, index) => e(SelectionCard, { key: row.sku || row.tileCode || index, row, requestUrl, brands: payload.brands, compact: true, tight: Boolean(banner) })),
     ),
     e(Text, { style: styles.compactSelectionTerms }, terms),
+    e(BrandStrip, { payload, quoteMeta, requestUrl, small: true }),
     e(View, { style: styles.footer },
       e(Text, null, `${settings.companyName || 'Marble Park'} · ${quoteTypeLabel(quote)} quotation`),
       e(Text, { render: ({ pageNumber, totalPages }) => `${pageNumber}/${totalPages}`, style: styles.pageNumber }),
@@ -806,7 +808,7 @@ function CompactSelectionDocument({ payload, requestUrl }) {
   );
 }
 
-function SelectionAreaPage({ group, requestUrl, settings }) {
+function SelectionAreaPage({ group, requestUrl, brands, settings }) {
   const e = React.createElement;
   // 2 cards per row; up to 4 cards per page so the layout breathes.
   const pageChunks = chunk(group.rows, 4);
@@ -814,7 +816,7 @@ function SelectionAreaPage({ group, requestUrl, settings }) {
     e(Page, { key: `${group.area}-${pageIdx}`, size: 'A4', style: styles.pagePadded },
       e(Text, { style: styles.areaPageHeader }, `${group.area}${pageChunks.length > 1 ? ` (${pageIdx + 1}/${pageChunks.length})` : ''}`),
       e(View, { style: styles.cardGrid },
-        ...rowsForPage.map((row, idx) => e(SelectionCard, { key: `${row.sku || row.tileCode || idx}`, row, requestUrl })),
+        ...rowsForPage.map((row, idx) => e(SelectionCard, { key: `${row.sku || row.tileCode || idx}`, row, requestUrl, brands })),
       ),
       e(View, { style: styles.footer },
         e(Text, null, [settings?.companyName || 'Marble Park', settings?.documentTagline].filter(Boolean).join(' · ')),
@@ -824,7 +826,7 @@ function SelectionAreaPage({ group, requestUrl, settings }) {
   );
 }
 
-function ClosingPage({ payload, settings, terms, bank }) {
+function ClosingPage({ payload, settings, terms, bank, quoteMeta, requestUrl }) {
   const e = React.createElement;
   return e(Page, { size: 'A4', style: styles.closingPage },
     e(View, { style: styles.closingInner },
@@ -837,6 +839,7 @@ function ClosingPage({ payload, settings, terms, bank }) {
       e(Text, { style: styles.closingTermsTitle }, 'Your Sales Person'),
       e(Text, { style: styles.closingText }, salesContact(payload.quote, settings).line),
       settings?.supportEmail ? e(Text, { style: styles.closingText }, `For any questions: ${settings.supportEmail}${settings.supportPhone ? ` · ${settings.supportPhone}` : ''}`) : null,
+      e(BrandStrip, { payload, quoteMeta, requestUrl, dark: true }),
     ),
   );
 }
@@ -1190,8 +1193,8 @@ function buildDocument(payload, requestUrl) {
     }
     return e(Document, null,
       e(CoverPage, { quote, settings, requestUrl, quoteMeta }),
-      ...groups.flatMap((group) => SelectionAreaPage({ group, requestUrl, settings })),
-      e(ClosingPage, { payload, settings, terms, bank }),
+      ...groups.flatMap((group) => SelectionAreaPage({ group, requestUrl, brands: payload.brands, settings })),
+      e(ClosingPage, { payload, settings, terms, bank, quoteMeta, requestUrl }),
     );
   }
   return e(Document, null, PricedDocumentBody(payload, requestUrl));

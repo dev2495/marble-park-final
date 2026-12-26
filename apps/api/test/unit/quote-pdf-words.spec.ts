@@ -1,4 +1,4 @@
-/** What the customer and the architect read on paper: no finish on a quote, no brands on a selection, only picture and code in the bundle. */
+/** What the customer and the architect read on paper: no finish on a quote, brands on every quote, only picture and code in the bundle. */
 const SCRIPT = '../../../web/scripts/render-quote-pdf.cjs';
 const load = (bundle: boolean) => {
   let mod: any;
@@ -55,11 +55,13 @@ describe('what a quote PDF says', () => {
     }
   });
 
-  it('a selection, short or long, has no finish, no brand and no brand logos', () => {
+  it('a quote without prices, short or long, has the brands but no finish', () => {
     for (const count of [1, 6]) {
       const got = words(quote, doc(Array.from({ length: count }, () => tap), { displayMode: 'selection', quoteType: 'cp_sanitary' }));
       expect(got.all).toContain('ALD-BCH-287S');
-      expect(got.all).not.toMatch(/finish|black chrome|jaquar|jqr|brands we serve/i);
+      expect(got.all).toContain('Brands we serve');
+      expect(got.all).toContain('JQR');
+      expect(got.all).not.toMatch(/finish|black chrome/i);
     }
   });
 
