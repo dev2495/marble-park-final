@@ -1234,7 +1234,7 @@ export function QuoteWorkspace({ quoteId }: { quoteId?: string }) {
                     </div>
                   </>
                 ) : null}
-                <p className="text-[11px] text-[var(--ink-4)]">Footer brand logos follow the {quoteType === 'tile' ? 'Tile & Chemical' : 'CP & Sanitary'} policy in Settings ({quoteFamilyBrandIds(settings, brands, quoteType).length} logos) and are locked on the quote when it is saved.</p>
+                {displayMode === 'selection' ? null : <p className="text-[11px] text-[var(--ink-4)]">Footer brand logos follow the {quoteType === 'tile' ? 'Tile & Chemical' : 'CP & Sanitary'} policy in Settings ({quoteFamilyBrandIds(settings, brands, quoteType).length} logos) and are locked on the quote when it is saved.</p>}
               </div>
             </details>
           </Card>
@@ -1582,7 +1582,7 @@ function DocumentsDialog({ open, onClose, quote, pdfReady, hasArchitect }: { ope
       <div className="stack-2">
         <DocLink disabled={!pdfReady} href={`/api/pdf/quote/${quote.id}?download=1`} icon={<Download className="h-4 w-4" />} title="Quotation PDF" detail={pdfReady ? 'Prices, discount on MRP per item, prepared and confirmed by.' : 'Confirm the quote to enable the PDF.'} />
         <DocLink disabled={!pdfReady} href={`/api/pdf/quote/${quote.id}`} newTab icon={<Printer className="h-4 w-4" />} title="Print" detail="Opens the PDF in a new tab." />
-        <DocLink disabled={!hasArchitect} href={`/api/pdf/architect-bundle/${quote.id}?download=1`} icon={<FileImage className="h-4 w-4" />} title="Architect bundle" detail={hasArchitect ? 'Pictures of every item by area, no prices. Matches the current revision.' : 'Link an architect to the quote to enable this.'} />
+        <DocLink disabled={!hasArchitect} href={`/api/pdf/architect-bundle/${quote.id}?download=1`} icon={<FileImage className="h-4 w-4" />} title="Architect bundle" detail={hasArchitect ? 'Only the picture and code of every item, by area. Matches the current revision.' : 'Link an architect to the quote to enable this.'} />
       </div>
     </Modal>
   );

@@ -24,6 +24,7 @@ const React = require('react');
 const { groupQuoteLines, requestedQuantityLabel } = require('@marble-park/pricing-contract/quote-display');
 const { Document, Page, Text, View, StyleSheet, Image } = require('@react-pdf/renderer');
 const { renderToBuffer } = require('../../../scripts/lib/render-pdf.cjs');
+const { assetMime, pdfReadyImage } = require('../../../scripts/lib/pdf-image.cjs');
 const { PRICING_VERSION, priceQuoteLines } = require('@marble-park/pricing-contract');
 const { formatBoxQuantity, isAreaStock, areaText } = require('@marble-park/pricing-contract/box-quantity');
 // Tiles, chemicals and stone go together on a tile quote. A stone line carries its own base unit.
@@ -274,40 +275,6 @@ function imageCandidates(line) {
   return [...new Set(raw.map((value) => String(value || '').trim()).filter(Boolean))];
 }
 
-function assetMime(url, contentType) {
-  const normalized = String(contentType || '').split(';')[0].trim().toLowerCase();
-  if (normalized.startsWith('image/')) return normalized;
-  const pathname = (() => { try { return new URL(url).pathname.toLowerCase(); } catch { return String(url).toLowerCase(); } })();
-  if (pathname.endsWith('.png')) return 'image/png';
-  if (pathname.endsWith('.webp')) return 'image/webp';
-  return 'image/jpeg';
-}
-
-function sniffImageMime(content, fallback) {
-  if (content.length >= 3 && content[0] === 0xff && content[1] === 0xd8 && content[2] === 0xff) return 'image/jpeg';
-  if (content.length >= 8 && content.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return 'image/png';
-  if (content.length >= 12 && content.subarray(0, 4).toString('ascii') === 'RIFF' && content.subarray(8, 12).toString('ascii') === 'WEBP') return 'image/webp';
-  return fallback;
-}
-
-// react-pdf only draws JPEG and PNG. Uploaded photos are WebP, so convert
-// anything else to PNG here; otherwise the picture is silently left out.
-async function pdfReadyImage(content, declaredMime) {
-  const mime = sniffImageMime(content, declaredMime);
-  if (mime === 'image/jpeg' || mime === 'image/png') return { mime, content };
-  try {
-    const sharp = require('sharp');
-    const png = await sharp(content, { density: 200 })
-      .resize({ width: 900, height: 900, fit: 'inside', withoutEnlargement: true })
-      .png()
-      .toBuffer();
-    return { mime: 'image/png', content: png };
-  } catch (error) {
-    console.error(`[quote-pdf] image could not be converted from ${mime}: ${error?.message || error}`);
-    return null;
-  }
-}
-
 const SHOWROOM_PHOTO = '/brand/showroom-front.jpg';
 
 function isSelectionQuote(quote) {
@@ -551,31 +518,41 @@ function codeBreaks(word) {
   return word.split(/(\u200A)/).filter(Boolean);
 }
 
-// The finish (Chrome, Graphite Grey, Matt…) when the product has one and its
-// name does not already say it.
-function finishFor(line) {
+// The customer's quote does not say the finish (client, Dec 2026); staff screens and the sales order still do.
+// Tile names end in it ("Onyx Sky · 1200 x 600 mm · CARVING"), some fittings too ("Hand Shower - Black Chrome",
+// "Seat Cover (White)"), so it is left off the end of the name. The item code is the item's identity and stays whole.
+function customerName(line) {
+  let name = String(line.name || line.description || '').replace(/\s+/g, ' ').trim();
+  // A tile is named design · size · finish, and older tile lines do not hold the finish by itself: nothing after the size is printed.
+  const parts = name.split(' · ');
+  const same = (value) => String(value || '').toLowerCase().replace(/[\s×]/g, (c) => (c === '×' ? 'x' : ''));
+  const at = parts.findIndex((part, index) => index > 0 && same(part) && [line.dimensions, line.tileSize].some((size) => same(size) && same(part).startsWith(same(size))));
+  if (at > 0) name = parts.slice(0, at + 1).join(' · ');
   const finish = String(line.finish || '').trim();
-  if (!finish || /^(na|n\/a|none|-|—)$/i.test(finish)) return '';
-  return String(line.name || '').toLowerCase().includes(finish.toLowerCase()) ? '' : finish;
+  if (name && finish) {
+    const word = finish.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+');
+    const short = name.replace(new RegExp(`\\s*(?:·|,|\\s[-–]|\\()\\s*${word}\\s*\\)?\\s*$`, 'i'), '').trim();
+    if (short) return short;
+  }
+  return name || line.sku || line.tileCode || 'Selection item';
 }
 
-function BrandStrip({ payload, quoteMeta, requestUrl, dark = false, small = false }) {
+// Only on the quote with prices: a selection and the architect bundle carry no brands (client, Dec 2026).
+function BrandStrip({ payload, quoteMeta, requestUrl }) {
   const e = React.createElement;
   const brands = selectedBrands(payload, quoteMeta);
   if (!brands.length) return null;
-  // On the dark closing page the heading is light so it can be read.
-  // Small: one-page selection quotes, where full-size tiles would push the logos onto a page of their own.
-  return e(View, { style: [styles.brandStrip, dark ? { borderTopColor: '#5a5a5a' } : null, small ? { marginTop: 5, paddingTop: 5 } : null], wrap: false },
+  return e(View, { style: styles.brandStrip, wrap: false },
     e(View, { style: styles.brandStripTitleRow },
-      e(Text, { style: [styles.brandStripTitle, dark ? { color: '#f1dfd6' } : null] }, 'Brands we serve'),
-      e(Text, { style: [styles.brandStripHint, dark ? { color: '#bdbdbd' } : null] }, `${brands.length} brand${brands.length === 1 ? '' : 's'}`),
+      e(Text, { style: styles.brandStripTitle }, 'Brands we serve'),
+      e(Text, { style: styles.brandStripHint }, `${brands.length} brand${brands.length === 1 ? '' : 's'}`),
     ),
-    e(View, { style: [styles.brandLogoGrid, small ? { gap: 4 } : null] },
+    e(View, { style: styles.brandLogoGrid },
       ...brands.map((brand) => {
         const src = buildAbsoluteUrl(safeJson(brand.metadata, {}).logoUrl, requestUrl);
         if (!src) return null;
-        return e(View, { key: String(brand.id), style: [styles.brandLogoTile, small ? { width: 42, height: 22, padding: 2 } : null] },
-          e(Image, { src, style: [styles.brandLogo, small ? { width: 38, height: 16 } : null] }),
+        return e(View, { key: String(brand.id), style: styles.brandLogoTile },
+          e(Image, { src, style: styles.brandLogo }),
         );
       }),
     ),
@@ -751,12 +728,13 @@ function CoverPage({ quote, settings, requestUrl, quoteMeta }) {
  * from the user's sample. Kept on a 2-column grid so 4 cards fit per page on
  * portrait A4 (with the area title above).
  */
-function SelectionCard({ row, requestUrl, brands, compact = false, tight = false }) {
+function SelectionCard({ row, requestUrl, compact = false, tight = false }) {
   const e = React.createElement;
   const utilize = row.area || row.room || 'General Selection';
   const size = row.tileSize || row.size || row.dimensions || (row.unit && row.qty ? `${row.qty} ${row.unit}` : '—');
   const designName = row.tileCode || row.sku || row.name || row.designName || '—';
-  const identityCodes = identityCodesFor(row, brands);
+  // No brand on a selection; the showroom code only when it is not the design name above it.
+  const identityCodes = productCodeFor(row) === designName ? '' : breakable(productCodeFor(row));
   const src = imageSrc(row, requestUrl);
   return e(View, { style: [styles.selectionCard, compact ? styles.selectionCardCompact : null], wrap: false },
     e(Text, { style: styles.cardLabelRow },
@@ -772,10 +750,6 @@ function SelectionCard({ row, requestUrl, brands, compact = false, tight = false
       e(Text, { style: styles.cardLabelValueBlack, hyphenationCallback: codeBreaks }, breakable(designName)),
     ),
     ...cutLines(row.cuts).map((text) => e(Text, { key: text, style: styles.cardLabelRow }, text)),
-    finishFor(row) ? e(Text, { style: styles.cardLabelRow },
-      e(Text, { style: styles.cardLabelKey }, 'Finish '), ':- ',
-      e(Text, { style: styles.cardLabelValueBlack }, finishFor(row)),
-    ) : null,
     identityCodes ? e(Text, { style: styles.meta, hyphenationCallback: codeBreaks }, identityCodes) : null,
     e(View, { style: [styles.cardImageWrap, compact ? styles.cardImageWrapCompact : null, tight ? styles.cardImageWrapTight : null] },
       src
@@ -822,10 +796,9 @@ function CompactSelectionDocument({ payload, requestUrl }) {
       ].filter(Boolean).join('\n')),
     ),
     e(View, { style: styles.cardGrid },
-      ...rows.map((row, index) => e(SelectionCard, { key: row.sku || row.tileCode || index, row, requestUrl, brands: payload.brands, compact: true, tight: Boolean(banner) })),
+      ...rows.map((row, index) => e(SelectionCard, { key: row.sku || row.tileCode || index, row, requestUrl, compact: true, tight: Boolean(banner) })),
     ),
     e(Text, { style: styles.compactSelectionTerms }, terms),
-    e(BrandStrip, { payload, quoteMeta, requestUrl, small: true }),
     e(View, { style: styles.footer },
       e(Text, null, `${settings.companyName || 'Marble Park'} · ${quoteTypeLabel(quote)} quotation`),
       e(Text, { render: ({ pageNumber, totalPages }) => `${pageNumber}/${totalPages}`, style: styles.pageNumber }),
@@ -833,7 +806,7 @@ function CompactSelectionDocument({ payload, requestUrl }) {
   );
 }
 
-function SelectionAreaPage({ group, requestUrl, brands, settings }) {
+function SelectionAreaPage({ group, requestUrl, settings }) {
   const e = React.createElement;
   // 2 cards per row; up to 4 cards per page so the layout breathes.
   const pageChunks = chunk(group.rows, 4);
@@ -841,7 +814,7 @@ function SelectionAreaPage({ group, requestUrl, brands, settings }) {
     e(Page, { key: `${group.area}-${pageIdx}`, size: 'A4', style: styles.pagePadded },
       e(Text, { style: styles.areaPageHeader }, `${group.area}${pageChunks.length > 1 ? ` (${pageIdx + 1}/${pageChunks.length})` : ''}`),
       e(View, { style: styles.cardGrid },
-        ...rowsForPage.map((row, idx) => e(SelectionCard, { key: `${row.sku || row.tileCode || idx}`, row, requestUrl, brands })),
+        ...rowsForPage.map((row, idx) => e(SelectionCard, { key: `${row.sku || row.tileCode || idx}`, row, requestUrl })),
       ),
       e(View, { style: styles.footer },
         e(Text, null, [settings?.companyName || 'Marble Park', settings?.documentTagline].filter(Boolean).join(' · ')),
@@ -851,7 +824,7 @@ function SelectionAreaPage({ group, requestUrl, brands, settings }) {
   );
 }
 
-function ClosingPage({ payload, settings, terms, bank, quoteMeta, requestUrl }) {
+function ClosingPage({ payload, settings, terms, bank }) {
   const e = React.createElement;
   return e(Page, { size: 'A4', style: styles.closingPage },
     e(View, { style: styles.closingInner },
@@ -864,7 +837,6 @@ function ClosingPage({ payload, settings, terms, bank, quoteMeta, requestUrl }) 
       e(Text, { style: styles.closingTermsTitle }, 'Your Sales Person'),
       e(Text, { style: styles.closingText }, salesContact(payload.quote, settings).line),
       settings?.supportEmail ? e(Text, { style: styles.closingText }, `For any questions: ${settings.supportEmail}${settings.supportPhone ? ` · ${settings.supportPhone}` : ''}`) : null,
-      e(BrandStrip, { payload, quoteMeta, requestUrl, dark: true }),
     ),
   );
 }
@@ -896,8 +868,7 @@ function PricedAreaTable({ group, showPrices, requestUrl, taxMode, brands, compa
           src ? e(Image, { src, style: [styles.image, compact ? styles.imageCompact : null] }) : e(View, { style: [styles.image, compact ? styles.imageCompact : null] }, e(Text, { style: { fontSize: 7, color: colors.tan, textAlign: 'center', marginTop: compact ? 12 : 18 } }, 'No image')),
         ),
         e(View, { style: styles.descCol },
-          e(Text, { style: styles.td }, line.name || line.description || line.sku || line.tileCode || 'Selection item'),
-          finishFor(line) ? e(Text, { style: styles.meta }, `Finish: ${finishFor(line)}`) : null,
+          e(Text, { style: styles.td }, customerName(line)),
           ...cutLines(line.cuts).map((text) => e(Text, { key: text, style: styles.meta }, text)),
           identityCodes ? e(Text, { style: styles.meta, hyphenationCallback: codeBreaks }, identityCodes) : null,
         ),
@@ -952,9 +923,8 @@ function TileAreaTable({ group, requestUrl, brands, compact = false }) {
           src ? e(Image, { src, style: [styles.image, compact ? styles.imageCompact : null] }) : e(View, { style: [styles.image, compact ? styles.imageCompact : null] }, e(Text, { style: { fontSize: 7, color: colors.tan, textAlign: 'center', marginTop: compact ? 12 : 18 } }, 'No image')),
         ),
         e(View, { style: styles.tileDescCol },
-          e(Text, { style: styles.td }, line.name || line.description || line.sku || line.tileCode || 'Selection item'),
+          e(Text, { style: styles.td }, customerName(line)),
           size && !String(line.name || '').includes(size) ? e(Text, { style: styles.meta }, size) : null,
-          finishFor(line) ? e(Text, { style: styles.meta }, `Finish: ${finishFor(line)}`) : null,
           ...cutLines(line.cuts).map((text) => e(Text, { key: text, style: styles.meta }, text)),
           requestedQuantityLabel(line) ? e(Text, { style: styles.meta }, requestedQuantityLabel(line)) : null,
           identityCodes ? e(Text, { style: styles.meta, hyphenationCallback: codeBreaks }, identityCodes) : null,
@@ -1150,12 +1120,11 @@ const bundleStyles = StyleSheet.create({
   area: { marginTop: 14, marginBottom: 8, fontSize: 11, fontWeight: 900, color: colors.redAccent, letterSpacing: 1.4, textTransform: 'uppercase' },
   grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
   card: { width: '31.6%', borderWidth: 1, borderColor: colors.line, borderRadius: 6, overflow: 'hidden', marginBottom: 2 },
-  imageWrap: { height: 132, backgroundColor: colors.cream, alignItems: 'center', justifyContent: 'center' },
+  imageWrap: { height: 150, backgroundColor: colors.cream, alignItems: 'center', justifyContent: 'center' },
   image: { width: '100%', height: '100%', objectFit: 'contain' },
   noImage: { fontSize: 8, color: colors.tan },
   body: { padding: 7 },
-  name: { fontSize: 8.8, fontWeight: 800, lineHeight: 1.25 },
-  line: { marginTop: 2, fontSize: 7.4, color: colors.muted, lineHeight: 1.3 },
+  code: { fontSize: 8.6, fontWeight: 800, lineHeight: 1.3, textAlign: 'center' },
 });
 
 function ArchitectBundleDocument({ payload, requestUrl }) {
@@ -1166,13 +1135,6 @@ function ArchitectBundleDocument({ payload, requestUrl }) {
   const groups = groupByArea(asArray(quote.lines));
   const architect = quote.architectName || quote.architect?.name || quoteMeta.architectName || '';
   const companyLogo = buildAbsoluteUrl(settings.logoUrl || '/brand/marble-park-logo.png', requestUrl);
-  const quantity = (line) => {
-    const isTile = String(line.category || '').toLowerCase() === 'tiles';
-    if (isTile && Number(line.requestedArea || 0) > 0) return `${line.requestedArea} ${line.pricingUom || 'SQFT'}`;
-    const qty = Number(line.qty || line.quantity || 0);
-    if (isAreaStock(line)) return qty ? `${areaText(qty)} sq ft` : '';
-    return qty ? `${qty} ${String(line.inventoryUom || line.unit || 'PC').toUpperCase()}` : '';
-  };
   return e(Document, null,
     e(Page, { size: 'A4', style: bundleStyles.page, wrap: true },
       e(View, { style: bundleStyles.head, fixed: true },
@@ -1190,21 +1152,18 @@ function ArchitectBundleDocument({ payload, requestUrl }) {
         e(View, { key: `${group.area}-grid`, style: bundleStyles.grid },
           ...group.rows.map((line, index) => {
             const src = imageSrc(line, requestUrl);
-            const size = String(line.tileSize || line.dimensions || '').trim();
+            // Only the picture and the item's code: no name, brand, finish, size or quantity (client, Dec 2026).
             return e(View, { key: `${line.sku || index}`, style: bundleStyles.card, wrap: false },
               e(View, { style: bundleStyles.imageWrap }, src ? e(Image, { src, style: bundleStyles.image }) : e(Text, { style: bundleStyles.noImage }, 'Image not available')),
               e(View, { style: bundleStyles.body },
-                e(Text, { style: bundleStyles.name }, line.name || line.sku || 'Selected item'),
-                e(Text, { style: bundleStyles.line, hyphenationCallback: codeBreaks }, identityCodesFor(line, payload.brands) || breakable(line.sku)),
-                e(Text, { style: bundleStyles.line }, [line.brand, line.finish, size && !String(line.name || '').includes(size) ? size : '', quantity(line)].filter(Boolean).join(' · ')),
-                ...cutLines(line.cuts).map((text) => e(Text, { key: text, style: bundleStyles.line }, text)),
+                e(Text, { style: bundleStyles.code, hyphenationCallback: codeBreaks }, breakable(productCodeFor(line) || line.name || 'Selected item')),
               ),
             );
           }),
         ),
       ]),
       e(View, { style: styles.footer, fixed: true },
-        e(Text, null, `${settings.companyName || 'Marble Park'} · Prepared by ${preparedByName(quote, quoteMeta)} · Pictures only, no prices`),
+        e(Text, null, settings.companyName || 'Marble Park'),
         e(Text, { render: ({ pageNumber, totalPages }) => `${pageNumber}/${totalPages}`, style: styles.pageNumber }),
       ),
     ),
@@ -1231,8 +1190,8 @@ function buildDocument(payload, requestUrl) {
     }
     return e(Document, null,
       e(CoverPage, { quote, settings, requestUrl, quoteMeta }),
-      ...groups.flatMap((group) => SelectionAreaPage({ group, requestUrl, brands: payload.brands, settings })),
-      e(ClosingPage, { payload, settings, terms, bank, quoteMeta, requestUrl }),
+      ...groups.flatMap((group) => SelectionAreaPage({ group, requestUrl, settings })),
+      e(ClosingPage, { payload, settings, terms, bank }),
     );
   }
   return e(Document, null, PricedDocumentBody(payload, requestUrl));
@@ -1249,7 +1208,7 @@ async function main() {
   process.stdout.write(buffer);
 }
 
-module.exports = { brandCodeFor, productCodeFor, identityCodesFor, buildDocument, groupByArea, hydrateImages, pdfReadyImage };
+module.exports = { brandCodeFor, productCodeFor, identityCodesFor, customerName, buildDocument, groupByArea, hydrateImages, pdfReadyImage };
 
 if (require.main === module) {
   main().catch((error) => {

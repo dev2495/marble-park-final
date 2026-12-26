@@ -1,6 +1,7 @@
 import { readQty } from '../common/stone-view';
 import { chemicalUnit } from '../common/chemical-unit';
 import { Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
+import { linesWithPhotosOfToday } from '../common/line-photos';
 import { PrismaService } from '../prisma/prisma.service';
 import { inventoryTruthByProduct, zeroInventoryTruth } from '../common/inventory-truth';
 import { NotificationsService } from '../notifications/notifications.service';
@@ -1050,7 +1051,7 @@ export class QuotesService {
     }).catch(() => null);
     return {
       // Only what the customer's PDF prints. No floor rates, costs, approval notes, old revisions or lead record.
-      quote: this.publicQuoteShape(quote),
+      quote: this.publicQuoteShape({ ...quote, lines: await linesWithPhotosOfToday(this.prisma, quote.lines) }),
       settings: settings ? {
         companyName: settings.companyName,
         logoUrl: settings.logoUrl,
@@ -2388,7 +2389,7 @@ export class QuotesService {
       const factor = factorById.get(row.productId) || 1;
       return { ...row, factor, sellingQuantity: Number(row.quantity || 0) / factor, ...tileBoxReading(reservedProductById.get(row.productId)) };
     });
-    return { ...order, customer, owner, reservations, moneyTracked: (await loadOrderMoney(this.prisma, [order.id])).get(order.id)?.tracked ?? true };
+    return { ...order, lines: await linesWithPhotosOfToday(this.prisma, order.lines), customer, owner, reservations, moneyTracked: (await loadOrderMoney(this.prisma, [order.id])).get(order.id)?.tracked ?? true };
   }
 
   /** Orders booked in a period. A cancelled order is not a booking. */

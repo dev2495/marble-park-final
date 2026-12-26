@@ -2,6 +2,7 @@
 const React = require('react');
 const { Document, Page, Text, View, StyleSheet, Image } = require('@react-pdf/renderer');
 const { renderToBuffer } = require('./lib/render-pdf.cjs');
+const { assetMime, pdfReadyImage } = require('./lib/pdf-image.cjs');
 const { formatSellingQuantity, isAreaStock, areaText } = require('../packages/pricing-contract/box-quantity');
 const { documentParty } = require('../packages/pricing-contract/document-party');
 const { cutLines } = require('../packages/pricing-contract/stone-cuts');
@@ -150,11 +151,24 @@ async function embeddedImage(raw, requestUrl, apiUrl) {
       if (!response.ok) continue;
       const bytes = Buffer.from(await response.arrayBuffer());
       if (!bytes.length) continue;
-      const mime = response.headers.get('content-type')?.split(';')[0] || 'image/png';
-      return `data:${mime};base64,${bytes.toString('base64')}`;
+      const picture = await pdfReadyImage(bytes, assetMime(candidate, response.headers.get('content-type')));
+      if (picture) return `data:${picture.mime};base64,${picture.content.toString('base64')}`;
     } catch {}
   }
   return null;
+}
+
+/** The line's picture; when that file cannot be read, the next one it has, so a row is empty only when nothing works. */
+async function linePicture(line, requestUrl, apiUrl) {
+  const media = safeJson(line.media, {});
+  const snapshot = safeJson(line.metadata, {})?.snapshot || {};
+  const sources = [line.quoteImage, line.customImageUrl, mediaUrl(media), ...(Array.isArray(media.gallery) ? media.gallery.map(mediaUrl) : []), snapshot.quoteImage, snapshot.customImageUrl, mediaUrl(snapshot.media)];
+  for (const source of new Set(sources.filter(Boolean))) {
+    const picture = await embeddedImage(source, requestUrl, apiUrl);
+    if (picture) return { _pdfImage: picture };
+  }
+  // Nothing could be read: say "No image" instead of leaving an empty box.
+  return { _pdfImage: null, quoteImage: '', customImageUrl: '', media: null, metadata: { ...safeJson(line.metadata, {}), snapshot: { ...snapshot, quoteImage: '', customImageUrl: '', media: null } } };
 }
 
 function normalizeLines(lines) {
@@ -511,7 +525,7 @@ async function main() {
   payload.logoData = await embeddedImage(payload.settings?.logoUrl || '/brand/marble-park-logo.png', requestUrl, apiUrl);
   const hydratedLines = await Promise.all(normalizeLines(payload.order.lines).map(async (line) => ({
     ...line,
-    _pdfImage: await embeddedImage(imageSrc(line, null, requestUrl), requestUrl, apiUrl),
+    ...(await linePicture(line, requestUrl, apiUrl)),
   })));
   payload.order = { ...payload.order, lines: hydratedLines };
   const buffer = await renderToBuffer(buildDocument(payload, requestUrl));

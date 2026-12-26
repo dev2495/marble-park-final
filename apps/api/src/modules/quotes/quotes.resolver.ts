@@ -1,6 +1,7 @@
 import { ForbiddenException } from '@nestjs/common';
 import { Resolver, Query, Mutation, Args, ID, InputType, Field, ObjectType, Context, ResolveField, Parent } from '@nestjs/graphql';
 import { QuotesService } from './quotes.service';
+import { linesWithPhotosOfToday } from '../common/line-photos';
 import { PrismaService } from '../prisma/prisma.service';
 import { GraphqlRequestContext, isPrivileged, requirePermission, requireRoles, requireRolesOrExplicitPermission, requireRolesOrPermission, requireSession, rightIsOff, type SessionUser } from '../auth/session-context';
 import { GraphQLJSON } from 'graphql-scalars';
@@ -456,7 +457,8 @@ export class QuotesResolver {
     const quote = await this.quotes.findById(id);
     if (!canManageQuotes(user) && quote.ownerId !== user.id && !(quote.approvalStatus === 'pending' && mayApprove(user))) throw new Error('This quote is restricted');
     // An open offer past its valid-until date shows as expired, so it is not sent or ordered by mistake.
-    return this.quotes.expireIfPastValidity(quote);
+    const current = await this.quotes.expireIfPastValidity(quote);
+    return { ...current, lines: await linesWithPhotosOfToday(this.prisma, current.lines) };
   }
 
   @Mutation(() => Boolean)
