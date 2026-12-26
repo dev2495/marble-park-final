@@ -91,7 +91,7 @@ export default function CounterSalePage() {
     setText(''); setMessage(''); setChecking((count) => count + 1);
     try {
       const reply = (await client.query({ query: COUNTER_ITEMS, variables: { text: wanted }, fetchPolicy: 'network-only' })).data?.counterItems;
-      const only = reply?.exact || (reply?.items?.length === 1 ? reply.items[0] : null);
+      const only = reply?.exact || (reply?.items?.length === 1 && !reply.loose ? reply.items[0] : null);
       if (only) return addLatest.current(only);
       setMessage(reply?.message || 'Choose the item from the list.');
       // Several matches: show them, unless the next scan is already being typed.

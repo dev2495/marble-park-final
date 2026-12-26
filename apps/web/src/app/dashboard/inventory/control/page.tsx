@@ -97,8 +97,9 @@ export default function InventoryControlPage() {
   const canBeWastage = Boolean(wastageLabel) && adjustment.type === 'decrease' && isStone(selectedLot?.product);
   const isWastage = canBeWastage && adjustment.reason === wastageLabel;
   const visibleLots = useMemo(() => {
-    const query = lotSearch.trim().toLowerCase();
-    return lots.filter((lot: any) => !query || [lot.lotNumber, lot.supplierBatch, lot.product?.sku, lot.product?.internalCode, lot.product?.name, lot.goodsReceiptLines?.[0]?.goodsReceiptNote?.grnNumber].filter(Boolean).join(' ').toLowerCase().includes(query)).slice(0, 24);
+    // Every typed word must be on the lot, in any order: "onyx carving".
+    const words = lotSearch.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    return lots.filter((lot: any) => { const text = [lot.lotNumber, lot.supplierBatch, lot.product?.sku, lot.product?.internalCode, lot.product?.name, lot.product?.brand, lot.product?.finish, lot.product?.dimensions, lot.goodsReceiptLines?.[0]?.goodsReceiptNote?.grnNumber].filter(Boolean).join(' ').toLowerCase(); return words.every((word) => text.includes(word)); }).slice(0, 24);
   }, [lotSearch, lots]);
   const shownRequests = requestStatus === 'all' ? requests : requests.filter((row) => row.status === requestStatus);
   const eligibleCounts = counts.filter((count) => count.status === 'posted' && count.countType === period.periodType && (!period.periodKey || count.periodKey === period.periodKey));

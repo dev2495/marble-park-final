@@ -1,4 +1,5 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
+import { productWordsWhere } from '../common/product-search';
 import { PrismaService } from '../prisma/prisma.service';
 import { isAreaStock } from '../common/stock-units';
 import { readQty, readUnit } from '../common/stone-view';
@@ -54,6 +55,7 @@ export class OpeningStockWorkbookService {
       { internalCode: { contains: search, mode: 'insensitive' } },
       { name: { contains: search, mode: 'insensitive' } },
       { brand: { contains: search, mode: 'insensitive' } },
+      ...(productWordsWhere(search) ? [productWordsWhere(search)] : []),
     ];
     const categories = (filter.categories || []).map(String).filter(Boolean);
     const brands = (filter.brands || []).map(String).filter(Boolean);
@@ -156,6 +158,7 @@ export class OpeningStockWorkbookService {
         lot: { status: 'active', ...(term ? { OR: [
           { lotNumber: { contains: term, mode: 'insensitive' } },
           { product: { OR: [{ sku: { contains: term, mode: 'insensitive' } }, { internalCode: { contains: term, mode: 'insensitive' } }, { name: { contains: term, mode: 'insensitive' } }] } },
+          ...(productWordsWhere(term) ? [{ product: { is: productWordsWhere(term) } }] : []),
         ] } : {}) },
       },
       include: { lot: { include: { product: { select: { sku: true, internalCode: true, name: true, brand: true, baseUom: true } } } } },

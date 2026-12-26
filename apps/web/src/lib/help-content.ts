@@ -276,7 +276,7 @@ export const HELP_GUIDES: HelpGuide[] = [
     steps: [
       'Open Orders and press Direct order. Find the customer by phone or name, or add a new one, and choose the salesperson.',
       'Choose GST bill or Without GST, and Cash or Credit. For cash, type any money taken now under Advance received now and say how they paid. If the customer already has an advance with you, it is shown here and used for the order. See “Take an advance, and use it on an order”.',
-      'Search each product by code, name or brand. Set the room, the quantity and the rate. Tiles go in boxes or pieces, granite and stone in sq ft.',
+      'Search each product by code, name, brand, finish or size, with the words in any order: "onyx sky carving". Set the room, the quantity and the rate. Tiles go in boxes or pieces, granite and stone in sq ft.',
       'When stock is short, the line shows what is free, what is coming, and which orders hold the rest. See “When stock comes in: part fills and who gets it first”.',
       'Add Freight, Loading or Unloading beside the totals if the customer pays for them.',
       'Set the promised date. Tick Deliver complete only if everything must go together. Press Create order.',

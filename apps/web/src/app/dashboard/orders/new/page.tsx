@@ -303,7 +303,7 @@ export default function DirectSalesOrderPage() {
 
       <div className="min-w-0 stack-4">
         <div className="mp-panel p-4">
-          <div className="relative"><Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--ink-5)]"/><Input aria-label="Add a product by code, name or brand" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Add product: code, name or brand" className="pl-10"/></div>
+          <div className="relative"><Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--ink-5)]"/><Input aria-label="Add a product by code, name or brand" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Add product: name, finish or code" className="pl-10"/></div>
           {query.trim().length >= 2 ? <div className="mt-2 max-h-72 divide-y divide-[var(--line)] overflow-y-auto rounded-lg border border-[var(--line)]">
             {search.loading ? <p className="p-3 text-sm text-[var(--ink-4)]">Searching…</p>
               : !results.length ? <p className="p-3 text-sm text-[var(--ink-4)]">No product matches “{query.trim()}”.</p>

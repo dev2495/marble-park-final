@@ -2,6 +2,7 @@ import { createHash } from 'crypto';
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { ulid } from 'ulid';
 import { formatSellingQuantity } from '@marble-park/pricing-contract/box-quantity';
+import { productWordsWhere } from '../common/product-search';
 import { PrismaService } from '../prisma/prisma.service';
 import { hasPermission } from '../auth/rbac';
 import { isPrivileged, type SessionUser } from '../auth/session-context';
@@ -95,7 +96,10 @@ export class CounterSaleService {
     }
     const items = await this.withStock(found.length ? found : exact);
     const one = exact.length === 1 ? items.find((row) => row.id === exact[0].id) || (await this.withStock(exact))[0] : null;
-    return { exact: one, items, message: items.length ? '' : `Nothing matches "${text.slice(0, 60)}".` };
+    // Words found here and there on one item are a suggestion: the page shows it and the person taps it, it is never put on the sale by itself.
+    const said = (row: any) => [row.name, row.sku, row.internalCode, row.brand].some((value) => String(value || '').toUpperCase().includes(text.toUpperCase()));
+    const loose = !one && items.length === 1 && Boolean(productWordsWhere(text)) && !said(items[0]);
+    return { exact: one, items, loose, message: items.length ? '' : `Nothing matches "${text.slice(0, 60)}".` };
   }
 
   /** Items with what is free to sell now, in the unit they are sold in. */

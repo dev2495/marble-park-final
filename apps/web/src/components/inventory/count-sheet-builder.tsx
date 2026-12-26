@@ -130,7 +130,7 @@ export function CountSheetBuilder({ onClose }: { onClose: () => void }) {
           <aside className="stack-5 overflow-y-auto border-b border-[var(--line)] p-5 lg:border-b-0 lg:border-r">
             <label className="block">
               <span className="text-xs font-bold uppercase tracking-wider text-[var(--ink-4)]">Search</span>
-              <span className="mt-2 flex h-10 items-center rounded-md border border-[var(--line)] px-3"><Search className="mr-2 h-4 w-4 text-[var(--ink-4)]" aria-hidden="true" /><input aria-label="Code, name or brand" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Code, name or brand" className="min-w-0 flex-1 bg-transparent text-sm text-[var(--ink)] outline-hidden" /></span>
+              <span className="mt-2 flex h-10 items-center rounded-md border border-[var(--line)] px-3"><Search className="mr-2 h-4 w-4 text-[var(--ink-4)]" aria-hidden="true" /><input aria-label="Code, name or brand" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Name, finish, size or code" className="min-w-0 flex-1 bg-transparent text-sm text-[var(--ink)] outline-hidden" /></span>
             </label>
             <Chips label="Category" items={optionData?.countSheetOptions?.categories || []} selected={categories} onToggle={(name) => toggle(categories, setCategories, name)} />
             <Chips label="Brand" items={optionData?.countSheetOptions?.brands || []} selected={brands} onToggle={(name) => toggle(brands, setBrands, name)} />

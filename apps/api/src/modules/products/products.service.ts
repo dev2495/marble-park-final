@@ -1,6 +1,7 @@
 import { STONE_TYPES, STONE_UNITS } from '../common/stone';
 import { chemicalUnit } from '../common/chemical-unit';
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { findProducts, productWordsWhere } from '../common/product-search';
 import { PrismaService } from '../prisma/prisma.service';
 import { ulid } from 'ulid';
 import { nextDocumentNumber } from '../common/sequence';
@@ -92,27 +93,26 @@ export class ProductsService {
   constructor(private prisma: PrismaService, private storedImages: StoredImageService) {}
 
   async findAll(args?: { search?: string; category?: string; take?: number; skip?: number; includeInactive?: boolean }) {
-    const where: any = args?.includeInactive ? {} : { status: 'active' };
-    if (args?.search) {
-      where.OR = [
-        { name: { contains: args.search, mode: 'insensitive' } },
-        { sku: { contains: args.search, mode: 'insensitive' } },
-        { internalCode: { contains: args.search, mode: 'insensitive' } },
-        { brand: { contains: args.search, mode: 'insensitive' } },
+    const base: any = args?.includeInactive ? {} : { status: 'active' };
+    if (args?.category) base.category = args.category;
+    const take = Math.min(Math.max(Number(args?.take || 60), 1), 200);
+    const skip = Math.max(Number(args?.skip || 0), 0);
+    const find = (page: { where: any; skip: number; take: number }) => this.prisma.product.findMany({ ...page, orderBy: [{ name: 'asc' }, { id: 'asc' }] });
+    const search = String(args?.search || '').trim().slice(0, 200);
+    if (!search) return find({ where: base, skip, take });
+    return findProducts(find, (where) => this.prisma.product.count({ where }), {
+      base, query: search, skip, take,
+      phrase: [
+        { name: { contains: search, mode: 'insensitive' } },
+        { sku: { contains: search, mode: 'insensitive' } },
+        { internalCode: { contains: search, mode: 'insensitive' } },
+        { brand: { contains: search, mode: 'insensitive' } },
         // The search box also promises finish and size.
-        { finish: { contains: args.search, mode: 'insensitive' } },
-        { dimensions: { contains: args.search, mode: 'insensitive' } },
-        { category: { contains: args.search, mode: 'insensitive' } },
-        { aliases: { some: { normalizedValue: { contains: String(args.search).trim().toUpperCase() }, status: 'active' } } },
-      ];
-    }
-    if (args?.category) where.category = args.category;
-
-    return this.prisma.product.findMany({
-      where,
-      orderBy: [{ name: 'asc' }, { id: 'asc' }],
-      take: Math.min(Math.max(Number(args?.take || 60), 1), 200),
-      skip: Math.max(Number(args?.skip || 0), 0),
+        { finish: { contains: search, mode: 'insensitive' } },
+        { dimensions: { contains: search, mode: 'insensitive' } },
+        { category: { contains: search, mode: 'insensitive' } },
+        { aliases: { some: { normalizedValue: { contains: search.toUpperCase() }, status: 'active' } } },
+      ],
     });
   }
 
@@ -927,6 +927,7 @@ export class ProductsService {
       { sampleNumber: { contains: search, mode: 'insensitive' } },
       { displayZone: { contains: search, mode: 'insensitive' } },
       { product: { is: { OR: [{ sku: { contains: search, mode: 'insensitive' } }, { name: { contains: search, mode: 'insensitive' } }, { internalCode: { contains: search, mode: 'insensitive' } }] } } },
+      ...(productWordsWhere(search) ? [{ product: { is: productWordsWhere(search) } }] : []),
     ];
     const take = Math.min(100, Math.max(1, Number(args?.take || 30)));
     const skip = Math.max(0, Number(args?.skip || 0));

@@ -4,6 +4,7 @@ import type { SessionUser } from '../auth/session-context';
 import { customersByMobileKey, maskedMobile, mobileKey } from '../common/phone';
 import { matchRank, numberVariants, phoneDigits, phoneToken, searchTokens } from './search-match';
 import { ONE_OFF, oneOffStockReadings } from '../common/one-off';
+import { findProducts } from '../common/product-search';
 import { documentParty } from '@marble-park/pricing-contract/document-party';
 import { vehicleKey } from '../transport/freight-rules';
 
@@ -38,20 +39,13 @@ const privileged = (user: SessionUser) => ['admin', 'owner', 'sales_manager'].in
 export class SearchService {
   constructor(private prisma: PrismaService) {}
 
-  /** Product lookup used by quote, order, intent and procurement pickers. Unchanged behaviour. */
+  /** Product lookup used by quote, order, counter, intent and procurement pickers: the typed phrase first, then its words in any order. */
   async products(query: string) {
-    const q = String(query || '').trim();
+    const q = String(query || '').trim().slice(0, 200);
     if (q.length < 1) return [];
     const normalized = q.toUpperCase();
-    const rows = await this.prisma.product.findMany({
-      where: {
-        OR: [
-          { name: ci(q) }, { sku: ci(q) }, { internalCode: ci(q) }, { brand: ci(q) },
-          { aliases: { some: { normalizedValue: { contains: normalized }, status: 'active' } } },
-        ],
-        // A sold-out one-off item is archived by the sweep and leaves item search.
-        NOT: { lifecycle: ONE_OFF, status: { not: 'active' } },
-      } as any,
+    const rows = await findProducts((page) => this.prisma.product.findMany({
+      ...page,
       select: {
         id: true, sku: true, internalCode: true, name: true, category: true, brand: true, finish: true,
         dimensions: true, unit: true, baseUom: true, purchaseUom: true, salesUom: true,
@@ -60,8 +54,15 @@ export class SearchService {
         mrpSource: true, pricingEffectiveFrom: true, pricingVersion: true, lifecycle: true,
       } as any,
       orderBy: [{ internalCode: 'asc' }, { name: 'asc' }],
-      take: 20,
-    }) as any[];
+    }) as any, (where) => this.prisma.product.count({ where }), {
+      // A sold-out one-off item is archived by the sweep and leaves item search.
+      base: { NOT: { lifecycle: ONE_OFF, status: { not: 'active' } } },
+      phrase: [
+        { name: ci(q) }, { sku: ci(q) }, { internalCode: ci(q) }, { brand: ci(q) },
+        { aliases: { some: { normalizedValue: { contains: normalized }, status: 'active' } } },
+      ],
+      query: q, take: 20,
+    });
     // One-off items carry what is left, for the "One-off · 12 Box left" badge.
     const oneOff = await oneOffStockReadings(this.prisma, rows);
     return rows.map((row) => (oneOff.has(row.id) ? { ...row, oneOff: oneOff.get(row.id) } : row));

@@ -983,7 +983,7 @@ export function QuoteWorkspace({ quoteId }: { quoteId?: string }) {
                 <div className="relative min-w-[14rem] flex-1">
                   <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-[var(--ink-4)]" />
                   <input ref={searchRef} value={search} onChange={(event) => { setSearch(event.target.value); setResultsOpen(true); setSearchIndex(0); }} onFocus={() => setResultsOpen(true)} onBlur={() => window.setTimeout(() => setResultsOpen(false), 160)} onKeyDown={onSearchKey}
-                    aria-label="Add item by code or name" placeholder={quoteType === 'tile' ? 'Add tile, stone or chemical: code, name or brand' : 'Add item: code, name or brand'} className="h-9 w-full rounded-lg border border-[var(--line-strong)] bg-[var(--surface-2)] pl-9 pr-10 text-sm outline-hidden focus:border-[var(--brand-500)] focus:ring-2 focus:ring-[var(--ring)]" />
+                    aria-label="Add item by code or name" placeholder={quoteType === 'tile' ? 'Tile, stone or chemical: name, finish or code' : 'Add item: name, finish or code'} className="h-9 w-full rounded-lg border border-[var(--line-strong)] bg-[var(--surface-2)] pl-9 pr-10 text-sm outline-hidden focus:border-[var(--brand-500)] focus:ring-2 focus:ring-[var(--ring)]" />
                   <kbd className="absolute right-2 top-2 rounded border border-[var(--line-strong)] bg-[var(--surface)] px-1.5 font-mono text-[10px] text-[var(--ink-4)]">/</kbd>
                 </div>
                 <label className="flex items-center gap-1.5 text-xs text-[var(--ink-3)]">into
@@ -995,7 +995,7 @@ export function QuoteWorkspace({ quoteId }: { quoteId?: string }) {
               {resultsOpen && search.trim().length >= 2 ? (
                 <div className="absolute left-3 right-3 top-full z-30 mt-1 max-h-[22rem] overflow-y-auto rounded-lg border border-[var(--line-strong)] bg-[var(--surface)] shadow-lg-soft" role="listbox">
                   {searchQuery.loading && !results.length ? <p className="flex items-center gap-2 px-3 py-3 text-xs text-[var(--ink-4)]"><Loader2 className="h-3.5 w-3.5 animate-spin" />Searching…</p> : null}
-                  {otherFamilyOnly ? <p className="px-3 py-3 text-xs font-medium text-[var(--warning)]">{moreMatches ? 'The first 20 matches are all' : 'Matches exist only'} in the {quoteType === 'tile' ? 'CP & Sanitary' : 'Tile & Chemical'} family. {moreMatches ? 'Type the item code to find others.' : 'Start that quote type to use them.'}</p> : null}
+                  {otherFamilyOnly ? <p className="px-3 py-3 text-xs font-medium text-[var(--warning)]">{moreMatches ? 'The first 20 matches are all' : 'Matches exist only'} in the {quoteType === 'tile' ? 'CP & Sanitary' : 'Tile & Chemical'} family. {moreMatches ? 'Add the finish, size or code to find others.' : 'Start that quote type to use them.'}</p> : null}
                   {results.map((product: any, index: number) => {
                     const onQuote = activeLines.filter((line) => line.productId === product.id).map((line) => line.area);
                     return (
@@ -1007,7 +1007,7 @@ export function QuoteWorkspace({ quoteId }: { quoteId?: string }) {
                       </button>
                     );
                   })}
-                  {moreMatches && results.length ? <p className="border-b border-[var(--line)] px-3 py-2 text-xs text-[var(--ink-3)]">There may be more. Type the item code to find one that is not listed.</p> : null}
+                  {moreMatches && results.length ? <p className="border-b border-[var(--line)] px-3 py-2 text-xs text-[var(--ink-3)]">There may be more. Add the finish, size or code to narrow it down.</p> : null}
                   <button type="button" id={`quote-found-${results.length}`} onMouseDown={(event) => event.preventDefault()} onMouseEnter={() => setSearchIndex(results.length)} onClick={() => { setResultsOpen(false); setDialog('sku'); }} className={cn('flex w-full items-center gap-2 px-3 py-2.5 text-left text-sm font-semibold text-[var(--brand-700)]', searchIndex === results.length ? 'bg-[var(--brand-50)]' : '')}>
                     <Plus className="h-4 w-4" />Not in the catalogue? Quick add “{search.trim()}” as a new SKU
                   </button>

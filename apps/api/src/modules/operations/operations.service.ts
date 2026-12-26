@@ -9,6 +9,7 @@ import { nextDocumentNumber } from '../common/sequence';
 import { withSerializableRetry } from '../common/serializable-retry';
 import { applyLotStockPostingTx, holdsAllFreeStock, syncExcludedLocationHoldsTx } from '../common/lot-stock-posting';
 import { fillBackordersForProductsTx, fillBackordersTx } from '../common/backorder-fill';
+import { productWordsWhere } from '../common/product-search';
 import { PrismaService } from '../prisma/prisma.service';
 import { ReceivablesService } from '../receivables/receivables.service';
 import { refundsAsReceipts } from '../receivables/refunds';
@@ -605,24 +606,26 @@ export class OperationsService {
     const where: any = {};
     if (args?.productId) where.productId = args.productId;
     if (args?.status && args.status !== 'all') where.status = args.status;
-    if (args?.search) {
+    const search = String(args?.search || '').trim().slice(0, 200);
+    if (search) {
       where.OR = [
-        { lotNumber: { contains: args.search, mode: 'insensitive' } },
-        { supplierBatch: { contains: args.search, mode: 'insensitive' } },
+        { lotNumber: { contains: search, mode: 'insensitive' } },
+        { supplierBatch: { contains: search, mode: 'insensitive' } },
         { product: { is: { OR: [
-          { sku: { contains: args.search, mode: 'insensitive' } },
-          { internalCode: { contains: args.search, mode: 'insensitive' } },
-          { name: { contains: args.search, mode: 'insensitive' } },
+          { sku: { contains: search, mode: 'insensitive' } },
+          { internalCode: { contains: search, mode: 'insensitive' } },
+          { name: { contains: search, mode: 'insensitive' } },
         ] } } },
         { goodsReceiptLines: { some: { goodsReceiptNote: { is: { OR: [
-          { grnNumber: { contains: args.search, mode: 'insensitive' } },
-          { vendorName: { contains: args.search, mode: 'insensitive' } },
-          { supplierChallan: { contains: args.search, mode: 'insensitive' } },
-          { supplierBill: { contains: args.search, mode: 'insensitive' } },
+          { grnNumber: { contains: search, mode: 'insensitive' } },
+          { vendorName: { contains: search, mode: 'insensitive' } },
+          { supplierChallan: { contains: search, mode: 'insensitive' } },
+          { supplierBill: { contains: search, mode: 'insensitive' } },
         ] } } } } },
       ];
     }
-    return (this.prisma as any).inventoryLot.findMany({
+    const take = this.limit(args?.take, 200);
+    const find = (where: any): Promise<any[]> => (this.prisma as any).inventoryLot.findMany({
       where,
       include: {
         product: { include: { tileDesignMaster: true, tileSizeMaster: true } },
@@ -638,8 +641,15 @@ export class OperationsService {
         },
       },
       orderBy: { receivedAt: 'desc' },
-      take: this.limit(args?.take, 200),
+      take,
     });
+    const first = await find(where);
+    // The typed phrase first, so a busy search never pushes those lots off the list; then the product's words in any order.
+    const words = productWordsWhere(search);
+    if (!words || first.length >= take) return first;
+    const { OR: _phrase, ...scope } = where;
+    const seen = new Set(first.map((row) => row.id));
+    return [...first, ...(await find({ ...scope, product: { is: words } })).filter((row) => !seen.has(row.id))].slice(0, take);
   }
 
   async correctMissingInventoryLotCost(id: string, unitCost: number, reason: string, actorUserId: string) {

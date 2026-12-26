@@ -158,12 +158,12 @@ function ProductDialog({ product, onClose, onOpen, picked, canPick, onTogglePick
   const name = displayName(product);
   const reduceMotion = useReducedMotion();
   const similarSearch = similarSearchFor(product);
+  const isTile = String(product.category || '').toLowerCase() === 'tiles';
   const { data: similarData, loading: similarLoading } = useQuery(GET_SIMILAR, {
     variables: { search: similarSearch || undefined, category: product.category || undefined },
     skip: !product?.id,
   });
-  const similar = (similarData?.products || []).filter((item: any) => item.id !== product.id).slice(0, 12);
-  const isTile = String(product.category || '').toLowerCase() === 'tiles';
+  const similar = (similarData?.products || []).filter((item: any) => item.id !== product.id && (!isTile || !similarSearch || String(item.name || '').toLowerCase().includes(similarSearch.toLowerCase()))).slice(0, 12);
 
   useEffect(() => { setPhoto(0); }, [product.id]);
   useEffect(() => {

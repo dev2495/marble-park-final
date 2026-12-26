@@ -259,7 +259,7 @@ export default function OpeningStockPage() {
           <aside className="mp-panel overflow-hidden" aria-label="Pick items">
             <div className="border-b border-[var(--line)] p-4">
               <p className="text-sm font-black text-[var(--ink)]">Pick items one by one</p>
-              <label className="mt-3 flex h-10 items-center rounded-md border border-[var(--line)] px-3"><Search className="mr-2 h-4 w-4 text-[var(--ink-4)]" aria-hidden="true" /><input value={search} onChange={(event) => { setSearch(event.target.value); setProductPage(0); }} placeholder="Code, brand or name" aria-label="Search products to add" className="w-full bg-transparent text-sm outline-hidden" /></label>
+              <label className="mt-3 flex h-10 items-center rounded-md border border-[var(--line)] px-3"><Search className="mr-2 h-4 w-4 text-[var(--ink-4)]" aria-hidden="true" /><input value={search} onChange={(event) => { setSearch(event.target.value); setProductPage(0); }} placeholder="Name, finish, size or code" aria-label="Search products to add" className="w-full bg-transparent text-sm outline-hidden" /></label>
             </div>
             <div className="max-h-[28rem] divide-y divide-[var(--line)] overflow-y-auto">
               {visibleProducts.map((product: any) => {
