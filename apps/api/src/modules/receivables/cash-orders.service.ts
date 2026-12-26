@@ -1,3 +1,4 @@
+import { startOfIndiaMonth } from '../common/india-time';
 import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException, OnApplicationBootstrap } from '@nestjs/common';
 import { ulid } from 'ulid';
 import { documentParty } from '@marble-park/pricing-contract/document-party';
@@ -40,10 +41,6 @@ function canSeeAll(user: SessionUser) {
 function indiaDayStart(now = new Date()) {
   const india = new Date(now.getTime() + 330 * 60000);
   return new Date(Date.UTC(india.getUTCFullYear(), india.getUTCMonth(), india.getUTCDate()) - 330 * 60000);
-}
-function indiaMonthStart(now = new Date()) {
-  const india = new Date(now.getTime() + 330 * 60000);
-  return new Date(Date.UTC(india.getUTCFullYear(), india.getUTCMonth(), 1) - 330 * 60000);
 }
 
 @Injectable()
@@ -320,7 +317,7 @@ export class CashOrdersService implements OnApplicationBootstrap {
 
     // Money in today and this month on cash orders: receipts less refunds paid back on them
     // (advance refunds and cash refunds on returns), by the day the money moved.
-    const monthStart = indiaMonthStart(now);
+    const monthStart = startOfIndiaMonth(now);
     const dayStart = indiaDayStart(now);
     const [monthPayments, monthRefunds]: any[] = await Promise.all([
       this.prisma.customerPayment.findMany({ where: { status: 'posted', receivedAt: { gte: monthStart }, salesOrderId: { not: null } }, select: { salesOrderId: true, amount: true, receivedAt: true } }),

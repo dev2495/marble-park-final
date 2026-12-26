@@ -40,7 +40,7 @@ const ADMIN_DASH = gql`
     quotes(status: "pending_approval") {
       id quoteNumber lines customer owner createdAt
     }
-    salesOrderStats(range: "month")
+    salesOrderStats(range: "this_month")
   }
 `;
 
@@ -106,7 +106,7 @@ export function AdminDashboard({ effectiveRole, user }: { effectiveRole: string;
     { label: 'Active users', value: activeUsers.length, caption: `${users.length} total · ${inactiveUsers.length} disabled`, icon: Users, tone: 'success', href: '/dashboard/users', numeric: true },
     { label: 'Approvals across all teams', value: totalApprovals, caption: `${approvalQuotes.length} quote exceptions`, icon: ClipboardCheck, tone: totalApprovals ? 'warning' : 'neutral', href: '/dashboard/approvals', numeric: true },
     { label: 'New users · 30d', value: recentUsers.length, caption: recentUsers.length ? 'Recent joiners' : 'No new joiners', icon: UserCheck, tone: 'brand', href: '/dashboard/users', numeric: true },
-    { label: 'Order bookings · MTD', value: Number(orderStats.totalValue || 0), caption: `${orderStats.totalOrders || 0} commercial orders`, icon: IndianRupee, tone: 'violet', href: '/dashboard/orders', numeric: true, format: moneyShort },
+    { label: 'Order bookings this month', value: Number(orderStats.totalValue || 0), caption: `${orderStats.totalOrders || 0} orders since the 1st`, icon: IndianRupee, tone: 'violet', href: '/dashboard/orders', numeric: true, format: moneyShort },
   ];
 
   const secondary: Array<{ label: string; value: any; caption: string; icon: any; tone: Tone; href: string; numeric?: boolean }> = [

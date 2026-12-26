@@ -21,6 +21,14 @@ describe('India calendar days for list filters', () => {
     expect(indiaDateWhere('all')).toBeNull();
   });
 
+  it('this month starts at India midnight on the 1st, also in the hours when UTC is still in the month before', () => {
+    const from = (now: string) => indiaDateWhere('this_month', null, null, new Date(now))!.gte!.toISOString();
+    expect(from('2026-12-26T06:00:00.000Z')).toBe('2026-11-30T18:30:00.000Z');
+    expect(from('2026-12-31T18:29:59.999Z')).toBe('2026-11-30T18:30:00.000Z');
+    expect(from('2026-12-31T18:30:00.000Z')).toBe('2026-12-31T18:30:00.000Z'); // 1 January, 00:00 in India
+    expect(indiaDateWhere('month', null, null, new Date('2026-12-26T06:00:00.000Z'))!.gte!.toISOString()).toBe('2026-11-26T18:30:00.000Z');
+  });
+
   it('a later from date wins over a quick range; bad dates are ignored', () => {
     expect(indiaDateWhere('month', '2099-01-01')!.gte!.toISOString()).toBe('2098-12-31T18:30:00.000Z');
     expect(parseDayKey('2026-02-30')).toBeNull();

@@ -4,6 +4,7 @@
  */
 import { Harness, Session, stamp, World } from '../harness';
 import { delivered, paise } from '../money-support';
+import { startOfIndiaMonth } from '../../src/modules/common/india-time';
 
 const TOWER = `query($s: String, $f: String) { salesOrderControlTower(search: $s, fulfillmentStatus: $f, take: 100) }`;
 
@@ -72,7 +73,7 @@ describe('true totals and access', () => {
   });
 
   it('order bookings leave cancelled orders out, and a salesperson gets only their own', async () => {
-    const stats = async (who: Session) => (await who.gql(`{ salesOrderStats(range: "month") }`)).salesOrderStats;
+    const stats = async (who: Session) => (await who.gql(`{ salesOrderStats(range: "this_month") }`)).salesOrderStats;
     const sales = await h.as('sales');
     const w = await h.world(admin, { stock: 20 });
     w.ownerId = admin.userId;
@@ -83,6 +84,12 @@ describe('true totals and access', () => {
     expect(paise(now.totalValue) - paise(all.totalValue)).toBe(paise(order.totalAmount));
     expect(await stats(sales)).toEqual(mine);
     expect(mine.totalOrders).toBeLessThan(now.totalOrders);
+    // An order made a minute before this month began in India belongs to the month before; one made as it began is in.
+    const first = startOfIndiaMonth().getTime();
+    await h.prisma.salesOrder.update({ where: { id: order.id }, data: { createdAt: new Date(first - 60000) } });
+    expect(await stats(admin)).toEqual(all);
+    await h.prisma.salesOrder.update({ where: { id: order.id }, data: { createdAt: new Date(first) } });
+    expect((await stats(admin)).totalOrders).toBe(all.totalOrders + 1);
     await w.cancelOrder(order.id);
     expect(await stats(admin)).toEqual(all);
   });

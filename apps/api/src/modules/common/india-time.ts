@@ -15,6 +15,11 @@ export function startOfIndiaDay(day: string | Date = new Date()): Date {
   return new Date(Date.parse(`${key}T00:00:00.000Z`) - IST_OFFSET_MS);
 }
 
+/** The instant the India month this instant falls in starts (00:00 IST on the 1st). */
+export function startOfIndiaMonth(now: Date = new Date()): Date {
+  return startOfIndiaDay(`${indiaDayKey(now).slice(0, 7)}-01`);
+}
+
 /** A "YYYY-MM-DD" key, or null when the text is not a real calendar date. */
 export function parseDayKey(value: unknown): string | null {
   const text = String(value ?? '').trim().slice(0, 10);
@@ -25,15 +30,17 @@ export function parseDayKey(value: unknown): string | null {
 
 /**
  * createdAt filter for a quick range and/or a from-to pair of India days (both ends included).
- * today = since 00:00 IST; week = today and the 6 days before; month = today and the 29 days before.
+ * today = since 00:00 IST; week = today and the 6 days before; month = today and the 29 days before
+ * ("Last 30 days" in the lists); this_month = since the 1st.
  * Returns null when nothing limits the dates.
  */
-export function indiaDateWhere(range?: string | null, from?: unknown, to?: unknown): { gte?: Date; lt?: Date } | null {
+export function indiaDateWhere(range?: string | null, from?: unknown, to?: unknown, now: Date = new Date()): { gte?: Date; lt?: Date } | null {
   const where: { gte?: Date; lt?: Date } = {};
-  const todayStart = startOfIndiaDay();
+  const todayStart = startOfIndiaDay(now);
   if (range === 'today') where.gte = todayStart;
   else if (range === 'week') where.gte = new Date(todayStart.getTime() - 6 * DAY_MS);
   else if (range === 'month') where.gte = new Date(todayStart.getTime() - 29 * DAY_MS);
+  else if (range === 'this_month') where.gte = startOfIndiaMonth(now);
   const fromKey = parseDayKey(from);
   const toKey = parseDayKey(to);
   if (fromKey) {

@@ -28,7 +28,7 @@ const OFFICE_DASH = gql`
     approvedQuotes: quotes(status: "approved") {
       id quoteNumber lines customer owner createdAt
     }
-    salesOrderStats(range: "month")
+    salesOrderStats(range: "this_month")
     ownerDashboard { recentQuotes }
   }
 `;
@@ -66,8 +66,8 @@ export function OfficeStaffDashboard({ effectiveRole, user }: { effectiveRole: s
   const tiles: Array<{ label: string; value: any; caption: string; icon: any; tone: Tone; href: string; numeric?: boolean; format?: (v: number) => string }> = [
     { label: 'Intents to quote', value: intentsPending.length, caption: intentsPending.length ? 'Sales captured, awaiting your quote' : 'Inbox zero', icon: ListChecks, tone: intentsPending.length ? 'brand' : 'success', href: '/dashboard/intents', numeric: true },
     { label: 'Pending approval', value: pendingApproval.length, caption: 'Quotes generated, owner approval pending', icon: ClipboardCheck, tone: pendingApproval.length ? 'warning' : 'neutral', href: '/dashboard/approvals', numeric: true },
-    { label: 'Orders booked · MTD', value: orderStats.totalOrders || 0, caption: `${moneyShort(orderStats.totalValue || 0)} this month`, icon: ShoppingBag, tone: 'success', href: '/dashboard/orders', numeric: true },
-    { label: 'Cash advance · MTD', value: Number(orderStats.cashAdvance || 0), caption: 'Collected on cash orders', icon: IndianRupee, tone: 'violet', href: '/dashboard/orders', numeric: true, format: moneyShort },
+    { label: 'Orders booked this month', value: orderStats.totalOrders || 0, caption: `${moneyShort(orderStats.totalValue || 0)} since the 1st`, icon: ShoppingBag, tone: 'success', href: '/dashboard/orders', numeric: true },
+    { label: 'Received on this month’s orders', value: Number(orderStats.cashAdvance || 0), caption: 'Cash orders made since the 1st', icon: IndianRupee, tone: 'violet', href: '/dashboard/orders', numeric: true, format: moneyShort },
   ];
 
   return (

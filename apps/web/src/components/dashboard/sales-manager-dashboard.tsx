@@ -24,7 +24,7 @@ const SM_DASH = gql`
     ownerDashboard { stats userPerformance recentQuotes }
     quotes { id quoteNumber status approvalStatus lines customer owner createdAt }
     leads { id title stage expectedValue nextActionAt owner customer }
-    salesOrderStats(range: "month")
+    salesOrderStats(range: "this_month")
   }
 `;
 
@@ -81,7 +81,7 @@ export function SalesManagerDashboard({ effectiveRole, user }: { effectiveRole: 
   }, [team]);
 
   const tiles: Array<{ label: string; value: any; caption: string; icon: any; tone: Tone; href: string; numeric?: boolean; format?: (v: number) => string }> = [
-    { label: 'Team order bookings · MTD', value: Number(orderStats.totalValue || 0), caption: `${orderStats.totalOrders || 0} commercial orders`, icon: IndianRupee, tone: 'success', href: '/dashboard/orders', numeric: true, format: moneyShort },
+    { label: 'Team orders this month', value: Number(orderStats.totalValue || 0), caption: `${orderStats.totalOrders || 0} orders since the 1st`, icon: IndianRupee, tone: 'success', href: '/dashboard/orders', numeric: true, format: moneyShort },
     { label: 'Open pipeline value', value: openPipelineValue, caption: `${leads.filter((lead) => !['won', 'lost'].includes(String(lead.stage))).length} open leads · no forecast weighting`, icon: Target, tone: 'brand', href: '/dashboard/leads', numeric: true, format: moneyShort },
     { label: 'Confirmed quote share', value: Number(stats.quoteConversionRate || 0), caption: `${stats.confirmedQuotes || 0} confirmed of ${stats.totalQuotes || 0} register quotes`, icon: TrendingUp, tone: 'violet', href: '/dashboard/quotes', numeric: true, format: (v) => `${Math.round(v)}%` },
     { label: 'Stale leads', value: staleLeads.length, caption: staleLeads.length ? '> 7 days without action' : 'Pipeline is fresh', icon: AlertCircle, tone: staleLeads.length ? 'warning' : 'neutral', href: '/dashboard/leads', numeric: true },

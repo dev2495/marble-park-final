@@ -1,3 +1,4 @@
+import { startOfIndiaMonth } from '../common/india-time';
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { ulid } from 'ulid';
 import { AuditService } from '../audit/audit.service';
@@ -100,11 +101,6 @@ function billableQuantity(line: { dispatchedQuantity?: unknown; packedQuantity?:
   return Math.max(0, sent - Math.max(0, Number(line.returnedQuantity || 0)));
 }
 
-/** First day of the current month in India time. */
-function indiaMonthStart(now = new Date()) {
-  const india = new Date(now.getTime() + 330 * 60000);
-  return new Date(Date.UTC(india.getUTCFullYear(), india.getUTCMonth(), 1) - 330 * 60000);
-}
 
 
 function sourceLabel(type: string) {
@@ -1492,7 +1488,7 @@ export class ReceivablesService {
       .filter((invoice) => matches(invoice.customer, [invoice.billToLabel, invoice.invoiceNumber]))
       .sort((a, b) => b.overdueDays - a.overdueDays || Number(b.openAmount) - Number(a.openAmount) || String(a.id).localeCompare(String(b.id)));
     // Tiles are company-wide and server-side: the search box changes the list, never the totals.
-    const monthStart = indiaMonthStart(now);
+    const monthStart = startOfIndiaMonth(now);
     const [position, monthReceipts, monthRefunds, monthBilling] = await Promise.all([
       receivablePosition(this.prisma, now),
       this.prisma.customerPayment.aggregate({ where: { status: 'posted', receivedAt: { gte: monthStart } }, _sum: { amount: true } }),
