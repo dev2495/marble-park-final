@@ -1,5 +1,6 @@
 "use client";
 
+import { ProductChoice } from "@/components/product-choice";
 import { gql } from "@/lib/gql";
 import { useApolloClient, useMutation } from "@apollo/client/react";
 import { useQuery } from "@/hooks/use-query";
@@ -705,14 +706,7 @@ export default function IntentDetailPage() {
                       onClick={() => addFromProduct(p)}
                       className="flex w-full items-center justify-between gap-3 rounded-md p-2 text-left hover:bg-[var(--bg-soft)]"
                     >
-                      <div className="min-w-0">
-                        <p className="truncate text-sm font-bold text-[var(--ink)]">
-                          {p.internalCode || p.sku} · {p.name}
-                        </p>
-                        <p className="truncate text-xs font-mono text-[var(--ink-3)]">
-                          {p.sku} · {p.brand} · {p.category}
-                        </p>
-                      </div>
+                      <ProductChoice product={p} />
                       <span className="shrink-0 text-sm font-bold text-[var(--ink)]">
                         {p.defaultNrpInclusive == null ? 'NRP not set' : money(p.defaultNrpInclusive)}
                       </span>

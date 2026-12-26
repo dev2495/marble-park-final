@@ -1,4 +1,5 @@
 'use client';
+import { ProductChoice } from '@/components/product-choice';
 import { statusLabel } from '@/lib/utils';
 
 import { isStone, splitText, sqftText, tooPrecise } from '@/lib/stone';
@@ -16,7 +17,7 @@ import { OpeningStockExcel } from './opening-stock-excel';
 import { ReasonPicker } from '@/components/reasons/reason-picker';
 
 const DATA = gql`query OpeningStockDesk($search: String, $recordId: String) {
-  products(search: $search, take: 80) { id sku internalCode name category brand baseUom salesUom piecesPerPack }
+  products(search: $search, take: 80) { id sku internalCode name category brand finish dimensions baseUom salesUom piecesPerPack }
   stockLocations(status: "active")
   openingStockSessions(take: 40, recordId: $recordId)
   me { id role }
@@ -263,7 +264,7 @@ export default function OpeningStockPage() {
             <div className="max-h-[28rem] divide-y divide-[var(--line)] overflow-y-auto">
               {visibleProducts.map((product: any) => {
                 const added = lines.some((row) => row.productId === product.id);
-                return <button type="button" key={product.id} onClick={() => addProduct(product)} disabled={added} className="flex w-full items-start justify-between gap-2 p-3.5 text-left hover:bg-[var(--bg-soft)] disabled:opacity-60"><span className="min-w-0"><span className="block truncate text-sm font-black text-[var(--ink)]">{product.internalCode || product.sku}</span><span className="mt-0.5 line-clamp-2 block text-xs leading-5 text-[var(--ink-4)]">{product.name || 'Name missing in Product Master'}</span><span className="mt-0.5 block text-xs font-semibold text-[var(--ink-4)]">{product.brand} · {product.category}</span></span>{added ? <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" aria-label="Added" /> : <Plus className="h-4 w-4 shrink-0 text-[var(--brand-700)]" aria-hidden="true" />}</button>;
+                return <button type="button" key={product.id} onClick={() => addProduct(product)} disabled={added} className="flex w-full items-start justify-between gap-2 p-3.5 text-left hover:bg-[var(--bg-soft)] disabled:opacity-60"><ProductChoice product={product} note={product.name ? null : <span className="font-semibold text-[var(--warning)]">Name missing in Product Master</span>} />{added ? <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" aria-label="Added" /> : <Plus className="h-4 w-4 shrink-0 text-[var(--brand-700)]" aria-hidden="true" />}</button>;
               })}
               {!visibleProducts.length ? <p className="p-8 text-center text-sm text-[var(--ink-4)]">No product matches this search.</p> : null}
             </div>
@@ -286,7 +287,7 @@ export default function OpeningStockPage() {
                   <tbody className="divide-y divide-[var(--line)]">
                     {lines.map((row, index) => (
                       <tr key={row.productId}>
-                        <td className="p-3"><p className="font-semibold text-[var(--ink)]">{row.internalCode || row.sku}</p><p className="max-w-[18rem] truncate text-xs text-[var(--ink-4)]">{row.name || 'Name missing in Product Master'}</p></td>
+                        <td className="p-3"><p className="font-semibold text-[var(--ink)]">{row.internalCode || row.sku}</p><p className="max-w-[18rem] text-xs text-[var(--ink-4)] [overflow-wrap:anywhere]">{row.name || 'Name missing in Product Master'}</p></td>
                         <td className="px-2"><Input className="w-36" value={row.lotCode} onChange={(event) => update(index, 'lotCode', event.target.value)} placeholder="Lot code" aria-label={`Lot for ${row.sku}`} data-needs-value /></td>
                         <td className="px-2"><Input className="w-24" type="number" min={isStone(row) ? 0.01 : 1} step={isStone(row) ? 0.01 : 1} value={row.quantity} onChange={(event) => update(index, 'quantity', event.target.value)} placeholder={isStone(row) ? 'Sq ft' : 'Qty'} aria-label={`${isStone(row) ? 'Sq ft' : 'Quantity'} for ${row.sku}`} data-needs-value /></td>
                         {canViewCost ? <td className="px-2"><Input className="w-28" type="number" min={0} value={row.unitCost} onChange={(event) => update(index, 'unitCost', event.target.value)} placeholder={isStone(row) ? '₹ per sq ft' : 'Cost ₹'} aria-label={isStone(row) ? `Cost per sq ft for ${row.sku}` : `Unit cost for ${row.sku}`} /></td> : null}

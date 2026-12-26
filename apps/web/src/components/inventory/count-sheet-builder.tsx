@@ -1,5 +1,6 @@
 'use client';
 
+import { ProductChoice } from '@/components/product-choice';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { gql } from '@/lib/gql';
@@ -154,10 +155,7 @@ export function CountSheetBuilder({ onClose }: { onClose: () => void }) {
                   <li key={row.id}>
                     <label className="flex cursor-pointer items-center gap-3 px-5 py-2.5 hover:bg-[var(--bg-soft)]">
                       <input type="checkbox" checked={on} onChange={() => toggleRow(row)} className="h-5 w-5 accent-[#9d2a24]" />
-                      <span className="min-w-0 flex-1">
-                        <span className={`block truncate text-sm font-semibold ${String(row.name || '').trim() ? 'text-[var(--ink)]' : 'text-amber-800'}`}>{String(row.name || '').trim() || 'Name missing in Product Master'}</span>
-                        <span className="block truncate text-xs text-[var(--ink-4)]">{row.internalCode || row.sku} · {row.brand || 'No brand'} · {row.category}{row.dimensions ? ` · ${row.dimensions}` : ''}</span>
-                      </span>
+                      <ProductChoice product={row} className="flex-1" note={String(row.name || '').trim() ? null : <span className="font-semibold text-[var(--warning)]">Name missing in Product Master</span>} />
                     </label>
                   </li>
                 );

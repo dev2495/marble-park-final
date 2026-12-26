@@ -1,5 +1,6 @@
 'use client';
 
+import { ProductChoice } from '@/components/product-choice';
 import Link from 'next/link';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useApolloClient, useMutation } from '@apollo/client/react';
@@ -198,7 +199,7 @@ export default function CounterSalePage() {
           <ul id="counter-results" role="listbox" aria-label="Items found" className={cn(results.length ? 'mt-2 max-h-80 divide-y divide-[var(--line)] overflow-y-auto rounded-lg border border-[var(--line)]' : 'hidden')}>
             {results.map((item, index) => (
               <li key={item.id} id={`found-${index}`} role="option" aria-selected={picked === index} onMouseDown={(event) => event.preventDefault()} onClick={() => add(item)} className={cn('flex min-h-14 cursor-pointer items-center justify-between gap-3 px-3 py-2 hover:bg-[var(--bg-soft)]', picked === index && 'bg-[var(--brand-50)]')}>
-                <span className="min-w-0"><b className="block text-sm font-semibold text-[var(--ink)] [overflow-wrap:anywhere]">{item.name}</b><span className="block text-[13px] text-[var(--ink-3)] [overflow-wrap:anywhere]">{[item.internalCode || item.sku, item.brand, item.dimensions].filter(Boolean).join(', ')}</span></span>
+                <ProductChoice product={item} />
                 <span className={cn('shrink-0 text-right text-sm font-medium tabular-nums', item.free > 0 ? 'text-[var(--ink-2)]' : 'text-[var(--warning-fg)]')}>{item.free > 0 ? `${item.freeText} free` : 'None free'}</span>
               </li>
             ))}

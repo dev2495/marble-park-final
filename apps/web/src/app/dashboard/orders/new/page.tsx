@@ -3,6 +3,7 @@
 // Direct sales order: an order without a quote. Lines are priced exactly like
 // a quote (Product Master MRP and unit, NRP, optional special, GST on top or a
 // bill without GST), so what is shown here is what the server saves.
+import { ProductChoice } from '@/components/product-choice';
 import { NrpInputs } from '@/components/pricing/nrp-inputs';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
@@ -310,7 +311,7 @@ export default function DirectSalesOrderPage() {
                 const inactive = String(product.status || 'active').toLowerCase() !== 'active';
                 const mrp = Number(product.defaultMrpInclusive || 0);
                 return <button key={product.id} type="button" disabled={inactive || adding === product.id} onClick={() => add(product)} className="flex w-full items-center justify-between gap-3 p-3 text-left hover:bg-[var(--surface-2)] disabled:cursor-not-allowed disabled:opacity-50">
-                  <span className="min-w-0"><b className="block truncate text-sm text-[var(--ink)]">{product.internalCode || product.sku} · {product.name}</b><span className="block truncate text-xs text-[var(--ink-4)]">{[product.brand, product.category, product.finish].filter(Boolean).join(' · ')}{inactive ? ' · inactive' : ''}</span>{product.oneOff ? <OneOffBadge reading={product.oneOff} className="mt-0.5" /> : null}</span>
+                  <ProductChoice product={product} note={inactive ? 'inactive' : null}>{product.oneOff ? <OneOffBadge reading={product.oneOff} className="mt-0.5" /> : null}</ProductChoice>
                   <span className="flex shrink-0 items-center gap-3 text-right text-xs">{mrp > 0 ? <span><b className="block text-[var(--ink)]">{money(mrp)}</b><span className="text-[var(--ink-4)]">MRP / {unitLabel(product.priceUom || product.salesUom || product.unit).toLowerCase()}</span></span> : <span className="font-semibold text-[var(--warning)]">MRP missing</span>}<PackagePlus className="h-5 w-5 text-[var(--brand-700)]"/></span>
                 </button>;
               })}

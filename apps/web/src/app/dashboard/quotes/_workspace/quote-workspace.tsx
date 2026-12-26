@@ -4,6 +4,7 @@
 // Areas sit in a rail on the left, items in compact rows in the middle, money,
 // people and settings on the right. Editing a confirmed quote prepares the next
 // lettered revision of the same quote (Rakesh-0412 -> Rakesh-0412a).
+import { ProductChoice } from '@/components/product-choice';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { gql } from '@/lib/gql';
@@ -507,7 +508,8 @@ export function QuoteWorkspace({ quoteId }: { quoteId?: string }) {
   const [debounced, setDebounced] = useState('');
   useEffect(() => { const timer = window.setTimeout(() => setDebounced(search.trim()), 180); return () => window.clearTimeout(timer); }, [search]);
   const searchQuery = useQuery(SEARCH, { variables: { query: debounced }, skip: debounced.length < 2 });
-  const results = useMemo(() => (searchQuery.data?.globalSearch?.products || []).filter((product: any) => activeLines.length === 0 && !quoteTypeLocked.current && isNew ? true : quoteTypeForProduct(product) === quoteType).slice(0, 8), [activeLines.length, isNew, quoteType, searchQuery.data?.globalSearch?.products]);
+  const results = useMemo(() => (searchQuery.data?.globalSearch?.products || []).filter((product: any) => activeLines.length === 0 && !quoteTypeLocked.current && isNew ? true : quoteTypeForProduct(product) === quoteType), [activeLines.length, isNew, quoteType, searchQuery.data?.globalSearch?.products]);
+  const moreMatches = (searchQuery.data?.globalSearch?.products || []).length >= 20; // the search stops at 20
   const otherFamilyOnly = debounced.length >= 2 && !searchQuery.loading && (searchQuery.data?.globalSearch?.products || []).length > 0 && results.length === 0;
   // One-off items on this quote: what is left, and lines that ask for more (the quote may still be saved).
   const oneOffStock = useOneOffStock(activeLines.map((line) => line.productId));
@@ -815,10 +817,21 @@ export function QuoteWorkspace({ quoteId }: { quoteId?: string }) {
     if (results[0]) { if (addProduct(results[0])) { setSearch(''); setResultsOpen(false); } }
     else if (search.trim().length >= 2) setResultsOpen(true);
   }, [pendingEnter, searchQuery.loading, debounced, search, results]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Arrow keys move through a list longer than its box, so keep the chosen row in view (never on mouse over: the list would creep).
+  const keyMoved = useRef(false);
+  useEffect(() => {
+    if (!keyMoved.current) return;
+    keyMoved.current = false;
+    const row = resultsOpen ? document.getElementById(`quote-found-${searchIndex}`) : null;
+    const list = row?.parentElement;
+    if (!row || !list) return;
+    if (row.offsetTop < list.scrollTop) list.scrollTop = row.offsetTop;
+    else if (row.offsetTop + row.offsetHeight > list.scrollTop + list.clientHeight) list.scrollTop = row.offsetTop + row.offsetHeight - list.clientHeight;
+  }, [searchIndex, resultsOpen]);
   const onSearchKey = (event: ReactKeyboardEvent<HTMLInputElement>) => {
     const count = results.length + 1;
-    if (event.key === 'ArrowDown') { event.preventDefault(); setResultsOpen(true); setSearchIndex((index) => (index + 1) % count); }
-    if (event.key === 'ArrowUp') { event.preventDefault(); setSearchIndex((index) => (index - 1 + count) % count); }
+    if (event.key === 'ArrowDown') { event.preventDefault(); keyMoved.current = true; setResultsOpen(true); setSearchIndex((index) => (index + 1) % count); }
+    if (event.key === 'ArrowUp') { event.preventDefault(); keyMoved.current = true; setSearchIndex((index) => (index - 1 + count) % count); }
     if (event.key === 'Escape') { setResultsOpen(false); setSearch(''); }
     if (event.key === 'Enter') {
       event.preventDefault();
@@ -963,7 +976,7 @@ export function QuoteWorkspace({ quoteId }: { quoteId?: string }) {
         </aside>
 
         {/* Lines */}
-        <section className="flex min-h-0 min-w-0 flex-col overflow-hidden rounded-r5 border border-[var(--line)] bg-[var(--surface)]">
+        <section className={cn('flex min-w-0 flex-col overflow-hidden rounded-r5 border border-[var(--line)] bg-[var(--surface)] xl:min-h-0', resultsOpen && search.trim().length >= 2 ? 'min-h-[34rem]' : 'min-h-0')}>
           {canEditLines ? (
             <div className="relative border-b border-[var(--line)] p-3">
               <div className="flex flex-wrap items-center gap-2">
@@ -982,19 +995,20 @@ export function QuoteWorkspace({ quoteId }: { quoteId?: string }) {
               {resultsOpen && search.trim().length >= 2 ? (
                 <div className="absolute left-3 right-3 top-full z-30 mt-1 max-h-[22rem] overflow-y-auto rounded-lg border border-[var(--line-strong)] bg-[var(--surface)] shadow-lg-soft" role="listbox">
                   {searchQuery.loading && !results.length ? <p className="flex items-center gap-2 px-3 py-3 text-xs text-[var(--ink-4)]"><Loader2 className="h-3.5 w-3.5 animate-spin" />Searching…</p> : null}
-                  {otherFamilyOnly ? <p className="px-3 py-3 text-xs font-medium text-[var(--warning)]">Matches exist only in the {quoteType === 'tile' ? 'CP & Sanitary' : 'Tile & Chemical'} family. Start that quote type to use them.</p> : null}
+                  {otherFamilyOnly ? <p className="px-3 py-3 text-xs font-medium text-[var(--warning)]">{moreMatches ? 'The first 20 matches are all' : 'Matches exist only'} in the {quoteType === 'tile' ? 'CP & Sanitary' : 'Tile & Chemical'} family. {moreMatches ? 'Type the item code to find others.' : 'Start that quote type to use them.'}</p> : null}
                   {results.map((product: any, index: number) => {
                     const onQuote = activeLines.filter((line) => line.productId === product.id).map((line) => line.area);
                     return (
-                      <button key={product.id} type="button" role="option" aria-selected={index === searchIndex} onMouseDown={(event) => event.preventDefault()} onMouseEnter={() => setSearchIndex(index)} onClick={() => { if (addProduct(product)) { setSearch(''); setResultsOpen(false); } }}
-                        className={cn('grid w-full grid-cols-[2.75rem_1fr_auto] items-center gap-3 border-b border-[var(--line)] px-3 py-2 text-left', index === searchIndex ? 'bg-[var(--bg-soft)]' : '')}>
+                      <button key={product.id} id={`quote-found-${index}`} type="button" role="option" aria-selected={index === searchIndex} onMouseDown={(event) => event.preventDefault()} onMouseEnter={() => setSearchIndex(index)} onClick={() => { if (addProduct(product)) { setSearch(''); setResultsOpen(false); } }}
+                        className={cn('grid w-full grid-cols-[2.75rem_minmax(0,1fr)_auto] items-center gap-3 border-b border-[var(--line)] px-3 py-2 text-left', index === searchIndex ? 'bg-[var(--bg-soft)]' : '')}>
                         <ProductImageFrame src={productImage(product.media) || noPhotoArt(product)} alt="" className="h-11 w-11 rounded-md" imageClassName="p-1" />
-                        <span className="min-w-0"><b className="block truncate text-sm text-[var(--ink)]">{product.name}</b><span className="block truncate text-xs text-[var(--ink-4)]"><span className="font-mono">{product.internalCode || product.sku}</span> · {product.brand || product.category}{onQuote.length ? ` · already in ${onQuote.join(', ')}` : ''}</span>{product.oneOff ? <OneOffBadge reading={product.oneOff} className="mt-0.5" /> : null}</span>
+                        <ProductChoice product={product} note={onQuote.length ? `already in ${onQuote.join(', ')}` : null}>{product.oneOff ? <OneOffBadge reading={product.oneOff} className="mt-0.5" /> : null}</ProductChoice>
                         <span className="text-right text-xs">{Number(product.defaultMrpInclusive || 0) > 0 ? <><b className="block text-[var(--ink)]">{money(product.defaultMrpInclusive)}</b><span className="text-[var(--ink-4)]">MRP / {String(product.priceUom || product.salesUom || product.unit || 'pc').toLowerCase()}</span></> : <span className="font-semibold text-[var(--warning)]">MRP missing</span>}</span>
                       </button>
                     );
                   })}
-                  <button type="button" onMouseDown={(event) => event.preventDefault()} onMouseEnter={() => setSearchIndex(results.length)} onClick={() => { setResultsOpen(false); setDialog('sku'); }} className={cn('flex w-full items-center gap-2 px-3 py-2.5 text-left text-sm font-semibold text-[var(--brand-700)]', searchIndex === results.length ? 'bg-[var(--brand-50)]' : '')}>
+                  {moreMatches && results.length ? <p className="border-b border-[var(--line)] px-3 py-2 text-xs text-[var(--ink-3)]">There may be more. Type the item code to find one that is not listed.</p> : null}
+                  <button type="button" id={`quote-found-${results.length}`} onMouseDown={(event) => event.preventDefault()} onMouseEnter={() => setSearchIndex(results.length)} onClick={() => { setResultsOpen(false); setDialog('sku'); }} className={cn('flex w-full items-center gap-2 px-3 py-2.5 text-left text-sm font-semibold text-[var(--brand-700)]', searchIndex === results.length ? 'bg-[var(--brand-50)]' : '')}>
                     <Plus className="h-4 w-4" />Not in the catalogue? Quick add “{search.trim()}” as a new SKU
                   </button>
                 </div>
@@ -1342,7 +1356,7 @@ function LineRow({ line, row, issues, editable, quoteType, change, ordered, bran
           <ProductImageFrame src={productImage(line.media) || line.quoteImage || noPhotoArt(line)} alt="" className="h-10 w-10 rounded-md" imageClassName="p-0.5" />
         </td>
         <td className="max-w-0 border-b border-[var(--line)] px-2 py-1.5 align-middle">
-          <p className={cn('truncate font-semibold text-[var(--ink)]', line._removed && 'line-through')} title={line.name}>{line.name}</p>
+          <p className={cn('font-semibold text-[var(--ink)] [overflow-wrap:anywhere]', line._removed && 'line-through')}>{line.name}</p>
           <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11.5px] text-[var(--ink-4)]">
             <span className="font-mono">{line.internalCode || line.sku}</span>
             {brandCode || line.brand ? <span>{brandCode || line.brand}</span> : null}
@@ -1739,7 +1753,7 @@ function OrderDrawer({ open, onClose, quote, fulfillment, onDone }: { open: bool
         <div className="max-h-72 stack-1 overflow-y-auto">
           {lines.map((line: any) => (
             <label key={line.id} className="grid grid-cols-[1fr_6rem] items-center gap-3 rounded-lg border border-[var(--line)] px-3 py-2">
-              <span className="min-w-0"><b className="block truncate text-sm text-[var(--ink)]">{line.name}</b><span className="text-xs text-[var(--ink-4)]">{isBoxedLine(line)
+              <span className="min-w-0"><b className="block text-sm text-[var(--ink)] [overflow-wrap:anywhere]">{line.name}</b><span className="text-xs text-[var(--ink-4)]">{isBoxedLine(line)
                 ? `${line.area} · ordered ${boxQtyLabel(line.ordered, line)} of ${boxQtyLabel(line.quantity, line)} (${formatSellingQuantity(line.quantity, boxUnits(line)).piecesLabel}) · ${boxQtyLabel(line.remaining, line)} left`
                 : isStone(line) ? `${line.area} · ordered ${sqftText(line.ordered)} of ${sqftText(line.quantity)} · ${sqftText(line.remaining)} left`
                 : `${line.area} · ordered ${line.ordered} of ${line.quantity} ${String(line.unit || '').toLowerCase()} · ${line.remaining} left`}</span>{(skuTotals.get(line.sku)?.rooms || 0) > 1 ? <span className="block text-[11px] font-semibold text-[var(--info)]">In {skuTotals.get(line.sku)!.rooms} rooms · {skuTotals.get(line.sku)!.order} {String(line.unit || '').toLowerCase()} ordering now in total</span> : null}</span>

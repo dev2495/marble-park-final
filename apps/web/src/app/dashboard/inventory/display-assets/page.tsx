@@ -1,4 +1,5 @@
 "use client";
+import { ProductChoice } from "@/components/product-choice";
 import { statusLabel } from "@/lib/utils";
 
 import { isStone, sqftText } from "@/lib/stone";
@@ -565,16 +566,7 @@ export default function DisplayAssetsPage() {
                           alt={product.name}
                           className="h-11 w-12 shrink-0 rounded-lg"
                         />
-                        <span className="min-w-0">
-                          <b className="block truncate text-xs">
-                            {product.internalCode || product.sku} ·{" "}
-                            {product.name}
-                          </b>
-                          <small className="block truncate text-[var(--ink-4)]">
-                            {product.sku} · {product.brand} ·{" "}
-                            {product.dimensions}
-                          </small>
-                        </span>
+                        <ProductChoice product={product} />
                       </button>
                     ))}
                   </div>
@@ -586,16 +578,7 @@ export default function DisplayAssetsPage() {
                       alt={selectedProduct.name}
                       className="h-14 w-14 shrink-0 rounded-lg"
                     />
-                    <div className="min-w-0">
-                      <b className="block truncate text-sm">
-                        {selectedProduct.internalCode || selectedProduct.sku} ·{" "}
-                        {selectedProduct.name}
-                      </b>
-                      <p className="mt-1 text-xs text-[var(--ink-4)]">
-                        {selectedProduct.brand} · {selectedProduct.finish} ·{" "}
-                        {selectedProduct.dimensions}
-                      </p>
-                    </div>
+                    <ProductChoice product={selectedProduct} />
                   </div>
                 ) : null}
               </>

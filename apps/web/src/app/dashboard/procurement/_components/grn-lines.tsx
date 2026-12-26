@@ -1,5 +1,6 @@
 "use client";
 
+import { ProductChoice } from "@/components/product-choice";
 import { useEffect, useState } from "react";
 import { Plus, Search, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -51,15 +52,10 @@ export function ProductPicker({ value, setValue, products, onAdd, inputRef }: an
               key={p.id}
               onMouseEnter={() => setActive(index)}
               onClick={() => onAdd(p)}
-              className={`flex w-full items-center justify-between rounded-lg p-3 text-left transition ${index === active ? "bg-[#fff0eb] text-[#6f211e]" : "hover:bg-[#fff7f4]"}`}
+              className={`flex w-full items-center justify-between gap-3 rounded-lg p-3 text-left transition ${index === active ? "bg-[#fff0eb] text-[#6f211e]" : "hover:bg-[#fff7f4]"}`}
             >
-              <span>
-                <b>{p.internalCode || p.sku}</b> · {p.name}
-                <small className="block text-[var(--ink-4)]">
-                  {p.sku} · {p.category} · {isStone(p) ? "sq ft" : `${p.piecesPerPack || 1} pc/${p.purchaseUom || p.unit}`}
-                </small>
-              </span>
-              <Plus className="h-4 w-4" />
+              <ProductChoice product={p} note={isStone(p) ? "sq ft" : `${p.piecesPerPack || 1} pc/${p.purchaseUom || p.unit}`} />
+              <Plus className="h-4 w-4 shrink-0" />
             </button>
           ))}
         </div>
