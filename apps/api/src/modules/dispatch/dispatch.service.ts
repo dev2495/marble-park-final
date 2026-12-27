@@ -1,3 +1,4 @@
+import { ownDeliveryPhoto } from './delivery-photos';
 import { readQty, readUnit } from '../common/stone-view';
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
@@ -1228,7 +1229,7 @@ export class DispatchService {
     }
     const receivedByName = String(input?.receivedByName || '').trim().slice(0, 120) || (proofType === 'signed_challan' ? (pickup ? 'Customer' : 'Party') : '');
     if (!receivedByName) throw new BadRequestException('Recipient name is required to confirm delivery');
-    const proofUrl = String(input?.proofUrl || '').trim() || null;
+    const proofUrl = ownDeliveryPhoto(input?.proofUrl);
     if (['photo', 'signature'].includes(proofType) && !proofUrl) throw new BadRequestException(`${proofType} delivery proof requires an uploaded proof file`);
     return {
       partyChallanSigned,

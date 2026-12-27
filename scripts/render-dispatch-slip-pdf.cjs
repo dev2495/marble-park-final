@@ -98,7 +98,7 @@ function transportValue(challan, field) {
   if (!value || (legacyPlaceholder && value === PLACEHOLDER[field])) return 'Not entered';
   return value;
 }
-function date(value) { const d = value ? new Date(value) : new Date(); return Number.isNaN(d.getTime()) ? '-' : d.toLocaleString('en-IN'); }
+function date(value) { const d = value ? new Date(value) : new Date(); return Number.isNaN(d.getTime()) ? '-' : d.toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' }); }
 function absolute(raw, base) { if (!raw) return null; try { return new URL(String(raw), base).href; } catch { return null; } }
 async function embeddedImage(raw, requestUrl, apiUrl) {
   const url = absolute(raw, requestUrl);

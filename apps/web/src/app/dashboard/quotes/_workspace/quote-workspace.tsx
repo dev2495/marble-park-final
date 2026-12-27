@@ -93,6 +93,7 @@ const QUOTE = gql`
 `;
 const PRESET_CUSTOMER = gql`query QuoteWorkspaceCustomer($id: ID!) { customer(id: $id) { id name email mobile siteAddress city tags } }`;
 const PRODUCTS_BY_IDS = gql`query QuoteWorkspaceProducts($ids: [ID!]!) { productsByIds(ids: $ids) { id sku internalCode name category brand finish dimensions unit baseUom purchaseUom salesUom piecesPerPack coveragePerPack defaultMrpInclusive defaultNrpInclusive floorPriceInclusive priceRateBasis priceUom mrpSource media } }`;
+const DISCOUNT_LIMIT = gql`query QuoteDiscountLimit { discountApprovalLimit }`;
 const SEARCH = gql`query QuoteWorkspaceSearch($query: String!) { globalSearch(query: $query) { products } }`;
 const FULFILLMENT = gql`query QuoteWorkspaceFulfillment($quoteId: ID!) { quoteFulfillment(quoteId: $quoteId) }`;
 const SCAN_LABEL = gql`mutation QuoteWorkspaceScan($labelCode: String!, $input: InternalLabelScanInput) { scanInternalLabel(labelCode: $labelCode, input: $input) }`;
@@ -385,6 +386,9 @@ export function QuoteWorkspace({ quoteId }: { quoteId?: string }) {
     gst: sum.gst + Number(row.taxAmount || 0),
     total: sum.total + Number(row.total || 0),
   }), { mrp: 0, lineNet: 0, quoteDiscount: 0, taxable: 0, gst: 0, total: 0 }), [pricing.rows]);
+  const discountLimit = Number(useQuery(DISCOUNT_LIMIT, { fetchPolicy: 'cache-first' }).data?.discountApprovalLimit ?? 100);
+  const discountOffMrp = totals.mrp > 0 ? Math.max(0, ((totals.mrp - (totals.lineNet - totals.quoteDiscount)) / totals.mrp) * 100) : 0;
+  const overDiscountLimit = discountOffMrp > discountLimit + 0.005;
   const grandTotal = Math.round((totals.total + charges.total) * 100) / 100;
   const gstOnTop = activeLines.some((line) => String(line.taxTreatment || '').toUpperCase() === 'EXCLUSIVE');
   const pricingReady = activeLines.length > 0 && blocking.length === 0 && !discountIssue;
@@ -1134,6 +1138,7 @@ export function QuoteWorkspace({ quoteId }: { quoteId?: string }) {
               </div>
             </Card>
           ) : null}
+          {overDiscountLimit && canEditLines ? <Card title="Discount needs approval"><p className="text-xs text-[var(--ink-3)]">This quote is {discountOffMrp.toFixed(2).replace(/\.?0+$/, '')}% below MRP. The limit is {discountLimit}%. Saving sends it for owner approval.</p></Card> : null}
           {floorWarnings.length ? <Card title="Below floor price"><p className="text-xs text-[var(--ink-3)]">{floorWarnings.length} line{floorWarnings.length === 1 ? ' is' : 's are'} below the owner floor. Saving sends the quote for owner approval.</p></Card> : null}
 
           {revisionChanges.length || mode === 'revising' ? (

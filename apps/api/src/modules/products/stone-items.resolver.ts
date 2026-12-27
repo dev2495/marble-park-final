@@ -17,7 +17,7 @@ class StoneItemInput {
   @Field(() => Number, { nullable: true }) thicknessMm?: number | null;
   @Field(() => String, { nullable: true }) vendorId?: string | null;
   @Field(() => String, { nullable: true }) imageUrl?: string | null;
-  @Field(() => Number, { description: 'MRP per sq ft' }) mrp!: number;
+  @Field(() => Number, { nullable: true, description: 'MRP per sq ft. Needed from anyone who may set prices.' }) mrp?: number | null;
   @Field(() => Number, { nullable: true }) rate?: number | null;
   @Field(() => Number, { nullable: true }) lowestRate?: number | null;
   @Field({ nullable: true }) hsnCode?: string;
@@ -48,6 +48,6 @@ export class StoneItemsResolver {
   @Mutation(() => GraphQLJSON)
   async saveStoneItem(@Args('input') input: StoneItemInput, @Context() ctx: GraphqlRequestContext) {
     const user = await requirePermission(this.prisma, ctx, 'products.manage');
-    return this.stone.save(input, user.id);
+    return this.stone.save(input, user.id, user.effectivePermissions.includes('pricing.manage'));
   }
 }

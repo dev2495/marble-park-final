@@ -230,10 +230,8 @@ function fmtDate(value) {
   if (!value) return '';
   const d = new Date(value);
   if (Number.isNaN(d.getTime())) return '';
-  const dd = String(d.getDate()).padStart(2, '0');
-  const mm = String(d.getMonth() + 1).padStart(2, '0');
-  const yyyy = d.getFullYear();
-  return `${dd}/${mm}/${yyyy}`;
+  // The date in India, whatever clock the server runs on.
+  return d.toLocaleDateString('en-GB', { timeZone: 'Asia/Kolkata', day: '2-digit', month: '2-digit', year: 'numeric' });
 }
 function safeJson(value, fallback) {
   if (value == null) return fallback;
@@ -903,7 +901,7 @@ function TileAreaTable({ group, requestUrl, brands, compact = false }) {
         ? `${areaText(rate.qty)}\nsq ft`
         : isTile
         ? `${rate.qty} ${inventoryUom}${inventoryUom !== 'PC' && piecesPerPack > 0 ? `\n${rate.qty * piecesPerPack} PC` : ''}`
-        : `${rate.qty} KG`;
+        : `${rate.qty} ${inventoryUom}`;
       const size = String(line.tileSize || line.size || line.dimensions || '').trim();
       return e(View, { key: `${line.sku || line.tileCode || index}`, style: [styles.tableRow, compact ? styles.tableRowCompact : null], wrap: false },
         e(View, { style: styles.tileImageCol },
@@ -919,7 +917,7 @@ function TileAreaTable({ group, requestUrl, brands, compact = false }) {
         e(Text, { style: [styles.td, styles.tileFulfilCol] }, fulfilment),
         e(Text, { style: [styles.td, styles.tileCoverageCol] }, isTile
           ? rate.basis === 'AREA'
-            ? `${rate.pricingQuantity.toFixed(6).replace(/\.?0+$/, '')}\n${rate.pricingUom}`
+            ? `${rate.pricingQuantity.toFixed(2)}\n${rate.pricingUom}`
             : Number(line.coveragePerPack || 0) > 0
               ? `${(rate.qty * Number(line.coveragePerPack)).toFixed(2)}\nSQFT`
               : '—'

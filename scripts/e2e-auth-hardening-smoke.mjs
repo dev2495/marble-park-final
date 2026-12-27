@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import bcrypt from 'bcrypt';
 import { createPrismaClient } from './lib/prisma-client.cjs';
 import { ulid } from 'ulid';
@@ -45,7 +45,7 @@ async function main() {
     assert(await prisma.session.count({ where: { userId: user.id } }) > 0, 'Login did not create a server session');
 
     await prisma.passwordResetToken.create({
-      data: { id: resetId, token, userId: user.id, expiresAt: new Date(Date.now() + 60_000) },
+      data: { id: resetId, token: createHash('sha256').update(token).digest('hex'), userId: user.id, expiresAt: new Date(Date.now() + 60_000) },
     });
     const reset = await request(
       'mutation Reset($token:String!,$password:String!){resetPassword(token:$token,newPassword:$password)}',

@@ -52,7 +52,7 @@ export function CustomerMonth({ search, onOpen }: { search: string; onOpen: (cus
       if (result.error) throw result.error;
       const all = result.data?.customerMonths;
       // A name that starts like a formula is kept as plain text when Excel opens the file.
-      const cell = (value: unknown) => { const text = String(value ?? ''); return `"${(typeof value === 'string' && /^[=+\-@\t\r]/.test(text) ? `\'${text}` : text).replaceAll('"', '""')}"`; };
+      const cell = (value: unknown) => { const text = String(value ?? ''); return `"${(typeof value === 'string' && /^\s*[=+\-@]|^[\t\r\n]/.test(text) ? `\'${text}` : text).replaceAll('"', '""')}"`; };
       const lines = [
         ['Customer', 'Mobile', 'City', 'Opening balance', 'Orders', 'Ordered', 'Received', 'Returned', 'Closing balance'],
         ...(all?.rows || []).map((row: any) => [row.customer.name, row.customer.mobile, row.customer.city, row.opening, row.orders, row.ordered, row.received, row.returned, row.closing]),

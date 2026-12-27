@@ -22,7 +22,7 @@ import { ReasonPicker } from '@/components/reasons/reason-picker';
 
 const GET_CUSTOMERS = gql`
   query Customers($search: String, $skip: Float, $take: Float) {
-    customers(search: $search, skip: $skip, take: $take) { id name email phone mobile city state gstNo architect siteAddress }
+    customers(search: $search, skip: $skip, take: $take) { id name email phone mobile city state gstNo architect siteAddress canEdit }
   }
 `;
 
@@ -211,7 +211,7 @@ export default function CustomersPage() {
                 <h2 className="truncate text-xl font-semibold text-[#18181b]"><CustomerLink id={customer.id} name={customer.name} /></h2>
                 <p className="mt-1 truncate text-sm font-bold text-[#52525b]">{customer.architect || 'Retail customer'}</p>
               </div>
-              {canEdit && editingId !== customer.id ? <Button type="button" size="sm" variant="outline" aria-label={`Edit ${customer.name}`} disabled={editingId !== null} onClick={() => { setEditingId(customer.id); setSavedNotice(''); }}><Pencil className="mr-1.5 h-3.5 w-3.5" />Edit</Button> : null}
+              {canEdit && customer.canEdit && editingId !== customer.id ? <Button type="button" size="sm" variant="outline" aria-label={`Edit ${customer.name}`} disabled={editingId !== null} onClick={() => { setEditingId(customer.id); setSavedNotice(''); }}><Pencil className="mr-1.5 h-3.5 w-3.5" />Edit</Button> : null}
             </div>
             {editingId === customer.id ? <EditCustomer customer={customer} onCancel={() => setEditingId(null)} onSaved={async (name) => { setEditingId(null); setSavedNotice(`${name}: details saved.`); await refetch(); }} /> : <div className="mt-5 stack-3 text-sm font-semibold text-[#27272a]">
               {(customer.phone || customer.mobile) && <p className="flex items-center gap-3"><Phone className="h-4 w-4 text-[#2563eb]" />{customer.phone || customer.mobile}</p>}

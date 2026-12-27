@@ -178,7 +178,7 @@ export class OperationsResolver {
     @Args('status', { nullable: true }) status?: string,
     @Args('take', { type: () => Int, nullable: true }) take?: number,
   ) {
-    const user = await requireSession(this.prisma, ctx);
+    const user = await requireAnyPermission(this.prisma, ctx, ['payments.manage', 'payments.record', 'payments.confirm_cash']);
     return this.operations.paymentReceipts({ salesOrderId, customerId, status, take, ownerId: ownOrdersOnly(user, 'payments.manage') });
   }
 
@@ -244,7 +244,7 @@ export class OperationsResolver {
     @Args('take', { type: () => Int, nullable: true }) take?: number,
     @Args('skip', { type: () => Int, nullable: true }) skip?: number,
   ) {
-    const user = await requireSession(this.prisma, ctx);
+    const user = await requireAnyPermission(this.prisma, ctx, ['stock_counts.manage', 'inventory.manage'], ['admin', 'owner', 'inventory_manager']);
     return inventoryCostView(await this.operations.stockLedgerEntries({ productId, referenceId, take, skip }), user);
   }
 
@@ -255,7 +255,7 @@ export class OperationsResolver {
     @Args('status', { nullable: true }) status?: string,
     @Args('take', { type: () => Int, nullable: true }) take?: number,
   ) {
-    const user = await requireSession(this.prisma, ctx);
+    const user = await requireAnyPermission(this.prisma, ctx, ['stock_counts.manage', 'inventory.manage'], ['admin', 'owner', 'inventory_manager']);
     return inventoryCostView(await this.operations.stockCountSessions({ status, take, recordId }), user);
   }
 

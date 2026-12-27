@@ -40,9 +40,11 @@ export class ShowroomVisitsService {
       orderBy: { createdAt: 'desc' },
     });
     if (existing) {
+      // Only the phone that made this visit may correct its name; anyone else typing the number leaves it as it is.
+      const sameVisitor = Boolean(input.visitToken) && input.visitToken === existing.token;
       const updated = await (this.prisma as any).showroomVisit.update({
         where: { id: existing.id },
-        data: { name, city: city || existing.city, note: note || existing.note, lastSeenAt: now, updatedAt: now },
+        data: { ...(sameVisitor ? { name, city: city || existing.city } : {}), note: note || existing.note, lastSeenAt: now, updatedAt: now },
       });
       return { visitToken: updated.token, name: updated.name };
     }

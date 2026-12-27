@@ -240,7 +240,7 @@ export default function DispatchDesk() {
     try {
       const file = (await client.query({ query: DESK_LIST, variables: { ...filterVariables, stage }, fetchPolicy: "network-only", errorPolicy: "none" })).data.dispatchDeskList;
       // A cell that starts like a formula is kept as text in Excel.
-      const cell = (value: unknown) => { const text = String(value ?? ""); return `"${(/^[=+\-@\t\r]/.test(text) && typeof value !== "number" ? `'${text}` : text).replace(/"/g, '""')}"`; };
+      const cell = (value: unknown) => { const text = String(value ?? ""); return `"${(/^\s*[=+\-@]|^[\t\r\n]/.test(text) && typeof value !== "number" ? `'${text}` : text).replace(/"/g, '""')}"`; };
       const csv = [file.columns, ...file.rows].map((row: unknown[]) => row.map(cell).join(",")).join("\r\n");
       const link = document.createElement("a");
       link.href = URL.createObjectURL(new Blob(["\ufeff", csv], { type: "text/csv;charset=utf-8" }));

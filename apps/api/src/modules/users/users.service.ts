@@ -3,7 +3,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import * as bcrypt from 'bcrypt';
 import { ulid } from 'ulid';
-import { PERMISSION_CATALOG, PERMISSION_KEYS, effectivePermissionsForUser, sanitizePermissionOverrides } from '../auth/rbac';
+import { ROLE_PERMISSIONS, PERMISSION_CATALOG, PERMISSION_KEYS, effectivePermissionsForUser, sanitizePermissionOverrides } from '../auth/rbac';
 
 export interface CreateUserInput {
   name: string;
@@ -102,9 +102,10 @@ export class UsersService {
       throw new ForbiddenException('You cannot change your own role or rights. Ask an owner or admin.');
     }
     if (before?.id !== actor.id && (!before || signIn || rightsChanged || after.role !== before.role)) {
-      const risky = PERMISSION_CATALOG.filter((row) => row.risk === 'high').map((row) => row.key as string);
       const target = [...(before ? effectivePermissionsForUser(before) : []), ...effectivePermissionsForUser(after)];
-      this.assertHolds(held, target.filter((key) => risky.includes(key)));
+      // What every salesperson may do can always be handed out. For anything beyond it the maker needs the right
+      // too, or a second account would give them what their own does not.
+      this.assertHolds(held, target.filter((key) => !ROLE_PERMISSIONS.sales.includes(key)));
     }
     if (!rightsChanged) return;
     // What the personal choices add, compared with the old choices on the same role.

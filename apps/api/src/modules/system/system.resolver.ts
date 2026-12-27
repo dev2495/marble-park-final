@@ -146,6 +146,13 @@ export class SystemResolver {
     return { data: await this.system.getSettings() };
   }
 
+  /** The % off MRP above which a quote waits for the owner; the quote desk warns before saving. */
+  @Query(() => Number)
+  async discountApprovalLimit(@Context() ctx: GraphqlRequestContext) {
+    await requireSession(this.prisma, ctx);
+    return Number((await this.system.getSettings()).approvalDiscountThreshold);
+  }
+
   @Query(() => SystemJsonOutput)
   async documentSettings(@Context() ctx: GraphqlRequestContext) {
     await requireSession(this.prisma, ctx);

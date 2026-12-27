@@ -274,10 +274,10 @@ export class ImportsService {
     };
   }
 
-  async previewExcelImport(filePath: string, uploadedBy = 'system', reviewRows: ProductImportReviewRow[] = []): Promise<any> {
+  async previewExcelImport(filePath: string, uploadedBy = 'system', reviewRows: ProductImportReviewRow[] = [], canPrice = true): Promise<any> {
     this.assertExcelFile(filePath);
     const { rows } = await this.readExcelRows(filePath, 'preview', reviewRows);
-    const plan = await this.buildImportPlan(rows);
+    const plan = await this.buildImportPlan(rows, canPrice);
     const confirmationToken = plan.failed || !plan.total ? null : this.confirmationToken(filePath, uploadedBy, plan);
     await this.writePreviewSnapshot(filePath, uploadedBy, reviewRows, plan, confirmationToken);
     await this.audit(uploadedBy, 'excel_import.preview', 'Product', 'excel-preview', `Excel import preview: ${plan.ready} ready, ${plan.failed} failed`, { filePath, ...this.auditPlan(plan) });
@@ -291,12 +291,12 @@ export class ImportsService {
         ? 'No populated Product Master rows were found. Add at least one SKU and upload the workbook again.'
         : plan.failed
           ? 'Fix failed rows before applying. Nothing has been written to Product Master.'
-          : 'Preview is clean. Confirm to create these new SKUs with zero opening stock in one transaction.',
+          : `Preview is clean. Confirm to create these new SKUs with zero opening stock in one transaction.${canPrice ? '' : ' Prices are left out, because setting them needs the MRP Control Desk right. The new items wait there for a price.'}`,
       ...this.publicPlan(plan),
     };
   }
 
-  async processExcelImport(filePath: string, uploadedBy = 'system', confirmationToken = '', reviewRows: ProductImportReviewRow[] = []): Promise<any> {
+  async processExcelImport(filePath: string, uploadedBy = 'system', confirmationToken = '', reviewRows: ProductImportReviewRow[] = [], canPrice = true): Promise<any> {
     this.assertExcelFile(filePath);
     const snapshot = await this.readPreviewSnapshot(filePath);
     const canonicalReview = this.canonicalReviewRows(reviewRows);
@@ -321,7 +321,7 @@ export class ImportsService {
     }
 
     const applyRead = await this.readExcelRows(filePath, 'apply', reviewRows);
-    const plan = await this.buildImportPlan(applyRead.rows);
+    const plan = await this.buildImportPlan(applyRead.rows, canPrice);
     if (plan.failed) {
       this.removeFiles(applyRead.persistedFiles);
       return { source: 'excel-apply', status: 'blocked_by_validation', message: 'Import was not applied because validation changed. Preview the file again.', ...this.publicPlan(plan), applied: 0, created: 0, updated: 0, products: [] };
@@ -490,14 +490,14 @@ export class ImportsService {
     return rows.sort((left, right) => left.sheet.localeCompare(right.sheet) || left.rowNumber - right.rowNumber);
   }
 
-  private async buildImportPlan(rawRows: any[]) {
+  private async buildImportPlan(rawRows: any[], canPrice = true) {
     if (!rawRows.length) {
       return { total: 0, ready: 0, failed: 0, created: 0, updated: 0, failures: [], rows: [], previewRows: [], masterGaps: { categories: [], brands: [], finishes: [], materials: [], tileSizes: [] }, imageCount: 0 };
     }
 
     const parsed = rawRows.map((raw) => {
-      const normalized = this.normalizeProductRow(raw);
-      const errors = [...this.deprecatedPricingHeaderErrors(raw), ...this.validateNormalizedRow(normalized)];
+      const normalized = canPrice ? this.normalizeProductRow(raw) : this.withoutPrices(this.normalizeProductRow(raw));
+      const errors = [...this.deprecatedPricingHeaderErrors(raw), ...this.validateNormalizedRow(normalized, canPrice)];
       if (raw.__embeddedImageError) errors.push(raw.__embeddedImageError);
       return { raw, normalized, errors };
     });
@@ -723,7 +723,15 @@ export class ImportsService {
     };
   }
 
-  private validateNormalizedRow(row: NormalizedProductRow) {
+  /** Prices in the workbook of someone who may not set them are left out; the new items wait on the MRP Control Desk. */
+  private withoutPrices(row: NormalizedProductRow): NormalizedProductRow {
+    return {
+      ...row, defaultMrpInclusive: 0, defaultNrpInclusive: 0, floorPriceInclusive: 0, priceRateBasis: '', priceUom: '', mrpSource: '', pricingEffectiveFrom: '',
+      hasDefaultMrpInclusive: false, hasDefaultNrpInclusive: false, hasFloorPriceInclusive: false, hasPriceRateBasis: false, hasPriceUom: false, hasMrpSource: false, hasPricingEffectiveFrom: false,
+    };
+  }
+
+  private validateNormalizedRow(row: NormalizedProductRow, canPrice = true) {
     const errors: string[] = [];
     if (!row.sku) errors.push('SKU/code is required');
     if (row.sku.length > 80) errors.push('SKU/code must be 80 characters or fewer');
@@ -737,12 +745,12 @@ export class ImportsService {
     if (!row.hasTaxClass) errors.push('Tax Code is required');
     if (this.key(row.category) === 'tiles' && (!row.hasDesignCode || !row.designCode)) errors.push('Tile Design Code is required for Tiles so all size and finish variants share one design');
     if (this.key(row.category) === 'tiles' && (!row.hasDesignName || !row.designName)) errors.push('Tile Design Name is required for Tiles and remains independent of the size/finish variant name');
-    if (!row.hasDefaultMrpInclusive || !Number.isFinite(row.defaultMrpInclusive) || row.defaultMrpInclusive <= 0) errors.push('Default MRP incl GST is required and must be greater than zero for every new SKU');
+    if (canPrice && (!row.hasDefaultMrpInclusive || !Number.isFinite(row.defaultMrpInclusive) || row.defaultMrpInclusive <= 0)) errors.push('Default MRP incl GST is required and must be greater than zero for every new SKU');
     if (row.hasDefaultNrpInclusive && (!Number.isFinite(row.defaultNrpInclusive) || row.defaultNrpInclusive <= 0)) errors.push('Default NRP incl GST must be greater than zero');
     if (row.hasFloorPriceInclusive && (!Number.isFinite(row.floorPriceInclusive) || row.floorPriceInclusive < 0)) errors.push('Floor price incl GST must be zero or greater');
     if ((row.hasDefaultMrpInclusive || row.hasDefaultNrpInclusive) && !['BOX', 'PIECE', 'AREA'].includes(row.priceRateBasis)) errors.push('Price Basis must be BOX, PIECE, or AREA when defaults are supplied');
     if ((row.hasDefaultMrpInclusive || row.hasDefaultNrpInclusive) && !row.priceUom) errors.push('Price UOM is required when defaults are supplied');
-    if (this.key(row.category) === 'tiles') {
+    if (canPrice && this.key(row.category) === 'tiles') {
       try { tilePricingChoice(row.priceRateBasis, row.priceUom); }
       catch (error) { errors.push(error instanceof Error ? error.message : 'Tile price unit is invalid'); }
       if (row.priceRateBasis === 'AREA' && row.coveragePerPack <= 0) {
@@ -964,10 +972,10 @@ export class ImportsService {
         defaultMrpInclusive: normalized.hasDefaultMrpInclusive ? normalized.defaultMrpInclusive : null,
         defaultNrpInclusive: normalized.hasDefaultNrpInclusive ? normalized.defaultNrpInclusive : null,
         floorPriceInclusive: normalized.hasFloorPriceInclusive ? normalized.floorPriceInclusive : null,
-        mrp: normalized.defaultMrpInclusive,
-        mrpRateBasis: normalized.priceRateBasis,
-        mrpVerifiedAt: new Date(),
-        mrpVerifiedById: uploadedBy,
+        mrp: normalized.hasDefaultMrpInclusive ? normalized.defaultMrpInclusive : null,
+        mrpRateBasis: normalized.priceRateBasis || null,
+        mrpVerifiedAt: normalized.hasDefaultMrpInclusive ? new Date() : null,
+        mrpVerifiedById: normalized.hasDefaultMrpInclusive ? uploadedBy : null,
         priceRateBasis: normalized.hasPriceRateBasis ? normalized.priceRateBasis : null,
         priceUom: normalized.hasPriceUom ? normalized.priceUom : null,
         mrpSource: normalized.hasMrpSource ? normalized.mrpSource : null,
@@ -1152,10 +1160,10 @@ export class ImportsService {
       defaultMrpInclusive: normalized.hasDefaultMrpInclusive ? normalized.defaultMrpInclusive : null,
       defaultNrpInclusive: normalized.hasDefaultNrpInclusive ? normalized.defaultNrpInclusive : null,
       floorPriceInclusive: normalized.hasFloorPriceInclusive ? normalized.floorPriceInclusive : null,
-      mrp: normalized.defaultMrpInclusive,
-      mrpRateBasis: normalized.priceRateBasis,
-      mrpVerifiedAt: new Date(),
-      mrpVerifiedById: uploadedBy,
+      mrp: normalized.hasDefaultMrpInclusive ? normalized.defaultMrpInclusive : null,
+      mrpRateBasis: normalized.priceRateBasis || null,
+      mrpVerifiedAt: normalized.hasDefaultMrpInclusive ? new Date() : null,
+      mrpVerifiedById: normalized.hasDefaultMrpInclusive ? uploadedBy : null,
       priceRateBasis: normalized.hasPriceRateBasis ? normalized.priceRateBasis : null,
       priceUom: normalized.hasPriceUom ? normalized.priceUom : null,
       mrpSource: normalized.hasMrpSource ? normalized.mrpSource : null,

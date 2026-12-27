@@ -1,3 +1,4 @@
+import { DELIVERY_PHOTO_FOLDER, deliveryPhotoUrl } from '../dispatch/delivery-photos';
 import { BadRequestException } from '@nestjs/common';
 import { Resolver, Mutation, Args, ObjectType, Field, Context, Query } from '@nestjs/graphql';
 import * as fs from 'fs';
@@ -53,10 +54,10 @@ function decodeBase64Upload(contentBase64: string, maxBytes: number, label: stri
   return content;
 }
 
-function persistentManualAssetPath(extension: string) {
+function persistentManualAssetPath(extension: string, folder = 'manual') {
   const catalogueImageRoot = process.env.CATALOGUE_IMAGE_STORAGE_DIR || path.resolve(process.cwd(), '../../apps/web/public/catalogue-images');
   const safeName = `${ulid()}${extension}`;
-  const directory = path.join(catalogueImageRoot, 'manual');
+  const directory = path.join(catalogueImageRoot, folder);
   fs.mkdirSync(directory, { recursive: true });
   return { filePath: path.join(directory, safeName), safeName };
 }
@@ -159,7 +160,7 @@ export class ImportsResolver {
   ) {
     const user = await requirePermission(this.prisma, ctx, 'catalogue.import');
     assertExcelFile(filePath);
-    const result = await this.imports.processExcelImport(assertManagedImportPath(filePath), user.id, confirmationToken, reviewRows || []);
+    const result = await this.imports.processExcelImport(assertManagedImportPath(filePath), user.id, confirmationToken, reviewRows || [], user.effectivePermissions.includes('pricing.manage'));
     return { id: `excel-${Date.now()}`, result };
   }
 
@@ -172,7 +173,7 @@ export class ImportsResolver {
     const user = await requirePermission(this.prisma, ctx, 'catalogue.import');
     const filePath = writeUploadToTemp(filename, contentBase64);
     try {
-      const result = await this.imports.previewExcelImport(filePath, user.id);
+      const result = await this.imports.previewExcelImport(filePath, user.id, [], user.effectivePermissions.includes('pricing.manage'));
       return { id: `excel-${Date.now()}`, result: { ...result, compatibilityMode: 'preview_only', nextAction: 'beginImportUpload' } };
     } finally {
       fs.rmSync(filePath, { force: true });
@@ -237,7 +238,7 @@ export class ImportsResolver {
     if (!fs.existsSync(filePath)) {
       throw new BadRequestException('Uploaded file was not found. Please upload again.');
     }
-    const result = await this.imports.previewExcelImport(filePath, user.id);
+    const result = await this.imports.previewExcelImport(filePath, user.id, [], user.effectivePermissions.includes('pricing.manage'));
     return { id: uploadId, result: { ...result, compatibilityMode: 'preview_only', nextAction: 'applyUploadedImport' } };
   }
 
@@ -257,7 +258,7 @@ export class ImportsResolver {
     if (!fs.existsSync(filePath)) {
       throw new BadRequestException('Uploaded file was not found. Please upload again.');
     }
-    const result = await this.imports.previewExcelImport(filePath, user.id, reviewRows || []);
+    const result = await this.imports.previewExcelImport(filePath, user.id, reviewRows || [], user.effectivePermissions.includes('pricing.manage'));
     return { id: uploadId, result };
   }
 
@@ -278,7 +279,7 @@ export class ImportsResolver {
     if (!fs.existsSync(filePath)) {
       throw new BadRequestException('Uploaded file was not found. Please upload again.');
     }
-    const result = await this.imports.processExcelImport(filePath, user.id, confirmationToken, reviewRows || []);
+    const result = await this.imports.processExcelImport(filePath, user.id, confirmationToken, reviewRows || [], user.effectivePermissions.includes('pricing.manage'));
     if (result.status === 'applied') {
       fs.rmSync(filePath, { force: true });
     }
@@ -293,27 +294,30 @@ export class ImportsResolver {
     @Args('scope', { nullable: true }) scope?: string,
   ) {
     const effectiveScope = scope || 'product-image';
+    let user: { id: string };
     if (effectiveScope === 'profile-avatar') {
-      await requireSession(this.prisma, ctx);
+      user = await requireSession(this.prisma, ctx);
     } else if (effectiveScope === 'product-image' || effectiveScope === 'tile-design-image') {
-      await requirePermission(this.prisma, ctx, 'products.manage');
+      user = await requirePermission(this.prisma, ctx, 'products.manage');
     } else if (effectiveScope === 'brand-logo') {
-      await requirePermission(this.prisma, ctx, 'master_data.manage');
+      user = await requirePermission(this.prisma, ctx, 'master_data.manage');
     } else if (effectiveScope === 'company-logo') {
-      await requirePermission(this.prisma, ctx, 'settings.manage');
+      user = await requirePermission(this.prisma, ctx, 'settings.manage');
     } else if (effectiveScope === 'delivery-proof') {
-      await requirePermission(this.prisma, ctx, 'dispatch.manage');
+      user = await requirePermission(this.prisma, ctx, 'dispatch.manage');
     } else {
       throw new BadRequestException('Unsupported asset upload scope');
     }
+    const isProof = effectiveScope === 'delivery-proof';
     const image = decodeManualImage(filename, contentBase64);
-    const { filePath, safeName } = persistentManualAssetPath(image.extension);
+    const { filePath, safeName } = persistentManualAssetPath(image.extension, isProof ? DELIVERY_PHOTO_FOLDER : 'manual');
     fs.writeFileSync(filePath, image.content, { mode: 0o640 });
+    await this.prisma.auditEvent.create({ data: { id: ulid(), actorUserId: user.id, action: 'asset.upload', entityType: 'StoredAsset', entityId: safeName, summary: `Uploaded a picture (${effectiveScope})`, metadata: { scope: effectiveScope, bytes: image.content.length } } });
     return {
       id: safeName,
       result: {
         scope: effectiveScope,
-        publicUrl: cataloguePublicUrl(safeName),
+        publicUrl: isProof ? deliveryPhotoUrl(safeName) : cataloguePublicUrl(safeName),
       },
     };
   }

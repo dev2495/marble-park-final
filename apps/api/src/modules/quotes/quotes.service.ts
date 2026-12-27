@@ -496,6 +496,7 @@ export class QuotesService {
     const brandSnapshot = await this.governedQuoteBrandMetadata(quoteType);
     this.assertUniqueProductPerArea(assertedLines);
     const pricing = priceQuoteLines(assertedLines, this.quoteDiscountInput(rawQuoteMeta, data.discountPercent || 0), { requireMrp: !saveAsDraft });
+    const approvalReason = await this.applyDiscountLimit(pricing);
     const normalizedLines = this.withMrpConfirmation(pricing.lines, saveAsDraft ? null : (actorUserId || ownerId));
     const incompletePricing = pricing.pricingErrors.length > 0;
     const displayMode = this.normalizeDisplayMode(data.displayMode);
@@ -620,12 +621,14 @@ export class QuotesService {
               versionNumber,
               approval: {
                 requestedAt: new Date().toISOString(),
-                reason: pricing.requiresApproval ? 'below_floor_rate_requires_owner_approval' : 'quote_ready_no_owner_approval_required',
+                reason: pricing.requiresApproval ? approvalReason : 'quote_ready_no_owner_approval_required',
                 availabilityIssues,
                 pricing: pricing.totals,
                 discountPercent: pricing.quoteDiscountPercent,
                 total: quoteTotal,
                 requiresPriceApproval: pricing.requiresApproval,
+                totalDiscountPercent: pricing.totalDiscountPercent,
+                discountLimitPercent: pricing.discountLimitPercent,
                 pricingReadiness: pricing.pricingErrors,
                 displayMode,
                 ...(pricing.requiresApproval ? {} : { autoApprovedAt: new Date().toISOString() }),
@@ -759,6 +762,7 @@ export class QuotesService {
       this.assertUniqueProductPerArea(assertedLines);
       const nextDiscount = this.quoteDiscountInput(nextMeta, data.discountPercent ?? current.discountPercent ?? 0);
       const pricing = priceQuoteLines(assertedLines, nextDiscount, { requireMrp: !saveAsDraft });
+      const approvalReason = await this.applyDiscountLimit(pricing);
       const incompletePricing = pricing.pricingErrors.length > 0;
       updateData.lines = this.withMrpConfirmation(pricing.lines, saveAsDraft ? null : actorId);
       const actorName = await this.actorName(actorId);
@@ -810,12 +814,14 @@ export class QuotesService {
       updateData.status = incompletePricing ? 'incomplete_pricing' : pricing.requiresApproval ? 'pending_approval' : 'draft';
       updateData.approval = {
         requestedAt: new Date().toISOString(),
-        reason: pricing.requiresApproval ? 'below_floor_rate_requires_owner_approval' : 'quote_changed_no_owner_reapproval_required',
+        reason: pricing.requiresApproval ? approvalReason : 'quote_changed_no_owner_reapproval_required',
         availabilityIssues: await this.getAvailabilityIssues(pricing.lines),
         pricing: pricing.totals,
         discountPercent: pricing.quoteDiscountPercent,
         total: updateData.commercialTotal,
         requiresPriceApproval: pricing.requiresApproval,
+                totalDiscountPercent: pricing.totalDiscountPercent,
+                discountLimitPercent: pricing.discountLimitPercent,
         pricingReadiness: pricing.pricingErrors,
         ...(pricing.requiresApproval ? {} : { autoApprovedAt: new Date().toISOString() }),
       };
@@ -955,7 +961,7 @@ export class QuotesService {
       orderBy: { createdAt: 'desc' },
     });
     if (reusable) return reusable;
-    return (this.prisma as any).quoteShare.create({
+    const share = await (this.prisma as any).quoteShare.create({
       data: {
         id: ulid(),
         token: randomBytes(32).toString('base64url'),
@@ -965,6 +971,8 @@ export class QuotesService {
         expiresAt: new Date(now.getTime() + days * 24 * 60 * 60 * 1000),
       },
     });
+    await this.audit(actorUserId, 'quote.share.create', quoteId, `Made a customer link for ${quote.quoteNumber}`, { shareId: share.id, expiresInDays: days, allowDownload: Boolean(allowDownload) });
+    return share;
   }
 
   async quoteShares(quoteId: string) {
@@ -1102,7 +1110,7 @@ export class QuotesService {
     }
     const howTo: Record<string, string> = {
       approved: 'The owner approves it from Approvals.',
-      pending_approval: 'Saving a price below the floor rate asks for approval.',
+      pending_approval: 'Saving a price below the floor rate, or a discount above the limit in Settings, asks for approval.',
       draft: 'Save the quote.',
       incomplete_pricing: 'Save the quote as a draft.',
       confirmed: 'Create a sales order from it.',
@@ -1248,14 +1256,14 @@ export class QuotesService {
     return sent;
   }
 
-  async confirmQuote(id: string) {
+  async confirmQuote(id: string, actorUserId: string) {
     const quote = await this.findByIdWithRelations(id);
     this.ensureCommercialReady(quote, 'confirming this quote');
     const existingOrder = await this.prisma.salesOrder.findFirst({ where: { quoteId: id } }).catch(() => null);
     if (!existingOrder) {
       throw new BadRequestException('Final confirmation must create a Sales Order with payment details. Use createSalesOrderFromQuote instead.');
     }
-    return this.prisma.quote.update({
+    const confirmed = await this.prisma.quote.update({
       where: { id },
       data: {
         status: 'confirmed',
@@ -1265,6 +1273,8 @@ export class QuotesService {
       },
       include: quoteInclude,
     } as any) as any;
+    await this.audit(actorUserId, 'quote.confirm', id, `Confirmed ${quote.quoteNumber}`, { salesOrderId: existingOrder.id });
+    return confirmed;
   }
 
   /** Credit room shown on the direct order desk before choosing Credit. */
@@ -1278,7 +1288,7 @@ export class QuotesService {
     const quote = await this.findByIdWithRelations(input.quoteId);
     this.ensureCommercialReady(quote, 'converting this quote to a sales order');
     if (quote.approvalStatus === 'pending') {
-      throw new BadRequestException('Owner approval is required because this quote contains a below-floor rate.');
+      throw new BadRequestException('Owner approval is required for the price on this quote before it can become an order.');
     }
     if (['closed', 'lost', 'superseded', 'cancelled'].includes(quote.status)) {
       throw new BadRequestException(`This quote is ${quote.status} and cannot create another sales order.`);
@@ -1518,9 +1528,11 @@ export class QuotesService {
     const commercial = priceQuoteLines(asserted, 0, { requireMrp: true });
     // A below-floor rate needs the owner's approval on a quote. A direct order
     // has no approval step, so only the owner or an admin may place one.
+    await this.applyDiscountLimit(commercial);
     const floorOverride = Boolean(commercial.requiresApproval);
     if (floorOverride && !['owner', 'admin'].includes(String(actorRole))) {
       const breach = commercial.floorBreaches?.[0];
+      if (!breach) throw new BadRequestException(`The discount is ${commercial.totalDiscountPercent}% off MRP, above the ${commercial.discountLimitPercent}% limit in Settings. Reduce it, or make a quote so the owner can approve it.`);
       throw new BadRequestException(`${breach?.sku || 'A line'} is below the owner floor rate${breach ? ` (₹${Number(breach.floorPriceInclusive).toFixed(2)})` : ''}. Raise the rate, or make a quote so the owner can approve it.`);
     }
     // One key per line, unique within the order, written into the line itself so
@@ -3608,6 +3620,16 @@ export class QuotesService {
     return priceQuoteLines(this.normalizeLines(lines), quoteDiscountPercent).totals.grandTotal;
   }
 
+  /** A discount above the limit in Settings waits for the owner, the same way a below-floor rate does. */
+  private async applyDiscountLimit(pricing: any): Promise<string> {
+    const settings = await this.prisma.appSetting.findFirst({ orderBy: { updatedAt: 'desc' }, select: { approvalDiscountThreshold: true } });
+    const limit = settings ? Number(settings.approvalDiscountThreshold) : 100;
+    const belowFloor = pricing.floorBreaches.length > 0;
+    pricing.discountLimitPercent = limit;
+    pricing.requiresApproval = belowFloor || pricing.totalDiscountPercent > limit + 0.005;
+    return belowFloor ? 'below_floor_rate_requires_owner_approval' : 'discount_above_limit_requires_owner_approval';
+  }
+
   private ensureCommercialReady(quote: any, action: string) {
     const lines = this.normalizeLines(quote?.lines);
     this.assertQuoteTypeEligibility(
@@ -3643,7 +3665,7 @@ export class QuotesService {
     }
     // Only the approval action itself may pass a pending approval (the old wording test also let "marking the quote approved" through).
     if (quote?.approvalStatus === 'pending' && action !== 'approving this quote') {
-      throw new BadRequestException(`Cannot ${action}: owner approval is still required for a below-floor rate.`);
+      throw new BadRequestException(`Cannot ${action}: owner approval is still required for its price.`);
     }
     if (quote?.approvalStatus === 'rejected') {
       const note = (quote?.approval as any)?.rejection?.note;

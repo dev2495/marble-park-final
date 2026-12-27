@@ -50,7 +50,7 @@ export class SearchService {
         id: true, sku: true, internalCode: true, name: true, category: true, brand: true, finish: true,
         dimensions: true, unit: true, baseUom: true, purchaseUom: true, salesUom: true,
         piecesPerPack: true, coveragePerPack: true, allowLoose: true, media: true, status: true,
-        defaultMrpInclusive: true, defaultNrpInclusive: true, priceRateBasis: true, priceUom: true,
+        defaultMrpInclusive: true, defaultNrpInclusive: true, floorPriceInclusive: true, priceRateBasis: true, priceUom: true,
         mrpSource: true, pricingEffectiveFrom: true, pricingVersion: true, lifecycle: true,
       } as any,
       orderBy: [{ internalCode: 'asc' }, { name: 'asc' }],

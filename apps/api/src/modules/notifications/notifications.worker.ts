@@ -139,7 +139,7 @@ export class NotificationsWorker implements OnModuleInit, OnModuleDestroy {
           href: `/dashboard/intents?intentId=${r.id}`, actionLabel: 'Open selection',
         }));
         await source('quote', { status: { notIn: ['cancelled','superseded','closed','lost','expired','won','confirmed','converted'] }, OR: [{ pricingStatus: 'incomplete' }, { approvalStatus: 'pending' }] }, { customer: true }, 'work_quote', r => ({
-          title: r.pricingStatus === 'incomplete' ? 'Complete quotation pricing' : 'Review below-floor quotation',
+          title: r.pricingStatus === 'incomplete' ? 'Complete quotation pricing' : 'Review quotation price',
           message: `${r.quoteNumber} · ${r.customer.name}. ${r.pricingStatus === 'incomplete' ? 'Complete missing MRP before sharing.' : 'Price approval is required before confirmation.'}`,
           entityType: 'Quote', entityId: r.id, targetUserId: r.pricingStatus === 'incomplete' ? r.ownerId : null,
           targetRole: 'owner_admin', priority: 'high', href: `/dashboard/quotes/${r.id}`, actionLabel: r.pricingStatus === 'incomplete' ? 'Review pricing' : 'Review exception',

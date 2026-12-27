@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { isStone, looksLikeStone } from '@/lib/stone';
+import { NO_PRICE_RIGHT, useCanPrice } from '@/hooks/use-can-price';
 import { gql } from '@/lib/gql';
 import { useMutation } from '@apollo/client/react';
 import { useQuery } from '@/hooks/use-query';
@@ -100,6 +101,7 @@ export default function ProductMasterPage() {
   const [originalMrp, setOriginalMrp] = useState('');
   const [originalPriceUom, setOriginalPriceUom] = useState('');
   const [mrpChangeReason, setMrpChangeReason] = useState('');
+  const canPrice = useCanPrice();
   const { data: masterData } = useQuery(MASTER_DATA);
   const debouncedSearch = useDebouncedValue(search.trim(), 300);
   const { data, loading: loadingProducts, refetch } = useQuery(GET_PRODUCTS, { variables: { search: debouncedSearch || undefined, take: pageSize + 1, skip: page * pageSize, includeInactive: true } });
@@ -134,7 +136,7 @@ export default function ProductMasterPage() {
     !form.internalCode.trim() ? { label: 'Internal / display code', target: 'sku-internal-code' } : null,
     !form.name.trim() ? { label: 'Name', target: 'sku-name' } : null,
     !form.category.trim() ? { label: 'Category', target: 'sku-category' } : null,
-    !(Number(form.defaultMrpInclusive) > 0) ? { label: 'MRP', target: 'sku-mrp' } : null,
+    canPrice && !(Number(form.defaultMrpInclusive) > 0) ? { label: 'MRP', target: 'sku-mrp' } : null,
     mrpChanged && !mrpChangeReason ? { label: 'Reason for the MRP change', target: 'sku-mrp-reason' } : null,
   ].filter(Boolean) as Array<{ label: string; target: string }>;
   const canSave = missingFields.length === 0;
@@ -227,6 +229,7 @@ export default function ProductMasterPage() {
     });
   }
 
+  const PRICE_FIELDS = ['defaultMrpInclusive', 'defaultNrpInclusive', 'floorPriceInclusive', 'priceRateBasis', 'priceUom', 'mrpSource', 'mrpChangeReason', 'pricingEffectiveFrom'];
   async function saveProduct() {
     setMessage('');
     const shared: any = {
@@ -252,6 +255,7 @@ export default function ProductMasterPage() {
       shared.defaultNrpInclusive = null;
     }
     shared.floorPriceInclusive = form.floorPriceInclusive === '' ? null : Number(form.floorPriceInclusive);
+    if (!canPrice) for (const key of PRICE_FIELDS) delete shared[key];
     if (isTile) {
       Object.assign(shared, {
         tileSizeId: form.tileSizeId || (isEditing ? null : undefined),
@@ -403,9 +407,10 @@ export default function ProductMasterPage() {
           <label className="stack-2"><span className="text-xs font-medium uppercase tracking-widest text-[#52525b]">Dimensions <span className="normal-case tracking-normal text-[var(--ink-4)]">(optional)</span></span><Input value={form.dimensions} onChange={(event) => setForm({ ...form, dimensions: event.target.value })} /></label>
           <label className="stack-2"><span className="text-xs font-medium uppercase tracking-widest text-[#52525b]">Tax class</span><SearchableSelect value={form.taxClass} onValueChange={(taxClass) => setForm({ ...form, taxClass, hsnCode: taxCodes.find((item: any) => item.code === taxClass)?.hsnCode || form.hsnCode })} options={taxCodes.map((item: any) => ({ value: item.code, label: `${item.name} · ${item.rate}%`, description: item.hsnCode ? `HSN ${item.hsnCode}` : item.code, keywords: `${item.code} ${item.hsnCode || ''}` }))} searchPlaceholder="Search GST, HSN or code…" /></label>
           <label className="stack-2"><span className="text-xs font-medium uppercase tracking-widest text-[#52525b]">HSN code <span className="normal-case tracking-normal text-[var(--ink-4)]">(optional)</span></span><Input value={form.hsnCode} onChange={(event) => setForm({ ...form, hsnCode: event.target.value })} /></label>
-          <div className="grid gap-3 rounded-xl bg-[#f8f4ef] p-4 md:col-span-2 md:grid-cols-2 xl:grid-cols-3">
-            <div className="md:col-span-2 xl:col-span-3"><div className="flex flex-wrap items-center justify-between gap-2"><p className="text-xs font-black uppercase tracking-[0.18em] text-[#9f342d]">Selling price rules</p><Link href="/dashboard/master-data/pricing-readiness?tab=missing" className="text-xs font-black text-[#9f342d] underline underline-offset-4">Complete missing MRP</Link></div><p className="mt-1 text-xs leading-5 text-[#52525b]">MRP is required. NRP and floor use the selected rate unit. Tile stock remains in boxes/pieces. Chemical rates remain per KG. Actual cost comes only from received inventory lots.</p></div>
-            <label className="stack-2"><span className="text-xs font-medium uppercase tracking-widest text-[#52525b]">MRP ₹ before GST / {isTile ? form.priceUom : isChemical ? chemUnit : form.priceUom} *</span><Input id="sku-mrp" data-needs-value required type="number" min={0.01} step="0.01" value={form.defaultMrpInclusive} onChange={(event) => setForm({ ...form, defaultMrpInclusive: event.target.value })} placeholder={isTile ? `Required per ${form.priceUom}` : isChemical ? `Required per ${chemUnit}` : 'Required'} /></label>
+          <fieldset disabled={!canPrice} className="grid min-w-0 gap-3 rounded-xl bg-[#f8f4ef] p-4 md:col-span-2 md:grid-cols-2 xl:grid-cols-3">
+            {canPrice ? null : <p className="text-sm font-medium text-[var(--ink-2)] md:col-span-2 xl:col-span-3">{NO_PRICE_RIGHT}</p>}
+            <div className="md:col-span-2 xl:col-span-3"><div className="flex flex-wrap items-center justify-between gap-2"><p className="text-xs font-black uppercase tracking-[0.18em] text-[#9f342d]">Selling price rules</p><Link href="/dashboard/master-data/pricing-readiness?tab=missing" className="text-xs font-black text-[#9f342d] underline underline-offset-4">Complete missing MRP</Link></div><p className="mt-1 text-xs leading-5 text-[#52525b]">{canPrice ? 'MRP is required. ' : ''}NRP and floor use the selected rate unit. Tile stock remains in boxes/pieces. Chemical rates remain per KG. Actual cost comes only from received inventory lots.</p></div>
+            <label className="stack-2"><span className="text-xs font-medium uppercase tracking-widest text-[#52525b]">MRP ₹ before GST / {isTile ? form.priceUom : isChemical ? chemUnit : form.priceUom}{canPrice ? ' *' : ''}</span><Input id="sku-mrp" data-needs-value required type="number" min={0.01} step="0.01" value={form.defaultMrpInclusive} onChange={(event) => setForm({ ...form, defaultMrpInclusive: event.target.value })} placeholder={isTile ? `Required per ${form.priceUom}` : isChemical ? `Required per ${chemUnit}` : 'Required'} /></label>
             <label className="stack-2"><span className="text-xs font-medium uppercase tracking-widest text-[#52525b]">Default NRP ₹ before GST</span><Input type="number" min={0.01} step="0.01" value={form.defaultNrpInclusive} onChange={(event) => setForm({ ...form, defaultNrpInclusive: event.target.value })} placeholder="Optional" /></label>
             <label className="stack-2"><span className="text-xs font-medium uppercase tracking-widest text-[#52525b]">Floor price ₹ before GST</span><Input type="number" min={0.01} step="0.01" value={form.floorPriceInclusive} onChange={(event) => setForm({ ...form, floorPriceInclusive: event.target.value })} placeholder="Optional · below this needs owner approval" /></label>
             <label className="stack-2"><span className="text-xs font-medium uppercase tracking-widest text-[#52525b]">Price basis</span><select value={isTile ? (form.priceUom === 'PC' ? 'PIECE' : 'AREA') : isChemical ? 'BOX' : form.priceRateBasis} onChange={(event) => setForm({ ...form, priceRateBasis: event.target.value })} disabled={isTile || isChemical} className="h-10 w-full rounded-lg border border-input bg-background px-3 text-sm disabled:opacity-70"><option value="BOX">Box / set unit</option><option value="PIECE">Piece</option><option value="AREA">Area</option></select></label>
@@ -415,7 +420,7 @@ export default function ProductMasterPage() {
             <label className="stack-2"><span className="text-xs font-medium uppercase tracking-widest text-[#52525b]">Effective from</span><Input type="date" value={form.pricingEffectiveFrom} onChange={(event) => setForm({ ...form, pricingEffectiveFrom: event.target.value })} disabled={!form.defaultMrpInclusive && !form.defaultNrpInclusive} /></label>
             <p className="text-[11px] leading-5 text-[var(--ink-4)] md:col-span-2 xl:col-span-3">A quote must still confirm its immutable MRP and NRP snapshot. Changing these defaults never changes an existing quote, order, invoice or credit note.{form.mrpVerifiedAt ? ` Last MRP verification ${new Date(form.mrpVerifiedAt).toLocaleString('en-IN')}.` : ''}</p>
             {mrpChanged ? <div id="sku-mrp-reason" tabIndex={-1} className="stack-1.5 md:col-span-2 xl:col-span-3"><ReasonPicker use="price_change" label="Why is this MRP changing?" onChange={setMrpChangeReason} /><p className="text-[13px] leading-5 text-[var(--ink-4)]">Kept with the old and new MRP in this item's price history.</p></div> : null}
-          </div>
+          </fieldset>
           {isEditing ? <section className="rounded-xl border border-[#ead8cf] bg-white p-4 md:col-span-2"><div className="flex items-center justify-between gap-3"><div><p className="flex items-center gap-2 text-xs font-black uppercase tracking-[0.16em] text-[#9f342d]"><History className="h-4 w-4" />MRP history</p><p className="mt-1 text-xs text-[var(--ink-4)]">Append-only changes for this permanent SKU.</p></div><Link href={`/dashboard/audit?entityType=Product&entityId=${selectedId}&tab=mrp`} className="text-xs font-black text-[#9f342d] underline underline-offset-4">Open full audit</Link></div><div className="mt-3 divide-y divide-[#f0e4de]">{mrpHistory.map((entry:any)=><div key={entry.id} className="grid gap-1 py-2 text-xs sm:grid-cols-[1fr_auto] sm:items-center"><div><p className="font-bold text-[#18181b]">{entry.previousMrpInclusive==null?'Initial MRP':`₹${Number(entry.previousMrpInclusive).toLocaleString('en-IN')} →`} ₹{Number(entry.newMrpInclusive).toLocaleString('en-IN')} / {entry.priceUom}</p><p className="mt-1 text-[var(--ink-4)]">{entry.reason} · {entry.actor?.name||entry.changedById}</p></div><time className="font-semibold text-[var(--ink-4)]">{new Date(entry.createdAt).toLocaleString('en-IN')}</time></div>)}{!mrpHistory.length?<p className="py-3 text-xs font-semibold text-[var(--ink-4)]">No MRP history is available yet. It starts with the next MRP change.</p>:null}</div></section> : null}
           <label className="stack-2"><span className="text-xs font-medium uppercase tracking-widest text-[#52525b]">Status</span><select value={form.status} onChange={(event) => setForm({ ...form, status: event.target.value })} className="h-10 w-full rounded-lg border border-input bg-background px-3 text-sm"><option value="active">Active</option><option value="inactive">Inactive</option><option value="archived">Archived</option></select></label>
           <label className="stack-2 md:col-span-2"><span className="text-xs font-medium uppercase tracking-widest text-[#52525b]">Description</span><textarea value={form.description} onChange={(event) => setForm({ ...form, description: event.target.value })} className="min-h-20 w-full rounded-lg border border-input bg-background p-3 text-sm" /></label>

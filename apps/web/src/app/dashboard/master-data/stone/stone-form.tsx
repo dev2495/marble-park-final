@@ -1,5 +1,6 @@
 'use client';
 
+import { NO_PRICE_RIGHT, useCanPrice } from '@/hooks/use-can-price';
 import { useState } from 'react';
 import { gql } from '@/lib/gql';
 import { useMutation } from '@apollo/client/react';
@@ -48,6 +49,7 @@ export function StoneForm({ item, onClose, onSaved }: { item: any | null; onClos
   const [save] = useMutation(SAVE);
   const [upload] = useMutation(UPLOAD_IMAGE_ASSET);
   const busy = useBusyAction();
+  const canPrice = useCanPrice();
   const dirty = JSON.stringify(form) !== JSON.stringify(start);
   useUnsavedChanges(dirty, 'This stone is not saved yet. Leave without saving?');
   const set = (patch: Partial<Form>) => { setForm((current) => ({ ...current, ...patch })); setError(''); };
@@ -56,7 +58,7 @@ export function StoneForm({ item, onClose, onSaved }: { item: any | null; onClos
   const priceChanged = Boolean(item) && Number(form.mrp) !== Number(item.mrp);
   const wrong = {
     name: form.name.trim().length < 2 ? 'Write the name.' : '',
-    mrp: !(Number(form.mrp) > 0) ? 'Write the MRP per sq ft.' : '',
+    mrp: canPrice && !(Number(form.mrp) > 0) ? 'Write the MRP per sq ft.' : '',
     rate: form.rate && !(Number(form.rate) > 0) ? 'Write a rate above zero, or leave it empty.' : '',
     lowest: form.lowestRate && Number(form.lowestRate) > Number(form.rate || form.mrp) ? 'The lowest rate cannot be above the usual rate.' : '',
     reason: priceChanged && !reason ? 'Choose why the MRP changed.' : '',
@@ -74,7 +76,7 @@ export function StoneForm({ item, onClose, onSaved }: { item: any | null; onClos
     try {
       const result = await save({ variables: { input: {
         id: form.id, name: form.name.trim(), sku: form.sku.trim() || undefined, stoneType: form.stoneType, category: form.category.trim(), colour: form.colour.trim(), finish: form.finish.trim(), thicknessMm: number(form.thicknessMm), vendorId: form.vendorId || null, imageUrl: form.imageUrl === start.imageUrl ? undefined : form.imageUrl || null,
-        mrp: Number(form.mrp), rate: number(form.rate), lowestRate: number(form.lowestRate), hsnCode: form.hsnCode.trim(), weightKg: number(form.weightKg), status: form.status, reason: reason || undefined, expectedUpdatedAt: form.updatedAt,
+        ...(canPrice ? { mrp: Number(form.mrp), rate: number(form.rate), lowestRate: number(form.lowestRate) } : {}), hsnCode: form.hsnCode.trim(), weightKg: number(form.weightKg), status: form.status, reason: reason || undefined, expectedUpdatedAt: form.updatedAt,
       } } });
       onSaved(result.data?.saveStoneItem, !form.id);
     } catch (caught: any) { setError(serverMessage(caught, 'Could not save. Try again.')); }
@@ -106,8 +108,9 @@ export function StoneForm({ item, onClose, onSaved }: { item: any | null; onClos
               <SearchableSelect value={form.vendorId} onValueChange={(vendorId) => set({ vendorId })} options={[{ value: '', label: 'Not chosen' }, ...vendors.map((row) => ({ value: row.id, label: row.name }))]} placeholder="Not chosen" searchPlaceholder="Search supplier" />
             </div>
           </div>
-          <fieldset className="stack-3 border-t border-[var(--line)] pt-4">
+          <fieldset disabled={!canPrice} className="stack-3 border-t border-[var(--line)] pt-4">
             <legend className="float-left mb-3 w-full text-sm font-semibold text-[var(--ink)]">Rates per sq ft</legend>
+            {canPrice ? null : <p className="clear-both text-sm text-[var(--ink-3)]">{NO_PRICE_RIGHT}</p>}
             <div className="clear-both grid gap-4 sm:grid-cols-3">
               <Field label="MRP ₹" required error={asked ? wrong.mrp || undefined : undefined}><Input className="h-11" type="number" min="0" step="0.01" inputMode="decimal" value={form.mrp} onChange={(event) => set({ mrp: event.target.value })} /></Field>
               <Field label="Usual rate ₹" hint="Empty means the MRP." error={wrong.rate || undefined}><Input className="h-11" type="number" min="0" step="0.01" inputMode="decimal" value={form.rate} onChange={(event) => set({ rate: event.target.value })} /></Field>

@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { createPrismaClient } from './lib/prisma-client.cjs';
 
@@ -18,7 +18,7 @@ async function main() {
   const expiresAt = new Date(Date.now() + 60 * 60 * 1000);
   await prisma.$transaction(async (tx) => {
     await tx.passwordResetToken.deleteMany({ where: { userId: user.id, usedAt: null } });
-    await tx.passwordResetToken.create({ data: { id: ulid(), userId: user.id, token, expiresAt } });
+    await tx.passwordResetToken.create({ data: { id: ulid(), userId: user.id, token: createHash('sha256').update(token).digest('hex'), expiresAt } });
     await tx.auditEvent.create({
       data: {
         id: ulid(), actorUserId: 'system', action: 'auth.password.reset_link.issued', entityType: 'User', entityId: user.id,

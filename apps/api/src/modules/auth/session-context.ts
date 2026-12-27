@@ -1,3 +1,4 @@
+import { storedToken } from './stored-token';
 import { ForbiddenException, UnauthorizedException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import type { AppDataLoaders } from '../common/dataloaders';
@@ -52,7 +53,7 @@ export async function getSessionUser(prisma: PrismaService, ctx: GraphqlRequestC
   const token = sessionToken(ctx);
   if (!token) return null;
 
-  const session = await prisma.session.findUnique({ where: { token } });
+  const session = await prisma.session.findUnique({ where: { token: storedToken(token) } });
   if (!session || session.expiresAt < new Date()) {
     if (session) await prisma.session.delete({ where: { id: session.id } }).catch(() => {});
     throw new UnauthorizedException('Session expired');

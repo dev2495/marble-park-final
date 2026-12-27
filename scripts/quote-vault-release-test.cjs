@@ -29,7 +29,7 @@ async function main() {
   assert(!hasPermission({role:'sales_manager'}, 'documents.delete'));
   async function context(user) {
     const token = ulid();
-    await p.session.create({data:{id:ulid(),token,userId:user.id,expiresAt:new Date(Date.now()+3600000)}});
+    await p.session.create({data:{id:ulid(),token:require('crypto').createHash('sha256').update(token).digest('hex'),userId:user.id,expiresAt:new Date(Date.now()+3600000)}});
     return {req:{headers:{authorization:`Bearer ${token}`}}};
   }
   const adminCtx = await context(admin), salesCtx = await context(sales);

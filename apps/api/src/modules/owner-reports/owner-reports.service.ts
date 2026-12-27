@@ -1,3 +1,4 @@
+import { ulid } from 'ulid';
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { bought, isReplacement } from '../supplier-returns/supplier-return-stock';
 import { PrismaService } from '../prisma/prisma.service';
@@ -992,6 +993,12 @@ export class OwnerReportsService {
   }
 
   async exportFile(kind: string, filters: ReportFilters, viewer: Viewer) {
+    const file = await this.buildFile(kind, filters, viewer);
+    await this.prisma.auditEvent.create({ data: { id: ulid(), actorUserId: viewer.id, action: 'report.export', entityType: 'Report', entityId: kind, summary: `Downloaded the ${kind} report`, metadata: { filters: filters as any } } });
+    return file;
+  }
+
+  private async buildFile(kind: string, filters: ReportFilters, viewer: Viewer) {
     if (kind === 'credit-orders') return this.creditOrdersWorkbook(filters, viewer);
     const report = await this.report(kind, filters, viewer);
     if (!report.table) throw new BadRequestException('This view has no list to download');
