@@ -41,3 +41,29 @@ export function isQuoteCounted(quote: { status?: string | null; supersededByQuot
 
 /** Prisma filter for quotes that still count (same rule as isQuoteCounted). */
 export const COUNTED_QUOTE_WHERE = { supersededByQuoteId: null, status: { notIn: ['cancelled', 'superseded'] } };
+
+/**
+ * The same quotes with only what a value needs. A quote's lines carry names, photos and price history,
+ * so reading them all for one total made the home screen slower with every quote (Dec 2026).
+ */
+export async function countedQuoteValues(db: any, ownerId?: string): Promise<Array<{ ownerId: string; status: string; confirmedAt: Date | null; taxable: number }>> {
+  const rows: any[] = await db.$queryRawUnsafe(`
+    SELECT "ownerId", "status", "confirmedAt",
+      CASE WHEN jsonb_typeof("lines") = 'array' THEN jsonb_path_query_array("lines", '$[*].taxableValue') ELSE '[]'::jsonb END AS "values"
+    FROM "Quote"
+    WHERE "supersededByQuoteId" IS NULL AND "status" NOT IN ('cancelled', 'superseded') AND ($1::text IS NULL OR "ownerId" = $1::text)
+    ORDER BY "createdAt" DESC`, ownerId ?? null);
+  return rows.map(({ values, ...row }) => ({ ...row, taxable: quoteValue({ lines: values.map((taxableValue: unknown) => ({ taxableValue })) }).taxable }));
+}
+
+/** Each quote's lines with only what the reports add up: item, brand, category, quantity and value. */
+export async function quoteReportLines(db: any, quoteIds: string[]): Promise<Map<string, any[]>> {
+  if (!quoteIds.length) return new Map();
+  const rows: any[] = await db.$queryRawUnsafe(`
+    SELECT quote."id", COALESCE(jsonb_agg(jsonb_build_object(
+      'productId', line.value->'productId', 'brand', line.value->'brand', 'category', line.value->'category', 'qty', line.value->'qty', 'quantity', line.value->'quantity',
+      'taxableValue', line.value->'taxableValue', 'taxAmount', line.value->'taxAmount', 'mrpValueInclusive', line.value->'mrpValueInclusive') ORDER BY line.place), '[]'::jsonb) AS "lines"
+    FROM "Quote" quote, jsonb_array_elements(CASE WHEN jsonb_typeof(quote."lines") = 'array' THEN quote."lines" ELSE '[]'::jsonb END) WITH ORDINALITY AS line(value, place)
+    WHERE quote."id" = ANY($1::text[]) GROUP BY quote."id"`, quoteIds);
+  return new Map(rows.map((row) => [row.id, row.lines]));
+}

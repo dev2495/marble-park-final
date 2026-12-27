@@ -33,6 +33,11 @@ const currency = (value: number) => round(value, 2);
 const BUCKETS = ['onHand', 'available', 'reserved', 'hold', 'damaged'];
 const MOVED = ['quantity', 'onHandDelta', 'reservedDelta', 'damagedDelta', 'holdDelta'];
 /** Lot balances with stone in sq ft and its cost per sq ft. */
+/** What a stock report reads of an item. The rest of an item, photos and descriptions, is many times larger. */
+const REPORT_ITEM = {
+  id: true, sku: true, name: true, category: true, brand: true, unit: true, baseUom: true, salesUom: true, purchaseUom: true, priceUom: true, priceRateBasis: true,
+  piecesPerPack: true, coveragePerPack: true, defaultMrpInclusive: true, defaultNrpInclusive: true, lifecycle: true,
+};
 const readBalances = (rows: any[]) => rows.map((row) => (isAreaStock(row.lot?.product)
   ? { ...stoneRows([row], () => row.lot.product, BUCKETS)[0], lot: stoneRows([row.lot], (lot: any) => lot.product, [], ['unitCost'])[0], stone: true }
   : row));
@@ -370,9 +375,9 @@ export class ReportingService {
       (this.prisma as any).creditNote.findMany({ where: { issuedAt: prior, status: 'issued' }, select: { amount: true } }),
       this.prisma.salesOrder.findMany({ where: { createdAt: current, status: { not: 'cancelled' } }, select: { id: true, orderNumber: true, customerId: true, status: true, paymentStatus: true, totalAmount: true, createdAt: true } }),
       this.prisma.salesOrder.findMany({ where: { createdAt: prior, status: { not: 'cancelled' } }, select: { totalAmount: true } }),
-      (this.prisma as any).inventoryLotBalance.findMany({ include: { lot: { include: { product: true } }, location: true } }),
+      (this.prisma as any).inventoryLotBalance.findMany({ include: { lot: { include: { product: { select: REPORT_ITEM } } }, location: { select: { name: true } } } }),
       (this.prisma as any).purchaseOrder.findMany({ where: { status: { in: ['draft', 'ordered', 'partial_received'] } }, select: { id: true } }),
-      (this.prisma as any).purchaseOrderLine.findMany({ where: { status: { not: 'cancelled' } } }),
+      (this.prisma as any).purchaseOrderLine.findMany({ where: { status: { not: 'cancelled' }, purchaseOrder: { status: { in: ['draft', 'ordered', 'partial_received'] } } } }),
       this.prisma.dispatchChallan.findMany({ where: { createdAt: current }, select: { id: true, challanNumber: true, status: true, createdAt: true } }),
     ]);
     const lotBalances = readBalances(storedBalances);
@@ -610,9 +615,9 @@ export class ReportingService {
     const seesCost = canManageProcurementRates(user);
     const stone = await this.stoneProducts(); const stoneOf = (row: any) => stone.get(row.productId);
     const [storedBalances, storedLedger, storedMovements, storedPolicies] = await Promise.all([
-      (this.prisma as any).inventoryLotBalance.findMany({ where: args.filters.locationId ? { locationId: args.filters.locationId } : {}, include: { lot: { include: { product: true } }, location: true } }),
+      (this.prisma as any).inventoryLotBalance.findMany({ where: args.filters.locationId ? { locationId: args.filters.locationId } : {}, include: { lot: { include: { product: { select: REPORT_ITEM } } }, location: { select: { name: true } } } }),
       (this.prisma as any).inventoryLotLedgerEntry.findMany({ where: { createdAt: { lte: range.to }, type: { in: [SENT_TO_CUSTOMER, ...BACK_FROM_CUSTOMER] }, ...(args.filters.locationId ? { locationId: args.filters.locationId } : {}) }, orderBy: { createdAt: 'desc' }, take: 20000, select: { productId: true, lotId: true, createdAt: true, quantity: true, type: true } }),
-      (this.prisma as any).inventoryLotLedgerEntry.findMany({ where: { createdAt: { gte: range.from, lte: range.to }, ...(args.filters.locationId ? { locationId: args.filters.locationId } : {}) }, orderBy: { createdAt: 'desc' }, take: 20000, include: { product: true, lot: true, location: true } }),
+      (this.prisma as any).inventoryLotLedgerEntry.findMany({ where: { createdAt: { gte: range.from, lte: range.to }, ...(args.filters.locationId ? { locationId: args.filters.locationId } : {}) }, orderBy: { createdAt: 'desc' }, take: 20000, include: { product: { select: { sku: true, name: true } }, lot: { select: { lotNumber: true, unitCost: true } }, location: { select: { name: true } } } }),
       (this.prisma as any).reorderPolicy.findMany({ where: { status: 'active' } }),
     ]);
     const balances = readBalances(storedBalances);

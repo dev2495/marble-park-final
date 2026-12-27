@@ -1,3 +1,4 @@
+import { indiaCalendarDay } from '../common/india-day';
 import { ulid } from 'ulid';
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { bought, isReplacement } from '../supplier-returns/supplier-return-stock';
@@ -6,7 +7,7 @@ import { stockStatus, stockThreshold } from '../common/stock-status';
 import { isAreaStock, mrpPerBaseUnit } from '../common/stock-units';
 import { splitUnits } from '../common/stone-view';
 import { areaText } from '@marble-park/pricing-contract/box-quantity';
-import { isQuoteConfirmed, isQuoteDraft, isQuoteSent, quoteValue } from './quote-value';
+import { isQuoteConfirmed, isQuoteDraft, isQuoteSent, quoteValue, quoteReportLines } from './quote-value';
 import { receivablePosition } from '../receivables/receivable-position';
 import { loadSentDue, sentValueOf } from '../receivables/sent-due';
 import { creditMoneyTracked } from '../receivables/credit-tracking';
@@ -42,9 +43,11 @@ const CREDIT_ORDER_STATUSES = ['open', 'dispatched', 'delivered', 'closed', 'can
 const ACTIVE_INVOICE = ['posted', 'partial'];
 const n = (value: unknown) => Number(value || 0) || 0;
 const round = (value: number) => Math.round(value * 100) / 100;
-const istDay = (date: Date) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(date);
+const istDay = (date: Date) => indiaCalendarDay(date);
 const istStart = (day: string) => new Date(`${day}T00:00:00+05:30`);
-const dateLabel = (value?: Date | string | null) => (value ? new Date(value).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' }) : '');
+// Kept, not built for every row: a long report writes thousands of dates.
+const DATE_LABEL = new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' });
+const dateLabel = (value?: Date | string | null) => (value ? DATE_LABEL.format(new Date(value)) : '');
 const dayLabel = (day: string) => new Date(`${day}T12:00:00+05:30`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', timeZone: 'Asia/Kolkata' });
 export function inr(value: number) {
   const abs = Math.abs(value);
@@ -115,14 +118,19 @@ export class OwnerReportsService {
     else if (filters.ownerId) where.ownerId = filters.ownerId;
     const rows: any[] = await this.prisma.quote.findMany({
       where: { ...where, OR: [{ sentAt: { gte: from, lt: to } }, { sentAt: null, createdAt: { gte: from, lt: to } }] },
-      include: { customer: { select: { name: true } }, owner: { select: { id: true, name: true } }, architect: { select: { id: true, name: true, firmName: true, city: true } } },
+      select: {
+        id: true, quoteNumber: true, quoteType: true, status: true, sentAt: true, createdAt: true, validUntil: true, confirmedAt: true, commercialTotal: true,
+        customerId: true, ownerId: true, architectId: true, architectName: true,
+        customer: { select: { name: true } }, owner: { select: { id: true, name: true } }, architect: { select: { id: true, name: true, firmName: true, city: true } },
+      },
       orderBy: { createdAt: 'desc' }, take: 5000,
     } as any);
+    const linesById = await quoteReportLines(this.prisma, rows.map((row) => row.id));
     const brand = String(filters.brand || '').toLowerCase();
     const category = String(filters.category || '').toLowerCase();
     return rows.map((quote) => {
-      const lines: any[] = Array.isArray(quote.lines) ? quote.lines : [];
-      const { taxable, gst, mrpValue, maxDisc } = quoteValue(quote);
+      const lines: any[] = linesById.get(quote.id) || [];
+      const { taxable, gst, mrpValue, maxDisc } = quoteValue({ lines, commercialTotal: quote.commercialTotal });
       const when: Date = quote.sentAt || quote.createdAt;
       return {
         id: quote.id, number: quote.quoteNumber, when, date: dateLabel(when), customer: quote.customer?.name || '', arch: quote.architect?.name || quote.architectName || '', architectId: quote.architectId,
@@ -171,8 +179,8 @@ export class OwnerReportsService {
     const since30 = new Date(Date.now() - 30 * DAY);
     const godown = filters.locationId ? { locationId: filters.locationId } : {}; // units out follow the chosen godown, like its stock; "last went out" is for the item anywhere, so a store that feeds the showroom is not called dead
     const failed: any[] = await (this.prisma as any).inventoryLotLedgerEntry.findMany({ where: { type: 'failed_delivery_return' }, select: { referenceId: true }, distinct: ['referenceId'] });
-    const [products, balances, lotRows, sold30, lastSent, policies, samples]: any[] = await Promise.all([
-      this.prisma.product.findMany({ where: { status: 'active' }, select: { id: true, sku: true, internalCode: true, name: true, brand: true, category: true, finish: true, dimensions: true, defaultMrpInclusive: true, media: true, tileDesignMaster: { select: { name: true } }, baseUom: true, unit: true, salesUom: true, priceUom: true, piecesPerPack: true, coveragePerPack: true, lifecycle: true } }),
+    const [products, balances, lotRows, sold30, lastSent, policies, samples, photos]: any[] = await Promise.all([
+      this.prisma.product.findMany({ where: { status: 'active' }, select: { id: true, sku: true, internalCode: true, name: true, brand: true, category: true, finish: true, dimensions: true, defaultMrpInclusive: true, tileDesignMaster: { select: { name: true } }, baseUom: true, unit: true, salesUom: true, priceUom: true, piecesPerPack: true, coveragePerPack: true, lifecycle: true } }),
       this.prisma.inventoryBalance.findMany({ select: { productId: true, lowStockThreshold: true, reorderPoint: true } }),
       (this.prisma as any).inventoryLotBalance.findMany({ where: { lot: { status: 'active' }, ...(filters.locationId ? { locationId: filters.locationId } : {}) }, include: { lot: { select: { id: true, productId: true, lotNumber: true, unitCost: true, receivedAt: true, sourceType: true, metadata: true } }, location: { select: { id: true, name: true, code: true } } } }),
       // Goods that went to customers, less what came back. Godown transfers, count corrections and display pieces are not sales.
@@ -180,7 +188,12 @@ export class OwnerReportsService {
       (this.prisma as any).inventoryLotLedgerEntry.groupBy({ by: ['productId'], where: { type: SENT_TO_CUSTOMER, referenceId: { notIn: failed.map((row) => row.referenceId) } }, _max: { createdAt: true } }),
       (this.prisma as any).reorderPolicy.findMany({ where: { status: 'active' }, select: { productId: true, reorderPoint: true } }),
       this.prisma.displaySample.findMany({ where: { status: 'active' }, select: { productId: true } }),
+      // Only whether an item has a photo: the photo details of every item are far more than the rest of the report.
+      this.prisma.$queryRawUnsafe(`SELECT "id" FROM "Product" WHERE jsonb_typeof("media") = 'object' AND (
+        COALESCE("media"->>'primaryUrl', '') NOT IN ('', 'false', '0') OR COALESCE("media"->>'primaryImage', '') NOT IN ('', 'false', '0')
+        OR CASE WHEN jsonb_typeof("media"->'gallery') = 'array' THEN jsonb_array_length("media"->'gallery') > 0 ELSE false END)`),
     ]);
+    const photoSet = new Set<string>(photos.map((row: any) => row.id));
     const balanceBy = new Map<string, any>(balances.map((row: any) => [row.productId, row]));
     const policyBy = new Map<string, number>(policies.map((row: any) => [row.productId, n(row.reorderPoint)]));
     const sampleSet = new Set<string>(samples.map((row: any) => row.productId));
@@ -211,7 +224,7 @@ export class OwnerReportsService {
       const since = item.lastOut || item.firstReceived;
       return {
         ...item, threshold, status, valueMrp: item.onHand * item.mrp, avgDay, cover: avgDay > 0 ? Math.round(item.available / avgDay) : null, idle: since ? Math.floor((Date.now() - new Date(since).getTime()) / DAY) : null,
-        isSample: sampleSet.has(item.id), photo: Boolean(item.media?.primaryUrl || item.media?.primaryImage || (Array.isArray(item.media?.gallery) && item.media.gallery.length)), valueCost: viewer.canCost ? round(item.valueCost) : null,
+        isSample: sampleSet.has(item.id), photo: photoSet.has(item.id), valueCost: viewer.canCost ? round(item.valueCost) : null,
       };
     });
     return { items, stocked: items.filter((item) => item.onHand > 0) };
@@ -382,9 +395,9 @@ export class OwnerReportsService {
     };
   }
 
-  private async demandRows(range: Range, filters: ReportFilters, viewer: Viewer) {
+  private async demandRows(range: Range, filters: ReportFilters, viewer: Viewer, loaded?: { items: any[] }) {
     const [quotes, stock, scans, stats]: any[] = await Promise.all([
-      this.loadQuotes(range.from, range.to, {}, viewer), this.loadStock(filters, viewer),
+      this.loadQuotes(range.from, range.to, {}, viewer), loaded || this.loadStock(filters, viewer),
       (this.prisma as any).showroomVisitScan.findMany({ where: { updatedAt: { gte: range.from, lt: range.to } }, select: { productId: true, scanCount: true, updatedAt: true } }),
       (this.prisma as any).productPublicStat.findMany({ select: { productId: true, views: true, qrScans: true } }),
     ]);
@@ -523,9 +536,9 @@ export class OwnerReportsService {
   }
 
   private async deadStock(filters: ReportFilters, viewer: Viewer) {
-    const { stocked } = await this.loadStock(filters, viewer);
+    const stock = await this.loadStock(filters, viewer); const { stocked } = stock;
     const range = this.range({ preset: 'quarter' });
-    const demand = await this.demandRows({ ...range, from: new Date(Date.now() - 90 * DAY), to: new Date(Date.now() + DAY) }, filters, viewer);
+    const demand = await this.demandRows({ ...range, from: new Date(Date.now() - 90 * DAY), to: new Date(Date.now() + DAY) }, filters, viewer, stock);
     const demandBy = new Map(demand.map((row) => [row.id, row]));
     const first = stocked.reduce((min: number, item: any) => Math.min(min, item.firstReceived ? new Date(item.firstReceived).getTime() : Date.now()), Date.now());
     const history = Math.floor((Date.now() - first) / DAY);
@@ -558,9 +571,16 @@ export class OwnerReportsService {
    */
   private async lastAskedByProduct() {
     const [quotes, intents, orderLines, scans]: any[] = await Promise.all([
-      this.prisma.quote.findMany({ select: { id: true, quoteNumber: true, createdAt: true, sentAt: true, confirmedAt: true, lines: true } }),
+      // The latest quote and the latest order of each item, picked by the database instead of reading the whole history.
+      this.prisma.$queryRawUnsafe(`SELECT DISTINCT ON ("productId") "productId", "when", "quoteNumber" FROM (
+          SELECT line.value #>> '{}' AS "productId", GREATEST("createdAt", "sentAt", "confirmedAt") AS "when", "quoteNumber"
+          FROM (SELECT "createdAt", "sentAt", "confirmedAt", "quoteNumber", CASE jsonb_typeof("lines") WHEN 'array' THEN "lines" WHEN 'string' THEN ("lines" #>> '{}')::jsonb ELSE '[]'::jsonb END AS "lines" FROM "Quote") quote,
+            jsonb_path_query(quote."lines", '$[*].productId') AS line(value)
+        ) asked WHERE COALESCE("productId", '') <> '' ORDER BY "productId", "when" DESC`),
       (this.prisma as any).leadIntent.findMany({ select: { createdAt: true, submittedAt: true, rows: true } }),
-      (this.prisma as any).salesOrderLine.findMany({ where: { productId: { not: null } }, select: { productId: true, createdAt: true, salesOrderId: true } }),
+      this.prisma.$queryRawUnsafe(`SELECT DISTINCT ON (line."productId") line."productId", line."createdAt", sale."orderNumber"
+        FROM "SalesOrderLine" line LEFT JOIN "SalesOrder" sale ON sale."id" = line."salesOrderId"
+        WHERE line."productId" IS NOT NULL ORDER BY line."productId", line."createdAt" DESC`),
       (this.prisma as any).showroomVisitScan.findMany({ select: { productId: true, updatedAt: true } }),
     ]);
     const last = new Map<string, { when: Date; how: string }>();
@@ -571,15 +591,9 @@ export class OwnerReportsService {
       if (!current || at > current.when) last.set(id, { when: at, how });
     };
     const asArray = (value: unknown): any[] => { if (Array.isArray(value)) return value; if (typeof value === 'string') { try { const parsed = JSON.parse(value); return Array.isArray(parsed) ? parsed : []; } catch { return []; } } return []; };
-    quotes.forEach((quote: any) => {
-      const when = [quote.createdAt, quote.sentAt, quote.confirmedAt].filter(Boolean).map((value: any) => new Date(value)).sort((a: Date, b: Date) => b.getTime() - a.getTime())[0];
-      asArray(quote.lines).forEach((line: any) => seen(line?.productId, when, `Quote ${quote.quoteNumber}`));
-    });
+    quotes.forEach((row: any) => seen(row.productId, row.when, `Quote ${row.quoteNumber}`));
     intents.forEach((intent: any) => asArray(intent.rows).forEach((row: any) => seen(row?.productId, intent.submittedAt || intent.createdAt, 'Lead intent')));
-    const orderIds = Array.from(new Set(orderLines.map((line: any) => line.salesOrderId).filter(Boolean))) as string[];
-    const orders: any[] = orderIds.length ? await this.prisma.salesOrder.findMany({ where: { id: { in: orderIds } }, select: { id: true, orderNumber: true } }) : [];
-    const orderNumber = new Map(orders.map((order) => [order.id, order.orderNumber]));
-    orderLines.forEach((line: any) => seen(line.productId, line.createdAt, `Order ${orderNumber.get(line.salesOrderId) || ''}`.trim()));
+    orderLines.forEach((line: any) => seen(line.productId, line.createdAt, `Order ${line.orderNumber || ''}`.trim()));
     scans.forEach((scan: any) => seen(scan.productId, scan.updatedAt, 'Showroom scan'));
     return last;
   }

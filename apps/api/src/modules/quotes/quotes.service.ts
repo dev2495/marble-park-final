@@ -5,7 +5,7 @@ import { linesWithPhotosOfToday } from '../common/line-photos';
 import { PrismaService } from '../prisma/prisma.service';
 import { inventoryTruthByProduct, zeroInventoryTruth } from '../common/inventory-truth';
 import { NotificationsService } from '../notifications/notifications.service';
-import { nextDocumentNumber } from '../common/sequence';
+import { highestNumber, nextDocumentNumber } from '../common/sequence';
 import { applyStockPostingTx, syncSalesOrderLinesForQuoteTx } from '../common/stock-posting';
 import { fillBackordersForProductsTx, sellingText } from '../common/backorder-fill';
 import { customerCounts } from '../common/customer-has';
@@ -161,6 +161,16 @@ export function quoteSerialForYear(quoteNumber: unknown, year: number): number |
   if (!named) return null;
   const nameYear = named[1] === undefined ? (FIRST_YEAR_WITH_YEAR_IN_NAME - 1) : 2000 + Number(named[1]);
   return nameYear === year ? Number(named[2]) : null;
+}
+
+/** The highest serial of a year, by the same rules as quoteSerialForYear, worked out by the database. */
+export async function highestQuoteSerial(db: any, year: number): Promise<number> {
+  const forms = [`^QT/${year}/([0-9]+)[a-z]*$`];
+  if (year >= 2000 && year < 2100) forms.push(`^[A-Za-z0-9]+-${String(year % 100).padStart(2, '0')}-([0-9]{4,})[a-z]*$`);
+  if (year === FIRST_YEAR_WITH_YEAR_IN_NAME - 1) forms.push('^[A-Za-z0-9]+-([0-9]{4,})[a-z]*$');
+  const found = forms.map((_, index) => `SUBSTRING(BTRIM("quoteNumber") COLLATE "C" FROM $${index + 1}::text)`).join(', ');
+  const rows = await db.$queryRawUnsafe(`SELECT MAX(COALESCE(${found})::numeric)::text AS serial FROM "Quote"`, ...forms);
+  return Number(rows[0]?.serial || 0);
 }
 const NAME_HONORIFICS = new Set(['mr', 'mrs', 'ms', 'miss', 'dr', 'shri', 'smt', 'sri', 'ms/', 'm/s', 'prof', 'er', 'ar']);
 export function customerFirstName(name: unknown) {
@@ -1343,10 +1353,7 @@ export class QuotesService {
           const paymentStatus = paymentMode === 'credit' ? 'credit' : countedAdvance >= totalAmount ? 'paid' : countedAdvance > 0 ? 'advance' : 'pending_cash';
           const salesOrderId = ulid();
           const orderNumber = await nextDocumentNumber(tx as any, 'sales_order', 'SO', new Date(), {
-            existingNumbers: async (prefixForYear) => (await tx.salesOrder.findMany({
-              where: { orderNumber: { startsWith: prefixForYear } },
-              select: { orderNumber: true },
-            })).map((row: any) => row.orderNumber),
+            existingNumbers: highestNumber(tx, 'SalesOrder', 'orderNumber'),
           });
 
           for (const item of selected.items) {
@@ -1579,7 +1586,7 @@ export class QuotesService {
           });
           const salesOrderId = ulid();
           const orderNumber = await nextDocumentNumber(tx as any, 'sales_order', 'SO', new Date(), {
-            existingNumbers: async (prefixForYear) => (await tx.salesOrder.findMany({ where: { orderNumber: { startsWith: prefixForYear } }, select: { orderNumber: true } })).map((row: any) => row.orderNumber),
+            existingNumbers: highestNumber(tx, 'SalesOrder', 'orderNumber'),
           });
           // An advance that must be confirmed first is not counted on the order until it is.
           const countedAdvance = advanceAmount > 0 && await this.paymentRequests.waitsTx(tx, advance.paymentMode, actorUserId) ? 0 : advanceAmount;
@@ -3010,11 +3017,8 @@ export class QuotesService {
     const sequenced = await nextDocumentNumber(this.prisma as any, 'quote', 'QT', new Date(), {
       existingNumbers: async (prefixForYear) => {
         const year = Number(prefixForYear.split('/')[1]);
-        const rows = await this.prisma.quote.findMany({ select: { quoteNumber: true } });
-        return rows
-          .map((row) => quoteSerialForYear(row.quoteNumber, year))
-          .filter((serial): serial is number => serial !== null)
-          .map((serial) => `${prefixForYear}${serial}`);
+        const serial = await highestQuoteSerial(this.prisma, year);
+        return serial ? [`${prefixForYear}${serial}`] : [];
       },
     });
     const [, yearText, serial] = sequenced.split('/');

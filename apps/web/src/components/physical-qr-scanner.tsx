@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { BrowserQRCodeReader, IScannerControls } from '@zxing/browser';
+import type { IScannerControls } from '@zxing/browser';
 import { Camera, CameraOff, CheckCircle2, Flashlight, FlashlightOff, RefreshCcw, ScanLine } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -89,6 +89,9 @@ export function PhysicalQrScanner({ onDetected, busy = false, compact = false, p
     try {
       await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
       if (!videoRef.current) throw new Error('Camera surface is unavailable');
+      // Loaded with the first scan: the reader is large, and most visits to these screens never open the camera.
+      const { BrowserQRCodeReader } = await import('@zxing/browser');
+      if (!videoRef.current) return;
       const reader = new BrowserQRCodeReader(undefined, { delayBetweenScanAttempts: 150, delayBetweenScanSuccess: continuous ? 250 : 900 });
       controlsRef.current = await reader.decodeFromConstraints(
         { audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } } },

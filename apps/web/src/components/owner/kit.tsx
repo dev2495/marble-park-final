@@ -30,30 +30,10 @@ export function formatKpi(value: any, format?: string) {
   return num(value);
 }
 
-function CountUp({ value, format }: { value: any; format?: string }) {
-  const final = formatKpi(value, format);
-  const [shown, setShown] = useState(final);
-  const previous = useRef<number>(0);
-  useEffect(() => {
-    const target = Number(value);
-    if (format === 'text' || value == null || !Number.isFinite(target) || window.matchMedia('(prefers-reduced-motion: reduce)').matches) { setShown(final); return; }
-    const from = previous.current; const started = performance.now(); let frame = 0;
-    const step = (now: number) => {
-      const p = Math.min(1, (now - started) / 900); const eased = 1 - (1 - p) ** 3;
-      const current = from + (target - from) * eased;
-      setShown(p < 1 ? formatKpi(format === 'num' ? Math.round(current) : current, format) : final);
-      if (p < 1) frame = requestAnimationFrame(step); else previous.current = target;
-    };
-    frame = requestAnimationFrame(step);
-    return () => cancelAnimationFrame(frame);
-  }, [value, format, final]);
-  return <>{shown}</>;
-}
-
 export function KpiCard({ kpi, index = 0, small = false }: { kpi: any; index?: number; small?: boolean }) {
   const body = <>
     <div className="flex items-start justify-between gap-2"><p className="text-[13px] leading-4 text-[var(--ink-4)]">{kpi.label}</p>{kpi.href ? <ArrowUpRight className="h-4 w-4 shrink-0 text-[var(--ink-4)] opacity-60" aria-hidden="true" /> : null}</div>
-    <p className={`ox-num mt-2 truncate leading-tight text-[var(--ink)] ${small ? 'text-[22px]' : 'text-[clamp(24px,2.3vw,30px)]'}`}><CountUp value={kpi.value} format={kpi.format} /></p>
+    <p className={`ox-num mt-2 truncate leading-tight text-[var(--ink)] ${small ? 'text-[22px]' : 'text-[clamp(24px,2.3vw,30px)]'}`}>{formatKpi(kpi.value, kpi.format)}</p>
     <p className="mt-1.5 text-xs leading-4 text-[var(--ink-4)]">{kpi.delta != null ? <span className={`mr-1.5 font-semibold ${kpi.delta >= 0 ? 'text-[var(--ox-ok)]' : 'text-[var(--ox-bad)]'}`}>{kpi.delta >= 0 ? '▲' : '▼'} {Math.abs(kpi.delta * 100).toFixed(0)}%</span> : null}{kpi.sub}</p>
   </>;
   const cls = `ox-card ox-lift block min-w-0 ${small ? 'p-3.5' : 'min-h-[116px] p-4'} ${kpi.warn ? 'ring-1 ring-inset ring-[var(--ox-warn)]/45' : ''}`;

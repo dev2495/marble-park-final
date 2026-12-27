@@ -12,9 +12,10 @@ export type InventoryTruth = {
   missingCostQuantity: number;
 };
 
-export async function inventoryTruthByProduct(client: any, productIds: string[], locationId?: string | null) {
-  const ids = Array.from(new Set(productIds.filter(Boolean)));
-  if (!ids.length) return new Map<string, InventoryTruth>();
+/** Stock of the given items from their batches; null reads every item. */
+export async function inventoryTruthByProduct(client: any, productIds: string[] | null, locationId?: string | null) {
+  const ids = Array.from(new Set((productIds || []).filter(Boolean)));
+  if (productIds && !ids.length) return new Map<string, InventoryTruth>();
   const rows = await client.$queryRaw(Prisma.sql`
     SELECT lot."productId",
       COALESCE(SUM(lb."onHand"), 0)::double precision AS "onHand",
@@ -27,7 +28,7 @@ export async function inventoryTruthByProduct(client: any, productIds: string[],
       COALESCE(SUM(CASE WHEN lot."unitCost" <= 0 THEN lb."onHand" ELSE 0 END), 0)::double precision AS "missingCostQuantity"
     FROM "InventoryLotBalance" lb
     INNER JOIN "InventoryLot" lot ON lot."id" = lb."lotId" AND lot."status" = 'active'
-    WHERE lot."productId" IN (${Prisma.join(ids)})
+    WHERE ${productIds ? Prisma.sql`lot."productId" IN (${Prisma.join(ids)})` : Prisma.sql`TRUE`}
       AND (${locationId || null}::text IS NULL OR lb."locationId" = ${locationId || null})
     GROUP BY lot."productId"
   `);

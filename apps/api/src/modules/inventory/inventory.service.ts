@@ -267,11 +267,12 @@ export class InventoryService {
             COALESCE(SUM(lb."damaged"), 0)::double precision AS "damaged",
             COALESCE(SUM(lb."onHand" * lot."unitCost"), 0)::double precision AS "onHandValue",
             COALESCE(SUM(CASE WHEN lot."unitCost" <= 0 THEN lb."onHand" ELSE 0 END), 0)::double precision AS "missingCostQuantity",
-            ${effectiveLowThreshold(Prisma.sql`(SELECT pp."category" FROM "Product" pp WHERE pp."id" = policy."productId")`)} AS "lowStockThreshold",
+            ${effectiveLowThreshold(Prisma.sql`MAX(item."category")`)} AS "lowStockThreshold",
             CASE WHEN COUNT(lot."id") = 0 THEN NULL ELSE MAX(policy."criticalStockThreshold") END AS "criticalStockThreshold",
             MAX(policy."reorderPoint") AS "reorderPoint",
             COUNT(lot."id") > 0 AS "everStocked"
           FROM "InventoryBalance" policy
+          INNER JOIN "Product" item ON item."id" = policy."productId"
           LEFT JOIN "InventoryLot" lot ON lot."productId" = policy."productId" AND lot."status" = 'active'
           LEFT JOIN "InventoryLotBalance" lb ON lb."lotId" = lot."id"
             AND (${args.locationId || null}::text IS NULL OR lb."locationId" = ${args.locationId || null})

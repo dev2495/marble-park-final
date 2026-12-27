@@ -6,7 +6,7 @@ import { compactTileSize } from '@marble-park/pricing-contract/tile-size';
 import { brandedLabelQrDataUrl } from '../common/branded-label-qr';
 import { parseLabelCode } from '../common/label-code';
 import { tilePricingChoice } from '../common/tile-pricing-unit';
-import { nextDocumentNumber } from '../common/sequence';
+import { highestNumber, nextDocumentNumber } from '../common/sequence';
 import { withSerializableRetry } from '../common/serializable-retry';
 import { applyLotStockPostingTx, holdsAllFreeStock, syncExcludedLocationHoldsTx } from '../common/lot-stock-posting';
 import { fillBackordersForProductsTx, fillBackordersTx } from '../common/backorder-fill';
@@ -46,6 +46,13 @@ const withoutLines = (challan: any) => { if (!challan) return null; const { line
 
 /** A reason given now for a change that happens later, when someone approves it. */
 const keptReason = (reason: Reason) => ({ use: reason.use, reasonCodeId: reason.reasonCodeId, label: reason.label, note: reason.note, text: reason.text });
+
+/** SQL: an item that holds something now or has a batch, a place, a hold or an order line. */
+const HAS_STOCK_STORY = `balance."onHand" <> 0 OR balance."available" <> 0 OR balance."reserved" <> 0 OR balance."damaged" <> 0 OR balance."hold" <> 0
+  OR EXISTS (SELECT 1 FROM "InventoryLot" lot WHERE lot."productId" = balance."productId")
+  OR EXISTS (SELECT 1 FROM "StockBalanceByLocation" place WHERE place."productId" = balance."productId")
+  OR EXISTS (SELECT 1 FROM "Reservation" held WHERE held."productId" = balance."productId")
+  OR EXISTS (SELECT 1 FROM "SalesOrderLine" line WHERE line."productId" = balance."productId")`;
 
 @Injectable()
 export class OperationsService {
@@ -352,10 +359,7 @@ export class OperationsService {
       const limit = stoneLots.length ? await wastageLimit(tx) : 0;
       let overLimit = 0;
       const countNumber = await nextDocumentNumber(tx, 'stock_count', 'SC', new Date(), {
-        existingNumbers: async (prefixForYear) => (await tx.stockCountSession.findMany({
-          where: { countNumber: { startsWith: prefixForYear } },
-          select: { countNumber: true },
-        })).map((row: any) => row.countNumber),
+        existingNumbers: highestNumber(tx, 'StockCountSession', 'countNumber'),
       });
       const session = await tx.stockCountSession.create({
         data: {
@@ -815,9 +819,7 @@ export class OperationsService {
       const effectiveAt = input.effectiveAt ? new Date(input.effectiveAt) : new Date();
       if (Number.isNaN(effectiveAt.getTime())) throw new BadRequestException('Opening-stock effective date is invalid');
       const sessionNumber = await nextDocumentNumber(tx, 'opening_stock', 'OS', effectiveAt, {
-        existingNumbers: async (prefixForYear) => (await tx.openingStockSession.findMany({
-          where: { sessionNumber: { startsWith: prefixForYear } }, select: { sessionNumber: true },
-        })).map((row: any) => row.sessionNumber),
+        existingNumbers: highestNumber(tx, 'OpeningStockSession', 'sessionNumber'),
       });
       const session = await tx.openingStockSession.create({
         data: {
@@ -950,9 +952,7 @@ export class OperationsService {
       const destination = await this.resolveStockLocationTx(tx, input.destinationLocationId);
       if (source.id === destination.id) throw new BadRequestException('Transfer source and destination must be different');
       const transferNumber = await nextDocumentNumber(tx, 'stock_transfer', 'ST', new Date(), {
-        existingNumbers: async (prefixForYear) => (await tx.stockTransfer.findMany({
-          where: { transferNumber: { startsWith: prefixForYear } }, select: { transferNumber: true },
-        })).map((row: any) => row.transferNumber),
+        existingNumbers: highestNumber(tx, 'StockTransfer', 'transferNumber'),
       });
       const transfer = await tx.stockTransfer.create({
         data: { id: ulid(), transferNumber, status: input.submit ? 'submitted' : 'draft', sourceLocationId: source.id,
@@ -1080,7 +1080,7 @@ export class OperationsService {
       // The close describes stock at the end of the period, not at the moment of clicking.
       const effectiveAt = periodEnd;
       const closeNumber = existing?.closeNumber || await nextDocumentNumber(tx, 'inventory_close', periodType === 'year_end' ? 'YC' : 'MC', effectiveAt, {
-        existingNumbers: async (prefixForYear) => (await tx.inventoryPeriodClose.findMany({ where: { closeNumber: { startsWith: prefixForYear } }, select: { closeNumber: true } })).map((row: any) => row.closeNumber),
+        existingNumbers: highestNumber(tx, 'InventoryPeriodClose', 'closeNumber'),
       });
       const close = existing || await tx.inventoryPeriodClose.create({
         data: { id: ulid(), closeNumber, periodType, periodKey, status: 'review', effectiveAt, openedAt: new Date(), countSessionId: countSession.id,
@@ -1114,18 +1114,21 @@ export class OperationsService {
       // Stone is closed in sq ft beside the other goods, never added to them.
       let stoneBase = 0;
       let totalValue = 0;
+      const snapshots: any[] = [];
       for (const balance of balances) {
         const unitCost = Number(balance.lot?.unitCost || 0);
         const stockValue = Number(balance.onHand || 0) * unitCost;
         if (isAreaStock(balance.lot?.product)) stoneBase += Number(balance.onHand || 0);
         else totalQuantity += Number(balance.onHand || 0);
         totalValue += stockValue;
-        await tx.inventoryPeriodSnapshot.create({
-          data: { id: ulid(), inventoryPeriodCloseId: close.id, productId: balance.lot.productId, lotId: balance.lotId,
-            locationId: balance.locationId, onHand: balance.onHand, reserved: balance.reserved, damaged: balance.damaged,
-            hold: balance.hold, available: balance.available, unitCost, stockValue, metadata: {} },
+        snapshots.push({
+          id: ulid(), inventoryPeriodCloseId: close.id, productId: balance.lot.productId, lotId: balance.lotId,
+          locationId: balance.locationId, onHand: balance.onHand, reserved: balance.reserved, damaged: balance.damaged,
+          hold: balance.hold, available: balance.available, unitCost, stockValue, metadata: {},
         });
       }
+      // Saved 1,000 at a time: one by one, a full godown could run past the time a close is allowed.
+      for (let at = 0; at < snapshots.length; at += 1000) await tx.inventoryPeriodSnapshot.createMany({ data: snapshots.slice(at, at + 1000) });
       const countLines = await tx.stockCountLine.findMany({ where: { stockCountId: countSession.id }, select: { variance: true, varianceValue: true, product: { select: { baseUom: true } } } });
       const varianceValue = countLines.reduce((sum: number, line: any) => sum + Number(line.varianceValue || 0), 0);
       const varianceOf = (stone: boolean) => countLines.filter((line: any) => isAreaStock(line.product) === stone).reduce((sum: number, line: any) => sum + Number(line.variance || 0), 0);
@@ -1303,10 +1306,7 @@ export class OperationsService {
     const created = await saved(async (tx: any) => {
       const reason = await readReason(tx, 'customer_return', input.reason, { missing: 'Choose why the goods came back.' });
       const returnNumber = await nextDocumentNumber(tx, 'return', 'RT', new Date(), {
-        existingNumbers: async (prefixForYear) => (await tx.returnOrder.findMany({
-          where: { returnNumber: { startsWith: prefixForYear } },
-          select: { returnNumber: true },
-        })).map((row: any) => row.returnNumber),
+        existingNumbers: highestNumber(tx, 'ReturnOrder', 'returnNumber'),
       });
       const returnLocation = input.locationId
         ? await this.resolveStockLocationTx(tx, input.locationId)
@@ -1515,9 +1515,7 @@ export class OperationsService {
       }
       if (input.receive && refundAmount > 0) {
         const creditNoteNumber = await nextDocumentNumber(tx, 'credit_note', 'CN', new Date(), {
-          existingNumbers: async (prefixForYear) => (await tx.creditNote.findMany({
-            where: { creditNoteNumber: { startsWith: prefixForYear } }, select: { creditNoteNumber: true },
-          })).map((row: any) => row.creditNoteNumber),
+          existingNumbers: highestNumber(tx, 'CreditNote', 'creditNoteNumber'),
         });
         const creditNote = await tx.creditNote.create({
           data: {
@@ -1555,24 +1553,33 @@ export class OperationsService {
     return (await this.returnOrders({ take: 120 })).find((row: any) => row.id === created.id) || created;
   }
 
-  /** Every item is checked, 1,000 at a time; `take` only limits how many rows come back. */
+  /**
+   * Every item is checked; `take` only limits how many rows come back. The database first sets aside the
+   * items that hold nothing and never had a batch, a hold or an order line: every figure of theirs is zero,
+   * so they agree. The rest are compared 1,000 at a time.
+   */
   async stockReconciliation(args?: { productId?: string; take?: number }) {
     const take = Math.max(1, Math.min(5000, Number(args?.take) || 5000));
     const summary = { productsChecked: 0, ok: 0, warnings: 0, critical: 0, mismatched: 0 };
     const exceptions: any[] = []; const sample: any[] = [];
+    if (!args?.productId) {
+      const [{ count }] = await this.prisma.$queryRawUnsafe<Array<{ count: number }>>(`SELECT COUNT(*)::int AS count FROM "InventoryBalance" balance WHERE NOT (${HAS_STOCK_STORY})`);
+      summary.productsChecked = summary.ok = Number(count);
+    }
     let lastId = '';
     for (;;) {
+      const ids = args?.productId ? [] : (await this.prisma.$queryRawUnsafe<Array<{ id: string }>>(`SELECT balance."id" FROM "InventoryBalance" balance WHERE balance."id" COLLATE "C" > $1::text COLLATE "C" AND (${HAS_STOCK_STORY}) ORDER BY balance."id" COLLATE "C" LIMIT 1000`, lastId)).map((row) => row.id);
       const balances = await this.prisma.inventoryBalance.findMany({
-        where: args?.productId ? { productId: args.productId } : lastId ? { id: { gt: lastId } } : {},
-        include: { product: true }, orderBy: { id: 'asc' }, take: 1000,
+        where: args?.productId ? { productId: args.productId } : { id: { in: ids } },
+        include: { product: { select: { sku: true, name: true, category: true, brand: true, unit: true, baseUom: true, salesUom: true, purchaseUom: true, piecesPerPack: true } } }, orderBy: { id: 'asc' },
       } as any) as any[];
       for (const row of await this.reconcileBalances(balances)) {
         summary.productsChecked += 1;
         summary[row.status === 'ok' ? 'ok' : row.status === 'critical' ? 'critical' : 'warnings'] += 1;
         if (row.status !== 'ok') { summary.mismatched += 1; exceptions.push(row); } else if (sample.length < 50) sample.push(row);
       }
-      if (args?.productId || balances.length < 1000) break;
-      lastId = balances[balances.length - 1].id;
+      if (args?.productId || ids.length < 1000) break;
+      lastId = ids[ids.length - 1];
     }
     // Mismatches that stop work come first, so a long list is never cut before one of them.
     exceptions.sort((left, right) => Number(right.status === 'critical') - Number(left.status === 'critical'));
@@ -1994,7 +2001,7 @@ export class OperationsService {
       const jobIds = jobs.map((job: any) => job.id);
       const now = new Date();
       const runNumber = await nextDocumentNumber(tx, 'internal_label_print_run', 'LPR', now, {
-        existingNumbers: async (prefixForYear) => (await tx.internalLabelPrintRun.findMany({ where: { runNumber: { startsWith: prefixForYear } }, select: { runNumber: true } })).map((row: any) => row.runNumber),
+        existingNumbers: highestNumber(tx, 'InternalLabelPrintRun', 'runNumber'),
       });
       const run = await tx.internalLabelPrintRun.create({ data: {
         id: ulid(), runNumber, labelJobId: anchorJob.id, templateCode: template.code, templateVersion: template.version,
@@ -2430,9 +2437,7 @@ export class OperationsService {
     }
     const requestedAt = new Date();
     const jobNumber = await nextDocumentNumber(tx, 'internal_label', 'LB', requestedAt, {
-      existingNumbers: async (prefixForYear) => (await tx.internalLabelJob.findMany({
-        where: { jobNumber: { startsWith: prefixForYear } }, select: { jobNumber: true },
-      })).map((row: any) => row.jobNumber),
+      existingNumbers: highestNumber(tx, 'InternalLabelJob', 'jobNumber'),
     });
     const job = await tx.internalLabelJob.create({
       data: {

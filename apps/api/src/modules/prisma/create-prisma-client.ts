@@ -1,3 +1,4 @@
+import { Logger } from '@nestjs/common';
 import { PrismaPg } from '@prisma/adapter-pg';
 
 /**
@@ -20,14 +21,26 @@ function named(error: any) {
   return error;
 }
 
+const SLOW_QUERY_MS = Number(process.env.SLOW_QUERY_MS) || 1000;
+const slowLog = new Logger('SlowQuery');
+
+/** Notes a statement that took long, wait for a free connection included. Only its text: the values can hold customer details. */
+async function timed<T>(query: any, run: () => Promise<T>): Promise<T> {
+  const start = performance.now();
+  try { return await run(); } finally {
+    const ms = Math.round(performance.now() - start);
+    if (ms >= SLOW_QUERY_MS) slowLog.warn(`${ms} ms: ${String(query?.sql || '').replace(/\s+/g, ' ').replace(/\$\d+(,\$\d+)+/g, '$...').slice(0, 600)}`);
+  }
+}
+
 function tidyNumbers(connection: any) {
   const { queryRaw, executeRaw, startTransaction } = connection;
   connection.queryRaw = async (query: any) => {
-    const result = await queryRaw.call(connection, { ...query, args: query.args.map(tidy) });
+    const result = await timed<any>(query, () => queryRaw.call(connection, { ...query, args: query.args.map(tidy) }));
     return { ...result, rows: result.rows.map((row: unknown[]) => row.map(tidy)) };
   };
   connection.executeRaw = async (query: any) => {
-    try { return await executeRaw.call(connection, { ...query, args: query.args.map(tidy) }); } catch (error) { throw named(error); }
+    try { return await timed(query, () => executeRaw.call(connection, { ...query, args: query.args.map(tidy) })); } catch (error) { throw named(error); }
   };
   if (startTransaction) {
     connection.startTransaction = async (isolationLevel: any) => tidyNumbers(await startTransaction.call(connection, isolationLevel));
@@ -56,6 +69,10 @@ export function prismaAdapter(connectionString = process.env.DATABASE_URL): Pris
       max: Number(options.get('connection_limit')) || 10,
       connectionTimeoutMillis: 10_000,
       idleTimeoutMillis: 300_000,
+      // One stuck statement or forgotten transaction must not hold a connection, or its locks, for ever.
+      // The longest transaction here, a month close, is allowed 120 seconds.
+      statement_timeout: Number(process.env.DB_STATEMENT_TIMEOUT_MS) || 60_000,
+      idle_in_transaction_session_timeout: 150_000,
     },
     { schema: options.get('schema') || 'public' },
   );

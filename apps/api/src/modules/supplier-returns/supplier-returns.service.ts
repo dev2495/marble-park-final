@@ -4,7 +4,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { applyLotStockPostingTx, flagHeldTx, holdsAllFreeStock, syncExcludedLocationHoldsTx } from '../common/lot-stock-posting';
 import { fillBackordersForProductsTx } from '../common/backorder-fill';
 import { assertInventoryPeriodOpenTx } from '../common/stock-posting';
-import { nextDocumentNumber } from '../common/sequence';
+import { highestNumber, nextDocumentNumber } from '../common/sequence';
 import { withSerializableRetry } from '../common/serializable-retry';
 import { cleanShade } from '../common/shade';
 import { baseUnit, isAreaStock, sameUnitTotal } from '../common/stock-units';
@@ -229,7 +229,7 @@ export class SupplierReturnsService {
       const vendorName = vendor?.name || clean(input.vendorName, 120);
       if (!vendorName) throw new BadRequestException('Choose the supplier the goods go back to.');
       const returnNumber = await nextDocumentNumber(tx, 'supplier_return', 'SR', new Date(), {
-        existingNumbers: async (prefix) => (await tx.supplierReturn.findMany({ where: { returnNumber: { startsWith: prefix } }, select: { returnNumber: true } })).map((row: any) => row.returnNumber),
+        existingNumbers: highestNumber(tx, 'SupplierReturn', 'returnNumber'),
       });
       const id = ulid();
       const lines: any[] = []; const seen = new Set<string>();
@@ -407,7 +407,7 @@ export class SupplierReturnsService {
   private async receiptTx(tx: any, row: any, now: Date, actorUserId: string) {
     await assertInventoryPeriodOpenTx(tx, now);
     const grnNumber = await nextDocumentNumber(tx, 'goods_receipt', 'GRN', now, {
-      existingNumbers: async (prefix) => (await tx.goodsReceiptNote.findMany({ where: { grnNumber: { startsWith: prefix } }, select: { grnNumber: true } })).map((note: any) => note.grnNumber),
+      existingNumbers: highestNumber(tx, 'GoodsReceiptNote', 'grnNumber'),
     });
     return tx.goodsReceiptNote.create({ data: {
       id: ulid(), grnNumber, vendorId: row.vendorId, vendorName: row.vendorName, receivedDate: now, receivedBy: actorUserId, status: 'posted',

@@ -5,7 +5,7 @@ import { BadRequestException, ForbiddenException, Injectable, NotFoundException 
 import { findProducts, productWordsWhere } from '../common/product-search';
 import { PrismaService } from '../prisma/prisma.service';
 import { ulid } from 'ulid';
-import { nextDocumentNumber } from '../common/sequence';
+import { highestNumber, nextDocumentNumber } from '../common/sequence';
 import { StoredImageService } from '../assets/stored-image.service';
 import { applyLotStockPostingTx } from '../common/lot-stock-posting';
 import { fillBackordersTx } from '../common/backorder-fill';
@@ -1242,7 +1242,7 @@ export class ProductsService {
     }
     return this.prisma.$transaction(async (tx: any) => {
       const sampleNumber = await nextDocumentNumber(tx, 'display_sample', 'DS', new Date(), {
-        existingNumbers: async (prefixForYear) => (await tx.displaySample.findMany({ where: { sampleNumber: { startsWith: prefixForYear } }, select: { sampleNumber: true } })).map((row: any) => row.sampleNumber),
+        existingNumbers: highestNumber(tx, 'DisplaySample', 'sampleNumber'),
       });
       const sample = await tx.displaySample.create({ data: {
         id: ulid(), sampleNumber, productId: product.id, internalCode, locationId,

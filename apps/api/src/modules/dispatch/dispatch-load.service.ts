@@ -4,7 +4,7 @@ import { ulid } from 'ulid';
 import { refusesPartBox } from '@marble-park/pricing-contract/box-quantity';
 import { PrismaService } from '../prisma/prisma.service';
 import { NotificationsService } from '../notifications/notifications.service';
-import { nextDocumentNumber } from '../common/sequence';
+import { highestNumber, nextDocumentNumber } from '../common/sequence';
 import { applyLotStockPostingTx } from '../common/lot-stock-posting';
 import { isReservableLocation } from '../common/lot-allocation';
 import { sellingText } from '../common/backorder-fill';
@@ -133,7 +133,7 @@ export class DispatchLoadService {
       if (first) return { load: await this.describeTx(tx, first.id, { repeated: true }), notices: [] as any[] };
       const now = new Date();
       const loadNumber = await nextDocumentNumber(tx, 'dispatch_load', 'LD', now, {
-        existingNumbers: async (prefix) => (await tx.dispatchLoad.findMany({ where: { loadNumber: { startsWith: prefix } }, select: { loadNumber: true } })).map((row: any) => row.loadNumber),
+        existingNumbers: highestNumber(tx, 'DispatchLoad', 'loadNumber'),
       });
       const links = await linkMastersTx(tx, transport.load, { vehicle: input.saveVehicle === true, vehicleType: input.vehicleType }, actor.id);
       const row = await tx.dispatchLoad.create({ data: { id: ulid(), loadNumber, idempotencyKey, ...transport.load, ...links, metadata: { vehicleType: clean(input.vehicleType) || undefined }, createdBy: actor.id, updatedAt: now } });

@@ -1,3 +1,4 @@
+import { indiaCalendarDay } from '../common/india-day';
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { ulid } from 'ulid';
 import { PrismaService } from '../prisma/prisma.service';
@@ -17,7 +18,7 @@ function clean(input: unknown, max: number) {
 
 // Showroom days run on India time.
 function dayRange(day?: string) {
-  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
+  const today = indiaCalendarDay(new Date());
   const start = new Date(`${day && /^\d{4}-\d{2}-\d{2}$/.test(day) ? day : today}T00:00:00+05:30`);
   return { start, end: new Date(start.getTime() + 24 * 60 * 60 * 1000) };
 }

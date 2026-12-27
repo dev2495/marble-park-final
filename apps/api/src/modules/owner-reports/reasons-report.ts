@@ -1,3 +1,4 @@
+import { indiaCalendarDay } from '../common/india-day';
 import type { PrismaService } from '../prisma/prisma.service';
 import { REASON_GROUPS, REASON_USES, reasonUse } from '../reasons/reason-uses';
 
@@ -5,7 +6,7 @@ import { REASON_GROUPS, REASON_USES, reasonUse } from '../reasons/reason-uses';
 const CAP = 20000;
 const OTHER = 'other';
 const n = (value: unknown) => Number(value || 0) || 0;
-const day = (value: Date) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(value);
+const day = (value: Date) => indiaCalendarDay(value);
 const useLabel = (key: string) => reasonUse(key)?.label || key;
 
 /** How a record behind a reason is named, and where it opens. The key is the entityType saved with the reason. */

@@ -1,3 +1,4 @@
+import { indiaCalendarDay } from '../common/india-day';
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import type { SessionUser } from '../auth/session-context';
@@ -353,7 +354,7 @@ export class SearchService {
       where: this.tokenWhere(ctx.tokens, (t) => [{ name: ci(t) }, { city: ci(t) }, { note: ci(t) }], ctx.digits ? [{ mobile: { contains: ctx.digits } }] : []),
       take: FETCH, orderBy: { createdAt: 'desc' }, select: { id: true, name: true, mobile: true, city: true, status: true, createdAt: true },
     });
-    const istDay = (value: Date) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(value);
+    const istDay = (value: Date) => indiaCalendarDay(value);
     return this.finish('walkins', 'Walk-ins', rows.map((row) => ({
       id: row.id, kind: 'walkin', title: row.name, subtitle: join(maskedMobile(row.mobile), row.city), meta: join(day(row.createdAt), words(row.status)),
       href: `/dashboard/walk-ins?day=${istDay(new Date(row.createdAt))}`, rank: matchRank(ctx.query, [row.name]) + (ctx.digits && String(row.mobile).includes(ctx.digits) ? 50 : 0), when: row.createdAt.toISOString(),

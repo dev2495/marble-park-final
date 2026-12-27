@@ -496,9 +496,10 @@ export async function syncSalesOrderLinesForQuoteTx(tx: Tx, quoteId: string) {
         taxableValueInclusive: taxableValue,
         taxAmountInclusive: taxAmount,
         grossLineTotalInclusive: grossLineTotal,
-        costSnapshot: null,
-        costSnapshotSource: null,
-        costSnapshotAt: null,
+        // A cost written on the line stays through an edit, as long as it is still the same item.
+        costSnapshot: existing && existing.productId === productId ? existing.costSnapshot : null,
+        costSnapshotSource: existing && existing.productId === productId ? existing.costSnapshotSource : null,
+        costSnapshotAt: existing && existing.productId === productId ? existing.costSnapshotAt : null,
         lineTotal: grossLineTotal,
         status,
         isTileSpecial: isTileSelectionLine(line) && !productId,

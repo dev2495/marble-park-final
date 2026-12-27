@@ -2,7 +2,7 @@ import { BadRequestException, Injectable, NotFoundException, Logger } from '@nes
 import { bought, costReplacementsTx } from '../supplier-returns/supplier-return-stock';
 import { coverFromCancelledOrdersTx, hasCoverToMove, spareIncoming } from '../common/incoming-cover';
 import { ulid } from 'ulid';
-import { nextDocumentNumber } from '../common/sequence';
+import { highestNumber, nextDocumentNumber } from '../common/sequence';
 import { assertInventoryPeriodOpenTx, isTileSelectionLine, normalizeJsonLines, quoteLineKey } from '../common/stock-posting';
 import { applyLotStockPostingTx } from '../common/lot-stock-posting';
 import { fillBackordersTx, type BackorderFill } from '../common/backorder-fill';
@@ -2733,19 +2733,13 @@ export class ProcurementService {
 
   private async generatePoNumber() {
     return nextDocumentNumber(this.prisma as any, 'purchase_order', 'PO', new Date(), {
-      existingNumbers: async (prefixForYear) => (await (this.prisma as any).purchaseOrder.findMany({
-        where: { poNumber: { startsWith: prefixForYear } },
-        select: { poNumber: true },
-      })).map((row: any) => row.poNumber),
+      existingNumbers: highestNumber(this.prisma, 'PurchaseOrder', 'poNumber'),
     });
   }
 
   private async generateGrnNumber() {
     return nextDocumentNumber(this.prisma as any, 'goods_receipt', 'GRN', new Date(), {
-      existingNumbers: async (prefixForYear) => (await (this.prisma as any).goodsReceiptNote.findMany({
-        where: { grnNumber: { startsWith: prefixForYear } },
-        select: { grnNumber: true },
-      })).map((row: any) => row.grnNumber),
+      existingNumbers: highestNumber(this.prisma, 'GoodsReceiptNote', 'grnNumber'),
     });
   }
 
