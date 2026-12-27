@@ -115,7 +115,9 @@ function build({ order, settings }, requestUrl) {
         const known = enteredRate > 0 && String(line.costStatus || 'complete') !== 'missing';
         // Stone reaches this page in sq ft with its rate per sq ft, so nothing is converted again.
         const stone = isAreaStock(line.product);
-        const factor = stone ? 1 : Math.max(1, Number(line.rateUomFactor || 1));
+        // A tile bought by area: its rate is per sq ft or sq m, and its quantity stays in boxes or pieces.
+        const areaRate = !stone && ['SQFT', 'SQM'].includes(String(line.rateUom || '').toUpperCase()) ? (String(line.rateUom).toUpperCase() === 'SQM' ? 'sq m' : 'sq ft') : '';
+        const factor = stone || areaRate ? 1 : Math.max(1, Number(line.rateUomFactor || 1));
         const baseQuantity = Number(line.orderedQuantity || 0);
         const displayQuantity = factor > 1 && baseQuantity % factor === 0 ? baseQuantity / factor : baseQuantity;
         const displayUom = factor > 1 && baseQuantity % factor === 0 ? (line.rateUom || line.unit || 'PC') : (line.unit || 'PC');
@@ -126,7 +128,7 @@ function build({ order, settings }, requestUrl) {
           e(Text, { style: s.c2, hyphenationCallback: codeBreaks }, breakable(line.metadata?.internalCode || line.sku || '')),
           e(Text, { style: s.c3, hyphenationCallback: codeBreaks }, breakable([line.name, line.brand, line.finish].filter(Boolean).join(' · '))),
           e(Text, { style: s.c4 }, stone ? `${areaText(baseQuantity)} sq ft` : `${displayQuantity} ${displayUom}`),
-          e(Text, { style: s.c5 }, known ? `${money(displayRate)} / ${stone ? 'sq ft' : displayUom}` : 'Pending supplier rate'),
+          e(Text, { style: s.c5 }, known ? `${money(displayRate)} / ${stone ? 'sq ft' : areaRate || displayUom}` : 'Pending supplier rate'),
           e(Text, { style: s.c6 }, known ? money(lineValue) : 'Pending'),
         );
       }),

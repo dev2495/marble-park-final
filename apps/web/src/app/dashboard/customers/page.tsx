@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { gql } from '@/lib/gql';
 import { useMutation } from '@apollo/client/react';
+import { useDebouncedValue } from '@/hooks/use-debounced-value';
 import { useQuery } from '@/hooks/use-query';
 import { useLazyQuery } from '@/hooks/use-lazy-query';
 import { AlertTriangle, Building2, Mail, MapPin, Pencil, Phone, Plus } from 'lucide-react';
@@ -52,7 +53,8 @@ export default function CustomersPage() {
   const [savedNotice, setSavedNotice] = useState('');
   const [billingFor, setBillingFor] = useState<string | null>(null);
   const pageSize = 24;
-  const { data, loading, error, refetch } = useQuery(GET_CUSTOMERS, { variables: { search: search || undefined, skip: page * pageSize, take: pageSize + 1 }, fetchPolicy: 'cache-and-network' });
+  const serverSearch = useDebouncedValue(search.trim(), 300);
+  const { data, loading, error, refetch } = useQuery(GET_CUSTOMERS, { variables: { search: serverSearch || undefined, skip: page * pageSize, take: pageSize + 1 }, fetchPolicy: 'cache-and-network' });
   const [createCustomer, { loading: creating, error: createError }] = useMutation(CREATE_CUSTOMER);
   const [submitError, setSubmitError] = useState<Error | null>(null);
   const [probeDuplicates, { data: dupData }] = useLazyQuery(DUPLICATE_CANDIDATES, { fetchPolicy: 'network-only' });
@@ -135,7 +137,7 @@ export default function CustomersPage() {
 
       <section className="mp-card rounded-r5 p-5">
         <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
-          <Input aria-label="Search customers" value={search} onChange={(event) => { setSearch(event.target.value); setPage(0); }} placeholder="Search by customer, city, mobile..." className="h-[3.25rem] max-w-xl" />
+          <Input type="search" aria-label="Search customers" value={search} onChange={(event) => { setSearch(event.target.value); setPage(0); }} placeholder="Search by customer, city, mobile..." className="h-[3.25rem] max-w-xl" />
           <p className="text-sm font-bold text-[#52525b]">Page {page + 1} · {customers.length} visible customers</p>
         </div>
 

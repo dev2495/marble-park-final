@@ -45,6 +45,7 @@ import { ManualGrnDrawer } from "./_components/manual-grn-drawer";
 import { PoRegister } from "./_components/po-register";
 import { ReceiveDrawer } from "./_components/receive-drawer";
 import { exactRupees } from "@/lib/payment-reminder";
+import { rateUnitLabel, rateUnitsFor } from "@/lib/rate-units";
 
 const DATA = gql`
   query ProcurementSuite(
@@ -315,9 +316,10 @@ function ProcurementSuitePage() {
     skipPollAttempt: () => typeof document !== "undefined" && document.hidden,
   });
   const data = liveData ?? previousData;
+  const typedProduct = useDebouncedValue(productSearch.trim(), 250);
   const { data: searchData, error: searchError } = useQuery(SEARCH_PRODUCTS, {
-    variables: { query: productSearch },
-    skip: productSearch.trim().length < 2,
+    variables: { query: typedProduct },
+    skip: typedProduct.length < 2,
     fetchPolicy: "network-only",
   });
   const [createPo, createState] = useMutation(CREATE_PO);
@@ -902,7 +904,7 @@ function ProcurementSuitePage() {
                             className="w-24"
                             value={demandRateUoms[row.id] || row.product?.purchaseUom || row.product?.baseUom || row.unit || "PC"}
                             onValueChange={(value) => setDemandRateUoms({ ...demandRateUoms, [row.id]: value })}
-                            options={Array.from(new Set([row.product?.purchaseUom, row.product?.baseUom, row.unit].filter((uom) => uom && uom !== "SQFT100"))).map((uom: any) => ({ value: String(uom), label: uom === "SQFT" ? "sq ft" : String(uom) }))}
+                            options={rateUnitsFor(row.product, row.unit).map((uom) => ({ value: uom, label: rateUnitLabel(uom) }))}
                             placeholder="UOM"
                             searchPlaceholder="Find UOM"
                           />
@@ -1673,7 +1675,7 @@ function ListToolbar({
     <div className="flex flex-col flex-wrap gap-3 border-b border-[var(--line)] p-4 lg:flex-row lg:flex-wrap lg:items-center">
       <label className="relative min-w-[min(16rem,100%)] flex-1">
         <Search className="absolute left-3 top-3 h-4 w-4 text-[var(--ink-4)]" />
-        <Input
+        <Input type="search"
           className="pl-9"
           aria-label="Search this list"
           value={search}

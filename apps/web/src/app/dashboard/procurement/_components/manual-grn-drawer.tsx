@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { gql } from "@/lib/gql";
 import { useMutation } from "@apollo/client/react";
+import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { useQuery } from "@/hooks/use-query";
 import { PackagePlus, UserPlus } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -30,7 +31,8 @@ const SEARCH_PRODUCTS = gql`
 export function ManualGrnDrawer({ open, onClose, onPosted }: { open: boolean; onClose: () => void; onPosted: (grn: any) => void }) {
   const { data: refs } = useQuery(RECEIVE_REFS, { skip: !open, fetchPolicy: "cache-and-network" });
   const [search, setSearch] = useState("");
-  const { data: found } = useQuery(SEARCH_PRODUCTS, { variables: { query: search }, skip: search.trim().length < 2, fetchPolicy: "network-only" });
+  const typedSearch = useDebouncedValue(search.trim(), 250);
+  const { data: found } = useQuery(SEARCH_PRODUCTS, { variables: { query: typedSearch }, skip: typedSearch.length < 2, fetchPolicy: "network-only" });
   const [createGrn, grnState] = useMutation(MANUAL_GRN);
   const { run, isBusy } = useBusyAction();
   const [supplier, setSupplier] = useState("");

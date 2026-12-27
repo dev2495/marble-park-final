@@ -3,6 +3,7 @@ import './globals.css';
 import './kit.css';
 import './theme-status.css';
 import { Providers } from './providers';
+import { AskHost } from '@/components/ui/ask';
 
 export const metadata: Metadata = {
   // Server pages can export `metadata.title = 'Quotes'` and get
@@ -61,7 +62,7 @@ export default function RootLayout({
         <link rel="stylesheet" href={FONTS} />
       </head>
       <body className="font-sans antialiased">
-        <Providers>{children}</Providers>
+        <Providers>{children}<AskHost /></Providers>
       </body>
     </html>
   );

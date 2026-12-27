@@ -15,6 +15,8 @@ import { CustomerLink } from '@/components/customers/customer-link';
 import { StatusPill, type StatusTone } from '@/components/ui/status-pill';
 import { useBusyAction } from '@/hooks/use-busy-action';
 import { describeApolloError } from '@/lib/apollo-errors';
+import { tabKeys } from '@/lib/tab-keys';
+import { useDocumentTitle } from '@/hooks/use-document-title';
 import { CANCEL_ROLES, CancelOrderDialog } from '../_components/cancel-order-dialog';
 import { DispatchTab } from '../_components/dispatch-tab';
 import { HistoryTab } from '../_components/history-tab';
@@ -92,6 +94,8 @@ export default function OrderPage() {
       setActionError(describeApolloError(failure, 'ReserveForOrder').message);
     }
   });
+
+  useDocumentTitle(detail?.order?.orderNumber ? `Order ${detail.order.orderNumber}` : null);
 
   if (error && !data && isAccessRefused(error)) return <NoAccessState area="this order" pageTitle="Order" />;
   if (!detail) {
@@ -230,7 +234,7 @@ export default function OrderPage() {
       </section>
 
       <section aria-label="Order details" className="stack-4">
-        <div className="flex gap-1 overflow-x-auto border-b border-[var(--line)]" role="tablist" aria-label="Order details">
+        <div className="flex gap-1 overflow-x-auto border-b border-[var(--line)]" role="tablist" onKeyDown={tabKeys} aria-label="Order details">
           {TABS.map(([key, label]) => <button key={key} id={`order-tab-${key}`} role="tab" type="button" aria-selected={tab === key} aria-controls={`order-panel-${key}`} onClick={() => chooseTab(key)} className={`min-h-11 shrink-0 border-b-2 px-4 py-2 text-sm font-bold transition ${tab === key ? 'border-[var(--brand-700)] text-[var(--brand-700)]' : 'border-transparent text-[var(--ink-4)] hover:text-[var(--ink)]'}`}>{label}{key === 'money' && order.paymentMode === 'cash' && Number(order.due) > 0 ? <span className="ml-1.5 rounded-full bg-[var(--danger-bg)] px-2 py-0.5 text-xs font-black tabular-nums text-[var(--danger-fg)]">{money(order.due)} due</span> : null}</button>)}
         </div>
         <div role="tabpanel" id={`order-panel-${tab}`} aria-labelledby={`order-tab-${tab}`}>

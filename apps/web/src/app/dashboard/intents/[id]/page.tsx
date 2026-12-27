@@ -3,6 +3,7 @@
 import { ProductChoice } from "@/components/product-choice";
 import { gql } from "@/lib/gql";
 import { useApolloClient, useMutation } from "@apollo/client/react";
+import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { useQuery } from "@/hooks/use-query";
 import { isStone } from "@/lib/stone";
 import { useParams, useRouter } from "next/navigation";
@@ -37,6 +38,7 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { Skeleton } from "@/components/ui/skeleton";
 import { StatusPill } from "@/components/ui/status-pill";
 import { ReasonPicker } from "@/components/reasons/reason-picker";
+import { useDocumentTitle } from '@/hooks/use-document-title';
 
 const INTENT = gql`
   query Intent($id: ID!) {
@@ -226,6 +228,7 @@ export default function IntentDetailPage() {
     skip: !id,
   });
   const intent = data?.intent;
+  useDocumentTitle(intent?.customer?.name ? `Selection: ${intent.customer.name}` : null);
 
   const [me, setMe] = useState<any>(null);
   useEffect(() => {
@@ -343,9 +346,10 @@ export default function IntentDetailPage() {
   const [scanPayload, setScanPayload] = useState("");
   const [scanResult, setScanResult] = useState<any>(null);
   const [scanLabel, scanState] = useMutation(SCAN_LABEL);
+  const typedTerm = useDebouncedValue(searchTerm.trim(), 250);
   const { data: searchData, loading: searching } = useQuery(PRODUCT_SEARCH, {
-    variables: { query: searchTerm },
-    skip: searchTerm.trim().length < 2,
+    variables: { query: typedTerm },
+    skip: typedTerm.length < 2,
   });
   const products = searchData?.globalSearch?.products || [];
 
@@ -517,7 +521,6 @@ export default function IntentDetailPage() {
     products.forEach(addFromProduct);
     setScanMessage(`${products.length} selected item${products.length === 1 ? "" : "s"} added. Save or submit to persist the intent.`);
     setScanResult(null);
-    setScanOpen(false);
   };
 
   const saveDraft = () => {
@@ -728,7 +731,7 @@ export default function IntentDetailPage() {
             <span className="text-[var(--ink-4)]">The same code can be added to each room with its own quantity.</span>
           </div>
           {roomNotice ? <div role="status" className="mt-2 rounded-r4 bg-amber-50 p-2.5 text-xs font-semibold text-amber-900">{roomNotice}</div> : null}
-          {scanOpen ? <div className="mt-3 rounded-r4 border border-emerald-200 bg-emerald-50 p-3"><PhysicalQrScanner compact busy={scanState.loading} onDetected={addFromScan}/></div> : null}
+          {scanOpen ? <div className="mt-3 rounded-r4 border border-emerald-200 bg-emerald-50 p-3"><PhysicalQrScanner compact continuous paused={Boolean(scanResult)} busy={scanState.loading} onDetected={addFromScan}/></div> : null}
           {scanResult ? <div className="mt-3"><ScanProductSelector result={scanResult} busy={scanState.loading} existingProductIds={rows.filter((row) => sameRoom(row.area, targetRoom)).map((row) => row.productId || "")} primaryLabel="Add selected to intent" onPrimary={addScannedProducts} onDismiss={() => setScanResult(null)}/></div> : null}
           {scanMessage ? <div role="status" className={`mt-3 flex items-center gap-2 rounded-r4 p-3 text-xs font-semibold ${scanMessage.startsWith("Scan blocked") ? "bg-red-50 text-red-800" : "bg-emerald-50 text-emerald-800"}`}>{scanMessage.startsWith("Scan blocked") ? <XCircle className="h-4 w-4" /> : <CheckCircle2 className="h-4 w-4" />}{scanMessage}</div> : null}
           {scanState.error ? <div className="mt-3"><QueryErrorBanner error={scanState.error}/></div> : null}

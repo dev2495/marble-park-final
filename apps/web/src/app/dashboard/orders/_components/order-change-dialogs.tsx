@@ -95,7 +95,7 @@ export function MoveStockDialog({ open, line, order, onChanged, notify, onClose 
     >
       <div className="stack-3">
         <Field label="Order waiting for this item" htmlFor="move-search">
-          <Input id="move-search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search order number or customer" />
+          <Input type="search" id="move-search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search order number or customer" />
         </Field>
         <ul className="max-h-48 stack-1 overflow-y-auto" role="listbox" aria-label="Orders waiting for this item">
           {targets.map((row) => (

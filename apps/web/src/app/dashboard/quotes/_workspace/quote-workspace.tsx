@@ -94,7 +94,7 @@ const QUOTE = gql`
 const PRESET_CUSTOMER = gql`query QuoteWorkspaceCustomer($id: ID!) { customer(id: $id) { id name email mobile siteAddress city tags } }`;
 const PRODUCTS_BY_IDS = gql`query QuoteWorkspaceProducts($ids: [ID!]!) { productsByIds(ids: $ids) { id sku internalCode name category brand finish dimensions unit baseUom purchaseUom salesUom piecesPerPack coveragePerPack defaultMrpInclusive defaultNrpInclusive floorPriceInclusive priceRateBasis priceUom mrpSource media } }`;
 const DISCOUNT_LIMIT = gql`query QuoteDiscountLimit { discountApprovalLimit }`;
-const SEARCH = gql`query QuoteWorkspaceSearch($query: String!) { globalSearch(query: $query) { products } }`;
+const SEARCH = gql`query QuoteWorkspaceSearch($query: String!, $quoteType: String) { globalSearch(query: $query, quoteType: $quoteType) { products } }`;
 const FULFILLMENT = gql`query QuoteWorkspaceFulfillment($quoteId: ID!) { quoteFulfillment(quoteId: $quoteId) }`;
 const SCAN_LABEL = gql`mutation QuoteWorkspaceScan($labelCode: String!, $input: InternalLabelScanInput) { scanInternalLabel(labelCode: $labelCode, input: $input) }`;
 const OPEN_QUOTES = gql`query QuoteWorkspaceOpenQuotes($customerId: ID!) { customerOpenQuotes(customerId: $customerId) }`;
@@ -511,10 +511,15 @@ export function QuoteWorkspace({ quoteId }: { quoteId?: string }) {
   // ---------- search ----------
   const [debounced, setDebounced] = useState('');
   useEffect(() => { const timer = window.setTimeout(() => setDebounced(search.trim()), 180); return () => window.clearTimeout(timer); }, [search]);
-  const searchQuery = useQuery(SEARCH, { variables: { query: debounced }, skip: debounced.length < 2 });
-  const results = useMemo(() => (searchQuery.data?.globalSearch?.products || []).filter((product: any) => activeLines.length === 0 && !quoteTypeLocked.current && isNew ? true : quoteTypeForProduct(product) === quoteType), [activeLines.length, isNew, quoteType, searchQuery.data?.globalSearch?.products]);
+  // The first item may be of either kind and decides the quote type. After that only items of that type are searched.
+  const eitherType = activeLines.length === 0 && !quoteTypeLocked.current && isNew;
+  const searchQuery = useQuery(SEARCH, { variables: { query: debounced, quoteType: eitherType ? undefined : quoteType }, skip: debounced.length < 2 });
+  const results = useMemo(() => (searchQuery.data?.globalSearch?.products || []).filter((product: any) => eitherType || quoteTypeForProduct(product) === quoteType), [eitherType, quoteType, searchQuery.data?.globalSearch?.products]);
   const moreMatches = (searchQuery.data?.globalSearch?.products || []).length >= 20; // the search stops at 20
-  const otherFamilyOnly = debounced.length >= 2 && !searchQuery.loading && (searchQuery.data?.globalSearch?.products || []).length > 0 && results.length === 0;
+  // Nothing of this type: look once more without it, to say that the item belongs on the other kind of quote.
+  const nothingHere = !eitherType && debounced.length >= 2 && !searchQuery.loading && Boolean(searchQuery.data) && results.length === 0;
+  const elsewhere = useQuery(SEARCH, { variables: { query: debounced }, skip: !nothingHere });
+  const otherFamilyOnly = nothingHere && (elsewhere.data?.globalSearch?.products || []).length > 0;
   // One-off items on this quote: what is left, and lines that ask for more (the quote may still be saved).
   const oneOffStock = useOneOffStock(activeLines.map((line) => line.productId));
   const oneOffShort = useMemo(() => oneOffShortages(activeLines, oneOffStock.byId), [activeLines, oneOffStock.byId]);
@@ -627,7 +632,6 @@ export function QuoteWorkspace({ quoteId }: { quoteId?: string }) {
     const added = products.filter((product) => addProduct(product)).length;
     notify(added ? `${added} scanned item${added === 1 ? '' : 's'} added to ${targetArea}.` : 'Those items belong to the other quote type. Nothing was added.');
     setScanResult(null);
-    setScanOpen(false);
   };
 
   // ---------- saving ----------
@@ -999,7 +1003,7 @@ export function QuoteWorkspace({ quoteId }: { quoteId?: string }) {
               {resultsOpen && search.trim().length >= 2 ? (
                 <div className="absolute left-3 right-3 top-full z-30 mt-1 max-h-[22rem] overflow-y-auto rounded-lg border border-[var(--line-strong)] bg-[var(--surface)] shadow-lg-soft" role="listbox">
                   {searchQuery.loading && !results.length ? <p className="flex items-center gap-2 px-3 py-3 text-xs text-[var(--ink-4)]"><Loader2 className="h-3.5 w-3.5 animate-spin" />Searching…</p> : null}
-                  {otherFamilyOnly ? <p className="px-3 py-3 text-xs font-medium text-[var(--warning)]">{moreMatches ? 'The first 20 matches are all' : 'Matches exist only'} in the {quoteType === 'tile' ? 'CP & Sanitary' : 'Tile & Chemical'} family. {moreMatches ? 'Add the finish, size or code to find others.' : 'Start that quote type to use them.'}</p> : null}
+                  {otherFamilyOnly ? <p className="px-3 py-3 text-xs font-medium text-[var(--warning)]">Matches exist only in the {quoteType === 'tile' ? 'CP & Sanitary' : 'Tile & Chemical'} family. Start that quote type to use them.</p> : null}
                   {results.map((product: any, index: number) => {
                     const onQuote = activeLines.filter((line) => line.productId === product.id).map((line) => line.area);
                     return (
@@ -1017,7 +1021,7 @@ export function QuoteWorkspace({ quoteId }: { quoteId?: string }) {
                   </button>
                 </div>
               ) : null}
-              {scanOpen ? <div className="mt-2 rounded-lg border border-[var(--line)] bg-[var(--surface-2)] p-2"><PhysicalQrScanner compact busy={scanState.loading} onDetected={scanToQuote} /></div> : null}
+              {scanOpen ? <div className="mt-2 rounded-lg border border-[var(--line)] bg-[var(--surface-2)] p-2"><PhysicalQrScanner compact continuous paused={Boolean(scanResult)} busy={scanState.loading} onDetected={scanToQuote} /></div> : null}
               {oneOffShort.length ? <div className="mt-2"><OneOffShortageNote shortages={oneOffShort} saving="quote" /></div> : null}
               {scanResult ? <div className="mt-2"><ScanProductSelector result={scanResult} busy={scanState.loading} existingProductIds={activeLines.filter((line) => line.area === targetArea).map((line) => line.productId)} primaryLabel={`Add to ${targetArea}`} onPrimary={addScanned} onDismiss={() => setScanResult(null)} /></div> : null}
             </div>

@@ -15,6 +15,7 @@ import { QueryErrorBanner } from '@/components/query-state';
 import { StockControlWorkspace } from '@/components/inventory/stock-control-workspace';
 import { OpeningStockExcel } from './opening-stock-excel';
 import { ReasonPicker } from '@/components/reasons/reason-picker';
+import { ask } from '@/components/ui/ask';
 
 const DATA = gql`query OpeningStockDesk($search: String, $recordId: String) {
   products(search: $search, take: 80) { id sku internalCode name category brand finish dimensions baseUom salesUom piecesPerPack }
@@ -278,7 +279,7 @@ export default function OpeningStockPage() {
           <div className="mp-panel overflow-hidden">
             <div className="flex flex-col justify-between gap-2 border-b border-[var(--line)] p-4 sm:flex-row sm:items-center">
               <div><p className="text-[11px] font-black uppercase tracking-[0.16em] text-[var(--brand-700)]">Step 3 · Check and submit</p><h2 className="mt-1 text-lg font-black text-[var(--ink)]">{lines.length} items · {totalText}</h2></div>
-              {lines.length ? <Button type="button" variant="ghost" size="sm" onClick={() => { if (window.confirm(`Remove all ${lines.length} items from this batch?`)) setLines([]); }}><Trash2 className="mr-1.5 h-4 w-4" />Clear batch</Button> : null}
+              {lines.length ? <Button type="button" variant="ghost" size="sm" onClick={async () => { if (await ask({ title: `Remove all ${lines.length} items from this batch?`, confirmLabel: 'Remove all', tone: 'danger' })) setLines([]); }}><Trash2 className="mr-1.5 h-4 w-4" />Clear batch</Button> : null}
             </div>
             {lines.length ? (
               <div className="max-h-[32rem] overflow-auto">

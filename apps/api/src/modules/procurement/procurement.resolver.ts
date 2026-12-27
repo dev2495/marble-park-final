@@ -1,7 +1,7 @@
 import { BadRequestException } from '@nestjs/common';
 import { Args, Context, Field, ID, InputType, Int, Mutation, Query, Resolver } from '@nestjs/graphql';
 import { GraphQLJSON } from 'graphql-scalars';
-import { GraphqlRequestContext, requireAnyPermission, requirePermission, requireRoles, requireSession, requireRolesOrPermission } from '../auth/session-context';
+import { GraphqlRequestContext, requireAnyPermission, requirePermission, requireRoles, requireRolesOrPermission } from '../auth/session-context';
 import { PrismaService } from '../prisma/prisma.service';
 import { ProcurementService } from './procurement.service';
 import { assertNoCostInput, inventoryCostView, purchaseDemandView, procurementCostView as procurementView } from '../common/cost-visibility';

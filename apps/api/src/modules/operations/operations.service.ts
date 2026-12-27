@@ -603,8 +603,9 @@ export class OperationsService {
     }, { isolationLevel: 'Serializable', timeout: 20000 });
   }
 
-  async inventoryLots(args?: { productId?: string; locationId?: string; status?: string; search?: string; take?: number }) {
+  async inventoryLots(args?: { productId?: string; locationId?: string; status?: string; search?: string; take?: number; lotIds?: string[] }) {
     const where: any = {};
+    if (args?.lotIds) where.id = { in: args.lotIds.slice(0, 500) };
     if (args?.productId) where.productId = args.productId;
     if (args?.status && args.status !== 'all') where.status = args.status;
     const search = String(args?.search || '').trim().slice(0, 200);

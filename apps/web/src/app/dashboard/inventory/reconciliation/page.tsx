@@ -105,7 +105,7 @@ export default function StockReconciliationPage() {
           </span>
         </div>
         <div className="grid gap-2 border-b border-[var(--line)] bg-[var(--bg-soft)] p-3 sm:grid-cols-[minmax(16rem,1fr)_11rem_auto]">
-          <label className="flex h-10 items-center rounded-md border border-[var(--line)] bg-[var(--surface)] px-3"><Search className="mr-2 h-4 w-4 text-[var(--ink-4)]"/><input aria-label="Search SKU, product or issue" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search SKU, product or issue" className="w-full bg-transparent text-sm outline-hidden"/></label>
+          <label className="flex h-10 items-center rounded-md border border-[var(--line)] bg-[var(--surface)] px-3"><Search className="mr-2 h-4 w-4 text-[var(--ink-4)]"/><input type="search" aria-label="Search SKU, product or issue" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search SKU, product or issue" className="w-full bg-transparent text-sm outline-hidden"/></label>
           <select aria-label="Show matched or mismatched items" value={status} onChange={(event) => setStatus(event.target.value)} className="h-10 rounded-md border border-[var(--line)] bg-[var(--surface)] px-3 text-sm font-semibold"><option value="all">All statuses</option><option value="critical">Critical</option><option value="warning">Warning</option><option value="ok">OK</option></select>
           {(search || status !== 'all') ? <Button type="button" variant="outline" onClick={() => { setSearch(''); setStatus('all'); }}>Clear filters</Button> : <span className="hidden sm:block"/>}
         </div>

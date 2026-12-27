@@ -267,9 +267,10 @@ export class OperationsResolver {
     @Args('status', { nullable: true }) status?: string,
     @Args('search', { nullable: true }) search?: string,
     @Args('take', { type: () => Int, nullable: true }) take?: number,
+    @Args('lotIds', { type: () => [String], nullable: true, description: 'Only these batches, at most 500.' }) lotIds?: string[],
   ) {
     const user = await requirePermission(this.prisma, ctx, 'inventory.manage');
-    return inventoryCostView(await this.operations.inventoryLots({ productId, locationId, status, search, take }), user);
+    return inventoryCostView(await this.operations.inventoryLots({ productId, locationId, status, search, take, lotIds }), user);
   }
 
   @Mutation(() => GraphQLJSON)

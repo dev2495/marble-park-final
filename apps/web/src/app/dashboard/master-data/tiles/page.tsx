@@ -1111,7 +1111,7 @@ export default function TileWorkspacePage() {
           <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-[minmax(18rem,1fr)_auto_auto_auto_auto] [&>*]:min-w-0 sm:[&>label]:col-span-2 xl:[&>label]:col-span-1">
             <label className="relative">
               <Search className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-[var(--ink-4)]" />
-              <Input
+              <Input type="search"
                 className="pl-9"
                 value={designSearch}
                 onChange={(e) => {
@@ -1207,7 +1207,7 @@ export default function TileWorkspacePage() {
         <div className="grid gap-3 rounded-md border border-[var(--line)] bg-[var(--surface)] p-3 md:grid-cols-[1fr_auto_auto]">
           <label className="relative">
             <Search className="absolute left-3 top-3 h-4 w-4 text-[var(--ink-4)]" />
-            <Input
+            <Input type="search"
               className="pl-9"
               value={variantSearch}
               onChange={(e) => {

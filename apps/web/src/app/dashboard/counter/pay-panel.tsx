@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ModeButtons } from '@/components/cash-orders/payment-fields';
 import { Button } from '@/components/ui/button';
 import { Field } from '@/components/ui/field';
@@ -23,6 +23,11 @@ export function PayPanel({ buyer, onBuyer, known, looking, noGst, onNoGst, goods
   const [more, setMore] = useState(false);
   const amounts = paidAmounts(rows, total);
   const set = (index: number, patch: Partial<Paid>) => onRows(rows.map((row, at) => (at === index ? { ...row, ...patch } : row)));
+  const [given, setGiven] = useState('');
+  // The next sale starts with an empty box.
+  useEffect(() => { if (!total) setGiven(''); }, [total]);
+  const cashAt = rows.findIndex((row) => row.mode === 'cash');
+  const cashDue = cashAt < 0 ? 0 : amounts[cashAt];
   const rare = more || rows.some((row) => RARE.includes(row.mode));
   const noCheque = !mobileKey(buyer.mobile);
   const without = [...notMine, ...(rare ? [] : RARE), ...(noCheque ? ['cheque'] : [])];
@@ -44,7 +49,7 @@ export function PayPanel({ buyer, onBuyer, known, looking, noGst, onNoGst, goods
 
       <div className="stack-3">
         <Field label="Customer mobile" hint={typedMobile ? undefined : 'Leave empty for a walk-in.'} error={typedMobile && buyer.mobile.replace(/\D/g, '').length >= 10 && !mobileKey(buyer.mobile) ? 'Check the number. It needs 10 digits.' : undefined}>
-          <Input value={buyer.mobile} onChange={(event) => onBuyer({ ...buyer, mobile: event.target.value })} inputMode="tel" autoComplete="off" maxLength={20} className="h-11 tabular-nums" />
+          <Input id="counter-mobile" value={buyer.mobile} onChange={(event) => onBuyer({ ...buyer, mobile: event.target.value })} inputMode="tel" autoComplete="off" maxLength={20} className="h-11 tabular-nums" />
         </Field>
         {looking ? <p role="status" className="text-sm text-[var(--ink-4)]">Looking up the number…</p> : null}
         {known ? <p className="text-sm font-medium text-[var(--ink-2)]"><Link href={`/dashboard/customers/${known.id}`} target="_blank" className="font-semibold text-[var(--brand-700)] underline-offset-4 hover:underline">{known.name}</Link>{known.city ? `, ${known.city}` : ''}</p> : null}
@@ -64,11 +69,33 @@ export function PayPanel({ buyer, onBuyer, known, looking, noGst, onNoGst, goods
           </div>
         );
       })}
+      {cashDue > 0 ? <CashGiven due={cashDue} given={given} onGiven={setGiven} /> : null}
       {rare && noCheque ? <p className="text-sm text-[var(--ink-3)]">{CHEQUE_NEEDS_MOBILE}</p> : null}
       <div className="flex flex-wrap gap-x-5">
         <Button type="button" variant="link" className="h-11 px-0" onClick={() => onRows(rows.length > 1 ? [{ ...rows[0], amount: '' }] : [rows[0], { mode: rows[0].mode === 'upi' ? (notMine.includes('cash') ? 'card' : 'cash') : 'upi', amount: '', reference: '' }])}>{rows.length > 1 ? 'Paid in one way' : 'Paid in two ways'}</Button>
         {rare ? null : <Button type="button" variant="link" className="h-11 px-0" onClick={() => setMore(true)}>Cheque or bank</Button>}
       </div>
     </fieldset>
+  );
+}
+
+/** Notes a customer would hand over for this amount: the next ₹100, ₹500 and ₹2,000 (four ₹500 notes). */
+export function likelyNotes(due: number): number[] {
+  return Array.from(new Set([100, 500, 2000].map((note) => Math.ceil(due / note) * note))).filter((value) => value > due);
+}
+
+/** Works out the change. It is only a help on the screen: the sale saves the amount due, not the notes given. */
+function CashGiven({ due, given, onGiven }: { due: number; given: string; onGiven: (next: string) => void }) {
+  const back = Math.round((Number(given || 0) - due) * 100) / 100;
+  return (
+    <div className="stack-2 rounded-lg bg-[var(--bg-soft)] p-3">
+      <Field label="Cash given (₹)" hint="To work out the change. It is not saved.">
+        <Input id="counter-cash-given" value={given} onChange={(event) => onGiven(event.target.value.replace(/[^\d.]/g, ''))} inputMode="decimal" autoComplete="off" className="h-11 text-lg font-semibold tabular-nums" />
+      </Field>
+      <div role="group" aria-label="Common amounts" className="flex flex-wrap gap-2">
+        {likelyNotes(due).map((value) => <Button key={value} type="button" variant="outline" className="h-11 tabular-nums" onClick={() => onGiven(String(value))}>{exactRupees(value)}</Button>)}
+      </div>
+      {given ? <p role="status" className="flex items-baseline justify-between gap-3 text-sm text-[var(--ink-2)]">{back >= 0 ? 'Give back' : 'Still short'} <b className={cn('text-xl tabular-nums', back >= 0 ? 'text-[var(--ink)]' : 'text-[var(--danger-fg)]')}>{exactRupees(Math.abs(back))}</b></p> : null}
+    </div>
   );
 }

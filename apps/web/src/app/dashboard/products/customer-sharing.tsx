@@ -10,6 +10,7 @@ import { useLazyQuery } from '@/hooks/use-lazy-query';
 import { Check, Copy, ExternalLink, Eye, Link2, Loader2, MessageCircle, Plus, QrCode, ScanLine, Send, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { ask } from '@/components/ui/ask';
 
 const CUSTOMER_LINK = gql`query ProductCustomerLink($productId: ID!) { productCustomerLink(productId: $productId) }`;
 const CREATE_SHARE = gql`mutation CreateCatalogueShare($input: CatalogueShareInput!) { createCatalogueShare(input: $input) }`;
@@ -39,7 +40,7 @@ function useCopy() {
       setCopied(key);
       window.setTimeout(() => setCopied((current) => (current === key ? '' : current)), 2000);
     } catch {
-      window.prompt('Copy this link', text);
+      await ask({ title: 'Copy this link', description: text, confirmLabel: 'Done', cancelLabel: 'Close' });
     }
   }
   return { copied, copy };
@@ -264,7 +265,7 @@ export function CustomerLinksModal({ onClose }: { onClose: () => void }) {
                 <div className="mt-2 flex flex-wrap gap-2">
                   <Button type="button" variant="outline" size="sm" onClick={() => copy(share.id, url)}>{copied === share.id ? <Check className="mr-1.5 h-4 w-4" /> : <Copy className="mr-1.5 h-4 w-4" />}{copied === share.id ? 'Copied' : 'Copy'}</Button>
                   <Button asChild variant="outline" size="sm"><a href={whatsappShare(`${share.title}\n${url}`)} target="_blank" rel="noreferrer"><MessageCircle className="mr-1.5 h-4 w-4" />WhatsApp</a></Button>
-                  <Button type="button" variant="ghost" size="sm" disabled={revoking} onClick={async () => { if (window.confirm(`Stop “${share.title}”? Customers opening it will see that it has expired.`)) { await revoke({ variables: { id: share.id } }).catch(() => null); refetch(); } }}>Stop link</Button>
+                  <Button type="button" variant="ghost" size="sm" disabled={revoking} onClick={async () => { if (await ask({ title: `Stop “${share.title}”?`, description: 'Customers opening it will see that it has expired.', confirmLabel: 'Stop link', tone: 'danger' })) { await revoke({ variables: { id: share.id } }).catch(() => null); refetch(); } }}>Stop link</Button>
                 </div>
               ) : null}
             </li>

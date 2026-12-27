@@ -17,6 +17,7 @@ import { useUnsavedChanges } from "@/hooks/use-unsaved-changes";
 import { useBusyAction } from "@/hooks/use-busy-action";
 import { Skeleton } from "@/components/ui/skeleton";
 import { exactRupees } from "@/lib/payment-reminder";
+import { rateUnitLabel, rateUnitsFor } from "@/lib/rate-units";
 
 const DATA = gql`
   query PurchaseOrderCostReadiness($search: String, $skip: Int) {
@@ -142,7 +143,7 @@ export default function PurchaseOrderCostReadinessPage() {
           <div className="border-b border-[var(--line)] p-4">
             <label className="relative block">
               <Search className="absolute left-3 top-3 h-4 w-4 text-[var(--ink-4)]" />
-              <Input className="pl-9" aria-label="Search cost-pending purchase orders" value={search} onChange={(event) => { setSearch(event.target.value); setPage(0); }} placeholder="Search PO, supplier, SKU or item" />
+              <Input type="search" className="pl-9" aria-label="Search cost-pending purchase orders" value={search} onChange={(event) => { setSearch(event.target.value); setPage(0); }} placeholder="Search PO, supplier, SKU or item" />
             </label>
           </div>
           <div className="divide-y divide-[var(--line)]">
@@ -174,11 +175,11 @@ export default function PurchaseOrderCostReadinessPage() {
               <div className="mt-4 flex gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950"><Clock3 className="mt-0.5 h-5 w-5 shrink-0" /><p><b>Quantity is already safe.</b> Enter only the supplier rates available today. Received rows will update their GRN, lot and previously empty invoice cost snapshots through an audited, zero-quantity cost-finalization event.</p></div>
               <div className="mt-4 stack-3">
                 {(selected.missingLines || []).map((line: any) => {
-                  const uoms = Array.from(new Set([line.product?.purchaseUom, line.product?.baseUom, line.rateUom, line.unit].filter((uom) => uom && uom !== "SQFT100")));
+                  const uoms = rateUnitsFor(line.product, line.rateUom, line.unit);
                   return <div key={line.id} className="grid gap-3 rounded-xl border border-[var(--line)] bg-[var(--bg-soft)]/45 p-4 md:grid-cols-[1fr_150px_150px] md:items-end">
                     <div><b className="text-sm">{line.product?.internalCode || line.sku} · {line.name}</b><p className="mt-1 text-xs text-[var(--ink-4)]">Ordered {isStone(line.product) ? sqftText(line.orderedQuantity) : `${line.orderedQuantity} ${line.unit}`} · received {isStone(line.product) ? sqftText(line.receivedQuantity) : `${Number(line.receivedQuantity || 0)} · ${Number(line.product?.piecesPerPack || 1)} ${line.product?.baseUom || "PC"}/${line.product?.purchaseUom || line.rateUom || line.unit}`}</p><span className={`mt-2 inline-flex rounded-full px-2 py-1 text-xs font-bold ${Number(line.receivedQuantity || 0) > 0 ? "bg-amber-100 text-amber-800" : "bg-slate-100 text-slate-700"}`}>{Number(line.receivedQuantity || 0) > 0 ? "RECEIVED · COST PENDING" : "AWAITING INWARD · COST PENDING"}</span></div>
                     <label className="text-xs font-bold uppercase tracking-wider text-[var(--ink-4)]">Supplier rate ₹<Input className="mt-1" type="number" min="0.0001" step="0.01" value={rates[line.id]?.enteredUnitCost || ""} onChange={(event) => setRates({ ...rates, [line.id]: { ...(rates[line.id] || { rateUom: String(uoms[0] || "PC") }), enteredUnitCost: event.target.value } })} placeholder="Enter rate ₹" data-needs-value /></label>
-                    <label className="text-xs font-bold uppercase tracking-wider text-[var(--ink-4)]">Rate UOM<SearchableSelect className="mt-1" value={rates[line.id]?.rateUom || String(uoms[0] || "PC")} onValueChange={(value) => setRates({ ...rates, [line.id]: { ...(rates[line.id] || { enteredUnitCost: "" }), rateUom: value } })} options={uoms.map((uom: any) => ({ value: String(uom), label: uom === "SQFT" ? "sq ft" : String(uom), description: isStone(line.product) ? "Rate for one sq ft" : String(uom) === String(line.product?.purchaseUom) && Number(line.product?.piecesPerPack || 1) > 1 ? `${line.product.piecesPerPack} ${line.product.baseUom || "PC"} per ${uom}` : "Base stock unit" }))} placeholder="UOM" searchPlaceholder="Search UOM" /></label>
+                    <label className="text-xs font-bold uppercase tracking-wider text-[var(--ink-4)]">Rate UOM<SearchableSelect className="mt-1" value={rates[line.id]?.rateUom || String(uoms[0] || "PC")} onValueChange={(value) => setRates({ ...rates, [line.id]: { ...(rates[line.id] || { enteredUnitCost: "" }), rateUom: value } })} options={uoms.map((uom: any) => ({ value: String(uom), label: rateUnitLabel(uom), description: isStone(line.product) ? "Rate for one sq ft" : uom === "SQFT" || uom === "SQM" ? "By area, from the box coverage" : String(uom) === String(line.product?.purchaseUom) && Number(line.product?.piecesPerPack || 1) > 1 ? `${line.product.piecesPerPack} ${line.product.baseUom || "PC"} per ${uom}` : "Base stock unit" }))} placeholder="UOM" searchPlaceholder="Search UOM" /></label>
                   </div>;
                 })}
               </div>

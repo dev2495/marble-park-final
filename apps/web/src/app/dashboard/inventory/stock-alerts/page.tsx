@@ -1,10 +1,11 @@
 'use client';
 
-import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { gql } from '@/lib/gql';
 import { useApolloClient, useMutation } from '@apollo/client/react';
+import { useDebouncedValue } from '@/hooks/use-debounced-value';
 import { useQuery } from '@/hooks/use-query';
 import { BellRing, CheckCircle2, Download, Loader2, Save } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -135,7 +136,7 @@ export default function StockAlertPolicyPage() {
   const [flashSku, setFlashSku] = useState('');
   const [statusMessage, setStatusMessage] = useState('');
   const [actionError, setActionError] = useState('');
-  const deferredSearch = useDeferredValue(search.trim());
+  const deferredSearch = useDebouncedValue(search.trim(), 300);
 
   const { data: meData, loading: meLoading } = useQuery(ME);
   const role = meData?.me?.role || '';

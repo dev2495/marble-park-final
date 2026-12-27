@@ -80,7 +80,7 @@ export default function NotificationWorkspace() {
         {views.map(([key,label]) => <Button key={key} variant={view === key ? 'dark' : 'ghost'} className="h-11 shrink-0" aria-current={view === key ? 'page' : undefined} onClick={() => { setView(key); setMessage(''); }}>{label}</Button>)}
       </nav>
       <div className="flex flex-wrap items-center gap-3 border-b border-[var(--line)] p-4">
-        <div className="relative min-w-48 flex-1"><Search className="absolute left-3 top-3 h-4 w-4 text-[var(--ink-4)]"/><Input aria-label="Search notifications" placeholder="Search order, customer, SKU or task…" className="h-11 pl-9" value={search} onChange={e => setSearch(e.target.value)}/></div>
+        <div className="relative min-w-48 flex-1"><Search className="absolute left-3 top-3 h-4 w-4 text-[var(--ink-4)]"/><Input type="search" aria-label="Search notifications" placeholder="Search order, customer, SKU or task…" className="h-11 pl-9" value={search} onChange={e => setSearch(e.target.value)}/></div>
         <label className="flex min-h-11 items-center gap-2 text-sm"><input type="checkbox" checked={unreadOnly} onChange={e => setUnreadOnly(e.target.checked)}/>Unread only</label>
       </div>
       <div className="flex min-h-14 flex-wrap items-center gap-2 bg-[var(--bg-soft)] px-4 py-2">

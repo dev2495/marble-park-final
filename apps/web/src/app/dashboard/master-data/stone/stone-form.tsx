@@ -17,6 +17,7 @@ import { useBusyAction } from '@/hooks/use-busy-action';
 import { useUnsavedChanges } from '@/hooks/use-unsaved-changes';
 import { UPLOAD_IMAGE_ASSET, uploadCompressedImage } from '@/lib/image-upload';
 import { serverMessage } from '@/lib/server-errors';
+import { ask } from '@/components/ui/ask';
 
 const SAVE = gql`mutation SaveStoneItem($input: StoneItemInput!) { saveStoneItem(input: $input) }`;
 const VENDORS = gql`query StoneVendors { vendors(status: "active", take: 500) }`;
@@ -81,10 +82,10 @@ export function StoneForm({ item, onClose, onSaved }: { item: any | null; onClos
       onSaved(result.data?.saveStoneItem, !form.id);
     } catch (caught: any) { setError(serverMessage(caught, 'Could not save. Try again.')); }
   });
-  const close = () => { if (!busy.busyKey && (!dirty || window.confirm('Close without saving this stone?'))) onClose(); };
+  const close = async () => { if (!busy.busyKey && (!dirty || await ask({ title: 'Close without saving this stone?', confirmLabel: 'Close without saving', cancelLabel: 'Keep editing', tone: 'danger' }))) onClose(); };
 
   return (
-    <Dialog open onOpenChange={(open) => { if (!open) close(); }} dismissOnOverlay={false}>
+    <Dialog open onOpenChange={(open) => { if (!open) void close(); }} dismissOnOverlay={false}>
       <DialogContent showClose className="max-w-2xl">
         <form noValidate onSubmit={(event) => { event.preventDefault(); void submit(); }} className="stack-5">
           <DialogHeader>

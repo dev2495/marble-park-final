@@ -7,6 +7,8 @@ import { useQuery } from '@/hooks/use-query';
 import { RefreshCw, Search } from 'lucide-react';
 import { Banner, ChartCard, Chip, DataTable, EmptyState, KpiGrid, PeriodSwitch } from '@/components/owner/kit';
 import { QueryErrorBanner } from '@/components/query-state';
+import { tabKeys } from '@/lib/tab-keys';
+import { useDocumentTitle } from '@/hooks/use-document-title';
 import { REPORTS } from '../report-config';
 
 const REPORT = gql`query OwnerReport($kind: String!, $filters: OwnerReportFilters) { ownerReport(kind: $kind, filters: $filters) }`;
@@ -18,6 +20,7 @@ export default function ReportPage({ params }: { params: Promise<{ slug: string 
   const router = useRouter();
   const address = useSearchParams().toString();
   const config = REPORTS.find((report) => report.slug === slug);
+  useDocumentTitle(config?.question);
   const [filters, setFilters] = useState<Record<string, string | undefined>>({});
   const [ready, setReady] = useState(false);
   useEffect(() => {
@@ -78,7 +81,7 @@ export default function ReportPage({ params }: { params: Promise<{ slug: string 
         {(live.notices || []).map((notice: any, index: number) => <Banner key={index} notice={notice} />)}
         <KpiGrid kpis={live.kpis} />
         {live.empty ? <EmptyState empty={live.empty} /> : <>
-          {live.tabs?.length ? <div className="flex gap-1 overflow-x-auto border-b border-[var(--line)]" role="tablist">{live.tabs.map((tab: any) => <button key={tab.id} type="button" role="tab" aria-selected={tab.id === live.tab} onClick={() => update({ tab: tab.id })} className={`-mb-px min-h-11 whitespace-nowrap border-b-2 px-3 text-[13.5px] ${tab.id === live.tab ? 'border-[var(--ox-brand)] font-medium text-[var(--ox-brand-text)]' : 'border-transparent text-[var(--ink-3)]'}`}>{tab.label}{tab.count != null ? <span className="ml-1 text-[var(--ink-4)]">{Number(tab.count).toLocaleString('en-IN')}</span> : null}</button>)}</div> : null}
+          {live.tabs?.length ? <div className="flex gap-1 overflow-x-auto border-b border-[var(--line)]" role="tablist" onKeyDown={tabKeys} aria-label="Parts of this report">{live.tabs.map((tab: any) => <button key={tab.id} type="button" role="tab" aria-selected={tab.id === live.tab} onClick={() => update({ tab: tab.id })} className={`-mb-px min-h-11 whitespace-nowrap border-b-2 px-3 text-[13.5px] ${tab.id === live.tab ? 'border-[var(--ox-brand)] font-medium text-[var(--ox-brand-text)]' : 'border-transparent text-[var(--ink-3)]'}`}>{tab.label}{tab.count != null ? <span className="ml-1 text-[var(--ink-4)]">{Number(tab.count).toLocaleString('en-IN')}</span> : null}</button>)}</div> : null}
           {live.tabNote ? <div className="flex items-center gap-2"><Chip value={live.tabNote.severity} /><span className="text-xs text-[var(--ink-4)]">{live.tabNote.text}</span></div> : null}
           <div className="ox-enter stack-[18px]" key={`${live.tab || ''}`}>
             {paired.length ? <div className={`grid gap-4 ${paired.length > 1 ? (even ? 'lg:grid-cols-2' : 'lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]') : ''}`}>{paired.map((chart) => <ChartCard key={chart.key} chart={chart} />)}</div> : null}

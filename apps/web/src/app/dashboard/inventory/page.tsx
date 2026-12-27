@@ -273,7 +273,7 @@ export default function InventoryPage() {
         <div className="flex flex-col gap-4">
           <div className="relative w-full">
             <Search className="absolute left-4 top-1/2 h-5 w-5 -translate-y-1/2 text-[var(--ink-5)]" />
-            <input value={search} onChange={(event) => pick({ search: event.target.value })} placeholder="Search SKU, internal code, product or brand" aria-label="Search inventory" className="h-12 w-full rounded-2xl border border-[var(--line)] bg-[var(--surface)] pl-12 pr-4 text-sm font-semibold text-[var(--ink)] outline-hidden focus:border-[var(--brand-500)] focus:ring-4 focus:ring-[var(--ring)]" />
+            <input type="search" value={search} onChange={(event) => pick({ search: event.target.value })} placeholder="Search SKU, internal code, product or brand" aria-label="Search inventory" className="h-12 w-full rounded-2xl border border-[var(--line)] bg-[var(--surface)] pl-12 pr-4 text-sm font-semibold text-[var(--ink)] outline-hidden focus:border-[var(--brand-500)] focus:ring-4 focus:ring-[var(--ring)]" />
           </div>
           <div className="flex flex-wrap gap-2">
             <select value={category} onChange={(event) => pick({ category: event.target.value })} aria-label="Filter by category" className="h-12 min-w-44 rounded-2xl border border-[var(--line)] bg-[var(--surface)] px-3 text-sm font-bold text-[var(--ink)] outline-hidden focus:border-[var(--brand-500)]"><option value="">All categories</option>{categories.map((value) => <option key={value} value={value}>{value}</option>)}</select>

@@ -12,6 +12,7 @@ import { NoAccessState } from "@/components/no-access-state";
 import { QueryErrorBanner } from "@/components/query-state";
 import { useDocumentTitle } from "@/hooks/use-document-title";
 import { cn } from "@/lib/utils";
+import { tabKeys } from '@/lib/tab-keys';
 import { ME } from "./parts";
 import { FleetTab } from "./fleet-tab";
 import { PayTab } from "./pay-tab";
@@ -61,7 +62,7 @@ export default function TransportView() {
       />
       {!tab ? <div role="status" aria-label="Loading" className="stack-3"><Skeleton className="h-11 w-full" /><Skeleton className="h-40 w-full rounded-xl" /></div> : (
         <>
-          <div ref={row} role="tablist" aria-label="Transport" className="flex gap-1 overflow-x-auto border-b border-[var(--line)] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          <div ref={row} role="tablist" onKeyDown={tabKeys} aria-label="Transport" className="flex gap-1 overflow-x-auto border-b border-[var(--line)] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
             {tabs.map((row) => (
               <button key={row.id} type="button" role="tab" id={`transport-tab-${row.id}`} aria-selected={row.id === tab.id} aria-controls="transport-panel" onClick={() => go({ tab: row.id === "trips" ? "" : row.id }, true)}
                 className={cn("-mb-px min-h-11 whitespace-nowrap border-b-2 px-3 text-sm font-semibold focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--focus)]", row.id === tab.id ? "border-[var(--brand-600)] text-[var(--brand-700)]" : "border-transparent text-[var(--ink-3)] hover:text-[var(--ink)]")}>{row.label}</button>

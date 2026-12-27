@@ -10,6 +10,7 @@ import { oneOffGrnPayload } from "@/components/quick-add/one-off-grn";
 import { StoneEntryField } from "@/components/inventory/stone-entry";
 import { entryPayload, entryProblem, entrySqft, isStone, newStoneEntry, sqftText } from "@/lib/stone";
 import { DamageReason, ShadeField, shadeAnswered, shadePayload } from "@/components/inventory/shade-field";
+import { rateUnitLabel, rateUnitsFor } from "@/lib/rate-units";
 
 /** Product search and line rows shared by the PO composer and the manual GRN panel. */
 export function ProductPicker({ value, setValue, products, onAdd, inputRef }: any) {
@@ -18,7 +19,7 @@ export function ProductPicker({ value, setValue, products, onAdd, inputRef }: an
   return (
     <div className="relative mt-4">
       <Search className="absolute left-3 top-3 h-4 w-4 text-[var(--ink-4)]" />
-      <Input
+      <Input type="search"
         ref={inputRef}
         className="pl-9"
         value={value}
@@ -176,10 +177,10 @@ export function LineEditor({ rows, setRows, mode, canViewCost, asked = false }: 
                   <SearchableSelect
                     value={row.rateUom || row.purchaseUom || row.baseUom || "PC"}
                     onValueChange={(value) => updateRows(setRows, rowId(row), { rateUom: value })}
-                    options={Array.from(new Set([row.purchaseUom, row.baseUom].filter(Boolean))).map((uom: any) => ({
+                    options={rateUnitsFor(row).map((uom) => ({
                       value: String(uom),
-                      label: String(uom),
-                      description: String(uom) === String(row.purchaseUom) && Number(row.piecesPerPack || 1) > 1
+                      label: rateUnitLabel(uom),
+                      description: uom === "SQFT" || uom === "SQM" ? "By area, from the box coverage" : String(uom) === String(row.purchaseUom) && Number(row.piecesPerPack || 1) > 1
                         ? `${row.piecesPerPack} ${row.baseUom || "PC"} per ${row.purchaseUom}`
                         : "Base stock unit",
                     }))}

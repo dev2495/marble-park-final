@@ -20,6 +20,8 @@ import { cleanShade } from '../common/shade';
 import { readOptionalReason, readReason, saveReasonUse, type Reason } from '../reasons/reasons';
 import { readReceiptFreightTx, spreadReceiptFreightTx, type ReceiptFreightInput } from '../transport/receipt-freight';
 
+const SQFT_PER_SQM = 10.7639104;
+
 export interface CreatePurchaseOrderInput {
   demandIds?: string[];
   lines?: any;
@@ -2619,6 +2621,24 @@ export class ProcurementService {
     };
   }
 
+  /**
+   * How many stock units one rate unit covers, 0 when it cannot be worked out. A box, pack or carton is the
+   * packing of the item. A tile bought by area covers part of a piece, so its factor is below one.
+   */
+  private purchaseRateFactor(rateUom: string, product: any): number {
+    const baseUom = String(product?.baseUom || 'PC').trim().toUpperCase();
+    const purchaseUom = String(product?.purchaseUom || baseUom).trim().toUpperCase();
+    const piecesPerPack = Math.max(1, Math.trunc(Number(product?.piecesPerPack || 1)));
+    if (rateUom === baseUom) return 1;
+    if (rateUom === purchaseUom || ['BOX', 'PACK', 'CARTON'].includes(rateUom)) return piecesPerPack;
+    if (rateUom !== 'SQFT' && rateUom !== 'SQM') return 0;
+    const sqftPerRateUnit = rateUom === 'SQM' ? SQFT_PER_SQM : 1;
+    if (isAreaStock(product)) return sqftPerRateUnit * stockFactor(product);
+    const sqftPerPack = Number(product?.coveragePerPack || 0);
+    if (!(sqftPerPack > 0)) return 0;
+    return (sqftPerRateUnit * (baseUom === 'PC' ? piecesPerPack : 1)) / sqftPerPack;
+  }
+
   private normalizePurchaseRate(row: any, product: any, label: string) {
     const enteredUnitCost = Number(row?.enteredUnitCost ?? row?.unitCost ?? 0);
     if (!Number.isFinite(enteredUnitCost) || enteredUnitCost <= 0) {
@@ -2627,12 +2647,9 @@ export class ProcurementService {
     const baseUom = String(product?.baseUom || 'PC').trim().toUpperCase();
     const purchaseUom = String(product?.purchaseUom || baseUom).trim().toUpperCase();
     const rateUom = String(row?.rateUom || purchaseUom || baseUom).trim().toUpperCase();
-    const piecesPerPack = Math.max(1, Math.trunc(Number(product?.piecesPerPack || 1)));
-    let rateUomFactor = 0;
-    if (rateUom === baseUom) rateUomFactor = 1;
-    else if (rateUom === purchaseUom || rateUom === 'BOX' || rateUom === 'PACK') rateUomFactor = piecesPerPack;
+    const rateUomFactor = this.purchaseRateFactor(rateUom, product);
     if (rateUomFactor <= 0) {
-      throw new BadRequestException(`${label} UOM ${rateUom} cannot be converted to ${baseUom}. Update the SKU packing master first.`);
+      throw new BadRequestException(`${label} UOM ${rateUom} cannot be converted to ${baseUom}. ${rateUom === 'SQFT' || rateUom === 'SQM' ? 'Add how much one box covers in Tile Master first.' : 'Update the SKU packing master first.'}`);
     }
     return {
       enteredUnitCost: this.unitCostOf(enteredUnitCost),
@@ -2648,12 +2665,9 @@ export class ProcurementService {
       const baseUom = String(product?.baseUom || 'PC').trim().toUpperCase();
       const purchaseUom = String(product?.purchaseUom || baseUom).trim().toUpperCase();
       const rateUom = String(row?.rateUom || purchaseUom || baseUom).trim().toUpperCase();
-      const piecesPerPack = Math.max(1, Math.trunc(Number(product?.piecesPerPack || 1)));
-      const rateUomFactor = rateUom === baseUom ? 1
-        : rateUom === purchaseUom || rateUom === 'BOX' || rateUom === 'PACK' ? piecesPerPack
-          : 0;
+      const rateUomFactor = this.purchaseRateFactor(rateUom, product);
       if (rateUomFactor <= 0) {
-        throw new BadRequestException(`${label} UOM ${rateUom} cannot be converted to ${baseUom}. Update the SKU packing master first.`);
+        throw new BadRequestException(`${label} UOM ${rateUom} cannot be converted to ${baseUom}. ${rateUom === 'SQFT' || rateUom === 'SQM' ? 'Add how much one box covers in Tile Master first.' : 'Update the SKU packing master first.'}`);
       }
       return { enteredUnitCost: 0, rateUom, rateUomFactor, unitCost: 0, costStatus: 'missing' as const };
     }

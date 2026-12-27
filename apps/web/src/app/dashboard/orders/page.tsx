@@ -25,6 +25,7 @@ import { dateText, money, qtyText } from './_components/order-format';
 import { CashDueBoard } from '@/components/cash-orders/cash-due-board';
 import { FilterChips, type ActiveFilter } from '@/components/filter-chips';
 import { sheetCell } from '@/lib/csv';
+import { tabKeys } from '@/lib/tab-keys';
 
 const CONTROL_TOWER = gql`
   query SalesOrderControlTower($search: String, $fulfillmentStatus: String, $paymentMode: String, $range: String, $brand: String, $category: String, $locationId: String, $promisedRisk: String, $completeness: String, $sort: String, $cursor: String, $take: Float, $pageOnly: Boolean, $dateFrom: String, $dateTo: String, $salesOwnerId: String, $paymentStatus: String) {
@@ -333,7 +334,7 @@ export default function OrdersPage() {
         </div>
       </section>
 
-      <div className="flex gap-1 border-b border-[var(--line)]" role="tablist" aria-label="Order book view">
+      <div className="flex gap-1 border-b border-[var(--line)]" role="tablist" onKeyDown={tabKeys} aria-label="Order book view">
         {([['book', 'Order book'], ['due', 'Payment due · cash orders']] as const).map(([key, label]) => <button key={key} type="button" role="tab" aria-selected={view === key} onClick={() => chooseView(key)} className={`min-h-11 shrink-0 border-b-2 px-4 py-2 text-sm font-bold transition ${view === key ? 'border-[var(--brand-700)] text-[var(--brand-700)]' : 'border-transparent text-[var(--ink-4)] hover:text-[var(--ink)]'}`}>{key === 'due' ? <WalletCards className="mr-1.5 inline h-4 w-4" aria-hidden="true" /> : null}{label}</button>)}
       </div>
 

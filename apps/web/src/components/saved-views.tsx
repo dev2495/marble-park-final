@@ -10,6 +10,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { describeApolloError } from '@/lib/apollo-errors';
 import { changedFilters, withDefaults, type FilterValues } from '@/hooks/use-filter-url';
+import { ask } from '@/components/ui/ask';
 
 const LIST_VIEWS = gql`query ListViews($page: String!) { listViews(page: $page) }`;
 const SAVE_VIEW = gql`mutation SaveListView($input: JSON!) { saveListView(input: $input) }`;
@@ -74,7 +75,7 @@ export function SavedViews({ page, filters, defaults, onApply, applyDefault }: {
     }
   };
   const remove = async (view: SavedView) => {
-    if (!window.confirm(`Delete the view "${view.name}"?`)) return;
+    if (!(await ask({ title: `Delete the view "${view.name}"?`, confirmLabel: 'Delete', tone: 'danger' }))) return;
     await deleteView({ variables: { id: view.id } }).catch(() => undefined);
     await refetch();
   };

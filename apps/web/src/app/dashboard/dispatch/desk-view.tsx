@@ -19,7 +19,10 @@ import { NoAccessState, isAccessRefused } from "@/components/no-access-state";
 import { useBusyAction } from "@/hooks/use-busy-action";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { useDocumentTitle } from "@/hooks/use-document-title";
+import { useLocalDraft } from "@/hooks/use-local-draft";
 import { useMediaQuery } from "@/hooks/use-media-query";
+import { useUnsavedChanges } from "@/hooks/use-unsaved-changes";
+import { DraftBanner } from "@/components/draft-banner";
 import { cn } from "@/lib/utils";
 import { gql } from "@/lib/gql";
 import { DESK, DESK_LIST, MAKE_LOAD, MARK_LEFT, STAGES, TRANSPORT_CHOICES, errorText, plural, slipsUrl, tripHref, tripSheetUrl, type Stage } from "./desk-parts";
@@ -41,6 +44,9 @@ const DAYS = ["3", "7", "15", "30"];
 function readFilters(params: URLSearchParams): Filters {
   return Object.fromEntries(FILTER_KEYS.map((key) => [key, params.get(key) || ""])) as Filters;
 }
+
+/** A load that was ticked but not made. The goods are checked against today's stock when it is opened again. */
+type Draft = { picked: Picked; transport: Transport; leavesNow: boolean };
 
 type Notice = { text: string; print?: string[]; /** The load behind it: its trip sheet and page. */ loadId?: string; notes?: string[]; warning?: boolean };
 
@@ -151,6 +157,23 @@ export default function DispatchDesk() {
     return () => window.clearInterval(timer);
   }, [checkPicked, pickedKey]);
 
+  // ---- saved on this device, for this person. Money taken at the door is never kept: it is counted when the goods go.
+  const myId = String(meData?.me?.id || "");
+  const draftValue = useMemo<Draft>(() => ({ picked, transport, leavesNow }), [picked, transport, leavesNow]);
+  const draft = useLocalDraft<Draft>(`dispatch:${myId}`, draftValue, { enabled: Boolean(myId && canAct && orders.length) });
+  useUnsavedChanges(orders.length > 0, draft.restored ? "The slips for this load are not made yet. Leave and lose what you ticked?" : "The slips for this load are not made yet. What you ticked stays saved on this device.");
+  const checkNow = useRef(false);
+  const restore = () => {
+    if (!draft.restored) return;
+    const saved = draft.restored;
+    checkNow.current = true;
+    setPicked((now) => ({ ...saved.picked, ...now }));
+    setTransport((now) => (JSON.stringify(now) === JSON.stringify(EMPTY_TRANSPORT) ? { ...EMPTY_TRANSPORT, ...saved.transport } : now));
+    setLeavesNow(saved.leavesNow);
+    draft.dismissRestored();
+  };
+  useEffect(() => { if (checkNow.current && pickedKey) { checkNow.current = false; void checkPicked(); } }, [checkPicked, pickedKey]);
+
   // ---- links
   const fresh = Boolean(data) && !loading && current;
   useEffect(() => {
@@ -204,6 +227,7 @@ export default function DispatchDesk() {
         const ids = load.slips.map((slip: any) => slip.id);
         if (paper) paper.location.href = slipsUrl(ids);
         const pickup = transport.mode === "self_pickup";
+        if (!draft.restored) draft.clear();
         setPicked({}); setTransport(EMPTY_TRANSPORT); setLeavesNow(true); setSheet(null); setMoney({});
         key.current = { content: "", value: "" };
         setNotice({
@@ -276,6 +300,8 @@ export default function DispatchDesk() {
         description={<span className="hidden sm:inline">{canAct || !mounted ? "Tick what is going, fill one vehicle, print every slip together." : "What is here to send, what is on the road, and what was delivered."}</span>}
         actions={<Button variant="outline" className="hidden h-11 sm:inline-flex" loading={exporting} disabled={!desk} onClick={() => void download()}><Download className="mr-2 h-4 w-4" aria-hidden="true" />Download list</Button>}
       />
+
+      {draft.restored && canAct ? <DraftBanner what={`A load for ${plural(pickedOrders(draft.restored.picked).length, "order")} was ticked, but its slips were not made.`} savedAt={draft.savedAt} onRestore={restore} onDiscard={draft.clear} /> : null}
 
       <StageBar stage={stage} counts={counts} onSelect={showStage} />
 
@@ -375,8 +401,11 @@ function SideLoad({ children }: { children: React.ReactNode }) {
     fit();
     window.addEventListener("scroll", fit, { passive: true });
     window.addEventListener("resize", fit);
-    return () => { window.removeEventListener("scroll", fit); window.removeEventListener("resize", fit); };
-  });
+    // A message above the list pushes the box down without a scroll or a new window size.
+    const watch = new ResizeObserver(fit);
+    watch.observe(document.body);
+    return () => { window.removeEventListener("scroll", fit); window.removeEventListener("resize", fit); watch.disconnect(); };
+  }, []);
   return (
     <aside ref={box} aria-label="This load" className="sticky top-20 hidden flex-col overflow-clip rounded-xl border border-[var(--line-strong)] bg-[var(--surface)] shadow-[var(--sh-md)] xl:flex">
       <h2 className="px-4 pb-3 pt-4 text-lg font-semibold leading-6 text-[var(--ink)]">This load</h2>
