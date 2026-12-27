@@ -175,7 +175,7 @@ export async function createOneOffProductTx(tx: any, spec: OneOffSpec, actorUser
   ]);
   const hsnCode = spec.hsnCode || defaults.hsnCode;
   const code = await nextOneOffCode(tx);
-  const actor = await tx.user.findUnique({ where: { id: actorUserId }, select: { name: true } }).catch(() => null);
+  const actor = await tx.user.findUnique({ where: { id: actorUserId }, select: { name: true } });
   const now = new Date();
   const followUp = { flaggedAt: now.toISOString(), flaggedById: actorUserId, flaggedByName: actor?.name || '' };
   const product = await tx.product.create({
@@ -362,7 +362,7 @@ export async function makeProductRegularTx(tx: any, productId: string, actorUser
   });
   // Back to the stored default (5 = "use the category level") only where the one-off switched it off.
   if (oneOff.thresholdsOff) await tx.inventoryBalance.updateMany({ where: { productId, lowStockThreshold: 0 }, data: { lowStockThreshold: 5, updatedAt: now } });
-  const actor = await tx.user.findUnique({ where: { id: actorUserId }, select: { name: true } }).catch(() => null);
+  const actor = await tx.user.findUnique({ where: { id: actorUserId }, select: { name: true } });
   await tx.auditEvent.create({
     data: {
       id: ulid(), actorUserId, action: 'product.made_regular', entityType: 'Product', entityId: productId,

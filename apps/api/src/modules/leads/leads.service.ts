@@ -163,7 +163,7 @@ export class LeadsService {
             type: 'intent_created',
             message: `Lead intent captured with ${intentRows.length} row(s).`,
           },
-        }).catch(() => null);
+        });
         await tx.notification.create({
           data: {
             id: ulid(),
@@ -176,7 +176,7 @@ export class LeadsService {
             targetRole: 'office_staff',
             metadata: { leadId: lead.id, rowCount: intentRows.length },
           },
-        }).catch(() => null);
+        });
       }
       await tx.auditEvent.create({ data: { id: ulid(), actorUserId: createdBy, action: 'lead.create', entityType: 'Lead', entityId: lead.id, summary: `Lead "${lead.title}" created`, metadata: { customerId: lead.customerId, source: lead.source } } as any });
       return lead;

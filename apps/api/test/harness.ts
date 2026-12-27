@@ -86,7 +86,16 @@ export class Harness {
   }
 
   /** Settings: track payments on credit orders. */
-  creditMoney(on: boolean) { return this.prisma.appSetting.updateMany({ data: { trackCreditMoney: on } }); }
+  async creditMoney(on: boolean) {
+    // A freshly seeded database (CI) has no settings and no categories yet; the shop's own always has.
+    if (!await this.prisma.appSetting.count()) {
+      for (const [index, name] of ['Tiles', 'Sanitaryware', 'Faucets', 'Kitchen Sinks'].entries()) {
+        await this.prisma.productCategory.upsert({ where: { name }, update: { status: 'active' }, create: { id: `harness-category-${index}`, name, code: name.toUpperCase().replace(/ /g, '_'), updatedAt: new Date() } });
+      }
+      await this.prisma.appSetting.create({ data: { id: 'default', canonicalAppUrl: 'http://localhost:3000', quotePrefix: 'QT', challanPrefix: 'DC', approvalDiscountThreshold: 15, companyName: 'Marble Park', gstNumber: '24ABCDE1234F1Z5', supportPhone: '', supportEmail: '', updatedAt: new Date() } });
+    }
+    return this.prisma.appSetting.updateMany({ data: { trackCreditMoney: on } });
+  }
 
   async close() {
     await this.prisma?.$disconnect();

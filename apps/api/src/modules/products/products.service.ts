@@ -1,4 +1,5 @@
 import { STONE_TYPES, STONE_UNITS } from '../common/stone';
+import { boxFactor } from '@marble-park/pricing-contract/box-quantity';
 import { chemicalUnit } from '../common/chemical-unit';
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { findProducts, productWordsWhere } from '../common/product-search';
@@ -417,6 +418,12 @@ export class ProductsService {
     for (const key of ['baseUom', 'purchaseUom', 'salesUom']) {
       if ((data as any)[key] !== undefined) update[key] = String((data as any)[key]).trim().toUpperCase();
     }
+    // Stock and orders read `unit`, price and quotes read `purchaseUom`: for a tile the two are one choice and move together.
+    if (isTile) {
+      const unitBefore = String(current.unit || '').toUpperCase(); const boughtBefore = String(current.purchaseUom || '').toUpperCase();
+      if (update.purchaseUom && update.purchaseUom !== boughtBefore) update.unit = update.purchaseUom;
+      else if (update.unit && update.unit !== unitBefore) update.purchaseUom = update.unit;
+    }
     if (data.piecesPerPack !== undefined) update.piecesPerPack = Math.max(1, Math.trunc(Number(data.piecesPerPack || 1)));
     if (data.coveragePerPack !== undefined) update.coveragePerPack = this.numberAtLeastZero(data.coveragePerPack, 'Coverage per pack');
     if (isTile && (pricingTouched || data.coveragePerPack !== undefined)
@@ -440,6 +447,7 @@ export class ProductsService {
         mrpRateBasis: 'BOX',
       });
     }
+    if (isTile && String(current.category || '').trim().toLowerCase() === 'tiles') await this.assertTileCountingMayChange(current, { ...current, ...update });
     const supplierAlias = data.supplierAlias === undefined ? undefined : String(data.supplierAlias || '').trim();
     const normalizedSupplierAlias = supplierAlias ? this.normalizeInternalCode(supplierAlias) : '';
     if (normalizedSupplierAlias && normalizedSupplierAlias !== current.internalCode) {
@@ -825,6 +833,30 @@ export class ProductsService {
       }
       return design;
     });
+  }
+
+  /**
+   * Orders keep a tile's quantity in its selling unit and read the pieces from Product Master. Turning a box into
+   * a piece, or changing the pieces in a box, would therefore change what those orders hold and what a return pays.
+   */
+  private async assertTileCountingMayChange(before: any, after: any) {
+    if (boxFactor(before) === boxFactor(after)) return;
+    const soldByBox = (product: any) => ['BOX', 'PACK', 'CARTON'].includes(String(product.unit || '').toUpperCase());
+    if (soldByBox(before) !== soldByBox(after)) {
+      const [balance, orders] = await Promise.all([
+        this.prisma.inventoryBalance.findUnique({ where: { productId: before.id }, select: { onHand: true } }),
+        this.prisma.salesOrderLine.count({ where: { productId: before.id, order: { status: { not: 'cancelled' } } } }),
+      ]);
+      if (Number(balance?.onHand || 0) > 0 || orders > 0) {
+        throw new BadRequestException(`${before.sku} already has ${orders > 0 ? 'orders' : 'stock'}, so it cannot change between Box and Piece. Archive it and add a new SKU with the other unit.`);
+      }
+      return;
+    }
+    const lines = await this.prisma.salesOrderLine.findMany({
+      where: { productId: before.id, order: { status: { notIn: ['cancelled', 'closed'] } } }, select: { status: true, orderedQuantity: true, deliveredQuantity: true },
+    });
+    const open = lines.filter((line) => line.status !== 'cancelled' && line.deliveredQuantity < line.orderedQuantity).length;
+    if (open > 0) throw new BadRequestException(`${before.sku} is on ${open} open order line${open === 1 ? '' : 's'}, so the pieces in a box cannot change now. Finish those orders first, or add a new SKU for the new box.`);
   }
 
   async saveTileVariant(input: any, actorUserId: string) {

@@ -901,7 +901,7 @@ export class QuotesService {
     const current = await this.findById(id);
     const updateData: any = {};
     if (data.displayMode !== undefined) updateData.displayMode = this.normalizeDisplayMode(data.displayMode);
-    if (data.coverImage !== undefined) updateData.coverImage = String(data.coverImage || '');
+    if (data.coverImage !== undefined) updateData.coverImage = await this.storedImages.persistRemoteImage(data.coverImage);
     if (data.quoteMeta !== undefined) {
       const presentationLines = await this.assertQuoteLines(current.lines, 'updating quote presentation');
       const quoteType = this.normalizeQuoteType(current.quoteType || this.parseQuoteMeta(current.quoteMeta).quoteType, presentationLines);
@@ -1293,7 +1293,7 @@ export class QuotesService {
     for (let attempt = 0; attempt < 3; attempt += 1) {
       try {
         return await this.prisma.$transaction(async (tx) => {
-          const existing = await tx.salesOrder.findUnique({ where: { idempotencyKey } }).catch(() => null);
+          const existing = await tx.salesOrder.findUnique({ where: { idempotencyKey } });
           if (existing) return { ...existing, advanceWaiting: await this.paymentRequests.waitingOnOrderTx(tx, existing.id) };
 
           const latestQuote = await tx.quote.findUnique({ where: { id: quote.id }, include: quoteInclude } as any) as any;
@@ -1313,6 +1313,7 @@ export class QuotesService {
 
           const selected = this.selectOrderLines(latestQuote, quoteLines as any[], requestedSelections);
           await this.assertOneOffStockTx(tx, selected.items.map((item: any) => ({ productId: item.quoteLine.productId, qty: item.quantity })));
+          await this.assertTileUnitsTx(tx, selected.items.map((item: any) => ({ productId: item.quoteLine.productId, unit: item.quoteLine.unit })));
           const commercial = priceQuoteLines(selected.lines, { mode: 'FIXED_AMOUNT', value: 0 }, { requireMrp: true, preserveAllocatedDiscount: true });
           // The first order from a quote carries its freight, loading and unloading; later ones do not repeat them.
           const carriedBy = await this.chargesCarriedBy(tx, latestQuote.id);
@@ -1437,18 +1438,18 @@ export class QuotesService {
               updatedAt: new Date(),
             },
           });
-          await tx.lead.update({ where: { id: latestQuote.leadId }, data: { stage: 'won', updatedAt: new Date(), lastContactAt: new Date() } }).catch(() => null);
+          await tx.lead.updateMany({ where: { id: latestQuote.leadId }, data: { stage: 'won', updatedAt: new Date(), lastContactAt: new Date() } });
           await tx.leadIntent.updateMany({
             where: { quoteId: latestQuote.id, salesOrderId: null },
             data: { status: 'converted', salesOrderId: salesOrder.id, updatedAt: new Date() },
-          }).catch(() => null);
+          });
           await this.createPurchaseDemandForSalesOrderTx(tx, { quote: latestQuote, salesOrder, lines: commercial.lines });
           await tx.activity.create({
             data: {
               id: ulid(), leadId: latestQuote.leadId, quoteId: latestQuote.id, userId: actorUserId,
               type: 'sales_order_created', message: `${salesOrder.orderNumber} created for selected quote quantities as ${paymentMode.toUpperCase()} (${paymentStatus}).`,
             },
-          }).catch(() => null);
+          });
           await tx.auditEvent.create({ data: { id: ulid(), actorUserId, action: 'sales_order.create', entityType: 'SalesOrder', entityId: salesOrder.id,
             summary: `Created ${salesOrder.orderNumber} from ${latestQuote.quoteNumber}${orderBillTo ? ` in the name of ${billToName(orderBillTo, latestQuote.customer)}` : ''}`,
             metadata: JSON.parse(JSON.stringify({ salesOrderId: salesOrder.id, quoteId: latestQuote.id, quoteNumber: latestQuote.quoteNumber, customerId: latestQuote.customerId, paymentMode, totalAmount, billTo: orderBillTo, billToChangedFromQuote: requestedBillTo !== undefined && !sameBillTo(latestQuote.billTo, requestedBillTo) })) } });
@@ -1457,7 +1458,7 @@ export class QuotesService {
               { id: ulid(), title: 'Sales order created', message: `${salesOrder.orderNumber} created from ${latestQuote.quoteNumber}.`, type: 'sales_order_created', entityType: 'SalesOrder', entityId: salesOrder.id, href: '/dashboard/orders', targetRole: 'owner', metadata: { quoteId: latestQuote.id, salesOrderId: salesOrder.id, paymentMode, paymentStatus, totalAmount, salesOrderPdfUrl: `/api/pdf/order/${salesOrder.id}` } },
               { id: ulid(), title: 'Sales order ready for dispatch', message: `${salesOrder.orderNumber} has its own dispatch job and reservations.`, type: 'dispatch_ready', entityType: 'SalesOrder', entityId: salesOrder.id, href: '/dashboard/dispatch', targetRole: 'dispatch_ops', metadata: { quoteId: latestQuote.id, salesOrderId: salesOrder.id, salesOrderPdfUrl: `/api/pdf/order/${salesOrder.id}` } },
             ],
-          }).catch(() => null);
+          });
           return { ...salesOrder, ...paid, advanceWaiting: advanceAmount - countedAdvance, advanceUsed: useAdvance };
         }, { timeout: 20000, isolationLevel: 'Serializable' as any });
       } catch (error: any) {
@@ -1550,9 +1551,10 @@ export class QuotesService {
     for (let attempt = 0; attempt < 3; attempt += 1) {
       try {
         return await saved(async (tx) => {
-          const existing = await tx.salesOrder.findUnique({ where: { idempotencyKey } }).catch(() => null);
+          const existing = await tx.salesOrder.findUnique({ where: { idempotencyKey } });
           if (existing) return { ...existing, advanceWaiting: await this.paymentRequests.waitingOnOrderTx(tx, existing.id) };
           await this.assertOneOffStockTx(tx, lines);
+          await this.assertTileUnitsTx(tx, lines);
           if (paymentMode === 'credit') {
             await assertCustomerCreditAvailableTx(tx, customerId, totalAmount, useAdvance);
           }
@@ -2502,7 +2504,7 @@ export class QuotesService {
       } as any) as any;
       await tx.auditEvent.create({
         data: { id: ulid(), actorUserId, action: 'quote.remainder.close', entityType: 'Quote', entityId: quoteId, summary: `Closed remaining quantity on ${quote.quoteNumber}`, metadata: { reason: note } },
-      }).catch(() => null);
+      });
       if (closed.length) await saveReasonUse(tx, given, { entityType: 'Quote', entityId: quoteId, actorUserId, ...sameUnitTotal(closed) });
       return updated;
     });
@@ -3269,6 +3271,19 @@ export class QuotesService {
   private lineCuts(line: any, product: any) {
     if (!isAreaStock(product)) return undefined;
     try { return readCuts(line.cuts); } catch (error) { throw new BadRequestException(`${line.name || product.name}: ${(error as Error).message}`); }
+  }
+
+  /** A tile line must count the way stock counts the tile now, or the order would hold boxes as pieces (or pieces as boxes). */
+  private async assertTileUnitsTx(tx: any, lines: any[]) {
+    const ids = Array.from(new Set(lines.map((line) => line.productId).filter(Boolean)));
+    const tiles = ids.length ? await tx.product.findMany({ where: { id: { in: ids }, category: { equals: 'Tiles', mode: 'insensitive' }, piecesPerPack: { gt: 1 } } }) : [];
+    const byId = new Map<string, any>(tiles.map((product: any) => [product.id, product]));
+    for (const line of lines) {
+      const tile = byId.get(line.productId); const unit = String(line.inventoryUom || line.unit || '').trim().toUpperCase();
+      const byBox = ['BOX', 'PACK', 'CARTON'].includes(unit);
+      if (!tile || !unit || (!byBox && !['PC', 'PCS', 'PIECE', 'NOS'].includes(unit)) || byBox === stockFactor(tile) > 1) continue;
+      throw new BadRequestException(`${tile.sku} is counted by the ${stockFactor(tile) > 1 ? 'box' : 'piece'} in Product Master, but this line is by the ${byBox ? 'box' : 'piece'}. Check the tile's unit, then add the line again. Nothing was saved.`);
+    }
   }
 
   private async assertQuoteLines(linesInput: any, action: string, useProductPricing = false, allowMissingMrp = false) {

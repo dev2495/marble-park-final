@@ -535,6 +535,9 @@ export class ProcurementService {
           }
         }
       }
+      // Freight shared by buying value was shared without these rates: share it again on each receipt.
+      const receipts = await tx.goodsReceiptLine.findMany({ where: { id: { in: finalizedReceiptLineIds } }, select: { goodsReceiptNoteId: true } });
+      for (const receiptId of new Set<string>(receipts.map((row: any) => row.goodsReceiptNoteId))) await spreadReceiptFreightTx(tx, receiptId);
       await this.refreshPurchaseOrderCommercialTotalsTx(tx, order);
       await tx.auditEvent.create({
         data: {
@@ -1546,7 +1549,7 @@ export class ProcurementService {
           summary: `Posted ${note.grnNumber} for ${po.poNumber}`,
           metadata: { purchaseOrderId: po.id, inwardRateCapturedLineIds: capturedRateLineIds, pendingCostLineIds },
         },
-      }).catch(() => null);
+      });
       return note;
     }, { isolationLevel: 'Serializable', timeout: 30000 });
     }, 4, 'Someone was sending or receiving the same goods at that moment. Nothing was saved. Please try again.');
@@ -1714,7 +1717,7 @@ export class ProcurementService {
           summary: `Posted manual GRN ${note.grnNumber} from ${vendorName}${createdOneOffs.length ? ` with new one-off item${createdOneOffs.length === 1 ? '' : 's'} ${createdOneOffs.map((row) => row.sku).join(', ')}` : ''}`,
           metadata: { vendorName, ...(createdOneOffs.length ? { oneOffItems: createdOneOffs } : {}) },
         },
-      }).catch(() => null);
+      });
       return note;
       // Same strict mode as the PO receipt: two postings for one item cannot overwrite each other.
     }, { isolationLevel: 'Serializable', timeout: 20000 });
@@ -2249,7 +2252,7 @@ export class ProcurementService {
     grnNumber: string,
   ): Promise<{ complete: boolean } | null> {
     if (!demand?.sourceOrderId || !demand?.sourceLineKey || acceptedQuantity <= 0) return null;
-    const order = await tx.salesOrder.findUnique({ where: { id: demand.sourceOrderId } }).catch(() => null);
+    const order = await tx.salesOrder.findUnique({ where: { id: demand.sourceOrderId } });
     // A cancelled order takes nothing: the goods are received on the PO but not set aside for it.
     if (!order || ['cancelled', 'closed'].includes(String(order.status || ''))) return null;
     const demandLineId = String((demand.metadata as any)?.salesOrderLineId || '').trim();
@@ -2271,7 +2274,7 @@ export class ProcurementService {
         status: nextBackordered <= 0 ? 'ready' : 'partial_ready',
         updatedAt: new Date(),
       },
-    }).catch(() => null);
+    });
 
     // A direct order has no quote: never look one up with an empty id.
     const quote = order.quoteId ? await tx.quote.findUnique({ where: { id: order.quoteId } }) : null;
@@ -2285,7 +2288,7 @@ export class ProcurementService {
           type: 'stock_ready',
           message: `${line.sku || demand.sku} arrived on ${grnNumber}; special-order quantity is ready for dispatch.`,
         },
-      }).catch(() => null);
+      });
     }
 
     await tx.notification.createMany({
@@ -2335,7 +2338,7 @@ export class ProcurementService {
           metadata: { salesOrderId: order.id, grnId, demandId: demand.id },
         },
       ],
-    }).catch(() => null);
+    });
 
     await tx.stockLedgerEntry.create({
       data: {
@@ -2352,7 +2355,7 @@ export class ProcurementService {
         createdBy: actorUserId,
         metadata: { salesOrderId: order.id, lineKey: demand.sourceLineKey, demandId: demand.id, sku: line.sku || demand.sku },
       },
-    }).catch(() => null);
+    });
 
     const unit = String(line.unit || demand.unit || 'BOX').toUpperCase();
     await tx.auditEvent.create({
@@ -2736,12 +2739,12 @@ export class ProcurementService {
     const locations = await tx.stockLocation.findMany({
       where: { status: 'active' },
       orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
-    }).catch(() => []);
+    });
     const flagged = locations.find((location: any) => location.metadata?.defaultStockScope);
     if (flagged) return flagged;
     const activePlant = locations.find((location: any) => location.type === 'plant');
     if (activePlant) return activePlant;
-    const existing = locations.find((location: any) => location.code === 'MAIN') || await tx.stockLocation.findFirst({ where: { code: 'MAIN' } }).catch(() => null);
+    const existing = locations.find((location: any) => location.code === 'MAIN') || await tx.stockLocation.findFirst({ where: { code: 'MAIN' } });
     if (existing) return existing;
     return tx.stockLocation.create({
       data: {

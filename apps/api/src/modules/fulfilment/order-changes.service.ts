@@ -79,7 +79,7 @@ function isLive(order: any) {
 
 async function actorNameTx(tx: any, userId: string) {
   if (!userId || userId === 'system') return 'System';
-  const user = await tx.user.findUnique({ where: { id: userId }, select: { name: true } }).catch(() => null);
+  const user = await tx.user.findUnique({ where: { id: userId }, select: { name: true } });
   return user?.name || 'A user';
 }
 

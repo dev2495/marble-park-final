@@ -1,5 +1,7 @@
 /* eslint-disable */
 const React = require('react');
+const { fetchImage } = require('./fetch-image.cjs');
+const { assetMime } = require('./pdf-image.cjs');
 const { Document, Page, Text, View, StyleSheet, Image } = require('@react-pdf/renderer');
 const { renderToBuffer } = require('./render-pdf.cjs');
 
@@ -30,13 +32,10 @@ function money(value) { return `Rs. ${Number(value || 0).toLocaleString('en-IN',
 function date(value) { const valueDate = value ? new Date(value) : null; return valueDate && !Number.isNaN(valueDate.getTime()) ? valueDate.toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata' }) : '-'; }
 function absolute(raw, base) { if (!raw) return null; try { return new URL(String(raw), base).href; } catch { return null; } }
 async function embeddedImage(raw, requestUrl, apiUrl) {
-  const url = absolute(raw, requestUrl); if (!url || url.startsWith('data:')) return url;
-  const parsed = new URL(url); const candidates = [];
-  if (parsed.pathname.startsWith('/catalogue-images/')) candidates.push(`${new URL(apiUrl).origin}${parsed.pathname}${parsed.search}`);
-  else if (/^\/(?:brand|catalogue-art)\//.test(parsed.pathname)) candidates.push(`http://127.0.0.1:${process.env.PORT || 3000}${parsed.pathname}${parsed.search}`);
-  candidates.push(url);
-  for (const candidate of candidates) { try { const response = await fetch(candidate); if (!response.ok) continue; const bytes = Buffer.from(await response.arrayBuffer()); if (!bytes.length) continue; const mime = response.headers.get('content-type')?.split(';')[0] || (parsed.pathname.endsWith('.png') ? 'image/png' : 'image/jpeg'); return `data:${mime};base64,${bytes.toString('base64')}`; } catch {} }
-  return null;
+  const url = absolute(raw, requestUrl);
+  if (!url || url.startsWith('data:')) return url;
+  const image = await fetchImage(url, requestUrl, apiUrl);
+  return image ? `data:${assetMime(url, image.contentType)};base64,${image.content.toString('base64')}` : null;
 }
 function token() { const value = String(process.env.PDF_SESSION_TOKEN || '').trim(); if (!value) throw new Error('Login required'); return value; }
 async function fetchGql(query, variables, apiUrl) {

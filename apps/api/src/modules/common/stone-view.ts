@@ -14,7 +14,7 @@ const QUANTITY_KEYS = new Set([
   'stillToCome', 'stillToComeQuantity', 'onPoQuantity', 'toOrderQuantity', 'returnedQuantity', 'deliveredQuantity', 'returnableQuantity',
   'resellQuantity', 'supplierReturnQuantity', 'replacedQuantity', 'backQuantity', 'writtenOffQuantity', 'leftQuantity', 'baseQuantity', 'availableQuantity', 'issuedQuantity', 'reservedQuantity', 'pickedQuantity', 'packedQuantity',
   'lowStockThreshold', 'criticalStockThreshold', 'reorderPoint', 'reorderQuantity', 'effectiveLowStockThreshold', 'shortage', 'missingCostQuantity', 'coveredQuantity',
-  'expected', 'counted', 'onHandDelta', 'reservedDelta', 'damagedDelta', 'holdDelta', 'toOrderBefore', 'leftToOrder', 'toOwnOrder', 'alreadySent', 'backordered',
+  'expected', 'counted', 'onHandDelta', 'reservedDelta', 'damagedDelta', 'holdDelta', 'toOrderBefore', 'leftToOrder', 'toOwnOrder', 'alreadySent', 'backordered', 'allocatedQuantity',
 ]);
 /** Cost of one stock unit, wherever it appears. The rate typed by the buyer (enteredUnitCost) is already per sq ft. */
 const COST_KEYS = new Set([

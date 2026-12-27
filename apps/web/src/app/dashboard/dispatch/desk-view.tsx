@@ -147,7 +147,7 @@ export default function DispatchDesk() {
   }, [client, pickedKey]);
   useEffect(() => {
     if (!pickedKey) return;
-    const timer = window.setInterval(() => { void checkPicked(); }, REFRESH_MS);
+    const timer = window.setInterval(() => { if (!document.hidden) void checkPicked(); }, REFRESH_MS);
     return () => window.clearInterval(timer);
   }, [checkPicked, pickedKey]);
 

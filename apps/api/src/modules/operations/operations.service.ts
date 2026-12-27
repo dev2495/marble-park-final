@@ -1,4 +1,5 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { LineMoney } from '../common/money-parts';
 import { Prisma } from '@prisma/client';
 import { ulid } from 'ulid';
 import { compactTileSize } from '@marble-park/pricing-contract/tile-size';
@@ -248,7 +249,7 @@ export class OperationsService {
           summary: `Created ${location.name} (${location.code})`,
           metadata: { defaultStockScope: normalized.defaultStockScope },
         },
-      }).catch(() => null);
+      });
       return this.decorateLocation(location);
     });
   }
@@ -284,7 +285,7 @@ export class OperationsService {
           summary: `Updated ${updated.name} (${updated.code})`,
           metadata: { defaultStockScope: normalized.defaultStockScope },
         },
-      }).catch(() => null);
+      });
       return this.decorateLocation(updated);
     });
   }
@@ -1353,7 +1354,7 @@ export class OperationsService {
         if (input.challanId && dispatchLine?.challanId !== input.challanId) throw new BadRequestException('Return line does not belong to the selected challan');
         if (input.salesOrderId && dispatchLine?.salesOrderId !== input.salesOrderId) throw new BadRequestException('Return line does not belong to the selected sales order');
         const productId = String(row.productId || dispatchLine?.productId || '').trim();
-        const returnProduct = productId ? await tx.product.findUnique({ where: { id: productId } }).catch(() => null) : null;
+        const returnProduct = productId ? await tx.product.findUnique({ where: { id: productId } }) : null;
         // Stone is typed in sq ft on the returns screen; `quantity` is always base units, like the slip it came on.
         const quantity = isAreaStock(returnProduct) && row.sqft !== undefined ? typedStock(returnProduct, row.sqft, `${row.sku || 'Return'} quantity`) : this.whole(row.quantity, `${row.sku || 'Return'} quantity`);
         if (dispatchLine) {
@@ -1372,11 +1373,12 @@ export class OperationsService {
         // A stone invoice line counts sq ft; other invoice lines already count base units.
         const invoiceParts = invoiceLine && isAreaStock(returnProduct) ? returnFactor : 1;
         const sourceCommercialQuantity = Math.max(1, Number(invoiceLine?.quantity || 0) * invoiceParts || Number(commercialLine?.orderedQuantity || 0) * returnFactor || 1);
-        if (sourceCommercialLine) {
-          maximumRefundAmount += Number(sourceCommercialLine.grossLineTotal || commercialLine?.lineTotal || 0) * quantity / sourceCommercialQuantity;
-        }
-        // Money lane (C2/C5): only goods already invoiced can carry a credit note or refund.
-        if (invoiceLine) invoicedRefundAmount += Number(invoiceLine.grossLineTotal || 0) * quantity / sourceCommercialQuantity;
+        // What earlier returns already took of this line, so the last piece back brings the parts to the line's own total.
+        const earlierParts = sourceCommercialLine ? await tx.returnLine.findMany({
+          where: { ...(invoiceLine ? { dispatchLineId: dispatchLine.id } : { salesOrderLineId: commercialLine?.id }), status: 'received', metadata: { path: ['sourcePricingLineId'], equals: sourceCommercialLine.id } },
+          select: { quantity: true, taxableValue: true, taxAmount: true, grossLineTotal: true, quoteDiscountAllocatedInclusive: true },
+        }) : [];
+        const returnMoney = new LineMoney({ ...sourceCommercialLine, grossLineTotal: sourceCommercialLine?.grossLineTotal || commercialLine?.lineTotal }, sourceCommercialQuantity, earlierParts);
         const sourceAllocations = Array.isArray(row.lotAllocations)
           ? row.lotAllocations
           : Array.isArray(dispatchLine?.metadata?.lotAllocations) ? dispatchLine.metadata.lotAllocations : [];
@@ -1428,7 +1430,10 @@ export class OperationsService {
           const damagedQuantity = ['damaged', 'scrap'].includes(disposition) ? posting.quantity : 0;
           const supplierReturnQuantity = disposition === 'supplier_return' ? posting.quantity : 0;
           const holdQuantity = resellQuantity || damagedQuantity ? 0 : posting.quantity;
-          const proportional = (field: string) => Math.round((Number(sourceCommercialLine?.[field] || 0) * posting.quantity / sourceCommercialQuantity) * 100) / 100;
+          const money = returnMoney.next(posting.quantity);
+          maximumRefundAmount += money.grossLineTotal;
+          // Money lane (C2/C5): only goods already invoiced can carry a credit note or refund.
+          if (invoiceLine) invoicedRefundAmount += money.grossLineTotal;
           const sourceLot = posting.lotId ? await tx.inventoryLot.findUnique({ where: { id: posting.lotId }, select: { unitCost: true } }) : null;
           const invoiceCost = Number(invoiceLine?.costSnapshot || 0) / invoiceParts;
           const lotCost = Number(sourceLot?.unitCost || 0);
@@ -1453,9 +1458,7 @@ export class OperationsService {
               specialMode: sourceCommercialLine?.specialMode || 'NONE',
               specialInput: sourceCommercialLine?.specialInput ?? null,
               specialRateInclusive: sourceCommercialLine?.specialRateInclusive ?? null,
-              quoteDiscountAllocatedInclusive: proportional('quoteDiscountAllocatedInclusive'),
-              taxableValue: proportional('taxableValue'), taxAmount: proportional('taxAmount'),
-              grossLineTotal: proportional('grossLineTotal'),
+              ...money,
               costSnapshot, costSnapshotSource: invoiceCost > 0 ? invoiceLine?.costSnapshotSource || 'SalesInvoiceLine.costSnapshot' : lotCost > 0 ? 'InventoryLot.unitCost' : null,
               costSnapshotAt: costSnapshot ? new Date() : null,
               metadata: { ...(row.metadata || {}), sourceAllocation: posting, sourceInvoiceLineId: invoiceLine?.id || null, sourcePricingLineId: sourceCommercialLine?.id || null },
@@ -1551,27 +1554,44 @@ export class OperationsService {
     return (await this.returnOrders({ take: 120 })).find((row: any) => row.id === created.id) || created;
   }
 
+  /** Every item is checked, 1,000 at a time; `take` only limits how many rows come back. */
   async stockReconciliation(args?: { productId?: string; take?: number }) {
-    const where: any = {};
-    if (args?.productId) where.productId = args.productId;
-    const balances = await this.prisma.inventoryBalance.findMany({
-      where,
-      include: { product: true } as any,
-      orderBy: { updatedAt: 'desc' },
-      take: Math.max(1, Math.min(5000, Number(args?.take) || 5000)),
-    } as any) as any[];
+    const take = Math.max(1, Math.min(5000, Number(args?.take) || 5000));
+    const summary = { productsChecked: 0, ok: 0, warnings: 0, critical: 0, mismatched: 0 };
+    const exceptions: any[] = []; const sample: any[] = [];
+    let lastId = '';
+    for (;;) {
+      const balances = await this.prisma.inventoryBalance.findMany({
+        where: args?.productId ? { productId: args.productId } : lastId ? { id: { gt: lastId } } : {},
+        include: { product: true }, orderBy: { id: 'asc' }, take: 1000,
+      } as any) as any[];
+      for (const row of await this.reconcileBalances(balances)) {
+        summary.productsChecked += 1;
+        summary[row.status === 'ok' ? 'ok' : row.status === 'critical' ? 'critical' : 'warnings'] += 1;
+        if (row.status !== 'ok') { summary.mismatched += 1; exceptions.push(row); } else if (sample.length < 50) sample.push(row);
+      }
+      if (args?.productId || balances.length < 1000) break;
+      lastId = balances[balances.length - 1].id;
+    }
+    // Mismatches that stop work come first, so a long list is never cut before one of them.
+    exceptions.sort((left, right) => Number(right.status === 'critical') - Number(left.status === 'critical'));
+    const rows = (exceptions.length ? exceptions : sample).slice(0, take);
+    return { generatedAt: new Date().toISOString(), summary: { ...summary, returnedRows: rows.length, completeScan: true }, rows };
+  }
+
+  private async reconcileBalances(balances: any[]): Promise<any[]> {
     const productIds = balances.map((balance) => balance.productId).filter(Boolean);
 
     const [locationRows, lotBalanceRows, reservations, orderLines, ledgerRows, lotLedgerRows] = await Promise.all([
-      productIds.length ? (this.prisma as any).stockBalanceByLocation.findMany({ where: { productId: { in: productIds } } }).catch(() => []) : [],
+      productIds.length ? (this.prisma as any).stockBalanceByLocation.findMany({ where: { productId: { in: productIds } } }) : [],
       productIds.length ? (this.prisma as any).inventoryLotBalance.findMany({
         where: { lot: { productId: { in: productIds } } },
         include: { lot: { select: { productId: true } } },
-      }).catch(() => []) : [],
-      productIds.length ? (this.prisma.reservation as any).groupBy({ by: ['productId', 'status'], where: { productId: { in: productIds } }, _sum: { quantity: true } }).catch(() => []) : [],
-      productIds.length ? (this.prisma as any).salesOrderLine.groupBy({ by: ['productId'], where: { productId: { in: productIds } }, _sum: { reservedQuantity: true, backorderedQuantity: true } }).catch(() => []) : [],
-      productIds.length ? (this.prisma as any).stockLedgerEntry.groupBy({ by: ['productId'], where: { productId: { in: productIds } }, _count: { _all: true } }).catch(() => []) : [],
-      productIds.length ? (this.prisma as any).inventoryLotLedgerEntry.groupBy({ by: ['productId'], where: { productId: { in: productIds } }, _count: { _all: true } }).catch(() => []) : [],
+      }) : [],
+      productIds.length ? (this.prisma.reservation as any).groupBy({ by: ['productId', 'status'], where: { productId: { in: productIds } }, _sum: { quantity: true } }) : [],
+      productIds.length ? (this.prisma as any).salesOrderLine.groupBy({ by: ['productId'], where: { productId: { in: productIds } }, _sum: { reservedQuantity: true, backorderedQuantity: true } }) : [],
+      productIds.length ? (this.prisma as any).stockLedgerEntry.groupBy({ by: ['productId'], where: { productId: { in: productIds } }, _count: { _all: true } }) : [],
+      productIds.length ? (this.prisma as any).inventoryLotLedgerEntry.groupBy({ by: ['productId'], where: { productId: { in: productIds } }, _count: { _all: true } }) : [],
     ]);
 
     const locationByProduct = this.sumLocationBuckets(locationRows as any[]);
@@ -1672,20 +1692,7 @@ export class OperationsService {
         issues,
       };
     });
-
-    const summary = {
-      productsChecked: rows.length,
-      ok: rows.filter((row) => row.status === 'ok').length,
-      warnings: rows.filter((row) => row.status === 'warning').length,
-      critical: rows.filter((row) => row.status === 'critical').length,
-      mismatched: rows.filter((row) => row.status !== 'ok').length,
-    };
-    const exceptions = rows.filter((row) => row.status !== 'ok');
-    return {
-      generatedAt: new Date().toISOString(),
-      summary: { ...summary, returnedRows: exceptions.length || Math.min(rows.length, 50), completeScan: balances.length < 5000 || Boolean(args?.productId) },
-      rows: exceptions.length ? exceptions : rows.slice(0, 50),
-    };
+    return rows;
   }
 
   async productionReadinessSummary() {
@@ -2345,12 +2352,12 @@ export class OperationsService {
     const locations = await tx.stockLocation.findMany({
       where: { status: 'active' },
       orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
-    }).catch(() => []);
+    });
     const flagged = locations.find((location: any) => location.metadata?.defaultStockScope);
     if (flagged) return flagged;
     const activePlant = locations.find((location: any) => location.type === 'plant');
     if (activePlant) return activePlant;
-    const existing = locations.find((location: any) => location.code === 'MAIN') || await tx.stockLocation.findFirst({ where: { code: 'MAIN' } }).catch(() => null);
+    const existing = locations.find((location: any) => location.code === 'MAIN') || await tx.stockLocation.findFirst({ where: { code: 'MAIN' } });
     if (existing) return existing;
     return tx.stockLocation.create({
       data: {
@@ -2461,7 +2468,7 @@ export class OperationsService {
   ) {
     const existing = await tx.stockBalanceByLocation.findUnique({
       where: { productId_locationId: { productId: args.productId, locationId: args.locationId } },
-    }).catch(() => null);
+    });
     const onHand = Math.max(0, Number(existing?.onHand || 0) + Number(args.onHandDelta || 0));
     const damaged = Math.max(0, Number(existing?.damaged || 0) + Number(args.damagedDelta || 0));
     if (existing) {
@@ -2494,7 +2501,7 @@ export class OperationsService {
   }
 
   private async clearDefaultStockScopeTx(tx: any) {
-    const rows = await tx.stockLocation.findMany().catch(() => []);
+    const rows = await tx.stockLocation.findMany();
     for (const row of rows) {
       if (!row.metadata?.defaultStockScope) continue;
       await tx.stockLocation.update({

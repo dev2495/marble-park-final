@@ -560,7 +560,7 @@ export class InventoryService {
             summary: `Updated stock alert policy for ${next.product?.sku || next.productId}`,
             metadata: policyData,
           },
-        }).catch(() => null);
+        });
         return next;
       });
       return { ...updated, alertState: computeStockAlertState(updated.available, updated.lowStockThreshold, updated.criticalStockThreshold) };

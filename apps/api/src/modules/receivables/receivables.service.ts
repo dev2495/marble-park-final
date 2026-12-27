@@ -1,4 +1,5 @@
 import { startOfIndiaMonth } from '../common/india-time';
+import { LineMoney } from '../common/money-parts';
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { ulid } from 'ulid';
 import { AuditService } from '../audit/audit.service';
@@ -438,6 +439,11 @@ export class ReceivablesService {
       const invoiceProducts = invoiceProductIds.length ? await tx.product.findMany({ where: { id: { in: invoiceProductIds } } }) : [];
       const factorByProduct = new Map((invoiceProducts as any[]).map((product) => [product.id, stockFactor(product)]));
       const productById = new Map((invoiceProducts as any[]).map((product) => [product.id, product]));
+      const earlierLines: any[] = orderLineIds.length ? await tx.salesInvoiceLine.findMany({
+        where: { salesOrderLineId: { in: orderLineIds }, salesInvoice: { status: { not: 'void' } } },
+        select: { salesOrderLineId: true, productId: true, quantity: true, taxableValue: true, taxAmount: true, grossLineTotal: true, quoteDiscountAllocatedInclusive: true },
+      }) : [];
+      const moneyByLine = new Map<string, LineMoney>();
       const computed = dispatchLines.map((dispatchLine: any) => {
         const orderLine = orderLineById.get(dispatchLine.salesOrderLineId);
         const fallback: any = orderJsonLines.find((row: any) => String(row.lineKey || row.sku || '') === String(dispatchLine.dispatchKey || dispatchLine.sku || ''))
@@ -446,12 +452,20 @@ export class ReceivablesService {
         const orderedSelling = Number(orderLine?.orderedQuantity || fallback.qty || fallback.quantity || 0);
         const orderedQuantity = Math.max(1, orderedSelling > 0 ? Math.round(orderedSelling * factor) : Number(dispatchLine.orderedQuantity || 1));
         const quantity = Math.max(1, billableQuantity(dispatchLine));
-        const taxableValue = roundMoney(Number(orderLine?.taxableValue ?? fallback.taxableValue ?? 0) * quantity / orderedQuantity);
-        const taxAmount = roundMoney(Number(orderLine?.taxAmount ?? fallback.taxAmount ?? 0) * quantity / orderedQuantity);
-        const grossLineTotal = roundMoney(Number(orderLine?.grossLineTotal ?? fallback.grossLineTotal ?? fallback.lineTotal ?? 0) * quantity / orderedQuantity);
-        const lotUnitCost = Number(dispatchLine.lot?.unitCost || 0);
         // Stone is billed in sq ft with its cost per sq ft; the stock tables keep hundredths.
         const parts = isAreaStock(productById.get(dispatchLine.productId)) ? factor : 1;
+        const line = {
+          taxableValue: orderLine?.taxableValue ?? fallback.taxableValue,
+          taxAmount: orderLine?.taxAmount ?? fallback.taxAmount,
+          grossLineTotal: orderLine?.grossLineTotal ?? fallback.grossLineTotal ?? fallback.lineTotal,
+          quoteDiscountAllocatedInclusive: orderLine?.quoteDiscountAllocatedInclusive ?? fallback.quoteDiscountAllocatedInclusive,
+        };
+        const moneyKey = String(dispatchLine.salesOrderLineId || dispatchLine.id);
+        const money = moneyByLine.get(moneyKey) || new LineMoney(line, orderedQuantity, earlierLines
+          .filter((row) => row.salesOrderLineId === dispatchLine.salesOrderLineId).map((row) => ({ ...row, quantity: Number(row.quantity) * parts })));
+        moneyByLine.set(moneyKey, money);
+        const { taxableValue, taxAmount, grossLineTotal, quoteDiscountAllocatedInclusive } = money.next(quantity);
+        const lotUnitCost = Number(dispatchLine.lot?.unitCost || 0);
         const costSnapshot = Number.isFinite(lotUnitCost) && lotUnitCost > 0 ? lotUnitCost * parts : null;
         const costSnapshotSource = costSnapshot ? 'InventoryLot.unitCost' : null;
         return {
@@ -468,7 +482,7 @@ export class ReceivablesService {
           specialMode: orderLine?.specialMode || fallback.specialMode || 'NONE',
           specialInput: orderLine?.specialInput ?? fallback.specialInput ?? null,
           specialRateInclusive: orderLine?.specialRateInclusive ?? fallback.specialRateInclusive ?? null,
-          quoteDiscountAllocatedInclusive: roundMoney(Number(orderLine?.quoteDiscountAllocatedInclusive ?? fallback.quoteDiscountAllocatedInclusive ?? 0) * quantity / orderedQuantity),
+          quoteDiscountAllocatedInclusive,
           costSnapshot, costSnapshotSource, costSnapshotAt: costSnapshot ? now : null,
           metadata: { dispatchChallanId: dispatchLine.challanId || null, dispatchStatus: dispatchLine.status, lotId: dispatchLine.lotId || null, lotNumber: dispatchLine.lot?.lotNumber || null },
         };
