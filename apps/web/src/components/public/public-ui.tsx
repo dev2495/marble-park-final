@@ -64,7 +64,7 @@ export function ProductTile({ product, href, index = 0 }: { product: PublicProdu
         <span className="flex flex-1 flex-col gap-1 p-3">
           <span className="truncate text-xs font-semibold uppercase tracking-wider text-[var(--ink-4)]">{product.brand || product.category}</span>
           <span className="line-clamp-2 font-semibold leading-snug text-[var(--ink)]">{product.name}</span>
-          <span className="truncate text-xs text-[var(--ink-4)]">{[product.size, product.finish].filter(Boolean).join(' · ') || product.code}</span>
+          <span className="truncate text-xs text-[var(--ink-4)]">{[product.size, product.code ? `Code ${product.code}` : ''].filter(Boolean).join(' · ')}</span>
           <span className="mt-auto pt-1"><PriceLine price={product.price} /></span>
         </span>
       </Link>

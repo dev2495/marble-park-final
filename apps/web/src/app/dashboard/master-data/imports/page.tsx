@@ -1073,7 +1073,7 @@ export default function ImportCenterPage() {
                                 }
                               />
                             </Field>
-                            <Field label="Default MRP incl GST">
+                            <Field label="Default MRP before GST">
                               <input
                                 className={inputClass}
                                 type="number"
@@ -1090,7 +1090,7 @@ export default function ImportCenterPage() {
                                 }
                               />
                             </Field>
-                            <Field label="Default NRP incl GST">
+                            <Field label="Default NRP before GST">
                               <input
                                 className={inputClass}
                                 type="number"

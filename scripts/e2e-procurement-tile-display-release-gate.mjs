@@ -91,7 +91,7 @@ async function main() {
   const importDesignCode = `IMP-${suffix}`;
   const workbook = new ExcelJS.Workbook();
   const sheet = workbook.addWorksheet('Product Master');
-  sheet.addRow(['SKU','Internal Code','Product Name','Category','Brand','Finish','Material','Tile Size / Dimensions','Base UOM','Purchase UOM','Sales UOM','Pieces Per Pack','Coverage Per Pack','Default MRP Incl GST','Default NRP Incl GST','Floor Price Incl GST','Price Basis','Price UOM','MRP Source','Pricing Effective From','Tax Code','HSN Code','Allow Loose','Range / Series','Image URL','Product Image','Description','Tile Design Code','Tile Design Name']);
+  sheet.addRow(['SKU','Internal Code','Product Name','Category','Brand','Finish','Material','Tile Size / Dimensions','Base UOM','Purchase UOM','Sales UOM','Pieces Per Pack','Coverage Per Pack','Default MRP Before GST','Default NRP Before GST','Floor Price Before GST','Price Basis','Price UOM','MRP Source','Pricing Effective From','Tax Code','HSN Code','Allow Loose','Range / Series','Image URL','Product Image','Description','Tile Design Code','Tile Design Name']);
   for (const [index, importSize] of sizes.slice(0, 2).entries()) {
     sheet.addRow([`IMP-${suffix}-${index + 1}`,`IMPC-${suffix}-${index + 1}`,`Imported variant ${index + 1}`,tileCategory,readiness.options.brands[0],readiness.options.finishes[0],'',importSize.name,'PC','BOX','BOX',Math.max(1, Number(importSize.pcsPerBox || 1)),0,100,90,80,'AREA','SQFT','MANUAL',new Date().toISOString(),readiness.options.taxCodes[0],'','Yes','Acceptance','','','Clone-only governed tile import',importDesignCode,`Imported design ${suffix}`]);
   }

@@ -336,6 +336,8 @@ export default function IntentDetailPage() {
   // but only once per room.
   const [targetRoom, setTargetRoom] = useState("General Selection");
   const [roomNotice, setRoomNotice] = useState("");
+  // Set when a save was stopped because a row has no sq ft or quantity.
+  const [askQty, setAskQty] = useState(false);
   const sameRoom = (a: unknown, b: unknown) => String(a || "General Selection").trim().toLowerCase() === String(b || "General Selection").trim().toLowerCase();
   const notifyRoom = (message: string) => { setRoomNotice(message); window.setTimeout(() => setRoomNotice((current) => (current === message ? "" : current)), 5000); };
   // Product search panel for adding rows
@@ -523,12 +525,25 @@ export default function IntentDetailPage() {
     setScanResult(null);
   };
 
-  const saveDraft = () => {
-    updateIntent({
+  // A row without its sq ft or quantity is asked for before any save; it is never left out of the intent.
+  const lacksQty = (row: Row) => !(Number(row.qty) > 0);
+  const rowsComplete = () => {
+    const first = rows.findIndex(lacksQty);
+    setAskQty(first >= 0);
+    if (first < 0) return true;
+    const box = document.getElementById(`intent-qty-${first}`);
+    box?.scrollIntoView({ block: "center" });
+    box?.focus({ preventScroll: true });
+    return false;
+  };
+  const saveDraft = async () => {
+    if (!rowsComplete()) return;
+    await updateIntent({
       variables: { id, input: { rows: JSON.stringify(rows), notes } },
     });
   };
   const saveAndSubmit = async () => {
+    if (!rowsComplete()) return;
     await updateIntent({
       variables: { id, input: { rows: JSON.stringify(rows), notes } },
     });
@@ -540,6 +555,7 @@ export default function IntentDetailPage() {
   // Each action runs through the busy guard and never throws into the page; failures show in the banner above.
   const guarded = (key: string, task: () => Promise<unknown>) => { void busyAction.run(key, task).catch(() => undefined); };
   const buildQuote = () => guarded("build", async () => {
+    if (!rowsComplete()) return;
     // Unsaved edits are saved first so the quote is built from what is on screen.
     if (dirty) await updateIntent({ variables: { id, input: { rows: JSON.stringify(rows), notes } } });
     await generate({ variables: { intentId: id, note: "Generated from intent editor" } });
@@ -819,6 +835,8 @@ export default function IntentDetailPage() {
                             <div className="stack-1">
                               <Input
                                 id={`intent-qty-${flatIdx}`}
+                              aria-invalid={(askQty && lacksQty(row)) || undefined}
+                              aria-describedby={askQty && lacksQty(row) ? `intent-need-${flatIdx}` : undefined}
                                 type="number"
                                 min="0"
                                 data-needs-value
@@ -838,6 +856,8 @@ export default function IntentDetailPage() {
                           ) : (
                             <Input
                               id={`intent-qty-${flatIdx}`}
+                              aria-invalid={(askQty && lacksQty(row)) || undefined}
+                              aria-describedby={askQty && lacksQty(row) ? `intent-need-${flatIdx}` : undefined}
                               type="number"
                               min={isStone(row) ? "0.01" : "1"}
                               step={isStone(row) ? "0.01" : "1"}
@@ -909,6 +929,11 @@ export default function IntentDetailPage() {
                           ) : null}
                         </div>
                       </div>
+                      {askQty && lacksQty(row) ? (
+                        <p id={`intent-need-${flatIdx}`} role="alert" className="mt-2 rounded-md bg-red-50 p-2 text-xs font-semibold text-red-800">
+                          Enter the {isAreaPriced(row) ? (String(row.pricingUom || "SQFT").toUpperCase() === "SQM" ? "sq m" : "sq ft") : isStone(row) ? "sq ft" : "quantity"} for this item, or remove it. Nothing is saved yet.
+                        </p>
+                      ) : null}
                       <div className="mt-2 flex items-center justify-end gap-2 text-xs">
                         <span className="font-bold text-[var(--ink)]">
                           Line total:{" "}
@@ -961,7 +986,7 @@ export default function IntentDetailPage() {
                 <Button
                   variant="outline"
                   size="sm"
-                  onClick={() => guarded("save", async () => { await updateIntent({ variables: { id, input: { rows: JSON.stringify(rows), notes } } }); })}
+                  onClick={() => guarded("save", saveDraft)}
                   disabled={saving || !dirty || busyAction.isBusy()}
                 >
                   <Save className="mr-1.5 h-3.5 w-3.5" />{" "}

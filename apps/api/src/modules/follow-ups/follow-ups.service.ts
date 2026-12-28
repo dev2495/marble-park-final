@@ -151,6 +151,13 @@ export class FollowUpsService {
     const name = String(input.name || '').trim();
     if (!name) throw new BadRequestException('Enter a name.');
     let saved: any;
+    if (entity === 'Architect') {
+      // The picker lists active architects, so a name typed again means the one already there, unless the mobile differs.
+      const digits = (value: unknown) => String(value || '').replace(/\D/g, '').slice(-10);
+      const known = (await (this.prisma as any).architect.findMany({ where: { name: { equals: name, mode: 'insensitive' }, status: 'active' }, orderBy: { createdAt: 'asc' }, take: 20 }))
+        .find((row: any) => !digits(input.phone) || digits(row.phone) === digits(input.phone));
+      if (known) return { entityType: entity, id: known.id, name: known.name };
+    }
     if (entity === 'Architect') saved = await this.system.upsertArchitect({ name, phone: input.phone || '' }, actorUserId);
     if (entity === 'Vendor') saved = await this.system.upsertVendor({ name, phone: input.phone || '' }, actorUserId);
     if (entity === 'ProductBrand') saved = await this.system.upsertProductBrand({ name }, actorUserId);

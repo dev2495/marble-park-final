@@ -41,7 +41,7 @@ async function main() {
 
   const workbook = new ExcelJS.Workbook();
   const sheet = workbook.addWorksheet('Product Master');
-  sheet.addRow(['SKU *', 'Internal Code *', 'Product Name *', 'Category *', 'Brand *', 'Finish *', 'Material (Optional)', 'Tile Size / Dimensions (Optional)', 'Base UOM (Optional)', 'Purchase UOM (Optional)', 'Sales UOM (Optional)', 'Pieces Per Pack (Optional)', 'Coverage Per Pack (Optional)', 'Default MRP Incl GST (Optional)', 'Default NRP Incl GST (Optional)', 'Price Basis (Optional)', 'Price UOM (Optional)', 'MRP Source (Optional)', 'Pricing Effective From (Optional)', 'Tax Code *', 'HSN Code (Optional)', 'Allow Loose (Optional)', 'Range / Series (Optional)', 'Image URL (Optional)', 'Product Image (Optional)', 'Description (Optional)']);
+  sheet.addRow(['SKU *', 'Internal Code *', 'Product Name *', 'Category *', 'Brand *', 'Finish *', 'Material (Optional)', 'Tile Size / Dimensions (Optional)', 'Base UOM (Optional)', 'Purchase UOM (Optional)', 'Sales UOM (Optional)', 'Pieces Per Pack (Optional)', 'Coverage Per Pack (Optional)', 'Default MRP Before GST (Optional)', 'Default NRP Before GST (Optional)', 'Price Basis (Optional)', 'Price UOM (Optional)', 'MRP Source (Optional)', 'Pricing Effective From (Optional)', 'Tax Code *', 'HSN Code (Optional)', 'Allow Loose (Optional)', 'Range / Series (Optional)', 'Image URL (Optional)', 'Product Image (Optional)', 'Description (Optional)']);
   for (let index = 0; index < ROW_COUNT; index += 1) {
     const serial = String(index + 1).padStart(4, '0');
     const sku = `SCALE-${suffix}-${serial}`;

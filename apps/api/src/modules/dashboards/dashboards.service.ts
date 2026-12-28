@@ -224,7 +224,7 @@ export class DashboardsService {
       lowStock: 0,
       outOfStock: 0,
       totalValue: 0,
-      // Value of stock at Product Master MRP (GST included), and what could not be valued.
+      // Value of stock at Product Master MRP (before GST), and what could not be valued.
       mrpValue: 0,
       mrpMissingProducts: 0,
       mrpMissingUnits: 0,

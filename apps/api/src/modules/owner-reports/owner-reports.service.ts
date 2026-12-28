@@ -199,7 +199,7 @@ export class OwnerReportsService {
     const sampleSet = new Set<string>(samples.map((row: any) => row.productId));
     const stock = new Map<string, any>();
     products.forEach((product: any) => stock.set(product.id, {
-      // Stock is counted in base units (pieces for boxed tiles); MRP is per price unit (box, sq ft...). Value per stock unit, GST included.
+      // Stock is counted in base units (pieces for boxed tiles); MRP is per price unit (box, sq ft...). Value per stock unit, before GST.
       ...product, code: product.internalCode || product.sku, mrp: round(mrpPerBaseUnit(product) * parts(product) * 10000) / 10000, stone: isAreaStock(product), onHand: 0, available: 0, reserved: 0, hold: 0, damaged: 0, valueCost: 0, costedUnits: 0, missingCost: 0, firstReceived: null, lastReceived: null, lots: [], everStocked: false, out30: 0, lastOut: null,
     }));
     lotRows.forEach((row: any) => {
@@ -527,7 +527,7 @@ export class OwnerReportsService {
       tabs, tab, notices: this.costNotice(t),
       empty: stocked.length ? null : { title: 'No stock posted yet', body: 'Post opening stock or receive a GRN and values appear here.', href: '/dashboard/inventory/opening-stock', action: 'Open Opening Stock' },
       kpis: [
-        { key: 'units', label: 'Units on hand', value: t.units, format: 'num', sub: `${t.sqft ? `and ${areaText(t.sqft)} sq ft of stone · ` : ''}${units(t.skus)} items in stock` }, { key: 'mrp', label: 'Stock at MRP', value: t.mrp, format: 'inr', sub: t.noMrpItems ? `GST included · ${units(t.noMrpItems)} items have no MRP` : 'GST included' },
+        { key: 'units', label: 'Units on hand', value: t.units, format: 'num', sub: `${t.sqft ? `and ${areaText(t.sqft)} sq ft of stone · ` : ''}${units(t.skus)} items in stock` }, { key: 'mrp', label: 'Stock at MRP', value: t.mrp, format: 'inr', sub: t.noMrpItems ? `before GST · ${units(t.noMrpItems)} items have no MRP` : 'before GST' },
         ...(viewer.canCost ? [{ key: 'cost', label: 'Stock at cost', value: t.cost, format: 'inr', sub: `Costs entered for ${pct(t.coverage)} of units`, warn: t.missingUnits > 0 || t.missingSqft > 0 }] : []),
         { key: 'cat', label: 'Catalogue only', value: items.filter((item: any) => item.status === 'Catalogue only').length, format: 'num', sub: 'never stocked · no alerts' }, { key: 'held', label: 'Held / damaged', value: t.held, format: 'num', sub: t.heldSqft ? `units not saleable, and ${areaText(t.heldSqft)} sq ft of stone` : 'units not saleable' },
       ],
@@ -639,7 +639,7 @@ export class OwnerReportsService {
       empty: rows.length ? null : { title: `Everything in stock was asked for in the last ${days} days`, body: 'Try a shorter period, or check again later.' },
       kpis: [
         { key: 'n', label: `Not asked in ${days} days`, value: rows.length, format: 'num', sub: `${amounts(...onHandOf(rows))} in stock` },
-        { key: 'mrp', label: 'Value at MRP', value, format: 'inr', sub: 'tied up, GST included' },
+        { key: 'mrp', label: 'Value at MRP', value, format: 'inr', sub: 'tied up, before GST' },
         ...(viewer.canCost ? [{ key: 'cost', label: 'At cost', value: rows.reduce((sum: number, row: any) => sum + n(row.cost), 0), format: 'inr', sub: `Costs entered for ${pct(total.coverage)} of units`, warn: total.missingUnits > 0 || total.missingSqft > 0 }] : []),
         { key: 'share', label: 'Share of stock', value: total.mrp ? value / total.mrp : null, format: 'pct', sub: 'by value at MRP' },
         { key: 'never', label: 'Never asked', value: never.length, format: 'num', sub: 'no request on record' },

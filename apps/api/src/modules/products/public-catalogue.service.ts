@@ -5,6 +5,8 @@ import { isAreaStock } from '../common/stock-units';
 import { PrismaService } from '../prisma/prisma.service';
 import { brandedLabelQrDataUrl } from '../common/branded-label-qr';
 import { parseLabelCode } from '../common/label-code';
+import { appAddress } from '../common/app-address';
+import { customerItemName } from '@marble-park/pricing-contract/customer-name';
 
 // One-off items (came in once, will not be restocked) are hidden from the website,
 // share links and showroom scans by default (decision 5). Staff screens still show them.
@@ -83,7 +85,7 @@ export class PublicCatalogueService {
     return {
       enabled: settings?.publicCatalogueEnabled !== false,
       priceMode: normalizePriceMode(settings?.publicPriceMode),
-      baseUrl: String(settings?.canonicalAppUrl || process.env.PUBLIC_APP_URL || '').trim().replace(/\/+$/, ''),
+      baseUrl: appAddress(settings?.canonicalAppUrl) || appAddress(process.env.PUBLIC_APP_URL),
       showroom: {
         companyName: settings?.companyName || 'Marble Park',
         logoUrl: settings?.logoUrl === '/brand/marble-park-logo.jpg' ? '/brand/marble-park-logo.png' : settings?.logoUrl || '/brand/marble-park-logo.png',
@@ -123,7 +125,7 @@ export class PublicCatalogueService {
     return products;
   }
 
-  /** Only fields a customer may see. Cost, floor, stock, lots and internal ids never leave here. */
+  /** Only fields a customer may see. Cost, floor, stock, lots, the finish (as on quotes) and internal ids never leave here. */
   private customerProduct(product: any, priceMode: PublicPriceMode, detail = false) {
     const design = product.tileDesignMaster;
     const isTile = String(product.category || '').trim().toLowerCase() === 'tiles';
@@ -137,10 +139,9 @@ export class PublicCatalogueService {
     const photos = mediaUrls(product.media).length ? mediaUrls(product.media) : mediaUrls(design?.media);
     const base = {
       token: product.publicToken,
-      name: String(product.name || '').trim() || [product.brand, product.internalCode || product.sku].filter(Boolean).join(' '),
+      name: customerItemName(product) || [product.brand, product.internalCode || product.sku].filter(Boolean).join(' '),
       brand: product.brand || '',
       category: product.category || '',
-      finish: product.finish || '',
       size: product.dimensions || '',
       code: product.internalCode || product.sku || '',
       thumbnail: String(product.media?.thumbnailUrl || design?.media?.thumbnailUrl || '') || photos[0] || '',
@@ -158,7 +159,6 @@ export class PublicCatalogueService {
         name: design.name || '',
         collection: design.collection || '',
         material: design.material || '',
-        surface: design.surface || '',
         colour: design.colour || '',
         pattern: design.pattern || '',
         usage: Array.isArray(design.usage) ? design.usage.map(String).filter(Boolean) : [],
@@ -168,7 +168,6 @@ export class PublicCatalogueService {
         ['Code', base.code],
         ['Brand', base.brand],
         ['Category', base.category],
-        ['Finish', base.finish],
         ['Size', base.size],
         ['Sold per', sellingUnit(product)],
         ['Pieces per box', Number(product.piecesPerPack || 0) > 1 ? String(product.piecesPerPack) : ''],

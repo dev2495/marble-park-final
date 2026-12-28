@@ -90,7 +90,7 @@ export function describeBaseQty(product: any, baseQty: unknown): string {
 const SQM_PER_SQFT_FACTOR = 0.09290304;
 
 /**
- * Product Master MRP (GST included) for ONE stock base unit, so on-hand x this
+ * Product Master MRP (before GST) for ONE stock base unit, so on-hand x this
  * is the stock value at MRP. MRP is stored per the product's price unit:
  * per piece, per box/pack, per sq ft or sq m (tiles, via coverage per pack in
  * sq ft), or per selling unit for everything else. Returns 0 when it cannot be

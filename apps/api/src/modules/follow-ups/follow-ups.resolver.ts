@@ -69,8 +69,9 @@ export class FollowUpsResolver {
 
   @Mutation(() => GraphQLJSON)
   async quickAddMaster(@Args('kind') kind: string, @Args('input') input: QuickAddMasterInput, @Context() ctx: GraphqlRequestContext) {
+    // Whoever may build a quote may add the architect on it, sales staff too. Nobody else gains the other masters.
     const user = kind === 'architect'
-      ? await requireAnyPermission(this.prisma, ctx, ['quick_add.masters', 'quotes.manage'])
+      ? await requireAnyPermission(this.prisma, ctx, ['quick_add.masters', 'quotes.manage'], ['sales'])
       : await requirePermission(this.prisma, ctx, 'quick_add.masters');
     return this.followUps.quickAddMaster(kind, input, user.id);
   }

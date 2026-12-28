@@ -90,6 +90,7 @@ export const HELP_TOPICS: HelpTopic[] = [
       'Press Add saved terms for other kinds of work, for example Granite and stone, or Freight included. Give a name, write the terms, and press Save settings.',
       'On a quote, look at Terms on the PDF under Quote settings. Choose Shop terms or one of the saved terms.',
       'To change them for this quote only, press Change, edit the text and press Done. Use the shop terms again puts them back.',
+      'If you changed something under Quote settings and did not save it, PDF, Share and Convert to order ask you to save first. So the customer never gets the old terms.',
       'If you charge freight or loading and the terms say it is extra, a yellow note tells you. Press Say it is included to correct that line. If you take the charge off again, the note offers to put it back.',
     ],
     checks: [
@@ -372,10 +373,10 @@ export const HELP_TOPICS: HelpTopic[] = [
     flow: ['Master Data', 'Vendor or Architect Master', 'Excel import', 'Check', 'Create'],
     steps: [
       'Suppliers: open Master Data, Vendor Master. Fill the name, phone, GST number and city, and press Save vendor. Press a supplier in the list to change it.',
-      'Architects: open Master Data, Architect Master. Fill the name and firm and press Save architect. The salesperson chooses the architect on the quote.',
+      'Architects: open Master Data, Architect Master. Fill the name and firm and press Save architect. The salesperson chooses the architect on the quote, or adds a new one there with Add and link.',
       'In a hurry, press Quick add on either page and give only the name. Complete it later in Follow-ups.',
       'Many items: open Master Data, Excel Import Center, and press Latest Excel template. Always use a fresh one, because it carries today’s brands, categories and finishes.',
-      'Fill one row for each item: code, name, category, brand, finish and tax code. Tiles also need a Tile Design Code.',
+      'Fill one row for each item: code, name, category, brand, finish, MRP and tax code. Type prices before GST. Tiles also need a Tile Design Code.',
       'Choose the file, correct the rows marked with a problem, check again, and create the items.',
     ],
     checks: [
@@ -1087,7 +1088,7 @@ export const HELP_TOPICS: HelpTopic[] = [
       'For a tile open Tile Master. Add the design once: its code, its name, the brand and a photo.',
       'Press Create first variant. A variant is one size and one finish of the design. It is what you buy, stock and sell.',
       'Choose the size and the finish. Check the pieces in a box.',
-      'Choose what the price is for: a sq ft, a sq m or a piece. Type the MRP. It is a must.',
+      'Choose what the price is for: a sq ft, a sq m or a piece. Type the MRP before GST: the quote adds GST on top. It is a must.',
       'Type the NRP, your usual selling price, and the floor price if you want one. A quote below the floor price waits for approval.',
       'Taps, sanitaryware and chemicals are added in Product Master, with their MRP. Granite and marble are added on the Stone page.',
       'Many tiles at once? In Tile Master press Design Excel sample, fill it and upload it with Import designs. Check every row before you confirm.',
@@ -1143,7 +1144,7 @@ export const HELP_TOPICS: HelpTopic[] = [
     steps: [
       'Open the customer and the lead, or make a new lead.',
       'Write the site, the budget, the time and what they need.',
-      'Add the items room by room.',
+      'Add the items room by room, each with its sq ft or quantity. If one is empty, the app asks for it before it saves.',
       'An enquiry made with a new lead goes to the office at once. A draft needs Submit to office.',
       'The office or the sales manager presses Pick up, then Build quote. You can also start a quote yourself with New quote on the Quotes page.',
       'Check the quantity, the prices and the GST on the quote. The MRP comes from the item and cannot be typed.',
@@ -1200,7 +1201,7 @@ export const HELP_TOPICS: HelpTopic[] = [
       'Catalogue, Customer links shows every link, how many times it was opened and when, and lets you stop a link immediately.',
     ],
     checks: [
-      'Customer pages never show cost, floor price, stock, lots, suppliers or internal ids.',
+      'Customer pages never show cost, floor price, stock, lots, suppliers or internal ids. The finish is not shown either, as on quotes.',
       'Printed stickers are not changed or reprinted; staff scanning works exactly as before.',
       'Links use random codes, so customers cannot guess other links.',
       'Turning customer pages off in Settings pauses every link at once.',
@@ -1301,11 +1302,12 @@ export const HELP_TOPICS: HelpTopic[] = [
     steps: [
       'Goods you bought are received first. Then press Move to display on that receipt, or open Display Assets and press From inventory.',
       'Search the item and choose the batch it comes from.',
-      'Type a code for this piece, for example WALL-01, choose the showroom and write the zone where it hangs.',
+      'Type a code for this piece, for example WALL-01, choose where the piece stands and write the zone where it hangs.',
+      'Check Taken from: the godown the piece comes out of. It may be another place than the one where it stands.',
       'Press Create asset + QR label. One piece leaves the stock you can sell.',
       'For a free sample from the supplier press Vendor sample. It never goes into your stock.',
       'Print the sticker and stick it beside the piece.',
-      'To take a piece down, open it and remove it with a reason. A piece from stock can go back into its own batch.',
+      'To take a piece down, open it and remove it with a reason. A piece from stock can go back into its own batch, in the place it was taken from.',
     ],
     checks: [
       'A display piece cannot be sold while it is on display.',
@@ -1518,6 +1520,12 @@ export const CHANGES: Array<{ date: string; text: string; items: Array<{ text: s
       { text: 'A stock count, a counter sale and a dispatch load are kept on the device until you finish them.', topic: 'count-stock' },
       { text: 'Counter sale shows the change to give back.', topic: 'counter-sale' },
       { text: 'Tiles can be bought at a rate for a sq ft or a sq m.', topic: 'procurement-inward' },
+      { text: 'Tile Master and the Excel template now say that prices are before GST. The quote adds GST on top, as it always did.', topic: 'setup-master-data' },
+      { text: 'A new lead asks for the sq ft of a tile before it saves. No item is left out.', topic: 'crm-quote' },
+      { text: 'Sales can add a new architect while making a quote.', topic: 'tile-pricing' },
+      { text: 'Changed quote terms are saved before the PDF, the share link or the order is made.', topic: 'quote-terms' },
+      { text: 'A display piece can stand in the showroom and come from another godown.', topic: 'display-assets' },
+      { text: 'Customers do not see the finish on the page they open by scanning a sticker.', topic: 'customer-product-pages' },
     ],
   },
   {

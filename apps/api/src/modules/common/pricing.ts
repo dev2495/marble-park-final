@@ -121,7 +121,7 @@ export function priceQuoteLines(lines: any[], quoteDiscountInput: any = {}, opti
       quoteDiscountType: result.quoteDiscountMode,
       quoteDiscountPercent: result.quoteDiscountMode === 'PERCENT' ? result.quoteDiscountValue : 0,
       pricingErrors: result.lines.flatMap((line: any, index: number) => {
-        if (Number(line.mrpInclusive || 0) <= 0) return [{ code: 'MRP_REQUIRED', field: `lines[${index}].mrpInclusive`, lineKey: line.lineKey || String(index), message: 'MRP is required.', remediation: 'Enter and confirm a positive tax-inclusive MRP.' }];
+        if (Number(line.mrpInclusive || 0) <= 0) return [{ code: 'MRP_REQUIRED', field: `lines[${index}].mrpInclusive`, lineKey: line.lineKey || String(index), message: 'MRP is required.', remediation: 'Enter and confirm a positive MRP before GST.' }];
         if (Number(line.nrpInclusive || 0) <= 0) return [{ code: 'NRP_REQUIRED', field: `lines[${index}].nrpInput`, lineKey: line.lineKey || String(index), message: 'Normal Retail Price (NRP) is required.', remediation: 'Enter a positive NRP or % off MRP.' }];
         if (Number(line.specialRateInclusive || 0) <= 0) return [{ code: 'SPECIAL_RATE_INVALID', field: `lines[${index}].specialInput`, lineKey: line.lineKey || String(index), message: 'Final line rate is incomplete.', remediation: 'Complete the line pricing ladder.' }];
         return [];

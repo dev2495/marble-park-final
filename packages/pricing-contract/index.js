@@ -36,7 +36,7 @@ function decimalParts(value, scale) {
 function moneyPaise(value, field = 'amount', allowZero = true) {
   const amount = decimalParts(value, 2);
   if (amount === null || amount < 0n || (!allowZero && amount === 0n)) {
-    throw new PricingContractError('PRICE_INVALID', field, `${field} must be ${allowZero ? 'zero or greater' : 'greater than zero'}.`, `Enter a valid tax-inclusive rupee amount for ${field}.`);
+    throw new PricingContractError('PRICE_INVALID', field, `${field} must be ${allowZero ? 'zero or greater' : 'greater than zero'}.`, `Enter a valid rupee amount for ${field}.`);
   }
   return amount;
 }
@@ -88,7 +88,7 @@ function normalizeBasis(value) {
 function priceUnit(input, options = {}) {
   const requireComplete = options.requireComplete !== false;
   const mrp = moneyPaise(input.mrpInclusive, 'mrpInclusive', !requireComplete);
-  if (requireComplete && mrp <= 0n) throw new PricingContractError('MRP_REQUIRED', 'mrpInclusive', 'MRP is required before this commercial action.', 'Enter and confirm a positive tax-inclusive MRP.');
+  if (requireComplete && mrp <= 0n) throw new PricingContractError('MRP_REQUIRED', 'mrpInclusive', 'MRP is required before this commercial action.', 'Enter and confirm a positive MRP before GST.');
   const priceRateBasis = normalizeBasis(input.priceRateBasis || input.mrpRateBasis || input.rateBasis);
   const lineBasis = normalizeBasis(input.lineRateBasis || input.rateBasis || priceRateBasis);
   if (priceRateBasis !== lineBasis) {

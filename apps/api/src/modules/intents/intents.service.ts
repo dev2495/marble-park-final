@@ -3,6 +3,7 @@ import { ulid } from 'ulid';
 import { PrismaService } from '../prisma/prisma.service';
 import { isAreaStock } from '../common/stock-units';
 import { sellingQuantityOf } from '../common/whole-quantity';
+import { assertIntentQuantities } from '../common/intent-rows';
 import { AuditService } from '../audit/audit.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { readOptionalReason, saveReasonUse } from '../reasons/reasons';
@@ -454,13 +455,13 @@ export class IntentsService {
 
   // Every intent row, including tile designs, must resolve to active Product Master.
   private async validateRows(rows: IntentRow[]) {
+    assertIntentQuantities(rows);
     const active = rows
       .map((row) => ({
         ...row,
         productId: String(row.productId || '').trim(),
         qty: Number(row.qty || row.quantity || 0),
-      }))
-      .filter((row) => row.qty > 0);
+      }));
 
     if (!active.length) return [];
 

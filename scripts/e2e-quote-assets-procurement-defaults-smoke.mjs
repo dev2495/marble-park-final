@@ -118,7 +118,7 @@ async function main() {
   const brands = setup.masterProductBrands.filter((brand) => brand.metadata?.quoteEnabled !== false);
   assert(setup.masterProductCategories.length && setup.masterProductFinishes.length, 'Product category and finish masters are required');
   assert(brands.length > 0, 'At least one active quote-enabled brand is required');
-  assert(setup.productImportTemplate.headers.includes('Default MRP Incl GST'), 'Excel template must expose governed MRP');
+  assert(setup.productImportTemplate.headers.includes('Default MRP Before GST'), 'Excel template must expose governed MRP');
   assert(!setup.productImportTemplate.headers.includes('Default Purchase Cost'), 'Excel template must not treat Product Master as the source of actual cost');
   state.previousSettings = {
     id: settings.id,
