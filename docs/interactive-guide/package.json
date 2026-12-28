@@ -1,0 +1,11 @@
+{
+  "name": "marble-park-interactive-guide",
+  "private": true,
+  "description": "Tools that record the screen guide. Only the built pages in apps/web/public/guide reach the server.",
+  "devDependencies": {
+    "@fontsource/mukta": "^5.2.7",
+    "@fontsource/mukta-vaani": "^5.2.7",
+    "esbuild": "^0.27.0",
+    "playwright": "1.63.0"
+  }
+}
