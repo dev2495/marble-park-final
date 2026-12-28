@@ -3,7 +3,7 @@ const META = {
   title: { en: "Stock count, transfer and month end", hi: "गिनती, गोदाम बदलना और महीने का अंत", gu: "ગણતરી, ગોડાઉન બદલવું અને મહિનાનો અંત" },
   sub: { en: "Count the godown, get it approved, move tiles to the showroom, and close the month", hi: "गोदाम गिनें, मंज़ूरी लें, टाइल शोरूम भेजें, और महीना बंद करें", gu: "ગોડાઉન ગણો, મંજૂરી લો, ટાઇલ શોરૂમ મોકલો, અને મહિનો બંધ કરો" },
   roles: ["Inventory","Owner"],
-  help_topics: ["count-stock","stock-transfer","inventory-control","check-stock","trace-stock"],
+  help_topics: ["count-stock","stock-transfer","inventory-control","stock-rules","opening-stock"],
 }
 const CHAPTERS = [
   { who: "Vikram", role: "Inventory", en: "Count the godown", hi: "गोदाम गिनें", gu: "ગોડાઉન ગણો", says: ["counted","why","same","send"] },

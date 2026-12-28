@@ -3,7 +3,7 @@ const META = {
   title: { en: "Transport and freight", hi: "गाड़ी और भाड़ा", gu: "ગાડી અને ભાડું" },
   sub: { en: "Give the driver one sheet, write the LR number, and pay the transporter", hi: "ड्राइवर को एक शीट दें, LR नंबर लिखें, और ट्रांसपोर्टर को पैसे दें", gu: "ડ્રાઇવરને એક શીટ આપો, LR નંબર લખો, અને ટ્રાન્સપોર્ટરને પૈસા આપો" },
   roles: ["Dispatch","Office","Owner"],
-  help_topics: ["transport","trips-freight","transport-costs","transport-incoming"],
+  help_topics: ["transport","transport-incoming"],
 }
 const CHAPTERS = [
   { who: "Imran", role: "Dispatch", en: "The trip", hi: "गाड़ी का चक्कर", gu: "ગાડીનો ફેરો", says: ["sheet","sheet_paper","open","lr","lr_number","lr_save","came_back"] },

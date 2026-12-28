@@ -3,7 +3,7 @@ const META = {
   title: { en: "Returns", hi: "माल की वापसी", gu: "માલની વાપસી" },
   sub: { en: "A customer brings tiles back, and broken goods go back to the supplier", hi: "ग्राहक टाइल लौटाता है, और टूटा माल सप्लायर को वापस जाता है", gu: "ગ્રાહક ટાઇલ પાછી આપે છે, અને તૂટેલો માલ સપ્લાયરને પાછો જાય છે" },
   roles: ["Dispatch","Inventory","Office","Owner"],
-  help_topics: ["dispatch-return","supplier-returns","credit-and-ledger","money-corrections"],
+  help_topics: ["dispatch-return","supplier-returns","money-corrections"],
 }
 const CHAPTERS = [
   { who: "Imran", role: "Dispatch", en: "A customer brings goods back", hi: "ग्राहक माल लौटाता है", gu: "ગ્રાહક માલ પાછો આપે છે", says: ["line","qty","state","credit","amount","why","post","done"] },

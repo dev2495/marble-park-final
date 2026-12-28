@@ -3,7 +3,7 @@ const META = {
   title: { en: "Setup and owner's desk", hi: "सेटअप और Owner का काम", gu: "સેટઅપ અને Owner નું કામ" },
   sub: { en: "Add a new tile with its rates, give someone a right, set the discount limit, and open the reports", hi: "नई टाइल रेट के साथ जोड़ें, किसी को अधिकार दें, डिस्काउंट की लिमिट रखें, और रिपोर्ट देखें", gu: "નવી ટાઇલ ભાવ સાથે ઉમેરો, કોઈને અધિકાર આપો, ડિસ્કાઉન્ટની લિમિટ રાખો, અને રિપોર્ટ જુઓ" },
   roles: ["Owner","Inventory"],
-  help_topics: ["tile-master","product-master","excel-import","master-data","pricing-costs","users-rights","settings","reports-overview"],
+  help_topics: ["setup-master-data","users-settings","settings-switches","suppliers-imports","reasons","stock-alert-policy","reports-audit","reporting-readiness"],
 }
 const CHAPTERS = [
   { who: "Aditya", role: "Owner", en: "Add a new tile", hi: "नई टाइल जोड़ें", gu: "નવી ટાઇલ ઉમેરો", says: ["code","name","brand","brand_pick","photo","save_design","first","size","size_pick","finish","mrp","nrp","save_variant","new_sku","excel"] },

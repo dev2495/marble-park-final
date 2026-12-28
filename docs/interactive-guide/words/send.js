@@ -3,7 +3,7 @@ const META = {
   title: { en: "Dispatch", hi: "डिस्पैच", gu: "ડિસ્પેચ" },
   sub: { en: "Load one vehicle for two customers, print the slips, close them, and what to do when delivery fails or two shades come up", hi: "एक गाड़ी में दो ग्राहकों का माल भरें, स्लिप छापें और बंद करें, और डिलीवरी न हो या दो शेड हों तो क्या करें", gu: "એક ગાડીમાં બે ગ્રાહકનો માલ ભરો, સ્લિપ છાપો અને બંધ કરો, અને ડિલિવરી ન થાય કે બે શેડ હોય તો શું કરવું" },
   roles: ["Dispatch","Owner"],
-  help_topics: ["dispatch-return","challans-transport","tile-shades","trips-freight"],
+  help_topics: ["dispatch-return","challans-transport","tile-shades"],
 }
 const CHAPTERS = [
   { who: "Imran", role: "Dispatch", en: "Load the vehicle", hi: "गाड़ी भरें", gu: "ગાડી ભરો", says: ["whole","part","bags","order_stops","vehicle","make","made","slip_paper"] },

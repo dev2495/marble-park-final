@@ -22,7 +22,7 @@ import {
   DropdownMenuSeparator, DropdownMenuRadioGroup, DropdownMenuRadioItem,
 } from '@/components/ui/dropdown-menu';
 import { ThemeToggle } from '@/components/theme-toggle';
-import { guideForRoute } from '@/lib/help-content';
+import { helpForPage } from '@/lib/help-content';
 import { CompanyLogo } from '@/components/company-logo';
 import { SessionTimeoutGuard } from '@/components/session-timeout-guard';
 import { GlobalSearch } from '@/components/global-search';
@@ -475,14 +475,17 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
               {/* Quick light/dark toggle */}
               <ThemeToggle className="hidden sm:inline-flex" />
 
-              <Link
-                href={`/dashboard/help#${guideForRoute(pathname)}`}
+              {/* A new tab, so nothing typed on the page is lost. The guide is a plain page outside the app. */}
+              <a
+                href={helpForPage(pathname)}
+                target="_blank"
+                rel="noreferrer"
                 title="Help for this page"
                 aria-label="Help for this page"
                 className="mp-topbar-btn"
               >
                 <HelpCircle className="h-4 w-4" aria-hidden="true" />
-              </Link>
+              </a>
 
               {/* ─── Notifications dropdown (Radix — close on outside click) ─── */}
               <DropdownMenu onOpenChange={open => { if (open) void refetchNotifications(); }}>

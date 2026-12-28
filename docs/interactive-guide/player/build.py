@@ -3,7 +3,7 @@ import base64, hashlib, io, json, shutil, subprocess, sys
 from pathlib import Path
 from PIL import Image
 here = Path(__file__).resolve().parent; root = here.parent; mods = root / "node_modules"; site = root / "out/site"; b64 = lambda b: base64.b64encode(b).decode()
-ORDER = ["quote"]  # the order of the guides on the home page
+ORDER = ["start", "visit", "quote", "change", "order", "amend", "counter", "money", "buy", "inward", "stone", "display", "send", "trips", "back", "count", "setup"]  # the order of the guides on the home page
 run = lambda *a: subprocess.run(a, cwd=here, check=True, capture_output=True, text=True).stdout
 single = sys.argv[2] if "--single" in sys.argv else None
 ids = [i for i in ORDER if (root / f"words/{i}.js").exists() and (root / f"out/{i}/beats.json").exists() and (not single or i == single)]
@@ -42,3 +42,4 @@ else:
     print("guides", len(ids), "screens", len(steps), "answers", len(index["answers"]), "size", round(sum(f.stat().st_size for f in site.rglob("*") if f.is_file()) / 1e6, 1), "MB")
     if "--publish" in sys.argv:
         web = root.parents[1] / "apps/web/public/guide"; shutil.rmtree(web, ignore_errors=True); shutil.copytree(site, web); print("published to", web)
+        (root.parents[1] / "apps/web/src/lib/guide-list.json").write_text(json.dumps([{"id": g["id"], "title": g["title"]["en"], "sub": g["sub"]["en"], "roles": g["roles"], "screens": g["count"]} for g in guides], ensure_ascii=False, indent=2) + "\n")
