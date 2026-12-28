@@ -19,3 +19,4 @@ psql "${DATABASE_URL%%\?*}" -qc 'DROP SCHEMA public CASCADE; CREATE SCHEMA publi
 (cd "$GUIDE_REPO/apps/web" && NODE_ENV=production exec node "$(node -p "require.resolve('next/dist/bin/next')")" start -p 3000) > out/web.log 2>&1 & echo $! > out/web.pid
 for _ in $(seq 60); do curl -sf -o /dev/null "$GUIDE_WEB/login" && curl -s -o /dev/null "$GUIDE_API" && break; sleep 1; done
 node shop.mjs
+./reset.sh save

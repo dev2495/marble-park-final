@@ -56,3 +56,26 @@ for y in (92, 104): d.line((165, y, 475, y), fill=(196, 201, 206), width=3)
 for i in range(3):
     for j in range(3): d.rectangle((252 + i * 48, 246 + j * 48, 292 + i * 48, 286 + j * 48), fill=(250, 250, 248))
 bag.save(out / "guide-adhesive.jpg", quality=90)
+
+save("guide-onyx", marble(33, (236, 208, 158), (190, 138, 74), (214, 176, 118), 5, 0.12))
+save("guide-calacatta", marble(21, (250, 249, 246), (176, 150, 108), (236, 233, 227), 4, 0.05))
+
+
+def stage():
+    im = Image.new("RGB", (S, S), (238, 241, 244)); shade = Image.new("L", (S, S), 0)
+    ImageDraw.Draw(shade).ellipse((130, 500, 510, 580), fill=100)
+    im.paste((120, 128, 138), mask=shade.filter(ImageFilter.GaussianBlur(16)))
+    return im, ImageDraw.Draw(im)
+
+
+tap, d = stage()
+for n in range(24):  # chrome: bands from dark to light and back
+    c = int(120 + 120 * np.sin(n / 23 * np.pi)); d.rectangle((270 + n * 4, 250, 274 + n * 4, 540), fill=(c, c + 4, c + 8))
+    d.rectangle((290, 200 + n * 3, 520, 203 + n * 3), fill=(c, c + 4, c + 8)); d.rectangle((470 + n * 2, 270, 472 + n * 2, 320), fill=(c, c + 4, c + 8))
+d.ellipse((262, 186, 374, 276), fill=(222, 226, 231), outline=(150, 156, 163), width=3); d.rounded_rectangle((300, 100, 326, 210), 12, fill=(206, 211, 217), outline=(150, 156, 163), width=3)
+d.rounded_rectangle((236, 528, 402, 552), 10, fill=(196, 202, 208)); tap.save(out / "guide-mixer.jpg", quality=90)
+
+basin, d = stage()
+d.pieslice((90, 90, 550, 560), 0, 180, fill=(250, 250, 249), outline=(200, 204, 208), width=3)
+d.ellipse((90, 250, 550, 400), fill=(253, 253, 252), outline=(200, 204, 208), width=3); d.ellipse((125, 270, 515, 385), fill=(231, 234, 237)); d.ellipse((300, 335, 340, 355), fill=(150, 156, 163))
+basin.save(out / "guide-basin.jpg", quality=90)

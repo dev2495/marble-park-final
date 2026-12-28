@@ -1,13 +1,9 @@
 // Make a quotation: hall tiles by area, a granite platform by its sizes, adhesive by the bag, a price the owner must approve.
-const fs = require('fs');
-const path = require('path');
-const { execFileSync } = require('child_process');
 const { record } = require('../rec.cjs');
-const { WEB } = require('../app.cjs');
 
 const CUSTOMER = 'Shanti Bungalow';
 
-record('quote', async ({ as, beat, type, look }) => {
+record('quote', async ({ as, beat, type, look, paper }) => {
   let p = await as('sales');
   const search = '[aria-label="Add item by code or name"]';
   const found = (name) => p.getByRole('option', { name });
@@ -56,23 +52,8 @@ record('quote', async ({ as, beat, type, look }) => {
   await beat(p, 'pdf', button('PDF'), null, { wait: 500 });
   await beat(p, 'pdf_get', p.getByRole('dialog').getByRole('link', { name: /Quotation PDF/ }), { do: async () => {} });
 
-  // The PDF itself, as a picture: a browser that records cannot show one.
-  const answer = await p.context().request.get(`${WEB}/api/pdf/quote/${quote.split('/').pop()}`);
-  if (!answer.ok()) throw new Error(`The PDF answered ${answer.status()}: ${(await answer.text()).slice(0, 200)}`);
-  const pdf = path.join(__dirname, '../out/quote.pdf');
-  fs.writeFileSync(pdf, await answer.body());
-  execFileSync('pdftoppm', ['-r', '165', '-png', pdf, pdf.replace('.pdf', '-page')]);
-  const sheets = fs.readdirSync(path.dirname(pdf)).filter((f) => /^quote-page.*png$/.test(f)).sort();
-  console.log('PDF pages', sheets.length);
-  const paper = await p.context().newPage();
-  paper.phone = false;
-  await paper.goto(`${WEB}${quote}`);
-  for (const [n, say] of [[0, 'paper'], [1, 'paper_total']]) {
-    const picture = fs.readFileSync(path.join(path.dirname(pdf), sheets[n])).toString('base64');
-    await paper.setContent(`<body style="margin:0;height:900px;overflow:hidden;background:#e7e5e2"><img style="display:block;width:980px;margin:${n ? 60 : 0}px auto 0;box-shadow:0 10px 30px #0004" src="data:image/png;base64,${picture}">`);
-    await beat(paper, say, null);
-  }
-  await paper.close();
+  // The PDF itself, as a picture.
+  await paper(p, `/api/pdf/quote/${quote.split('/').pop()}`, [[0, 'paper'], [1, 'paper_total', 60]]);
 
   await p.keyboard.press('Escape');
   await beat(p, 'share', button('Share'), null, { wait: 700 });
