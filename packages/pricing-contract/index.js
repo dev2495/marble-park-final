@@ -138,6 +138,26 @@ function priceUnit(input, options = {}) {
   };
 }
 
+/**
+ * Each line's part of the whole-quote discount, by value; the last line takes what rounding left. When that would
+ * make the last line's part negative or more than the line itself, the paise move to lines that have room.
+ */
+function shareDiscount(total, values, base) {
+  if (!values.length) return [];
+  const parts = values.map((value) => (base === 0n ? 0n : roundDivide(total * value, base)));
+  const last = parts.length - 1;
+  parts[last] = total - parts.slice(0, last).reduce((sum, value) => sum + value, 0n);
+  let over = parts[last] < 0n ? parts[last] : parts[last] > values[last] ? parts[last] - values[last] : 0n;
+  parts[last] -= over;
+  for (let index = last - 1; index >= 0 && over !== 0n; index -= 1) {
+    const room = over > 0n ? values[index] - parts[index] : -parts[index];
+    const moved = over > 0n ? (over < room ? over : room) : (over > room ? over : room);
+    parts[index] += moved;
+    over -= moved;
+  }
+  return parts;
+}
+
 function priceQuoteLines(lines, quoteDiscount = {}, options = {}) {
   const rows = (Array.isArray(lines) ? lines : []).map((line, index) => {
     const quantity = decimalParts(line.pricingQuantity ?? line.quantity ?? line.qty, 6);
@@ -159,13 +179,10 @@ function priceQuoteLines(lines, quoteDiscount = {}, options = {}) {
     ? moneyPaise(quoteDiscount.value ?? 0, 'quoteDiscountValue')
     : applyPercent(base, quoteDiscount.value ?? 0, 'quoteDiscountValue');
   if (totalDiscount > base) throw new PricingContractError('QUOTE_DISCOUNT_EXCEEDED', 'quoteDiscountValue', 'Whole-quote discount cannot exceed the eligible quote value.', 'Reduce the whole-quote discount.');
-  let allocated = 0n;
+  const allocations = preserveAllocated ? providedAllocations : shareDiscount(totalDiscount, rows.map((row) => row.beforeDiscount), base);
   const pricedLines = rows.map((row, index) => {
-    const allocation = preserveAllocated ? providedAllocations[index] : index === rows.length - 1
-      ? totalDiscount - allocated
-      : base === 0n ? 0n : roundDivide(totalDiscount * row.beforeDiscount, base);
+    const allocation = allocations[index];
     if (allocation > row.beforeDiscount) throw new PricingContractError('QUOTE_DISCOUNT_EXCEEDED', `lines[${row.index}].quoteDiscountAllocatedInclusive`, 'Allocated quote discount cannot exceed the line value.', 'Review the source quote allocation and selected quantity.');
-    allocated += allocation;
     const afterDiscount = row.beforeDiscount - allocation;
     const taxMicros = percentMicros(row.unit.taxRate, 'taxRate');
     const { taxable, tax, gross } = taxSplit(afterDiscount, taxMicros, row.unit.taxTreatment);

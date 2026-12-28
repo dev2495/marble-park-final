@@ -1,8 +1,9 @@
+import { ownDeliveryPhoto } from './delivery-photos';
 import { readQty, readUnit } from '../common/stone-view';
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { NotificationsService } from '../notifications/notifications.service';
-import { nextDocumentNumber } from '../common/sequence';
+import { highestNumber, nextDocumentNumber } from '../common/sequence';
 import { syncSalesOrderLinesForQuoteTx } from '../common/stock-posting';
 import { consumeExactReservedLotTx, consumeReservedLotsTx, mergeBatches } from '../common/lot-allocation';
 import { SENT_LINE, customerCounts } from '../common/customer-has';
@@ -825,9 +826,7 @@ export class DispatchService {
         : 'No unpicked reserved stock is available at this location. This order has no reserved stock left to pick.');
     }
     const pickNumber = await nextDocumentNumber(tx, 'pick_list', 'PK', new Date(), {
-      existingNumbers: async (prefixForYear) => (await tx.pickList.findMany({
-        where: { pickNumber: { startsWith: prefixForYear } }, select: { pickNumber: true },
-      })).map((row: any) => row.pickNumber),
+      existingNumbers: highestNumber(tx, 'PickList', 'pickNumber'),
     });
     const pick = await tx.pickList.create({
       data: {
@@ -1228,7 +1227,7 @@ export class DispatchService {
     }
     const receivedByName = String(input?.receivedByName || '').trim().slice(0, 120) || (proofType === 'signed_challan' ? (pickup ? 'Customer' : 'Party') : '');
     if (!receivedByName) throw new BadRequestException('Recipient name is required to confirm delivery');
-    const proofUrl = String(input?.proofUrl || '').trim() || null;
+    const proofUrl = ownDeliveryPhoto(input?.proofUrl);
     if (['photo', 'signature'].includes(proofType) && !proofUrl) throw new BadRequestException(`${proofType} delivery proof requires an uploaded proof file`);
     return {
       partyChallanSigned,
@@ -1903,19 +1902,13 @@ export class DispatchService {
 
   private async generateChallanNumber(client: any = this.prisma as any): Promise<string> {
     return nextDocumentNumber(client, 'challan', 'CH', new Date(), {
-      existingNumbers: async (prefixForYear) => (await client.dispatchChallan.findMany({
-        where: { challanNumber: { startsWith: prefixForYear } },
-        select: { challanNumber: true },
-      })).map((row) => row.challanNumber),
+      existingNumbers: highestNumber(client, 'DispatchChallan', 'challanNumber'),
     });
   }
 
   private async generateShipmentNumber(client: any = this.prisma as any): Promise<string> {
     return nextDocumentNumber(client, 'shipment', 'SHP', new Date(), {
-      existingNumbers: async (prefixForYear) => (await client.shipment.findMany({
-        where: { shipmentNumber: { startsWith: prefixForYear } },
-        select: { shipmentNumber: true },
-      })).map((row: any) => row.shipmentNumber),
+      existingNumbers: highestNumber(client, 'Shipment', 'shipmentNumber'),
     });
   }
 

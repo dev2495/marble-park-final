@@ -1,5 +1,6 @@
 import { BadRequestException } from '@nestjs/common';
 import { creditMoneyTracked } from './credit-tracking';
+import { loadReturnedBeforeInvoice } from './order-money';
 
 // What a customer already owes or has committed on credit, against their limit.
 export async function customerCreditPositionTx(tx: any, customerId: string) {
@@ -14,7 +15,7 @@ export async function customerCreditPositionTx(tx: any, customerId: string) {
     }),
     tx.salesOrder.findMany({
       where: { customerId, paymentMode: 'credit', status: { not: 'cancelled' } },
-      select: { id: true, totalAmount: true },
+      select: { id: true, totalAmount: true, chargesTotal: true },
     }),
   ]);
   const orderIds = creditOrders.map((order: any) => order.id);
@@ -26,10 +27,13 @@ export async function customerCreditPositionTx(tx: any, customerId: string) {
       })
     : [];
   const billedByOrder = new Map(billed.map((row: any) => [row.salesOrderId, Number(row._sum?.totalAmount || 0)]));
-  const unbilledCommitment = creditOrders.reduce(
-    (sum: number, order: any) => sum + Math.max(0, Number(order.totalAmount || 0) - Number(billedByOrder.get(order.id) || 0)),
-    0,
-  );
+  // Goods that came back before they were billed will never be billed, so they use no credit. Freight stays, as on the order.
+  const returnedBefore = await loadReturnedBeforeInvoice(tx, orderIds);
+  const unbilledCommitment = creditOrders.reduce((sum: number, order: any) => {
+    const total = Number(order.totalAmount || 0);
+    const returned = Math.min(Math.max(0, total - Number(order.chargesTotal || 0)), (returnedBefore.get(order.id) || 0) / 100);
+    return sum + Math.max(0, total - returned - Number(billedByOrder.get(order.id) || 0));
+  }, 0);
   const ledgerExposure = Number(ledger._sum.debit || 0) - Number(ledger._sum.credit || 0);
   const balance = ledgerExposure + unbilledCommitment;
   const exposure = Math.max(0, balance);

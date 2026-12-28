@@ -24,6 +24,24 @@ function readStored<T>(key: string): Stored<T> | null {
   }
 }
 
+/** The rest of the key of the newest draft whose key starts with `start`, or '' when there is none. */
+export function newestDraft(start: string): string {
+  if (typeof window === 'undefined') return '';
+  const full = storageKey(start);
+  let best = { rest: '', savedAt: 0 };
+  try {
+    for (const name of Object.keys(window.localStorage)) {
+      if (!name.startsWith(full)) continue;
+      const rest = name.slice(full.length);
+      const savedAt = readStored(`${start}${rest}`)?.savedAt || 0;
+      if (savedAt > best.savedAt) best = { rest, savedAt };
+    }
+  } catch {
+    /* storage blocked: no drafts */
+  }
+  return best.rest;
+}
+
 /**
  * Keeps a copy of a form in this browser so a reload, a crash or a dropped
  * session does not lose it.

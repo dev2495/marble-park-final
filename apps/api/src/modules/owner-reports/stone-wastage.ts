@@ -1,10 +1,11 @@
+import { indiaCalendarDay } from '../common/india-day';
 import type { PrismaService } from '../prisma/prisma.service';
 import { BACK_FROM_CUSTOMER, CUTTING_WASTAGE, SENT_TO_CUSTOMER } from '../common/stock-movement';
 import { areaText } from '@marble-park/pricing-contract/box-quantity';
 import { wastageLimit, wastagePercent } from '../operations/stone-count';
 
 const two = (value: number) => Math.round(value * 100) / 100;
-const day = (value: Date) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(value);
+const day = (value: Date) => indiaCalendarDay(value);
 
 /**
  * Stone lost in cutting, by batch, for the counts and stock corrections approved in a period. Used = sent to customers less what

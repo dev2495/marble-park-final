@@ -5,6 +5,7 @@ import { hasPermission } from '../auth/rbac';
 import { isPrivileged, rightIsOff, type SessionUser } from '../auth/session-context';
 import { sellingText } from '../common/backorder-fill';
 import { indianMobile } from '../common/phone';
+import { customersThisPersonMayEdit } from './customer-access';
 import { ADVANCE_KEY_PREFIX, loadOrderMoney, MAY_STILL_OWE } from '../receivables/order-money';
 import { CustomerAdvancesService } from '../receivables/customer-advances.service';
 import { loadHeldMoney } from '../receivables/sent-due';
@@ -118,16 +119,16 @@ export class CustomerPageService {
       quotes: { count: quoteCount, rows: (quotes as any[]).map((row) => ({ id: row.id, quoteNumber: row.quoteNumber, status: row.status, total: num(row.commercialTotal), at: iso(row.sentAt || row.createdAt), sent: Boolean(row.sentAt) })) },
       returns: { count: returnCount, last: lastReturn ? { number: lastReturn.returnNumber, at: iso(lastReturn.createdAt) } : null },
       cashWaiting: { count: waiting.length, amount: sumOf(waiting) },
-      can: this.can(user, scope, customer.isWalkIn),
+      can: this.can(user, scope, customer.isWalkIn, (await customersThisPersonMayEdit(this.prisma, user, [customer.id])).has(customer.id)),
     };
   }
 
   /** Buttons the server will accept from this person. */
-  private can(user: SessionUser, scope: Scope, walkIn: boolean) {
+  private can(user: SessionUser, scope: Scope, walkIn: boolean, mayEdit: boolean) {
     return {
       quote: !walkIn && ((QUOTE_ROLES.includes(user.role) && !rightIsOff(user, 'quotes.manage')) || hasPermission(user, 'quotes.manage')),
       payOnOrder: hasPermission(user, 'payments.record'), takeAdvance: !walkIn && hasPermission(user, 'payments.record'), refund: !walkIn && ['admin', 'owner'].includes(user.role) && scope.account, payOnAccount: !walkIn && scope.account, statement: !walkIn && scope.account,
-      edit: !walkIn && ['admin', 'owner', 'sales_manager', 'sales', 'office_staff'].includes(user.role),
+      edit: !walkIn && mayEdit,
     };
   }
 

@@ -90,34 +90,54 @@ export class NotificationsWorker implements OnModuleInit, OnModuleDestroy {
       ? effectivePermissionsForUser(u).includes(n.targetPermission)
       : n.targetRole === u.role || (n.targetRole === 'owner_admin' && ['owner','admin'].includes(u.role)));
     const defs: Array<{ name: string; run: () => Promise<void> }> = [];
-    const upsert = async (tx: any, passStart: Date, rule: string, work: Work) => {
-      // Missing assignees are routed to the explicit fallback team, never broadcast.
-      const targetUserId = work.targetUserId && users.some(u => u.id === work.targetUserId) ? work.targetUserId : null;
-      const targetRole = targetUserId ? null : (work.targetRole || (work.targetPermission ? null : 'owner_admin'));
-      const taskKey = `${rule}:${work.entityId}`;
-      const id = `work_${createHash('sha256').update(taskKey).digest('hex').slice(0, 32)}`;
-      const old = await tx.notification.findUnique({ where: { taskKey } });
-      const reopened = old?.status === 'resolved';
-      const data = { title: work.title, message: work.message, entityType: work.entityType, entityId: work.entityId,
-        href: work.href, targetUserId, targetRole, targetPermission: targetUserId ? null : work.targetPermission || null,
-        priority: work.priority || 'normal', dueAt: work.dueAt || null, category: 'action', status: 'open', resolvedAt: null,
-        reconciledAt: passStart, metadata: { actionLabel: work.actionLabel, rule },
-      };
-      const n = await tx.notification.upsert({ where: { taskKey }, create: { id, taskKey, type: rule, ...data },
-        update: { ...data, ...(reopened ? { createdAt: passStart, assignedUserId: null } : {}) } });
-      const eligible = audience(n);
-      if (n.assignedUserId && !eligible.some(u => u.id === n.assignedUserId)) await tx.notification.update({ where: { id: n.id }, data: { assignedUserId: null } });
-      await tx.notificationRecipient.createMany({ data: eligible.map(u => ({ notificationId: n.id, userId: u.id })), skipDuplicates: true });
-      if (reopened || (old && old.priority !== n.priority)) await tx.notificationRecipient.updateMany({ where: { notificationId: n.id }, data: { readAt: null, archivedAt: null, snoozedUntil: null } });
-      await tx.notification.update({ where: { id: n.id }, data: { deliveredAt: passStart, deliveryError: null } });
+    /**
+     * Saves one batch of tasks. A task that says the same as last time is only marked as seen, all of
+     * them in one statement: most tasks do not change from one minute to the next, and saving each one
+     * again took over ten seconds of every minute with a year of orders (Dec 2026).
+     */
+    const saveBatch = async (tx: any, passStart: Date, rule: string, works: Work[]) => {
+      if (!works.length) return;
+      const byKey = new Map(works.map((work) => [`${rule}:${work.entityId}`, work]));
+      const known = new Map<string, any>((await tx.notification.findMany({ where: { taskKey: { in: Array.from(byKey.keys()) } } })).map((row: any) => [row.taskKey, row]));
+      const same: string[] = [];
+      const receipts: Array<{ notificationId: string; userId: string }> = [];
+      for (const [taskKey, work] of byKey) {
+        // Missing assignees are routed to the explicit fallback team, never broadcast.
+        const targetUserId = work.targetUserId && users.some(u => u.id === work.targetUserId) ? work.targetUserId : null;
+        const targetRole = targetUserId ? null : (work.targetRole || (work.targetPermission ? null : 'owner_admin'));
+        const id = `work_${createHash('sha256').update(taskKey).digest('hex').slice(0, 32)}`;
+        const old = known.get(taskKey);
+        const reopened = old?.status === 'resolved';
+        const says = { title: work.title, message: work.message, entityType: work.entityType, entityId: work.entityId,
+          href: work.href, targetUserId, targetRole, targetPermission: targetUserId ? null : work.targetPermission || null,
+          priority: work.priority || 'normal', dueAt: work.dueAt || null, category: 'action', status: 'open', resolvedAt: null };
+        const metadata = { actionLabel: work.actionLabel, rule };
+        const unchanged = old && !old.deliveryError && old.metadata?.actionLabel === metadata.actionLabel && old.metadata?.rule === rule
+          && Object.entries(says).every(([key, value]) => (value instanceof Date ? value.getTime() === old[key]?.getTime() : value === old[key]));
+        const data = { ...says, metadata, reconciledAt: passStart, deliveredAt: passStart, deliveryError: null };
+        const n = unchanged ? old : await tx.notification.upsert({ where: { taskKey }, create: { id, taskKey, type: rule, ...data },
+          update: { ...data, ...(reopened ? { createdAt: passStart, assignedUserId: null } : {}) } });
+        if (unchanged) same.push(n.id);
+        const eligible = audience(n);
+        if (n.assignedUserId && !eligible.some(u => u.id === n.assignedUserId)) await tx.notification.update({ where: { id: n.id }, data: { assignedUserId: null } });
+        for (const u of eligible) receipts.push({ notificationId: n.id, userId: u.id });
+        if (reopened || (old && old.priority !== n.priority)) await tx.notificationRecipient.updateMany({ where: { notificationId: n.id }, data: { readAt: null, archivedAt: null, snoozedUntil: null } });
+      }
+      if (same.length) await tx.notification.updateMany({ where: { id: { in: same } }, data: { reconciledAt: passStart, deliveredAt: passStart } });
+      if (receipts.length) {
+        // Only the receipts not there yet, so an unchanged batch writes none.
+        const there = new Set((await tx.notificationRecipient.findMany({ where: { notificationId: { in: Array.from(new Set(receipts.map((row) => row.notificationId))) } }, select: { notificationId: true, userId: true } })).map((row: any) => `${row.notificationId}:${row.userId}`));
+        const missing = receipts.filter((row) => !there.has(`${row.notificationId}:${row.userId}`));
+        if (missing.length) await tx.notificationRecipient.createMany({ data: missing, skipDuplicates: true });
+      }
     };
     /** Reads one model in id order, 100 rows per short transaction. */
-    const scanBatches = async (model: string, where: any, include: any, each: (tx: any, row: any) => Promise<void>) => {
+    const scanBatches = async (model: string, where: any, include: any, each: (tx: any, rows: any[]) => Promise<void>) => {
       let lastId: string | undefined;
       for (;;) {
         const rows: any[] = await this.prisma.$transaction(async tx => {
           const found = await (tx as any)[model].findMany({ where: lastId ? { AND: [where, { id: { gt: lastId } }] } : where, ...(include ? { include } : {}), orderBy: { id: 'asc' }, take: 100 });
-          for (const row of found) await each(tx, row);
+          await each(tx, found);
           return found;
         }, { timeout: 20000, maxWait: 3000 });
         if (rows.length < 100) break;
@@ -127,7 +147,7 @@ export class NotificationsWorker implements OnModuleInit, OnModuleDestroy {
     const source = async (model: string, where: any, include: any, rule: string, map: (r: any) => Work | null) => {
       defs.push({ name: rule, run: async () => {
         const passStart = new Date();
-        await scanBatches(model, where, include, async (tx, row) => { const work = map(row); if (work) await upsert(tx, passStart, rule, work); });
+        await scanBatches(model, where, include, (tx, rows) => saveBatch(tx, passStart, rule, rows.map(map).filter((work): work is Work => Boolean(work))));
         // Only reached when every batch succeeded, so a failed scan cannot resolve tasks.
         await this.prisma.notification.updateMany({ where: { type: rule, category: 'action', status: 'open', reconciledAt: { lt: passStart } }, data: { status: 'resolved', resolvedAt: passStart, assignedUserId: null } });
       } });
@@ -139,7 +159,7 @@ export class NotificationsWorker implements OnModuleInit, OnModuleDestroy {
           href: `/dashboard/intents?intentId=${r.id}`, actionLabel: 'Open selection',
         }));
         await source('quote', { status: { notIn: ['cancelled','superseded','closed','lost','expired','won','confirmed','converted'] }, OR: [{ pricingStatus: 'incomplete' }, { approvalStatus: 'pending' }] }, { customer: true }, 'work_quote', r => ({
-          title: r.pricingStatus === 'incomplete' ? 'Complete quotation pricing' : 'Review below-floor quotation',
+          title: r.pricingStatus === 'incomplete' ? 'Complete quotation pricing' : 'Review quotation price',
           message: `${r.quoteNumber} · ${r.customer.name}. ${r.pricingStatus === 'incomplete' ? 'Complete missing MRP before sharing.' : 'Price approval is required before confirmation.'}`,
           entityType: 'Quote', entityId: r.id, targetUserId: r.pricingStatus === 'incomplete' ? r.ownerId : null,
           targetRole: 'owner_admin', priority: 'high', href: `/dashboard/quotes/${r.id}`, actionLabel: r.pricingStatus === 'incomplete' ? 'Review pricing' : 'Review exception',
@@ -220,14 +240,14 @@ export class NotificationsWorker implements OnModuleInit, OnModuleDestroy {
         });
         // Audit-backed import outcomes are durable updates, not perpetually open tasks.
         defs.push({ name: 'import_attention', run: async () => {
-          await scanBatches('auditEvent', { createdAt: { gte: new Date(now.getTime() - 30 * 86400000) }, action: { in: ['excel_import.blocked','excel_import.failed','tile_import.failed','catalogue_import.failed'] } }, null, async (tx, row) => {
+          await scanBatches('auditEvent', { createdAt: { gte: new Date(now.getTime() - 30 * 86400000) }, action: { in: ['excel_import.blocked','excel_import.failed','tile_import.failed','catalogue_import.failed'] } }, null, async (tx, rows) => { for (const row of rows) {
             const taskKey = `import-event:${row.id}`;
             await tx.notification.upsert({ where: { taskKey }, update: {}, create: {
               id: `import_${row.id}`, taskKey, type: 'import_attention', category: 'updates', targetUserId: row.actorUserId,
               title: 'Import requires review', message: row.summary, entityType: row.entityType, entityId: row.entityId,
               href: '/dashboard/master-data/imports', createdAt: row.createdAt, metadata: { actionLabel: 'Review import', auditEventId: row.id },
             } });
-          });
+          } });
         } });
         // Quotes past their valid-until date become expired. The quotes module owns
         // the rule; it is looked up at run time so this worker keeps working until that

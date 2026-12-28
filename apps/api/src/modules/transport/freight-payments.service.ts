@@ -1,7 +1,7 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { ulid } from 'ulid';
 import { PrismaService } from '../prisma/prisma.service';
-import { nextDocumentNumber } from '../common/sequence';
+import { highestNumber, nextDocumentNumber } from '../common/sequence';
 import { withSerializableRetry } from '../common/serializable-retry';
 import { readReason, saveReasonUse } from '../reasons/reasons';
 import { PAYMENT_MODES, dayText, indiaDay, paymentReference } from '../receivables/payment-date';
@@ -91,7 +91,7 @@ export class FreightPaymentsService {
       const payee = dues[0];
       const now = new Date();
       const paymentNumber = await nextDocumentNumber(tx, 'freight_payment', 'FP', now, {
-        existingNumbers: async (prefix) => (await tx.freightPayment.findMany({ where: { paymentNumber: { startsWith: prefix } }, select: { paymentNumber: true } })).map((row: any) => row.paymentNumber),
+        existingNumbers: highestNumber(tx, 'FreightPayment', 'paymentNumber'),
       });
       const row = await tx.freightPayment.create({ data: {
         id: ulid(), paymentNumber, idempotencyKey, transporterId: payee.transporterId, paidTo: payee.payeeName, paidOn, paymentMode: mode, reference, billNumber: clean(input.billNumber).slice(0, 60) || null, amount: total / 100,

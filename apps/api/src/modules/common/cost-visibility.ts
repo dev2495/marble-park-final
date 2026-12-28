@@ -42,6 +42,14 @@ export function procurementCostView<T>(value: T, user: { role?: string; effectiv
   return canManageProcurementRates(user) ? value : redact(value, PROCUREMENT_VALUE_KEYS);
 }
 
+/** Sales staff see what is short and when it comes, not which supplier it comes from. */
+const SUPPLIER_KEYS = new Set(['vendor', 'vendorId', 'vendorName', 'preferredVendorId', 'preferredVendorName', 'supplierName', 'vendors', 'vendorOptions']);
+
+export function purchaseDemandView<T>(value: T, user: { role?: string; effectivePermissions?: string[] }): T {
+  if (canManageProcurementRates(user)) return value;
+  return redact(value, user?.role === 'sales' ? new Set([...PROCUREMENT_VALUE_KEYS, ...SUPPLIER_KEYS]) : PROCUREMENT_VALUE_KEYS);
+}
+
 export function assertNoCostInput(value: unknown, user: { role?: string; effectivePermissions?: string[] }, errorFactory: (message: string) => Error) {
   if (canManageProcurementRates(user)) return;
   const rows = typeof value === 'string' ? (() => { try { return JSON.parse(value); } catch { return []; } })() : value;

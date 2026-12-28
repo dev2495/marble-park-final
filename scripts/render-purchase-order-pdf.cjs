@@ -1,5 +1,7 @@
 /* eslint-disable */
 const React = require('react');
+const { fetchImage } = require('./lib/fetch-image.cjs');
+const { assetMime } = require('./lib/pdf-image.cjs');
 const { Document, Page, Text, View, StyleSheet, Image } = require('@react-pdf/renderer');
 const { renderToBuffer } = require('./lib/render-pdf.cjs');
 const { isAreaStock, areaText } = require('../packages/pricing-contract/box-quantity');
@@ -54,27 +56,13 @@ const s = StyleSheet.create({
 });
 
 function money(value) { return `Rs. ${Number(value || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`; }
-function date(value) { const d = value ? new Date(value) : new Date(); return Number.isNaN(d.getTime()) ? '-' : d.toLocaleDateString('en-IN'); }
+function date(value) { const d = value ? new Date(value) : new Date(); return Number.isNaN(d.getTime()) ? '-' : d.toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata' }); }
 function absolute(raw, requestUrl) { if (!raw) return null; try { return new URL(String(raw), requestUrl).href; } catch { return null; } }
 async function embeddedImage(raw, requestUrl, apiUrl) {
   const url = absolute(raw, requestUrl);
   if (!url || url.startsWith('data:')) return url;
-  const parsed = new URL(url);
-  const candidates = [];
-  if (parsed.pathname.startsWith('/catalogue-images/')) candidates.push(`${new URL(apiUrl).origin}${parsed.pathname}${parsed.search}`);
-  else if (/^\/(?:brand|catalogue-art)\//.test(parsed.pathname)) candidates.push(`http://127.0.0.1:${process.env.PORT || 3000}${parsed.pathname}${parsed.search}`);
-  candidates.push(url);
-  for (const candidate of candidates) {
-    try {
-      const response = await fetch(candidate);
-      if (!response.ok) continue;
-      const bytes = Buffer.from(await response.arrayBuffer());
-      if (!bytes.length) continue;
-      const mime = response.headers.get('content-type')?.split(';')[0] || (parsed.pathname.endsWith('.png') ? 'image/png' : 'image/jpeg');
-      return `data:${mime};base64,${bytes.toString('base64')}`;
-    } catch {}
-  }
-  return null;
+  const image = await fetchImage(url, requestUrl, apiUrl);
+  return image ? `data:${assetMime(url, image.contentType)};base64,${image.content.toString('base64')}` : null;
 }
 
 function token() { const value = String(process.env.PDF_SESSION_TOKEN || '').trim(); if (!value) throw new Error('Login required'); return value; }
@@ -127,7 +115,9 @@ function build({ order, settings }, requestUrl) {
         const known = enteredRate > 0 && String(line.costStatus || 'complete') !== 'missing';
         // Stone reaches this page in sq ft with its rate per sq ft, so nothing is converted again.
         const stone = isAreaStock(line.product);
-        const factor = stone ? 1 : Math.max(1, Number(line.rateUomFactor || 1));
+        // A tile bought by area: its rate is per sq ft or sq m, and its quantity stays in boxes or pieces.
+        const areaRate = !stone && ['SQFT', 'SQM'].includes(String(line.rateUom || '').toUpperCase()) ? (String(line.rateUom).toUpperCase() === 'SQM' ? 'sq m' : 'sq ft') : '';
+        const factor = stone || areaRate ? 1 : Math.max(1, Number(line.rateUomFactor || 1));
         const baseQuantity = Number(line.orderedQuantity || 0);
         const displayQuantity = factor > 1 && baseQuantity % factor === 0 ? baseQuantity / factor : baseQuantity;
         const displayUom = factor > 1 && baseQuantity % factor === 0 ? (line.rateUom || line.unit || 'PC') : (line.unit || 'PC');
@@ -138,7 +128,7 @@ function build({ order, settings }, requestUrl) {
           e(Text, { style: s.c2, hyphenationCallback: codeBreaks }, breakable(line.metadata?.internalCode || line.sku || '')),
           e(Text, { style: s.c3, hyphenationCallback: codeBreaks }, breakable([line.name, line.brand, line.finish].filter(Boolean).join(' · '))),
           e(Text, { style: s.c4 }, stone ? `${areaText(baseQuantity)} sq ft` : `${displayQuantity} ${displayUom}`),
-          e(Text, { style: s.c5 }, known ? `${money(displayRate)} / ${stone ? 'sq ft' : displayUom}` : 'Pending supplier rate'),
+          e(Text, { style: s.c5 }, known ? `${money(displayRate)} / ${stone ? 'sq ft' : areaRate || displayUom}` : 'Pending supplier rate'),
           e(Text, { style: s.c6 }, known ? money(lineValue) : 'Pending'),
         );
       }),

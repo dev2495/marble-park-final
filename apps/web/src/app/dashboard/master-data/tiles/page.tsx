@@ -1,5 +1,6 @@
 "use client";
 
+import { NO_PRICE_RIGHT, useCanPrice } from "@/hooks/use-can-price";
 import Link from "next/link";
 import { useMemo, useRef, useState } from "react";
 import { useBusyAction } from "@/hooks/use-busy-action";
@@ -360,6 +361,7 @@ export default function TileWorkspacePage() {
     variantStatus,
     variantSort,
   };
+  const canPrice = useCanPrice();
   const { data, loading, error, refetch } = useQuery(WORKSPACE, {
     variables,
     fetchPolicy: "cache-and-network",
@@ -1109,7 +1111,7 @@ export default function TileWorkspacePage() {
           <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-[minmax(18rem,1fr)_auto_auto_auto_auto] [&>*]:min-w-0 sm:[&>label]:col-span-2 xl:[&>label]:col-span-1">
             <label className="relative">
               <Search className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-[var(--ink-4)]" />
-              <Input
+              <Input type="search"
                 className="pl-9"
                 value={designSearch}
                 onChange={(e) => {
@@ -1205,7 +1207,7 @@ export default function TileWorkspacePage() {
         <div className="grid gap-3 rounded-md border border-[var(--line)] bg-[var(--surface)] p-3 md:grid-cols-[1fr_auto_auto]">
           <label className="relative">
             <Search className="absolute left-3 top-3 h-4 w-4 text-[var(--ink-4)]" />
-            <Input
+            <Input type="search"
               className="pl-9"
               value={variantSearch}
               onChange={(e) => {
@@ -1708,8 +1710,9 @@ export default function TileWorkspacePage() {
                 />
                 Allow loose-piece inward and sale
               </label>
-              <div className="rounded-xl bg-[#f8f4ef] p-4">
+              <fieldset disabled={!canPrice} className="min-w-0 rounded-xl bg-[#f8f4ef] p-4">
                 <p className="text-xs font-black uppercase tracking-[0.18em] text-[#9f342d]">Tile selling price rules</p>
+                {canPrice ? null : <p className="mt-1 text-sm font-medium text-[var(--ink-2)]">{NO_PRICE_RIGHT}</p>}
                 <p className="mt-1 text-xs text-[var(--ink-4)]">Choose the tile selling unit, then enter MRP in that unit. NRP and floor use the same unit. Stock remains in boxes and pieces; actual cost comes from PO → GRN → inventory lot.</p>
                 <div className="mt-3 grid gap-3 sm:grid-cols-2">
                 <label className="block text-xs font-semibold text-[var(--ink-4)]">Tile rate unit *
@@ -1757,7 +1760,7 @@ export default function TileWorkspacePage() {
                 <label className="block text-xs font-semibold text-[var(--ink-4)]">Effective from<Input className="mt-1" type="date" value={variant.pricingEffectiveFrom} onChange={(e) => setVariant({ ...variant, pricingEffectiveFrom: e.target.value })}/></label>
                 {variant.id && (variant.originalPriceUom !== variant.priceUom || (variant.originalMrp !== "" && Math.abs(Number(variant.defaultMrpInclusive) - Number(variant.originalMrp)) > 0.0001)) ? <div className="stack-1.5 sm:col-span-2"><ReasonPicker key={variant.id} use="price_change" label="Why is the price or unit changing?" onChange={(mrpChangeReason) => setVariant((current: any) => ({ ...current, mrpChangeReason }))} /><p className="text-[13px] leading-5 text-[var(--ink-4)]">Kept with the old and new price in this tile's price history.</p></div> : null}
                 </div>
-              </div>
+              </fieldset>
               <label className="block text-xs font-semibold text-[var(--ink-4)]">
                 Supplier / old code alias
                 <Input
@@ -1780,7 +1783,7 @@ export default function TileWorkspacePage() {
                   !variant.tileDesignId ||
                   !variant.tileSizeId ||
                   !variant.finish ||
-                  Number(variant.defaultMrpInclusive) <= 0 ||
+                  (canPrice && Number(variant.defaultMrpInclusive) <= 0) ||
                   (variant.id && (variant.originalPriceUom !== variant.priceUom || (variant.originalMrp !== "" && Math.abs(Number(variant.defaultMrpInclusive) - Number(variant.originalMrp)) > 0.0001)) && !variant.mrpChangeReason)
                 }
               >

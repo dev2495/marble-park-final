@@ -3,7 +3,7 @@ name: CI
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, notification-workspace]
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -94,3 +94,20 @@ jobs:
       - run: npm run build --workspace=apps/web
         env:
           NEXT_TELEMETRY_DISABLED: '1'
+
+  packages:
+    name: App packages build and start
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    needs: checks
+    steps:
+      - uses: actions/checkout@v7
+      - run: docker build -f apps/api/Dockerfile -t mp-api .
+      - run: docker build -f apps/web/Dockerfile -t mp-web --build-arg NEXT_PUBLIC_API_URL=https://example.test/graphql --build-arg NEXT_PUBLIC_CATALOGUE_IMAGE_ORIGIN=http://api:4000 .
+      - name: Both run as an ordinary user, and the server settings are valid
+        run: |
+          mkdir -p uploads && sudo touch uploads/old.jpg
+          test "$(docker run --rm -v "$PWD/uploads:/data" -e CATALOGUE_IMAGE_STORAGE_DIR=/data --cap-drop ALL --cap-add CHOWN --cap-add DAC_OVERRIDE --cap-add SETUID --cap-add SETGID --cap-add SETPCAP mp-api sh -c 'echo "$(id -un) $(stat -c %U /data/old.jpg)"')" = "node node"
+          test "$(docker run --rm mp-web id -un)" = node
+          docker run --rm mp-api sh -c 'cd apps/api && npx prisma --version'
+          docker compose --env-file deploy/aws/.env.example -f deploy/aws/compose.yaml config --quiet

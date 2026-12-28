@@ -1,8 +1,9 @@
 import { startOfIndiaMonth } from '../common/india-time';
+import { LineMoney } from '../common/money-parts';
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { ulid } from 'ulid';
 import { AuditService } from '../audit/audit.service';
-import { nextDocumentNumber } from '../common/sequence';
+import { highestNumber, nextDocumentNumber } from '../common/sequence';
 import { PrismaService } from '../prisma/prisma.service';
 import { Prisma } from '@prisma/client';
 import { isAreaStock, stockFactor, tileBoxReading } from '../common/stock-units';
@@ -166,10 +167,7 @@ export class ReceivablesService {
 
   private async nextNumber(tx: any, scope: string, prefix: string, model: string, field: string, date = new Date()) {
     return nextDocumentNumber(tx, scope, prefix, date, {
-      existingNumbers: async (prefixForYear) => (await tx[model].findMany({
-        where: { [field]: { startsWith: prefixForYear } },
-        select: { [field]: true },
-      })).map((row: any) => row[field]),
+      existingNumbers: highestNumber(tx, `${model[0].toUpperCase()}${model.slice(1)}`, field),
     });
   }
 
@@ -438,6 +436,11 @@ export class ReceivablesService {
       const invoiceProducts = invoiceProductIds.length ? await tx.product.findMany({ where: { id: { in: invoiceProductIds } } }) : [];
       const factorByProduct = new Map((invoiceProducts as any[]).map((product) => [product.id, stockFactor(product)]));
       const productById = new Map((invoiceProducts as any[]).map((product) => [product.id, product]));
+      const earlierLines: any[] = orderLineIds.length ? await tx.salesInvoiceLine.findMany({
+        where: { salesOrderLineId: { in: orderLineIds }, salesInvoice: { status: { not: 'void' } } },
+        select: { salesOrderLineId: true, productId: true, quantity: true, taxableValue: true, taxAmount: true, grossLineTotal: true, quoteDiscountAllocatedInclusive: true },
+      }) : [];
+      const moneyByLine = new Map<string, LineMoney>();
       const computed = dispatchLines.map((dispatchLine: any) => {
         const orderLine = orderLineById.get(dispatchLine.salesOrderLineId);
         const fallback: any = orderJsonLines.find((row: any) => String(row.lineKey || row.sku || '') === String(dispatchLine.dispatchKey || dispatchLine.sku || ''))
@@ -446,12 +449,20 @@ export class ReceivablesService {
         const orderedSelling = Number(orderLine?.orderedQuantity || fallback.qty || fallback.quantity || 0);
         const orderedQuantity = Math.max(1, orderedSelling > 0 ? Math.round(orderedSelling * factor) : Number(dispatchLine.orderedQuantity || 1));
         const quantity = Math.max(1, billableQuantity(dispatchLine));
-        const taxableValue = roundMoney(Number(orderLine?.taxableValue ?? fallback.taxableValue ?? 0) * quantity / orderedQuantity);
-        const taxAmount = roundMoney(Number(orderLine?.taxAmount ?? fallback.taxAmount ?? 0) * quantity / orderedQuantity);
-        const grossLineTotal = roundMoney(Number(orderLine?.grossLineTotal ?? fallback.grossLineTotal ?? fallback.lineTotal ?? 0) * quantity / orderedQuantity);
-        const lotUnitCost = Number(dispatchLine.lot?.unitCost || 0);
         // Stone is billed in sq ft with its cost per sq ft; the stock tables keep hundredths.
         const parts = isAreaStock(productById.get(dispatchLine.productId)) ? factor : 1;
+        const line = {
+          taxableValue: orderLine?.taxableValue ?? fallback.taxableValue,
+          taxAmount: orderLine?.taxAmount ?? fallback.taxAmount,
+          grossLineTotal: orderLine?.grossLineTotal ?? fallback.grossLineTotal ?? fallback.lineTotal,
+          quoteDiscountAllocatedInclusive: orderLine?.quoteDiscountAllocatedInclusive ?? fallback.quoteDiscountAllocatedInclusive,
+        };
+        const moneyKey = String(dispatchLine.salesOrderLineId || dispatchLine.id);
+        const money = moneyByLine.get(moneyKey) || new LineMoney(line, orderedQuantity, earlierLines
+          .filter((row) => row.salesOrderLineId === dispatchLine.salesOrderLineId).map((row) => ({ ...row, quantity: Number(row.quantity) * parts })));
+        moneyByLine.set(moneyKey, money);
+        const { taxableValue, taxAmount, grossLineTotal, quoteDiscountAllocatedInclusive } = money.next(quantity);
+        const lotUnitCost = Number(dispatchLine.lot?.unitCost || 0);
         const costSnapshot = Number.isFinite(lotUnitCost) && lotUnitCost > 0 ? lotUnitCost * parts : null;
         const costSnapshotSource = costSnapshot ? 'InventoryLot.unitCost' : null;
         return {
@@ -468,7 +479,7 @@ export class ReceivablesService {
           specialMode: orderLine?.specialMode || fallback.specialMode || 'NONE',
           specialInput: orderLine?.specialInput ?? fallback.specialInput ?? null,
           specialRateInclusive: orderLine?.specialRateInclusive ?? fallback.specialRateInclusive ?? null,
-          quoteDiscountAllocatedInclusive: roundMoney(Number(orderLine?.quoteDiscountAllocatedInclusive ?? fallback.quoteDiscountAllocatedInclusive ?? 0) * quantity / orderedQuantity),
+          quoteDiscountAllocatedInclusive,
           costSnapshot, costSnapshotSource, costSnapshotAt: costSnapshot ? now : null,
           metadata: { dispatchChallanId: dispatchLine.challanId || null, dispatchStatus: dispatchLine.status, lotId: dispatchLine.lotId || null, lotNumber: dispatchLine.lot?.lotNumber || null },
         };
@@ -1461,6 +1472,13 @@ export class ReceivablesService {
     for (const invoice of invoices as any[]) invoiceByCustomer.set(invoice.customerId, [...(invoiceByCustomer.get(invoice.customerId) || []), invoice]);
     const tasksByCustomer = new Map<string, any[]>();
     for (const task of tasks as any[]) tasksByCustomer.set(task.customerId, [...(tasksByCustomer.get(task.customerId) || []), task]);
+    // Added up once per customer: looking through every receipt for each customer grew with both (Dec 2026).
+    const unappliedByCustomer = new Map<string, number>();
+    for (const list of [payments, creditNotes] as any[][]) {
+      const sums = new Map<string, number>();
+      for (const row of list) sums.set(row.customerId, (sums.get(row.customerId) || 0) + Number(row.unappliedAmount || 0));
+      for (const [customerId, sum] of sums) unappliedByCustomer.set(customerId, (unappliedByCustomer.get(customerId) || 0) + sum);
+    }
     const now = new Date();
     const allAccounts = balanceRows.map((balance) => {
       const customer = customerById.get(balance.customerId);
@@ -1472,10 +1490,7 @@ export class ReceivablesService {
         customerId: balance.customerId, customer, profile: profile || null,
         sentDue: sentDue.byCustomer.get(balance.customerId)?.due || 0, sentDueOrders: sentDue.byCustomer.get(balance.customerId)?.orders.length || 0,
         balance: roundMoney(balance.debit - balance.credit), openInvoices: roundMoney(openInvoices), overdue: roundMoney(overdue),
-        unallocatedCredit: roundMoney(
-          (payments as any[]).filter((row) => row.customerId === balance.customerId).reduce((sum, row) => sum + Number(row.unappliedAmount || 0), 0)
-          + (creditNotes as any[]).filter((row) => row.customerId === balance.customerId).reduce((sum, row) => sum + Number(row.unappliedAmount || 0), 0),
-        ),
+        unallocatedCredit: roundMoney(unappliedByCustomer.get(balance.customerId) || 0),
         advanceHeld: (heldBy.get(balance.customerId) || 0) / 100,
         openTaskCount: (tasksByCustomer.get(balance.customerId) || []).length,
         nextDueDate: customerInvoices.find((row) => Number(row.openAmount || 0) > 0)?.dueDate || null,

@@ -153,6 +153,17 @@ disk monitoring. Local retention does **not** configure S3 retention/lifecycle o
 protect against instance loss. Avoid broad `docker system prune` and never prune
 database WAL or uploaded files to recover disk space.
 
+### Disk warning
+
+`backup.sh` looks at the disk each night. From 85% (`DISK_WARN_PERCENT`) it puts a message in the owner's
+work inbox. `deploy.sh` stops before building when less than 5 GB (`MIN_FREE_GB`) is free.
+
+## Rights inside the containers
+
+The API and web app run as the ordinary user `node` (1000) without any special rights. The API container
+starts as root only to hand uploads that still belong to root to `node`, for example after `restore.sh`.
+A release from before this change runs as root and can still read and write those files, so rollback needs no step.
+
 ## Upgrade and rollback
 
 Before each upgrade, run `backup.sh`, record the current Git commit, and verify

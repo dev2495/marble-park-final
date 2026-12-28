@@ -1,9 +1,10 @@
 'use client';
 
-import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { gql } from '@/lib/gql';
 import { useMutation } from '@apollo/client/react';
+import { useDebouncedValue } from '@/hooks/use-debounced-value';
 import { useQuery } from '@/hooks/use-query';
 import {
   Archive, ArchiveRestore, Check, ChevronRight, Copy, Download, File, FileImage, FileMusic,
@@ -19,6 +20,7 @@ import { cn, statusLabel } from '@/lib/utils';
 import { useFocusTrap } from '@/hooks/use-focus-trap';
 import { useMediaQuery } from '@/hooks/use-media-query';
 import { serverMessage } from '@/lib/server-errors';
+import { ask } from '@/components/ui/ask';
 
 const DATA = gql`
   query DocumentVault($search: String, $category: String, $mediaKind: String, $status: String, $take: Float, $skip: Float, $records: Boolean!, $jobTake: Int, $jobSkip: Int) {
@@ -81,7 +83,7 @@ export default function DocumentCenterPage() {
   const [search, setSearch] = useState('');
   // Global search links here with ?search=… so the page opens on that record.
   useEffect(() => { const value = new URLSearchParams(window.location.search).get('search'); if (value) setSearch(value); }, []);
-  const deferredSearch = useDeferredValue(search.trim());
+  const deferredSearch = useDebouncedValue(search.trim(), 300);
   const [category, setCategory] = useState('all');
   const [kind, setKind] = useState('all');
   const [status, setStatus] = useState('active');
@@ -211,7 +213,7 @@ export default function DocumentCenterPage() {
 
   async function setArchived(archived: boolean) {
     if (!selected) return;
-    if (archived && !window.confirm('Archive this file and revoke all of its public links?')) return;
+    if (archived && !(await ask({ title: 'Archive this file?', description: 'All its public links stop working.', confirmLabel: 'Archive', tone: 'danger' }))) return;
     setMessage(null);
     try {
       await archiveAsset({ variables: { assetId: selected.id, archived } });
@@ -223,7 +225,7 @@ export default function DocumentCenterPage() {
 
   async function purge() {
     if (!selected || selected.status !== 'archived') return;
-    if (!window.confirm(`Permanently delete “${selected.title}”? The file and its share links cannot be recovered.`)) return;
+    if (!(await ask({ title: `Delete “${selected.title}” for good?`, description: 'The file and its share links cannot be brought back.', confirmLabel: 'Delete for good', tone: 'danger' }))) return;
     try {
       await purgeAsset({ variables: { assetId: selected.id } });
       setSelectedId('');
@@ -328,7 +330,7 @@ export default function DocumentCenterPage() {
         </section>
 
         <section className="flex flex-col gap-3 border-b border-[var(--line)] pb-4 lg:flex-row lg:items-center">
-          <label className="relative min-w-[min(16rem,100%)] flex-1"><Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--ink-4)]" /><Input aria-label="Search title, filename, category or notes" value={search} onChange={(event) => setSearch(event.target.value)} className="pl-9" placeholder="Search title, filename, category or notes" /></label>
+          <label className="relative min-w-[min(16rem,100%)] flex-1"><Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--ink-4)]" /><Input type="search" aria-label="Search title, filename, category or notes" value={search} onChange={(event) => setSearch(event.target.value)} className="pl-9" placeholder="Search title, filename, category or notes" /></label>
           <div className="grid grid-cols-2 gap-2 sm:flex">
             <select aria-label="Category" value={category} onChange={(event) => setCategory(event.target.value)} className="h-9 min-w-0 rounded-md border border-[var(--line)] bg-[var(--surface)] px-3 text-sm font-semibold text-[var(--ink)]"><option value="all">All categories</option>{categories.map((item) => <option key={item} value={item}>{item}</option>)}</select>
             <select aria-label="File type" value={kind} onChange={(event) => setKind(event.target.value)} className="h-9 min-w-0 rounded-md border border-[var(--line)] bg-[var(--surface)] px-3 text-sm font-semibold text-[var(--ink)]"><option value="all">All file types</option><option value="pdf">PDF</option><option value="image">Images</option><option value="video">Videos</option><option value="audio">Audio</option><option value="document">Office files</option></select>

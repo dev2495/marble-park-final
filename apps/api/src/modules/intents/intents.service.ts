@@ -58,8 +58,10 @@ export class IntentsService {
 
   // ---------- lookups ----------
 
-  async findOne(id: string) {
-    const intent = await this.maybeAutoRelease(await this.getRaw(id));
+  async findOne(id: string, viewer?: { id: string; seesAll: boolean }) {
+    const found = await this.getRaw(id);
+    if (viewer) await this.assertMayView(found, viewer);
+    const intent = await this.maybeAutoRelease(found);
     return this.attachRelations([intent]).then((rows) => rows[0]);
   }
 
@@ -256,7 +258,7 @@ export class IntentsService {
     if (intent.status !== 'in_quote') {
       throw new BadRequestException(`Intent is ${intent.status}, nothing to release.`);
     }
-    if (!force && intent.lockedBy !== actor.id && !['admin', 'owner', 'sales_manager'].includes(actor.role)) {
+    if (intent.lockedBy !== actor.id && !['admin', 'owner', 'sales_manager'].includes(actor.role)) {
       throw new ForbiddenException('Only the locker or a manager can release this intent.');
     }
     const updated = await this.prisma.leadIntent.update({
@@ -269,15 +271,17 @@ export class IntentsService {
 
   // Sales nudges staff to release a locked intent because the customer just
   // requested another change. Doesn't mutate state — only sends a notification.
-  async requestChanges(id: string, actor: { id: string; role: string }, message?: string) {
-    const intent = await this.maybeAutoRelease(await this.getRaw(id));
+  async requestChanges(id: string, actor: { id: string; role: string; name?: string; seesAll: boolean }, message?: string) {
+    const found = await this.getRaw(id);
+    await this.assertMayView(found, actor);
+    const intent = await this.maybeAutoRelease(found);
     if (intent.status !== 'in_quote') {
       throw new BadRequestException(`Intent is ${intent.status}, nothing to request changes on.`);
     }
     const lead = await this.prisma.lead.findUnique({ where: { id: intent.leadId } });
     await this.notifications.create({
       title: 'Intent edit requested',
-      message: `${actor.id} wants to edit the intent for ${lead?.title || 'a lead'}. ${message ? `"${message.slice(0, 120)}"` : 'Please release the lock when ready.'}`,
+      message: `${actor.name || 'A colleague'} wants to edit the intent for ${lead?.title || 'a lead'}. ${message ? `"${message.slice(0, 120)}"` : 'Please release the lock when ready.'}`,
       type: 'intent_edit_requested',
       entityType: 'LeadIntent',
       entityId: id,
@@ -381,6 +385,13 @@ export class IntentsService {
     if (!ownerOk && !isManager && actor.role !== 'office_staff') {
       throw new ForbiddenException('Only the lead owner, office staff, or a manager can edit this intent.');
     }
+  }
+
+  /** Their own, one they wrote, or one on a lead that is theirs now. */
+  private async assertMayView(intent: any, viewer: { id: string; seesAll: boolean }) {
+    if (viewer.seesAll || intent.ownerId === viewer.id || intent.createdBy === viewer.id) return;
+    const lead = await this.prisma.lead.findUnique({ where: { id: intent.leadId }, select: { ownerId: true } });
+    if (lead?.ownerId !== viewer.id) throw new ForbiddenException('This selection belongs to a colleague.');
   }
 
   private assertLeadAccess(lead: any, actor: { id: string; role: string }) {

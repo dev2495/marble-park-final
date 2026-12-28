@@ -502,7 +502,7 @@ export function TileImageStudio({ onChanged }: { onChanged?: () => void }) {
             <p className="mt-1 text-sm text-[var(--ink-3)]">Work through designs one at a time. Uploading here is the same as adding the photo in the design form.</p>
           </div>
           <div className="flex flex-col gap-2 sm:flex-row">
-            <div className="relative"><Search className="absolute left-3 top-2.5 h-4 w-4 text-[var(--ink-4)]" /><Input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search code, name or brand" className="pl-9 sm:w-72" /></div>
+            <div className="relative"><Search className="absolute left-3 top-2.5 h-4 w-4 text-[var(--ink-4)]" /><Input type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search code, name or brand" className="pl-9 sm:w-72" /></div>
             <div className="grid grid-cols-3 rounded-md border border-[var(--line)] bg-[var(--surface)] p-1 text-xs font-semibold">
               {([["missing", "Missing"], ["has", "Has photo"], ["all", "All"]] as const).map(([value, label]) => (
                 <button key={value} type="button" onClick={() => { setFilter(value); setSkip(0); }} className={`rounded px-3 py-1.5 ${filter === value ? "bg-[var(--ink)] text-[var(--surface)]" : "text-[var(--ink-3)] hover:bg-[var(--bg-soft)]"}`}>{label}</button>

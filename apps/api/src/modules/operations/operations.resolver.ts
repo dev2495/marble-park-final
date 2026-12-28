@@ -178,7 +178,7 @@ export class OperationsResolver {
     @Args('status', { nullable: true }) status?: string,
     @Args('take', { type: () => Int, nullable: true }) take?: number,
   ) {
-    const user = await requireSession(this.prisma, ctx);
+    const user = await requireAnyPermission(this.prisma, ctx, ['payments.manage', 'payments.record', 'payments.confirm_cash']);
     return this.operations.paymentReceipts({ salesOrderId, customerId, status, take, ownerId: ownOrdersOnly(user, 'payments.manage') });
   }
 
@@ -244,7 +244,7 @@ export class OperationsResolver {
     @Args('take', { type: () => Int, nullable: true }) take?: number,
     @Args('skip', { type: () => Int, nullable: true }) skip?: number,
   ) {
-    const user = await requireSession(this.prisma, ctx);
+    const user = await requireAnyPermission(this.prisma, ctx, ['stock_counts.manage', 'inventory.manage'], ['admin', 'owner', 'inventory_manager']);
     return inventoryCostView(await this.operations.stockLedgerEntries({ productId, referenceId, take, skip }), user);
   }
 
@@ -255,7 +255,7 @@ export class OperationsResolver {
     @Args('status', { nullable: true }) status?: string,
     @Args('take', { type: () => Int, nullable: true }) take?: number,
   ) {
-    const user = await requireSession(this.prisma, ctx);
+    const user = await requireAnyPermission(this.prisma, ctx, ['stock_counts.manage', 'inventory.manage'], ['admin', 'owner', 'inventory_manager']);
     return inventoryCostView(await this.operations.stockCountSessions({ status, take, recordId }), user);
   }
 
@@ -267,9 +267,10 @@ export class OperationsResolver {
     @Args('status', { nullable: true }) status?: string,
     @Args('search', { nullable: true }) search?: string,
     @Args('take', { type: () => Int, nullable: true }) take?: number,
+    @Args('lotIds', { type: () => [String], nullable: true, description: 'Only these batches, at most 500.' }) lotIds?: string[],
   ) {
     const user = await requirePermission(this.prisma, ctx, 'inventory.manage');
-    return inventoryCostView(await this.operations.inventoryLots({ productId, locationId, status, search, take }), user);
+    return inventoryCostView(await this.operations.inventoryLots({ productId, locationId, status, search, take, lotIds }), user);
   }
 
   @Mutation(() => GraphQLJSON)

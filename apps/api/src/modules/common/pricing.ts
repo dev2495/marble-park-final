@@ -110,8 +110,12 @@ export function priceQuoteLines(lines: any[], quoteDiscountInput: any = {}, opti
         ? [{ index, lineKey: line.lineKey || String(index), sku: line.sku, floorPriceInclusive: floor, finalUnitPayable: Number(finalUnit.toFixed(2)) }]
         : [];
     });
+    const paid = result.totals.specialValueInclusive - result.totals.quoteDiscountInclusive;
+    const mrpValue = result.totals.mrpValueInclusive;
     return {
       ...result,
+      /** Everything taken off the MRP, line and whole-quote discounts together, before GST and charges. */
+      totalDiscountPercent: mrpValue > 0 ? Number(Math.max(0, ((mrpValue - paid) / mrpValue) * 100).toFixed(2)) : 0,
       requiresApproval: floorBreaches.length > 0,
       floorBreaches,
       quoteDiscountType: result.quoteDiscountMode,

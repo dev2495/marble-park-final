@@ -22,6 +22,9 @@ export class UpdateIntentInputDto {
   @Field({ nullable: true }) followUpReason?: string;
 }
 
+/** Sales staff see their own selections; the office, managers and anyone given the quotes right see all. */
+const seesAllIntents = (user: any) => ['admin', 'owner', 'sales_manager', 'office_staff'].includes(user.role) || user.effectivePermissions.includes('quotes.manage');
+
 @Resolver()
 export class IntentsResolver {
   constructor(private intents: IntentsService, private prisma: PrismaService) {}
@@ -30,8 +33,8 @@ export class IntentsResolver {
 
   @Query(() => GraphQLJSON, { name: 'intent', nullable: true })
   async intent(@Args('id', { type: () => ID }) id: string, @Context() ctx: GraphqlRequestContext) {
-    await requirePermission(this.prisma, ctx, 'quotes.manage', ['admin', 'owner', 'sales_manager', 'sales', 'office_staff']);
-    return this.intents.findOne(id);
+    const user = await requirePermission(this.prisma, ctx, 'quotes.manage', ['admin', 'owner', 'sales_manager', 'sales', 'office_staff']);
+    return this.intents.findOne(id, { id: user.id, seesAll: seesAllIntents(user) });
   }
 
   @Query(() => [GraphQLJSON], { name: 'intents' })
@@ -44,12 +47,11 @@ export class IntentsResolver {
     @Args('search', { nullable: true }) search?: string,
   ) {
     const user = await requirePermission(this.prisma, ctx, 'quotes.manage', ['admin', 'owner', 'sales_manager', 'sales', 'office_staff']);
-    const isPrivileged = ['admin', 'owner', 'sales_manager', 'office_staff'].includes(user.role) || user.effectivePermissions.includes('quotes.manage');
     return this.intents.list({
       status,
       leadId,
       pendingOnly,
-      mineOnly: !!mineOnly || !isPrivileged,
+      mineOnly: !!mineOnly || !seesAllIntents(user),
       userId: user.id,
       search,
     });
@@ -102,7 +104,7 @@ export class IntentsResolver {
     @Args('message', { nullable: true }) message?: string,
   ) {
     const user = await requireRoles(this.prisma, ctx, ['admin', 'owner', 'sales_manager', 'sales'], 'quotes.manage');
-    return this.intents.requestChanges(id, { id: user.id, role: user.role }, message);
+    return this.intents.requestChanges(id, { id: user.id, role: user.role, name: user.name, seesAll: seesAllIntents(user) }, message);
   }
 
   @Mutation(() => GraphQLJSON)

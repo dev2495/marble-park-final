@@ -7,6 +7,7 @@ import { useApolloClient, useMutation } from '@apollo/client/react';
 import { useQuery } from '@/hooks/use-query';
 import { Camera, CheckCircle2, Lock, PackageSearch, Printer, Trash2 } from 'lucide-react';
 import { NoAccessState, isAccessRefused } from '@/components/no-access-state';
+import { DraftBanner } from '@/components/draft-banner';
 import { PhysicalQrScanner } from '@/components/physical-qr-scanner';
 import { QueryErrorBanner, QueryLoading } from '@/components/query-state';
 import { ReasonPicker } from '@/components/reasons/reason-picker';
@@ -18,6 +19,8 @@ import { PageHeader } from '@/components/ui/page-header';
 import { useBusyAction } from '@/hooks/use-busy-action';
 import { useDebouncedValue } from '@/hooks/use-debounced-value';
 import { useDocumentTitle } from '@/hooks/use-document-title';
+import { useLocalDraft } from '@/hooks/use-local-draft';
+import { useMyId } from '@/hooks/use-my-id';
 import { useUnsavedChanges } from '@/hooks/use-unsaved-changes';
 import { describeApolloError } from '@/lib/apollo-errors';
 import { mobileKey } from '@/lib/customer-display';
@@ -29,6 +32,10 @@ import { COUNTER_CUSTOMER, COUNTER_ITEMS, COUNTER_TODAY, MAKE_SALE, SALE_BY_KEY,
 import { PayPanel } from './pay-panel';
 import { trySale, type Attempt } from './sale-attempt';
 import { TodaySales, salePaper } from './today-sales';
+
+/** A sale that was not finished. Old ones are not offered: the goods and the customer have gone. */
+type Draft = { lines: CounterLine[]; noGst: boolean; buyer: Buyer; rows: Paid[]; unsure?: string };
+const DRAFT_HOURS = 12;
 
 const NO_BUYER: Buyer = { mobile: '', name: '' };
 const qtyId = (productId: string, lotId?: string | null) => `qty-${productId}-${lotId || 'any'}`;
@@ -66,19 +73,21 @@ export default function CounterSalePage() {
   const [picked, setPicked] = useState(-1);
   const [checking, setChecking] = useState(0);
   const [camera, setCamera] = useState(false);
+  const [lastAdded, setLastAdded] = useState('');
   const typed = useDebouncedValue(text.trim(), 250);
   const found = useQuery(COUNTER_ITEMS, { variables: { text: typed }, skip: typed.length < 2, fetchPolicy: 'network-only' });
   const results: CounterItem[] = typed.length >= 2 && typed === text.trim() ? found.data?.counterItems?.items || [] : [];
   useEffect(() => { setPicked(-1); }, [typed]);
 
   function add(item: CounterItem) {
-    setDone(null); setError(''); setMessage(''); setText(''); setPicked(-1);
+    setDone(null); setError(''); setMessage(''); setText(''); setPicked(-1); setLastAdded(item.name);
     const stock = { free: item.free, freeText: item.freeText, isArea: item.area };
     // One line per item. A second batch of it joins the same line, and each batch keeps its own quantity.
     const first = { ...lineFromProduct(item, DEFAULT_AREA), ...stock, stockUnit: item.unit, rateTyped: false, batches: [] as BatchQty[] } as unknown as CounterLine;
     setLines((current) => (current.some((line) => line.productId === item.id)
       ? current.map((line) => (line.productId === item.id ? addToBatch({ ...line, ...stock }, item.batch, item.area) : line))
       : [...current, addToBatch(first, item.batch, item.area)]));
+    if (camera) return; // the camera stays open for the next label
     // Stone always needs its sq ft typed; everything else is one more per scan.
     if (item.area) requestAnimationFrame(() => document.getElementById(qtyId(item.id, item.batch?.lotId))?.focus());
     else scanBox.current?.focus();
@@ -141,7 +150,51 @@ export default function CounterSalePage() {
 
   const issue = saleIssue({ lines, belowLowest: lowestApplies ? below : null, buyer, known: Boolean(known) || lookup.loading, rows, total: totals.total, needShadeReason: Boolean(shadesAsked) && !shadeReason })
     || (badRate ? `Enter the rate of ${badRate.name}.` : '');
-  useUnsavedChanges(lines.length > 0, 'This sale is not finished. Leave and lose it?');
+
+  // ---- saved on this device, for this person
+  const myId = useMyId();
+  const draftValue = useMemo<Draft>(() => ({ lines, noGst, buyer, rows }), [lines, noGst, buyer, rows]);
+  const draft = useLocalDraft<Draft>(`counter:${myId}`, draftValue, { enabled: Boolean(myId) && lines.length > 0 });
+  const saved = draft.restored && draft.savedAt && Date.now() - draft.savedAt < DRAFT_HOURS * 3600_000 ? draft.restored : null;
+  const tooOld = Boolean(draft.restored) && !saved;
+  const dropDraft = draft.clear;
+  useEffect(() => { if (tooOld) dropDraft(); }, [tooOld, dropDraft]);
+  useUnsavedChanges(lines.length > 0, saved ? 'This sale is not finished. Leave and lose it?' : 'This sale is not finished. It stays saved on this device until tomorrow.');
+
+  /** Puts the unfinished sale back with today's stock and price of each item. A rate that was typed stays. */
+  const restore = () => busy.run('restore', async () => {
+    if (!saved) return;
+    setError(''); setMessage('');
+    try {
+      const back = await Promise.all(saved.lines.map(async (line) => {
+        const reply = (await client.query({ query: COUNTER_ITEMS, variables: { text: String(line.internalCode || line.sku) }, fetchPolicy: 'network-only' })).data?.counterItems;
+        const item: CounterItem | undefined = [reply?.exact, ...(reply?.items || [])].find((row: any) => row?.id === line.productId);
+        if (!item) return line; // The sale itself checks stock and price again.
+        const now = { ...lineFromProduct(item, DEFAULT_AREA), free: item.free, freeText: item.freeText, isArea: item.area, stockUnit: item.unit } as unknown as CounterLine;
+        const typed = { _k: line._k, lineKey: line.lineKey, qty: line.qty, requestedArea: line.requestedArea, requestedPieces: line.requestedPieces, batches: line.batches, rateTyped: line.rateTyped };
+        return { ...now, ...typed, ...(line.rateTyped ? { nrpMode: line.nrpMode, nrpInput: line.nrpInput } : {}) } as CounterLine;
+      }));
+      setLines((current) => [...back.filter((line) => !current.some((row) => row.productId === line.productId)), ...current]);
+      setNoGst(saved.noGst);
+      if (!buyer.mobile.trim()) setBuyer(saved.buyer);
+      setRows(saved.rows.map((row) => (notMine.includes(row.mode) ? { ...row, mode: 'upi' } : row)));
+      draft.dismissRestored();
+      scanBox.current?.focus();
+    } catch (failure) { setMessage(describeApolloError(failure, 'CounterItems').message); }
+  });
+
+  // ---- keys: F2 scan box, F4 mobile, F8 cash given, Ctrl or Cmd with Enter sells
+  const sellForm = useRef<HTMLFormElement>(null);
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.altKey || document.querySelector('[role="dialog"],[role="alertdialog"]')) return;
+      const box = event.key === 'F2' ? scanBox.current : event.key === 'F4' ? document.getElementById('counter-mobile') : event.key === 'F8' ? document.getElementById('counter-cash-given') : null;
+      if (box) { event.preventDefault(); box.focus(); (box as HTMLInputElement).select?.(); return; }
+      if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) { event.preventDefault(); sellForm.current?.requestSubmit(); }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
 
   const change = (lineKey: string, patch: Partial<CounterLine>) => { setLines((current) => current.map((line) => (line._k === lineKey ? { ...line, ...patch } as CounterLine : line))); setError(''); setShadesAsked(''); setShadeReason(''); };
   const setBatches = (line: CounterLine, batches: BatchQty[]) => change(line._k, withBatches(line, batches));
@@ -170,6 +223,7 @@ export default function CounterSalePage() {
       if (/two shades would go/i.test(said)) setShadesAsked(said); else setError(said);
       return;
     }
+    if (!saved) draft.clear();
     fresh(); setDone({ ...outcome.sale, earlier: outcome.kind === 'earlier' });
     window.scrollTo({ top: 0 });
     void today.refetch().catch(() => undefined);
@@ -183,6 +237,8 @@ export default function CounterSalePage() {
     <div className="stack-5 pb-10">
       <PageHeader title="Counter sale" description="The customer pays and takes the goods now." />
       {done ? <SaleDone sale={done} onNew={() => { setDone(null); scanBox.current?.focus(); }} /> : null}
+
+      {saved ? <DraftBanner what={`A sale of ${saved.lines.length === 1 ? '1 item' : `${saved.lines.length} items`} was not finished.`} savedAt={draft.savedAt} busy={busy.isBusy('restore')} onRestore={restore} onDiscard={draft.clear} /> : null}
 
       <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_22rem]">
         <section aria-label="Items" className="mp-panel min-w-0 p-4 sm:p-5">
@@ -220,7 +276,7 @@ export default function CounterSalePage() {
                   <li key={line._k} className="grid grid-cols-2 items-end gap-x-3 gap-y-3 py-4 md:grid-cols-[minmax(0,1fr)_7rem_8rem_7rem_2.75rem]">
                     <div className="relative col-span-2 min-w-0 pr-12 md:col-span-1 md:self-center md:pr-0">
                       <p className="text-sm font-semibold leading-5 text-[var(--ink)] [overflow-wrap:anywhere]">{line.name}</p>
-                      <p className={cn('mt-0.5 text-[13px] leading-5', over ? 'font-semibold text-[var(--danger-fg)]' : 'text-[var(--ink-3)]')}>{line.internalCode || line.sku}. {over ? `Only ${line.free > 0 ? line.freeText : 'none'} free` : `${line.freeText} free`}</p>
+                      <p className={cn('mt-0.5 text-[13px] leading-5', over ? 'font-semibold text-[var(--danger-fg)]' : 'text-[var(--ink-3)]')}>{line.internalCode || line.sku}. {over ? (line.free > 0 ? `Only ${line.freeText} free` : 'None free') : `${line.freeText} free`}</p>
                     </div>
                     {single
                       ? <label className="min-w-0 text-[13px] font-medium text-[var(--ink-3)]">Quantity, {unit}{quantityBox(single, `Quantity of ${line.name} in ${unit}`)}</label>
@@ -246,11 +302,12 @@ export default function CounterSalePage() {
         </section>
 
         <aside aria-label="Payment" className="mp-panel min-w-0 p-4 sm:p-5 lg:sticky lg:top-4">
-          <form noValidate onSubmit={(event) => { event.preventDefault(); void busy.run('sell', sell); }}>
+          <form ref={sellForm} noValidate onSubmit={(event) => { event.preventDefault(); if (lines.length) void busy.run('sell', sell); }}>
             <PayPanel buyer={buyer} onBuyer={(next) => { setBuyer(next); setError(''); }} known={known} looking={Boolean(mobile) && lookup.loading} noGst={noGst} onNoGst={setNoGst} goods={totals.goods} gst={totals.gst} total={totals.total} rows={rows} onRows={(next) => { setRows(next); setError(''); }} notMine={notMine} ask={today.data?.counterSalesToday?.ask || null} disabled={selling} />
             {shadesAsked ? <div className="mt-4 stack-3 rounded-lg bg-[var(--warning-bg)] p-3"><p role="alert" className="text-sm font-medium text-[var(--warning-fg)]">{shadesAsked}</p><ReasonPicker use="mixed_shades" label="Why both may go" onChange={setShadeReason} disabled={selling} /></div> : null}
             {error ? <p role="alert" className="mt-4 rounded-lg border border-[var(--danger-border)] bg-[var(--danger-bg)] px-3 py-2 text-sm font-medium text-[var(--danger-fg)]">{error}</p> : null}
             <Button type="submit" className="mt-4 h-auto min-h-12 w-full whitespace-normal text-base font-semibold" loading={selling} disabled={!lines.length}>{lines.length && totals.total > 0 ? `Take ${exactRupees(totals.total)} and hand over` : 'Take payment and hand over'}</Button>
+            <p className="mt-2 hidden text-[13px] leading-5 text-[var(--ink-3)] lg:block">Keys: <kbd>F2</kbd> scan, <kbd>F4</kbd> mobile, <kbd>F8</kbd> cash given, <kbd>Ctrl</kbd> + <kbd>Enter</kbd> sell.</p>
             <p className="mt-2 text-[13px] leading-5 text-[var(--ink-3)]">The order, payment, slip and stock are saved together. If one fails, none is saved.</p>
           </form>
         </aside>
@@ -260,8 +317,8 @@ export default function CounterSalePage() {
 
       <Dialog open={camera} onOpenChange={setCamera}>
         <DialogContent showClose>
-          <DialogHeader><DialogTitle>Scan with the camera</DialogTitle><DialogDescription>Hold the label in front of the camera. The item is added to the sale.</DialogDescription></DialogHeader>
-          {camera ? <PhysicalQrScanner compact placeholder="Or type the printed code" onDetected={(payload) => { setCamera(false); void scan(payload); }} /> : null}
+          <DialogHeader><DialogTitle>Scan with the camera</DialogTitle><DialogDescription>Hold one label after another in front of the camera. Each is added to the sale. Close this when you are done.</DialogDescription></DialogHeader>
+          {camera ? <PhysicalQrScanner compact continuous placeholder="Or type the printed code" feedback={checking > 0 ? 'Checking…' : message || (lines.length ? `${lines.length === 1 ? '1 item' : `${lines.length} items`} on this sale. Last: ${lastAdded || lines[lines.length - 1].name}` : '')} onDetected={scan} /> : null}
         </DialogContent>
       </Dialog>
     </div>
@@ -283,7 +340,7 @@ function BatchRows({ line, unit, disabled, quantityBox, onRemove, onRest, onAny 
             <li key={row.lotId || 'any'} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[13px] leading-5">
               <div className="min-w-0 flex-1 basis-48 [overflow-wrap:anywhere]">
                 <p className="font-medium text-[var(--ink-2)]">{name}</p>
-                <p className={short ? 'font-semibold text-[var(--danger-fg)]' : 'text-[var(--ink-3)]'}>{row.lotId ? (short ? `Only ${row.free > 0 ? row.freeText : 'none'} free in this batch` : `${row.freeText} free in this batch`) : 'Chosen when you sell, in one shade when possible'}</p>
+                <p className={short ? 'font-semibold text-[var(--danger-fg)]' : 'text-[var(--ink-3)]'}>{row.lotId ? (short ? (row.free > 0 ? `Only ${row.freeText} free in this batch` : 'None free in this batch') : `${row.freeText} free in this batch`) : 'Chosen when you sell, in one shade when possible'}</p>
               </div>
               {quantityBox ? <div className="flex items-center gap-1"><div className="w-28">{quantityBox(row, `Quantity of ${line.name}, ${name}, in ${unit}`)}</div><RemoveButton name={`${name} of ${line.name}`} disabled={disabled} onClick={() => onRemove(row)} /></div> : null}
               {short ? <Button type="button" variant="outline" className="h-auto min-h-11 whitespace-normal" disabled={disabled} onClick={() => onRest(row)}>Take the other {short} {unit} from another batch</Button> : null}

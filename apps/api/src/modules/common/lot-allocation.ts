@@ -175,7 +175,7 @@ export async function releaseReservedLotsTx(tx: any, args: {
     const released = Math.min(remaining, Number(allocation.quantity || 0));
     await applyLotStockPostingTx(tx, {
       productId: args.reservation.productId, lotId: allocation.lotId, locationId: allocation.locationId,
-      idempotencyKey: `reservation:${args.reservation.id}:${allocation.id}:release:${released}`,
+      idempotencyKey: `reservation:${args.reservation.id}:${allocation.id}:release:${released}:of:${Number(allocation.quantity)}`,
       type: 'release', direction: 'release', quantity: released, reservedDelta: -released,
       reason: args.reason, createdBy: args.actorUserId, relatedQuoteId: args.reservation.quoteId,
       referenceType: 'Reservation', referenceId: args.reservation.id, requireReserved: true,

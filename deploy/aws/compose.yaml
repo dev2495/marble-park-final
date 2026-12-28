@@ -41,6 +41,10 @@ services:
     logging: *bounded-logs
     mem_limit: 2g
     memswap_limit: 2g
+    # The start script hands old uploads to the ordinary user "node" and then gives up all of these.
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, SETUID, SETGID, SETPCAP]
     environment:
       NODE_ENV: production
       PORT: 4000
@@ -60,6 +64,15 @@ services:
       BOOTSTRAP_OWNER_NAME: ${BOOTSTRAP_OWNER_NAME}
       BOOTSTRAP_OWNER_PHONE: ${BOOTSTRAP_OWNER_PHONE:-}
       SESSION_IDLE_TIMEOUT_MINUTES: ${SESSION_IDLE_TIMEOUT_MINUTES:-15}
+      # "Forgot password" by email: off until all of these are set in .env.
+      PASSWORD_RESET_DELIVERY_ENABLED: ${PASSWORD_RESET_DELIVERY_ENABLED:-false}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_SECURE: ${SMTP_SECURE:-false}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASS: ${SMTP_PASS:-}
+      SMTP_FROM: ${SMTP_FROM:-}
+      APP_BASE_URL: ${APP_BASE_URL:-https://${APP_HOST}}
     volumes:
       - ${DATA_ROOT}/assets:/data/catalogue-images
     depends_on:
@@ -81,6 +94,8 @@ services:
     logging: *bounded-logs
     mem_limit: 1800m
     memswap_limit: 1800m
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
     environment:
       NODE_ENV: production
       PORT: 3000

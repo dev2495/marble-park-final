@@ -2,6 +2,7 @@ import { loadLineFreight } from '../transport/order-margin';
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { ulid } from 'ulid';
 import type { SessionUser } from '../auth/session-context';
+import { canManageProcurementRates } from '../common/cost-visibility';
 import { PrismaService } from '../prisma/prisma.service';
 import { REPORT_CATALOG, REPORTING_SETUP_GUIDANCE, findReportDefinition, type ReportDefinition } from './reporting.catalog';
 import { REPORT_TIMEZONE, ageDays, indiaDay, reportRange } from './reporting-time';
@@ -32,6 +33,11 @@ const currency = (value: number) => round(value, 2);
 const BUCKETS = ['onHand', 'available', 'reserved', 'hold', 'damaged'];
 const MOVED = ['quantity', 'onHandDelta', 'reservedDelta', 'damagedDelta', 'holdDelta'];
 /** Lot balances with stone in sq ft and its cost per sq ft. */
+/** What a stock report reads of an item. The rest of an item, photos and descriptions, is many times larger. */
+const REPORT_ITEM = {
+  id: true, sku: true, name: true, category: true, brand: true, unit: true, baseUom: true, salesUom: true, purchaseUom: true, priceUom: true, priceRateBasis: true,
+  piecesPerPack: true, coveragePerPack: true, defaultMrpInclusive: true, defaultNrpInclusive: true, lifecycle: true,
+};
 const readBalances = (rows: any[]) => rows.map((row) => (isAreaStock(row.lot?.product)
   ? { ...stoneRows([row], () => row.lot.product, BUCKETS)[0], lot: stoneRows([row.lot], (lot: any) => lot.product, [], ['unitCost'])[0], stone: true }
   : row));
@@ -369,9 +375,9 @@ export class ReportingService {
       (this.prisma as any).creditNote.findMany({ where: { issuedAt: prior, status: 'issued' }, select: { amount: true } }),
       this.prisma.salesOrder.findMany({ where: { createdAt: current, status: { not: 'cancelled' } }, select: { id: true, orderNumber: true, customerId: true, status: true, paymentStatus: true, totalAmount: true, createdAt: true } }),
       this.prisma.salesOrder.findMany({ where: { createdAt: prior, status: { not: 'cancelled' } }, select: { totalAmount: true } }),
-      (this.prisma as any).inventoryLotBalance.findMany({ include: { lot: { include: { product: true } }, location: true } }),
+      (this.prisma as any).inventoryLotBalance.findMany({ include: { lot: { include: { product: { select: REPORT_ITEM } } }, location: { select: { name: true } } } }),
       (this.prisma as any).purchaseOrder.findMany({ where: { status: { in: ['draft', 'ordered', 'partial_received'] } }, select: { id: true } }),
-      (this.prisma as any).purchaseOrderLine.findMany({ where: { status: { not: 'cancelled' } } }),
+      (this.prisma as any).purchaseOrderLine.findMany({ where: { status: { not: 'cancelled' }, purchaseOrder: { status: { in: ['draft', 'ordered', 'partial_received'] } } } }),
       this.prisma.dispatchChallan.findMany({ where: { createdAt: current }, select: { id: true, challanNumber: true, status: true, createdAt: true } }),
     ]);
     const lotBalances = readBalances(storedBalances);
@@ -604,15 +610,19 @@ export class ReportingService {
     };
   }
 
-  private async inventoryStock({ args, definition, range }: any) {
+  private async inventoryStock({ args, definition, range, user }: any) {
+    // Stock at cost is for people who work with supplier rates; everyone else gets the same report at MRP.
+    const seesCost = canManageProcurementRates(user);
     const stone = await this.stoneProducts(); const stoneOf = (row: any) => stone.get(row.productId);
     const [storedBalances, storedLedger, storedMovements, storedPolicies] = await Promise.all([
-      (this.prisma as any).inventoryLotBalance.findMany({ where: args.filters.locationId ? { locationId: args.filters.locationId } : {}, include: { lot: { include: { product: true } }, location: true } }),
+      (this.prisma as any).inventoryLotBalance.findMany({ where: args.filters.locationId ? { locationId: args.filters.locationId } : {}, include: { lot: { include: { product: { select: REPORT_ITEM } } }, location: { select: { name: true } } } }),
       (this.prisma as any).inventoryLotLedgerEntry.findMany({ where: { createdAt: { lte: range.to }, type: { in: [SENT_TO_CUSTOMER, ...BACK_FROM_CUSTOMER] }, ...(args.filters.locationId ? { locationId: args.filters.locationId } : {}) }, orderBy: { createdAt: 'desc' }, take: 20000, select: { productId: true, lotId: true, createdAt: true, quantity: true, type: true } }),
-      (this.prisma as any).inventoryLotLedgerEntry.findMany({ where: { createdAt: { gte: range.from, lte: range.to }, ...(args.filters.locationId ? { locationId: args.filters.locationId } : {}) }, orderBy: { createdAt: 'desc' }, take: 20000, include: { product: true, lot: true, location: true } }),
+      (this.prisma as any).inventoryLotLedgerEntry.findMany({ where: { createdAt: { gte: range.from, lte: range.to }, ...(args.filters.locationId ? { locationId: args.filters.locationId } : {}) }, orderBy: { createdAt: 'desc' }, take: 20000, include: { product: { select: { sku: true, name: true } }, lot: { select: { lotNumber: true, unitCost: true } }, location: { select: { name: true } } } }),
       (this.prisma as any).reorderPolicy.findMany({ where: { status: 'active' } }),
     ]);
-    const balances = readBalances(storedBalances); const ledger = stoneRows(storedLedger as any[], stoneOf, ['quantity']);
+    const balances = readBalances(storedBalances);
+    if (!seesCost) for (const row of [...balances, ...(storedMovements as any[])]) { if (row.lot) row.lot = { ...row.lot, unitCost: 0 }; if ('unitCost' in row) row.unitCost = 0; }
+    const ledger = stoneRows(storedLedger as any[], stoneOf, ['quantity']);
     const movements = stoneRows(storedMovements as any[], stoneOf, MOVED, ['unitCost']); const policies = stoneRows(storedPolicies as any[], stoneOf, ['reorderPoint', 'minQuantity', 'maxQuantity', 'reorderQuantity']);
     let stoneOnHand = 0;
     const lastIssue = new Map<string,string>(); const periodIssues = new Map<string,number>();
@@ -636,7 +646,13 @@ export class ReportingService {
     // The trend is real daily movement (units in and out), not a reshaped snapshot.
     // Holding stock for an order moves nothing, and a godown transfer only counts when one godown is chosen.
     const dailyMovement=new Map<string,any>(); movements.filter((row:any)=>!stoneOf(row)&&n(row.onHandDelta)!==0&&(args.filters.locationId||!String(row.type).startsWith('transfer'))).forEach((row:any)=>{const key=indiaDay(row.createdAt);const item=dailyMovement.get(key)||{date:key,unitsIn:0,unitsOut:0};if(n(row.onHandDelta)<0)item.unitsOut+=Math.abs(n(row.onHandDelta));else item.unitsIn+=n(row.onHandDelta);dailyMovement.set(key,item);});
-    return { meta:this.meta(definition,{coverage:onHand?round((onHand-missingCostUnits)/onHand*100,1):100,coverageLabel:'On-hand units with a lot cost',valueBasis:valueBasis==='cost'?'lot cost':'MRP before GST (no lot costs recorded yet)',warnings:[...(ledger.length>=20000||movements.length>=20000?['Movement scan reached the 20,000-row interactive bound; narrow the location or period.']:[]),...(policies.length?'':['Reorder exceptions only show stock-outs until active ReorderPolicy records are configured.'])]}),range:range.labels,filters:args.filters,summary:[this.summary('on_hand','On-hand quantity',onHand,null,'number','Current InventoryLotBalance.onHand; no historical snapshot is implied.'),this.summary('available','Sellable available',available,null,'number','Current balance available bucket; no historical snapshot is implied.'),...(stoneOnHand?[this.summary('stone_sqft','Stone on hand (sq ft)',round(stoneOnHand),null,'number','Granite and other stone, kept apart from pieces and boxes.')]:[]),this.summary('stock_value','Stock at lot cost',value,null,'currency',missingCostUnits?`Costed units only. ${missingCostUnits.toLocaleString('en-IN')} on-hand units have no lot cost yet and are not included.`:'On-hand quantity multiplied by lot unit cost; no historical snapshot is implied.'),this.summary('mrp_value','Stock at MRP',mrpValue,null,'currency',missingMrpUnits?`On-hand units at Product Master MRP (before GST). ${missingMrpUnits.toLocaleString('en-IN')} units have no MRP and are not included.`:'On-hand units at Product Master MRP (before GST).'),this.summary('missing_cost','Units without cost',missingCostUnits,null,'number','On-hand units whose lot has no unit cost. Add costs to value them.'),this.summary('dead_value','Dead-stock value',deadValue,null,'currency','Lot age 180+ days with no issue in the selected period.','governed_calculation'),this.summary('reorder','Reorder exceptions',reorderExceptions,null,'number','Active reorder policies below point; stock-outs are used only when no policies exist.'),this.summary('held','Hold / damaged quantity',held,null,'number','Explicit hold and damaged buckets.'),this.summary('movements','Period movements',movements.length,null,'number','Authoritative universal lot-ledger entries in the selected period.')],trend:movementView?movements.map((row:any)=>({date:indiaDay(row.createdAt),quantity:Math.abs(n(row.quantity)),value:Math.abs(n(row.quantity))*n(row.unitCost)})):Array.from(dailyMovement.values()).sort((a:any,b:any)=>a.date.localeCompare(b.date)),breakdowns:movementView?movementBreakdowns:standardBreakdowns,rows:this.paginate(selectedRows,args,selectedColumns,['valueAtCost','ageDays','onHand','available','suggestedQuantity','createdAt','quantity','sku','reference']) };
+    const report: any = { meta:this.meta(definition,{coverage:onHand?round((onHand-missingCostUnits)/onHand*100,1):100,coverageLabel:'On-hand units with a lot cost',valueBasis:valueBasis==='cost'?'lot cost':'MRP before GST (no lot costs recorded yet)',warnings:[...(ledger.length>=20000||movements.length>=20000?['Movement scan reached the 20,000-row interactive bound; narrow the location or period.']:[]),...(policies.length?'':['Reorder exceptions only show stock-outs until active ReorderPolicy records are configured.'])]}),range:range.labels,filters:args.filters,summary:[this.summary('on_hand','On-hand quantity',onHand,null,'number','Current InventoryLotBalance.onHand; no historical snapshot is implied.'),this.summary('available','Sellable available',available,null,'number','Current balance available bucket; no historical snapshot is implied.'),...(stoneOnHand?[this.summary('stone_sqft','Stone on hand (sq ft)',round(stoneOnHand),null,'number','Granite and other stone, kept apart from pieces and boxes.')]:[]),this.summary('stock_value','Stock at lot cost',value,null,'currency',missingCostUnits?`Costed units only. ${missingCostUnits.toLocaleString('en-IN')} on-hand units have no lot cost yet and are not included.`:'On-hand quantity multiplied by lot unit cost; no historical snapshot is implied.'),this.summary('mrp_value','Stock at MRP',mrpValue,null,'currency',missingMrpUnits?`On-hand units at Product Master MRP (before GST). ${missingMrpUnits.toLocaleString('en-IN')} units have no MRP and are not included.`:'On-hand units at Product Master MRP (before GST).'),this.summary('missing_cost','Units without cost',missingCostUnits,null,'number','On-hand units whose lot has no unit cost. Add costs to value them.'),this.summary('dead_value','Dead-stock value',deadValue,null,'currency','Lot age 180+ days with no issue in the selected period.','governed_calculation'),this.summary('reorder','Reorder exceptions',reorderExceptions,null,'number','Active reorder policies below point; stock-outs are used only when no policies exist.'),this.summary('held','Hold / damaged quantity',held,null,'number','Explicit hold and damaged buckets.'),this.summary('movements','Period movements',movements.length,null,'number','Authoritative universal lot-ledger entries in the selected period.')],trend:movementView?movements.map((row:any)=>({date:indiaDay(row.createdAt),quantity:Math.abs(n(row.quantity)),value:Math.abs(n(row.quantity))*n(row.unitCost)})):Array.from(dailyMovement.values()).sort((a:any,b:any)=>a.date.localeCompare(b.date)),breakdowns:movementView?movementBreakdowns:standardBreakdowns,rows:this.paginate(selectedRows,args,selectedColumns,['valueAtCost','ageDays','onHand','available','suggestedQuantity','createdAt','quantity','sku','reference']) };
+    if (!seesCost) {
+      report.summary = report.summary.filter((row: any) => !['stock_value', 'missing_cost', 'dead_value'].includes(row.key ?? row.id));
+      if (Array.isArray(report.rows?.columns)) report.rows.columns = report.rows.columns.filter((column: any) => column.key !== 'valueAtCost');
+      report.meta = { ...report.meta, coverage: 100, valueBasis: 'MRP before GST' };
+    }
+    return report;
   }
 
   private async procurementVendor({ args, definition, range }: any) {

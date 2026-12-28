@@ -85,7 +85,7 @@ export default function ReasonsPage() {
             <label className="relative block">
               <span className="sr-only">Search reasons</span>
               <Search aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--ink-5)]" />
-              <Input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search a list or a reason" className="h-11 pl-10" />
+              <Input type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search a list or a reason" className="h-11 pl-10" />
             </label>
             <div className="lg:hidden">
               <Field label="Used for">

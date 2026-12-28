@@ -32,11 +32,12 @@ import { AccountPaymentForm } from './account-payment-form';
 import { CashWaitingBlock, CashWaitingSection } from '@/components/cash-orders/cash-waiting';
 import { CorrectPaymentDialog, PaymentHistory } from '@/components/cash-orders/correct-payment';
 import { ReasonPicker } from '@/components/reasons/reason-picker';
+import { tabKeys } from '@/lib/tab-keys';
 
 const ACCOUNTS = gql`
-  query CustomerAccountsDesk($search: String, $take: Int, $skip: Int, $queueTake: Int, $queueSkip: Int) {
+  query CustomerAccountsDesk($search: String, $take: Int, $skip: Int, $queueTake: Int, $queueSkip: Int, $toInvoice: Boolean!) {
     receivablesDashboard(search: $search, take: $take, skip: $skip, queueTake: $queueTake, queueSkip: $queueSkip)
-    invoiceableOrders(take: 80)
+    invoiceableOrders(take: 80) @include(if: $toInvoice)
   }
 `;
 
@@ -118,7 +119,7 @@ export default function PaymentsPage() {
   const [queuePage, setQueuePage] = useState(1);
   const accountPageSize = 25;
   const debouncedSearch = useDebouncedValue(search.trim(), 250);
-  const { data, loading, error, refetch } = useQuery(ACCOUNTS, { variables: { search: debouncedSearch || undefined, take: accountPageSize, skip: (accountPage - 1) * accountPageSize, queueTake: accountPageSize, queueSkip: (queuePage - 1) * accountPageSize }, fetchPolicy: 'network-only' });
+  const { data, loading, error, refetch } = useQuery(ACCOUNTS, { variables: { search: debouncedSearch || undefined, take: accountPageSize, skip: (accountPage - 1) * accountPageSize, queueTake: accountPageSize, queueSkip: (queuePage - 1) * accountPageSize, toInvoice: tab === 'queue' }, fetchPolicy: 'network-only' });
   const [loadAccount, accountQuery] = useLazyQuery(CUSTOMER_ACCOUNT, { fetchPolicy: 'network-only' });
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -239,7 +240,7 @@ export default function PaymentsPage() {
     </section>}
 
     <section className="flex flex-col gap-3 border-b border-[var(--line)] pb-3 xl:flex-row xl:items-center xl:justify-between">
-      <div className="flex min-w-0 gap-1 overflow-x-auto" role="tablist">{[['cashdue', 'Cash orders due'], ['accounts', 'Accounts'], ['month', 'Monthly'], ['queue', `Collections queue${Number(dashboard.collectionQueueTotal ?? queue.length) ? ` (${Number(dashboard.collectionQueueTotal ?? queue.length).toLocaleString('en-IN')})` : ''}`], ['cash', 'Cash book']].map(([key, label]) => <button key={key} role="tab" aria-selected={tab === key} onClick={() => setTab(key as any)} className={`shrink-0 whitespace-nowrap border-b-2 px-3 py-2 text-sm font-bold transition ${tab === key ? 'border-[var(--brand-700)] text-[var(--brand-700)]' : 'border-transparent text-[var(--ink-4)] hover:text-[var(--ink)]'}`}>{label}</button>)}</div>
+      <div className="flex min-w-0 gap-1 overflow-x-auto" role="tablist" onKeyDown={tabKeys} aria-label="Payments">{[['cashdue', 'Cash orders due'], ['accounts', 'Accounts'], ['month', 'Monthly'], ['queue', `Collections queue${Number(dashboard.collectionQueueTotal ?? queue.length) ? ` (${Number(dashboard.collectionQueueTotal ?? queue.length).toLocaleString('en-IN')})` : ''}`], ['cash', 'Cash book']].map(([key, label]) => <button key={key} type="button" role="tab" aria-selected={tab === key} onClick={() => setTab(key as any)} className={`min-h-11 shrink-0 whitespace-nowrap border-b-2 px-3 py-2 text-sm font-bold transition ${tab === key ? 'border-[var(--brand-700)] text-[var(--brand-700)]' : 'border-transparent text-[var(--ink-4)] hover:text-[var(--ink)]'}`}>{label}</button>)}</div>
       {tab === 'cashdue' ? null : <label className="relative block md:w-80"><Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--ink-4)]" /><Input value={search} onChange={(event) => { setSearch(event.target.value); setAccountPage(1); setQueuePage(1); }} aria-label={tab === 'queue' ? 'Find invoice, customer, mobile or city' : 'Find customer, mobile, city or GSTIN'} className="pl-9" placeholder={tab === 'queue' ? 'Find invoice, customer, mobile or city' : 'Find customer, mobile, city or GSTIN'} /></label>}
     </section>
 

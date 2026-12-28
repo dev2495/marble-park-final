@@ -483,7 +483,7 @@ export class ProductsResolver {
   @Mutation(() => ProductOutput)
   async saveTileVariant(@Args('input') input: TileVariantInput, @Context() ctx: GraphqlRequestContext) {
     const user = await requirePermission(this.prisma, ctx, 'products.manage');
-    return this.products.saveTileVariant(input, user.id);
+    return this.products.saveTileVariant(input, user.id, user.effectivePermissions.includes('pricing.manage'));
   }
 
   @Query(() => GraphQLJSON)
@@ -585,7 +585,7 @@ export class ProductsResolver {
     @Args('reason') reason: string,
     @Context() ctx: GraphqlRequestContext,
   ) {
-    const user = await requirePermission(this.prisma, ctx, 'display_assets.manage');
+    const user = await requirePermission(this.prisma, ctx, 'products.manage');
     return this.products.archiveProductAlias(id, reason, user.id);
   }
 
@@ -618,7 +618,7 @@ export class ProductsResolver {
   @Mutation(() => ProductOutput)
   async createProduct(@Args('input') input: CreateProductInput, @Context() ctx: GraphqlRequestContext) {
     const user = await requirePermission(this.prisma, ctx, 'products.manage');
-    return this.products.create(input as any, user.id);
+    return this.products.create(input as any, user.id, user.effectivePermissions.includes('pricing.manage'));
   }
 
   @Mutation(() => ProductOutput)
@@ -628,7 +628,7 @@ export class ProductsResolver {
     @Context() ctx: GraphqlRequestContext,
   ) {
     const user = await requirePermission(this.prisma, ctx, 'products.manage');
-    return this.products.update(id, input as any, user.id);
+    return this.products.update(id, input as any, user.id, user.effectivePermissions.includes('pricing.manage'));
   }
 
   /**

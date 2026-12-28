@@ -181,7 +181,7 @@ export const PERMISSION_CATALOG: PermissionInfo[] = [
   { key: 'users.manage', group: 'Security & control', label: 'Manage users and rights', description: 'Create users, change roles, reset passwords and set these overrides.', risk: 'high' },
   { key: 'settings.manage', group: 'Security & control', label: 'System settings', description: 'Company profile, quote branding, numbering and integrations.', risk: 'high' },
   { key: 'audit.view', group: 'Security & control', label: 'Audit trail', description: 'See who changed what across the system.' },
-  { key: 'approvals.manage', group: 'Security & control', label: 'Price approvals', description: 'Approve below-floor quotes and other owner approvals.', risk: 'high' },
+  { key: 'approvals.manage', group: 'Security & control', label: 'Price approvals', description: 'Approve quotes below the floor price or above the discount limit, and other owner approvals.', risk: 'high' },
   { key: 'quotes.manage', group: 'Sales & quotes', label: 'Build and manage quotes', description: 'Create, revise, share and convert quotations; see the quote register.' },
   { key: 'customers.force_create', group: 'Sales & quotes', label: 'Override duplicate customer check', description: 'Create a customer even when a likely duplicate exists.' },
   { key: 'quick_add.sku', group: 'Sales & quotes', label: 'Quick add new SKUs', description: 'Add a new arrival with name and MRP from a quote. It is flagged for follow-up.' },

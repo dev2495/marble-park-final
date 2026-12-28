@@ -128,7 +128,9 @@ export class AuditResolver {
     @Args('filters', { nullable: true }) filters?: AuditFiltersInput,
     @Args('take', { type: () => Int, nullable: true }) take?: number,
   ): Promise<string> {
-    await requirePermission(this.prisma, ctx, 'audit.view', ['admin', 'owner']);
-    return this.audit.exportCsv(filters as any, take);
+    const user = await requirePermission(this.prisma, ctx, 'audit.view', ['admin', 'owner']);
+    const csv = await this.audit.exportCsv(filters as any, take);
+    await this.audit.record({ actorUserId: user.id, action: 'audit.export', entityType: 'AuditEvent', entityId: 'csv', summary: 'Downloaded the activity history', metadata: { filters: filters || {} } });
+    return csv;
   }
 }

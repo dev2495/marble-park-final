@@ -1,3 +1,4 @@
+import { assertMayEditCustomer, customersThisPersonMayEdit } from './customer-access';
 import { Resolver, Query, Mutation, Args, ID, InputType, Int, Field, ObjectType, Context } from '@nestjs/graphql';
 import { CustomersService } from './customers.service';
 import { CustomerPageService } from './customer-page.service';
@@ -10,6 +11,9 @@ import { OptionalEmail, OptionalPhone, TextLimit } from '../common/input-rules';
 export class CustomerOutput {
   @Field()
   id!: string;
+
+  @Field(() => Boolean, { nullable: true, description: 'In the customer list: may the person asking correct these details.' })
+  canEdit?: boolean;
 
   @Field(() => GraphQLJSON, { nullable: true, description: 'Labels such as walk-in or follow-up.' })
   tags?: any;
@@ -162,8 +166,10 @@ export class CustomersResolver {
     @Args('take', { type: () => Number, nullable: true }) take?: number,
     @Args('skip', { type: () => Number, nullable: true }) skip?: number,
   ) {
-    await requireSession(this.prisma, ctx);
-    return this.customers.findAll({ search, take, skip });
+    const user = await requireSession(this.prisma, ctx);
+    const rows = await this.customers.findAll({ search, take, skip });
+    const editable = await customersThisPersonMayEdit(this.prisma, user, rows.map((row) => row.id));
+    return rows.map((row) => ({ ...row, canEdit: editable.has(row.id) }));
   }
 
   @Query(() => CustomerOutput)
@@ -222,6 +228,7 @@ export class CustomersResolver {
     @Context() ctx: GraphqlRequestContext,
   ) {
     const actor = await requireRoles(this.prisma, ctx, ['admin', 'owner', 'sales_manager', 'sales', 'office_staff']);
+    await assertMayEditCustomer(this.prisma, actor, id);
     return this.customers.update(id, input as any, actor.id);
   }
 

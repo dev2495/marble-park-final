@@ -3,7 +3,7 @@ import { stockStatus, stockThreshold } from '../common/stock-status';
 import { Injectable } from '@nestjs/common';
 import { inventoryTruthByProduct, zeroInventoryTruth } from '../common/inventory-truth';
 import { PrismaService } from '../prisma/prisma.service';
-import { COUNTED_QUOTE_WHERE, CONFIRMED_QUOTE_STATUSES, isQuoteConfirmed, quoteValue } from '../owner-reports/quote-value';
+import { COUNTED_QUOTE_WHERE, CONFIRMED_QUOTE_STATUSES, countedQuoteValues, isQuoteConfirmed } from '../owner-reports/quote-value';
 import { isAreaStock, mrpPerBaseUnit } from '../common/stock-units';
 
 @Injectable()
@@ -41,15 +41,11 @@ export class DashboardsService {
     const catalogueImages = Number((productsForImageCoverage as any[])[0]?.count || 0);
 
     // Same value rule as the owner reports: pre-GST taxable value, replaced and cancelled revisions left out.
-    const allQuotes = await this.prisma.quote.findMany({
-      where: COUNTED_QUOTE_WHERE,
-      select: { id: true, ownerId: true, status: true, confirmedAt: true, lines: true, commercialTotal: true, supersededByQuoteId: true },
-      orderBy: { createdAt: 'desc' },
-    } as any) as any[];
-    const totalQuoteValue = allQuotes.reduce((sum, quote) => sum + this.quoteTotal(quote), 0);
+    const allQuotes = await countedQuoteValues(this.prisma);
+    const totalQuoteValue = allQuotes.reduce((sum, quote) => sum + quote.taxable, 0);
     const confirmedQuoteValue = allQuotes
       .filter((quote) => isQuoteConfirmed(quote))
-      .reduce((sum, quote) => sum + this.quoteTotal(quote), 0);
+      .reduce((sum, quote) => sum + quote.taxable, 0);
 
     const salesUsers = await this.prisma.user.findMany({
       where: { active: true, role: { in: ['owner', 'admin', 'sales_manager', 'sales'] } as any },
@@ -80,8 +76,8 @@ export class DashboardsService {
         pipelineValue: leads?._sum?.expectedValue || 0,
         quotes: ownedQuotes.length,
         confirmedQuotes: confirmed.length,
-        quoteValue: ownedQuotes.reduce((sum, quote) => sum + this.quoteTotal(quote), 0),
-        wonValue: confirmed.reduce((sum, quote) => sum + this.quoteTotal(quote), 0),
+        quoteValue: ownedQuotes.reduce((sum, quote) => sum + quote.taxable, 0),
+        wonValue: confirmed.reduce((sum, quote) => sum + quote.taxable, 0),
       };
     });
 
@@ -156,7 +152,7 @@ export class DashboardsService {
   async getSalesDashboard(ownerId: string): Promise<any> {
     const [myLeads, myCountedQuotes] = await Promise.all([
       this.prisma.lead.count({ where: { ownerId } }),
-      this.prisma.quote.findMany({ where: { ownerId, ...COUNTED_QUOTE_WHERE } as any, select: { status: true, confirmedAt: true, lines: true, commercialTotal: true } }) as Promise<any[]>,
+      countedQuoteValues(this.prisma, ownerId),
     ]);
     const myQuotes = myCountedQuotes.length;
     const myConfirmed = myCountedQuotes.filter((quote) => isQuoteConfirmed(quote));
@@ -201,8 +197,8 @@ export class DashboardsService {
         myQuotes,
         wonQuotes,
         // Whole book of live quotes, not just the five recent ones listed below.
-        quoteValue: myCountedQuotes.reduce((sum, quote) => sum + this.quoteTotal(quote), 0),
-        wonValue: myConfirmed.reduce((sum, quote) => sum + this.quoteTotal(quote), 0),
+        quoteValue: myCountedQuotes.reduce((sum, quote) => sum + quote.taxable, 0),
+        wonValue: myConfirmed.reduce((sum, quote) => sum + quote.taxable, 0),
       },
       pendingFollowups,
       recentQuotes: quotes,
@@ -210,8 +206,15 @@ export class DashboardsService {
   }
 
   async getInventoryDashboard(): Promise<any> {
-    const balances = await this.prisma.inventoryBalance.findMany({ include: { product: true } } as any) as any[];
-    const truth = await inventoryTruthByProduct(this.prisma, balances.map((row) => row.productId));
+    const [balances, truth] = await Promise.all([
+      this.prisma.inventoryBalance.findMany({
+        select: {
+          productId: true, lowStockThreshold: true, reorderPoint: true,
+          product: { select: { category: true, lifecycle: true, defaultMrpInclusive: true, baseUom: true, priceUom: true, salesUom: true, unit: true, piecesPerPack: true, coveragePerPack: true } },
+        },
+      } as any) as Promise<any[]>,
+      inventoryTruthByProduct(this.prisma, null),
+    ]);
     const stockedBefore = new Set((await this.prisma.inventoryLot.findMany({ distinct: ['productId'], select: { productId: true } } as any) as any[]).map((row) => row.productId));
 
     const summary = {
@@ -273,9 +276,5 @@ export class DashboardsService {
 
     for (const key of ['stoneSqft', 'stoneAvailableSqft', 'stoneReservedSqft', 'stoneMissingCostSqft', 'stoneMrpMissingSqft'] as const) summary[key] = Math.round(summary[key] * 100) / 100;
     return { stats: summary, summary };
-  }
-
-  private quoteTotal(quote: any) {
-    return quoteValue(quote).taxable;
   }
 }

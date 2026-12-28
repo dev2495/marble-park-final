@@ -1,10 +1,11 @@
 import { STONE_TYPES, STONE_UNITS } from '../common/stone';
+import { boxFactor } from '@marble-park/pricing-contract/box-quantity';
 import { chemicalUnit } from '../common/chemical-unit';
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { findProducts, productWordsWhere } from '../common/product-search';
 import { PrismaService } from '../prisma/prisma.service';
 import { ulid } from 'ulid';
-import { nextDocumentNumber } from '../common/sequence';
+import { highestNumber, nextDocumentNumber } from '../common/sequence';
 import { StoredImageService } from '../assets/stored-image.service';
 import { applyLotStockPostingTx } from '../common/lot-stock-posting';
 import { fillBackordersTx } from '../common/backorder-fill';
@@ -153,7 +154,11 @@ export class ProductsService {
     return Math.round(weight * 1000) / 1000;
   }
 
-  async create(input: CreateProductInput, actorUserId?: string): Promise<any> {
+  /** `canPrice: false`: the item is saved without a price and waits on the MRP Control Desk for someone with that right. */
+  async create(input: CreateProductInput, actorUserId?: string, canPrice = true): Promise<any> {
+    if (!canPrice && [input.defaultMrpInclusive, input.defaultNrpInclusive, input.floorPriceInclusive].some((value) => Number(value || 0) > 0)) {
+      throw new ForbiddenException('Only people with the MRP Control Desk right can set a price. Save the item without one; it then waits on the MRP Control Desk.');
+    }
     const stone = input.stoneType ? this.stoneInput(input) : null;
     const data: CreateProductInput = stone ? { ...input, ...STONE_UNITS } : input;
     if (!stone && [data.unit, data.baseUom, data.purchaseUom, data.salesUom].some((unit) => String(unit || '').trim().toUpperCase() === 'SQFT100')) {
@@ -173,7 +178,7 @@ export class ProductsService {
       ...data,
       ...(tilePricing || {}),
       ...(chemicalDefaults ? { priceRateBasis: 'BOX', priceUom: chemUnit } : {}),
-    }, chemicalDefaults ? chemUnit : data.salesUom || data.unit, true);
+    }, chemicalDefaults ? chemUnit : data.salesUom || data.unit, canPrice);
     if (!sku) throw new BadRequestException('SKU is required');
     if (!name) throw new BadRequestException('Product name is required');
     if (!category) throw new BadRequestException('Category is required');
@@ -283,7 +288,7 @@ export class ProductsService {
           },
         });
       }
-      await tx.productMrpHistory.create({
+      if (defaults.defaultMrpInclusive !== null) await tx.productMrpHistory.create({
         data: {
           id: ulid(),
           productId: product.id,
@@ -313,9 +318,36 @@ export class ProductsService {
     });
   }
 
-  async update(id: string, input: UpdateProductInput, actorUserId?: string): Promise<any> {
+  /**
+   * Item staff may correct a name or a pack; the price of an item already on sale belongs to people with the
+   * MRP Control Desk right. The forms send the whole item, so an unchanged price passes and is left untouched.
+   */
+  private withoutPriceChange(current: any, data: any) {
+    const amount = (value: unknown) => value === null || value === undefined || value === '' ? null : Number(value);
+    const differs = (sent: unknown, kept: unknown) => {
+      if (sent === undefined) return false;
+      const left = amount(sent); const right = amount(kept);
+      return left === null || right === null ? left !== right : Math.abs(left - right) > 0.0001;
+    };
+    const mrp = current.defaultMrpInclusive;
+    const word = (value: unknown) => String(value || '').trim().toUpperCase();
+    const changed = differs(data.defaultMrpInclusive, mrp)
+      // A blank NRP means "same as MRP", and some forms write that out.
+      || (differs(data.defaultNrpInclusive, current.defaultNrpInclusive) && !(current.defaultNrpInclusive == null && !differs(data.defaultNrpInclusive, mrp)))
+      || differs(data.floorPriceInclusive, current.floorPriceInclusive)
+      || Boolean(data.priceRateBasis && current.priceRateBasis && word(data.priceRateBasis) !== word(current.priceRateBasis))
+      || Boolean(data.priceUom && current.priceUom && word(data.priceUom) !== word(current.priceUom));
+    if (changed) throw new ForbiddenException('Only people with the MRP Control Desk right can change a price. Ask the owner, or save the item without changing its price.');
+    return {
+      ...data, defaultMrpInclusive: undefined, defaultNrpInclusive: undefined, floorPriceInclusive: undefined, priceRateBasis: undefined, priceUom: undefined,
+      mrpSource: undefined, mrpChangeReason: undefined, pricingEffectiveFrom: undefined,
+    };
+  }
+
+  /** `canPrice: false`: the person may edit the item but not its price. */
+  async update(id: string, input: UpdateProductInput, actorUserId?: string, canPrice = true): Promise<any> {
     const current = await this.findById(id);
-    let data: UpdateProductInput = input;
+    let data: UpdateProductInput = canPrice ? input : this.withoutPriceChange(current, input);
     const wasStone = isAreaStock(current);
     if (wasStone && input.stoneType === null) throw new BadRequestException('A stone item stays a stone item. Switch it off and add a new one instead.');
     if (!wasStone && [data.unit, data.baseUom].some((unit) => String(unit || '').trim().toUpperCase() === 'SQFT100')) throw new BadRequestException('Add granite and other stone on the Stone page under Master Data.');
@@ -417,6 +449,12 @@ export class ProductsService {
     for (const key of ['baseUom', 'purchaseUom', 'salesUom']) {
       if ((data as any)[key] !== undefined) update[key] = String((data as any)[key]).trim().toUpperCase();
     }
+    // Stock and orders read `unit`, price and quotes read `purchaseUom`: for a tile the two are one choice and move together.
+    if (isTile) {
+      const unitBefore = String(current.unit || '').toUpperCase(); const boughtBefore = String(current.purchaseUom || '').toUpperCase();
+      if (update.purchaseUom && update.purchaseUom !== boughtBefore) update.unit = update.purchaseUom;
+      else if (update.unit && update.unit !== unitBefore) update.purchaseUom = update.unit;
+    }
     if (data.piecesPerPack !== undefined) update.piecesPerPack = Math.max(1, Math.trunc(Number(data.piecesPerPack || 1)));
     if (data.coveragePerPack !== undefined) update.coveragePerPack = this.numberAtLeastZero(data.coveragePerPack, 'Coverage per pack');
     if (isTile && (pricingTouched || data.coveragePerPack !== undefined)
@@ -440,6 +478,7 @@ export class ProductsService {
         mrpRateBasis: 'BOX',
       });
     }
+    if (isTile && String(current.category || '').trim().toLowerCase() === 'tiles') await this.assertTileCountingMayChange(current, { ...current, ...update });
     const supplierAlias = data.supplierAlias === undefined ? undefined : String(data.supplierAlias || '').trim();
     const normalizedSupplierAlias = supplierAlias ? this.normalizeInternalCode(supplierAlias) : '';
     if (normalizedSupplierAlias && normalizedSupplierAlias !== current.internalCode) {
@@ -827,7 +866,31 @@ export class ProductsService {
     });
   }
 
-  async saveTileVariant(input: any, actorUserId: string) {
+  /**
+   * Orders keep a tile's quantity in its selling unit and read the pieces from Product Master. Turning a box into
+   * a piece, or changing the pieces in a box, would therefore change what those orders hold and what a return pays.
+   */
+  private async assertTileCountingMayChange(before: any, after: any) {
+    if (boxFactor(before) === boxFactor(after)) return;
+    const soldByBox = (product: any) => ['BOX', 'PACK', 'CARTON'].includes(String(product.unit || '').toUpperCase());
+    if (soldByBox(before) !== soldByBox(after)) {
+      const [balance, orders] = await Promise.all([
+        this.prisma.inventoryBalance.findUnique({ where: { productId: before.id }, select: { onHand: true } }),
+        this.prisma.salesOrderLine.count({ where: { productId: before.id, order: { status: { not: 'cancelled' } } } }),
+      ]);
+      if (Number(balance?.onHand || 0) > 0 || orders > 0) {
+        throw new BadRequestException(`${before.sku} already has ${orders > 0 ? 'orders' : 'stock'}, so it cannot change between Box and Piece. Archive it and add a new SKU with the other unit.`);
+      }
+      return;
+    }
+    const lines = await this.prisma.salesOrderLine.findMany({
+      where: { productId: before.id, order: { status: { notIn: ['cancelled', 'closed'] } } }, select: { status: true, orderedQuantity: true, deliveredQuantity: true },
+    });
+    const open = lines.filter((line) => line.status !== 'cancelled' && line.deliveredQuantity < line.orderedQuantity).length;
+    if (open > 0) throw new BadRequestException(`${before.sku} is on ${open} open order line${open === 1 ? '' : 's'}, so the pieces in a box cannot change now. Finish those orders first, or add a new SKU for the new box.`);
+  }
+
+  async saveTileVariant(input: any, actorUserId: string, canPrice = true) {
     const [design, size] = await Promise.all([
       (this.prisma as any).tileDesign.findUnique({ where: { id: String(input.tileDesignId || '') } }),
       this.prisma.tileSize.findUnique({ where: { id: String(input.tileSizeId || '') } }),
@@ -876,7 +939,7 @@ export class ProductsService {
         baseUom: 'PC', purchaseUom: String(input.purchaseUom || size.uom || 'BOX').toUpperCase(), salesUom: String(input.salesUom || size.uom || 'BOX').toUpperCase(),
         piecesPerPack, coveragePerPack, allowLoose: input.allowLoose === undefined ? true : Boolean(input.allowLoose), hsnCode: input.hsnCode,
         supplierAlias: input.alias,
-      }, actorUserId);
+      }, actorUserId, canPrice);
     }
     return this.update(existing.id, {
       name: `${design.name} · ${size.name}${finish ? ` · ${finish}` : ''}`,
@@ -901,7 +964,7 @@ export class ProductsService {
       expectedUpdatedAt: input.expectedUpdatedAt,
       status: input.status || existing.status,
       supplierAlias: input.alias,
-    }, actorUserId);
+    }, actorUserId, canPrice);
   }
 
   async displaySamples(args?: { productId?: string; locationId?: string; status?: string; take?: number }) {
@@ -1179,7 +1242,7 @@ export class ProductsService {
     }
     return this.prisma.$transaction(async (tx: any) => {
       const sampleNumber = await nextDocumentNumber(tx, 'display_sample', 'DS', new Date(), {
-        existingNumbers: async (prefixForYear) => (await tx.displaySample.findMany({ where: { sampleNumber: { startsWith: prefixForYear } }, select: { sampleNumber: true } })).map((row: any) => row.sampleNumber),
+        existingNumbers: highestNumber(tx, 'DisplaySample', 'sampleNumber'),
       });
       const sample = await tx.displaySample.create({ data: {
         id: ulid(), sampleNumber, productId: product.id, internalCode, locationId,

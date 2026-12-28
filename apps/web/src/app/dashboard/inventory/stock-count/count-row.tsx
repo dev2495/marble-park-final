@@ -51,10 +51,10 @@ export function CountRow({ row, line, value, entry, onValue, onEntry, sum, limit
         {line && !line.problem ? <StatusPill tone={variance ? 'warning' : 'success'}>{variance ? `${signed(variance, row.product)} ${variance > 0 ? 'more' : 'less'}`.replace(/^[+-]/, '') : 'Matches'}</StatusPill> : null}
         {stone ? (
           entry ? <Button type="button" variant="ghost" className="h-11" onClick={() => onEntry(undefined)}>Clear</Button>
-            : <Button type="button" variant="outline" className="h-11" onClick={() => onEntry(newStoneEntry())}>Count this batch</Button>
+            : <Button type="button" variant="outline" id={`count-${row.lotId}`} className="h-11" onClick={() => onEntry(newStoneEntry())}>Count this batch</Button>
         ) : (
           <div className="flex flex-wrap items-end gap-2">
-            <label className="text-[13px] font-medium text-[var(--ink-3)]">Counted<Input className="mt-1 h-11 w-28" aria-label={`Counted quantity of batch ${row.lot?.lotNumber}`} type="number" min={0} step={1} inputMode="numeric" value={value || ''} onChange={(event) => onValue(event.target.value)} /></label>
+            <label className="text-[13px] font-medium text-[var(--ink-3)]">Counted<Input id={`count-${row.lotId}`} className="mt-1 h-11 w-28" aria-label={`Counted quantity of batch ${row.lot?.lotNumber}`} type="number" min={0} step={1} inputMode="numeric" value={value || ''} onChange={(event) => onValue(event.target.value)} /></label>
             <Button type="button" variant="ghost" className="h-11" onClick={() => onValue(String(row.onHand || 0))}>Same as system</Button>
             <Button type="button" variant="ghost" className="h-11" onClick={() => onValue('0')}>None here</Button>
           </div>

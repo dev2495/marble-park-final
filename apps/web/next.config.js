@@ -30,7 +30,7 @@ const nextConfig = {
   // Managed uploads live on the API. Caddy routes them first in production;
   // this rewrite lets same-site paths work where the web app runs alone.
   async rewrites() {
-    return [{ source: '/catalogue-images/manual/:path*', destination: `${managedImageOrigin.origin}/catalogue-images/manual/:path*` }];
+    return [{ source: '/api/document-vault/delivery/:name', destination: `${managedImageOrigin.origin}/api/document-vault/delivery/:name` }, { source: '/catalogue-images/manual/:path*', destination: `${managedImageOrigin.origin}/catalogue-images/manual/:path*` }];
   },
   async headers() {
     return [

@@ -14,6 +14,8 @@ import { StatusPill } from "@/components/ui/status-pill";
 import { QueryErrorBanner } from "@/components/query-state";
 import { NoAccessState, isAccessRefused } from "@/components/no-access-state";
 import { useBusyAction } from "@/hooks/use-busy-action";
+import { rateUnitLabel } from "@/lib/rate-units";
+import { useDocumentTitle } from '@/hooks/use-document-title';
 import { gqlErrorMessage } from "../../_components/gql-error";
 import { ReceiveDrawer } from "../../_components/receive-drawer";
 import { CANCEL_PO, PO_DETAIL, money, poStatus, progressText, qtyText, shortDate } from "../../_components/po-shared";
@@ -40,6 +42,8 @@ export default function PurchaseOrderPage() {
   const [cancelPo, cancelState] = useMutation(CANCEL_PO);
   const { run, isBusy } = useBusyAction();
 
+  const poNumber = data?.purchaseOrderDetail?.poNumber;
+  useDocumentTitle(poNumber ? `Purchase order ${poNumber}` : null);
   if (error && isAccessRefused(error)) return <NoAccessState area="Purchase orders" pageTitle="Purchase order" />;
   const po = data?.purchaseOrderDetail;
   const role = data?.me?.role;
@@ -136,7 +140,7 @@ export default function PurchaseOrderPage() {
                       <td className="px-3 py-3.5 font-semibold tabular-nums text-emerald-700 dark:text-emerald-300">{qtyText(line.receivedQuantity, line)}</td>
                       <td className="px-3 py-3.5 tabular-nums text-[var(--ink-4)]">{Number(line.cancelledQuantity || 0) ? qtyText(line.cancelledQuantity, line) : "—"}</td>
                       <td className="px-3 py-3.5">{Number(line.stillToCome || 0) > 0 ? <span className="rounded-full bg-amber-50 px-2.5 py-1 text-xs font-semibold text-amber-800 dark:bg-amber-500/15 dark:text-amber-200">{qtyText(line.stillToCome, line)}</span> : <span className="rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-200">{Number(line.cancelledQuantity || 0) ? "Closed" : "All in"}</span>}</td>
-                      {canSeeValue ? <td className="px-5 py-3.5 text-xs text-[var(--ink-3)]">{line.ratePending ? <span className="font-semibold text-amber-800 dark:text-amber-200">Pending</span> : line.enteredUnitCost === undefined && line.unitCost === undefined ? "Entered" : `${money(line.enteredUnitCost || line.unitCost)} / ${line.rateUom === "SQFT" ? "sq ft" : line.rateUom || line.unit || "PC"}`}</td> : null}
+                      {canSeeValue ? <td className="px-5 py-3.5 text-xs text-[var(--ink-3)]">{line.ratePending ? <span className="font-semibold text-amber-800 dark:text-amber-200">Pending</span> : line.enteredUnitCost === undefined && line.unitCost === undefined ? "Entered" : `${money(line.enteredUnitCost || line.unitCost)} / ${rateUnitLabel(line.rateUom || line.unit)}`}</td> : null}
                     </tr>
                   ))}
                 </tbody>

@@ -25,6 +25,11 @@ type Props = {
   onSearchChange?: (value: string) => void;
   className?: string;
   ariaLabel?: string;
+  /** Set by Field, so its label and message belong to this box. */
+  id?: string;
+  "aria-describedby"?: string;
+  "aria-invalid"?: boolean | "true" | "false";
+  "aria-required"?: boolean | "true" | "false";
 };
 
 export function SearchableSelect({
@@ -39,6 +44,8 @@ export function SearchableSelect({
   onSearchChange,
   className,
   ariaLabel,
+  id,
+  ...described
 }: Props) {
   const [open, setOpen] = React.useState(false);
   const [query, setQuery] = React.useState("");
@@ -65,8 +72,11 @@ export function SearchableSelect({
       filtered.findIndex((option) => option.value === value),
     );
     setActive(selectedIndex);
-    window.setTimeout(() => inputRef.current?.focus(), 0);
   }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
+  // The arrow keys must never move to a choice that is out of sight.
+  React.useEffect(() => {
+    if (open) document.getElementById(`${listId}-${active}`)?.scrollIntoView({ block: "nearest" });
+  }, [active, listId, open]);
 
   function choose(option: SearchableSelectOption | undefined) {
     if (!option || option.disabled) return;
@@ -90,8 +100,10 @@ export function SearchableSelect({
       <Popover.Trigger asChild>
         <button
           type="button"
+          id={id}
+          {...described}
           disabled={disabled}
-          aria-label={ariaLabel}
+          aria-label={ariaLabel ? `${ariaLabel}: ${selected?.label || placeholder}` : undefined}
           aria-haspopup="listbox"
           aria-expanded={open}
           className={cn(
@@ -112,6 +124,7 @@ export function SearchableSelect({
           align="start"
           sideOffset={6}
           collisionPadding={12}
+          onOpenAutoFocus={(event) => { event.preventDefault(); inputRef.current?.focus(); }}
           className="mp-pop z-[90] w-[var(--radix-popover-trigger-width)] min-w-[17rem] overflow-hidden rounded-xl border border-[var(--line)] bg-[var(--surface)] shadow-[var(--sh-pop)]"
         >
           <div className="sticky top-0 border-b border-[var(--line)] bg-[var(--surface)] p-2.5">
@@ -150,7 +163,7 @@ export function SearchableSelect({
                 aria-autocomplete="list"
                 aria-controls={listId}
                 aria-activedescendant={filtered[active] ? `${listId}-${active}` : undefined}
-                className="h-9 w-full rounded-lg border border-[var(--input-border)] bg-[var(--surface-2)] pl-9 pr-3 text-sm text-[var(--ink)] outline-hidden placeholder:text-[var(--ink-5)] focus:border-[var(--brand-500)] focus:ring-[3px] focus:ring-[var(--ring)]"
+                className="h-9 w-full rounded-lg border border-[var(--input-border)] bg-[var(--surface-2)] pl-9 pr-3 text-sm pointer-coarse:h-11 pointer-coarse:text-base text-[var(--ink)] outline-hidden placeholder:text-[var(--ink-5)] focus:border-[var(--brand-500)] focus:ring-[3px] focus:ring-[var(--ring)]"
               />
             </label>
           </div>
@@ -173,7 +186,7 @@ export function SearchableSelect({
                 onMouseEnter={() => setActive(index)}
                 onClick={() => choose(option)}
                 className={cn(
-                  "flex w-full items-start gap-2.5 rounded-lg px-2.5 py-2 text-left text-sm outline-hidden transition-colors",
+                  "flex w-full items-start gap-2.5 rounded-lg px-2.5 py-2 pointer-coarse:min-h-11 pointer-coarse:items-center text-left text-sm outline-hidden transition-colors",
                   index === active ? "bg-[var(--brand-50)] text-[var(--brand-800)] dark:text-[var(--ink)]" : "text-[var(--ink-2)] hover:bg-[var(--bg-soft)]",
                   option.disabled && "cursor-not-allowed opacity-40",
                 )}
@@ -190,7 +203,7 @@ export function SearchableSelect({
               </button>
             ))}
             {!loading && !filtered.length ? (
-              <div className="px-4 py-8 text-center text-sm text-[var(--ink-4)]">{emptyText}</div>
+              <div role="status" className="px-4 py-8 text-center text-sm text-[var(--ink-4)]">{emptyText}</div>
             ) : null}
           </div>
         </Popover.Content>

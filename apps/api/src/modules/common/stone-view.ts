@@ -8,16 +8,16 @@ import { stoneArea, type Slab } from './stone';
 // The dispatch desk is the one exception: it works in base units and carries the text beside them.
 
 /** Stock quantities, wherever they appear in a reply. */
-const QUANTITY_KEYS = new Set([
+export const QUANTITY_KEYS = new Set([
   'onHand', 'available', 'reserved', 'damaged', 'hold', 'quantity', 'expectedQuantity', 'countedQuantity', 'variance', 'varianceQuantity',
   'requestedQuantity', 'dispatchedQuantity', 'receivedQuantity', 'acceptedQuantity', 'damagedQuantity', 'orderedQuantity', 'cancelledQuantity',
   'stillToCome', 'stillToComeQuantity', 'onPoQuantity', 'toOrderQuantity', 'returnedQuantity', 'deliveredQuantity', 'returnableQuantity',
   'resellQuantity', 'supplierReturnQuantity', 'replacedQuantity', 'backQuantity', 'writtenOffQuantity', 'leftQuantity', 'baseQuantity', 'availableQuantity', 'issuedQuantity', 'reservedQuantity', 'pickedQuantity', 'packedQuantity',
   'lowStockThreshold', 'criticalStockThreshold', 'reorderPoint', 'reorderQuantity', 'effectiveLowStockThreshold', 'shortage', 'missingCostQuantity', 'coveredQuantity',
-  'expected', 'counted', 'onHandDelta', 'reservedDelta', 'damagedDelta', 'holdDelta', 'toOrderBefore', 'leftToOrder', 'toOwnOrder', 'alreadySent', 'backordered',
+  'expected', 'counted', 'onHandDelta', 'reservedDelta', 'damagedDelta', 'holdDelta', 'toOrderBefore', 'leftToOrder', 'toOwnOrder', 'alreadySent', 'backordered', 'allocatedQuantity',
 ]);
 /** Cost of one stock unit, wherever it appears. The rate typed by the buyer (enteredUnitCost) is already per sq ft. */
-const COST_KEYS = new Set([
+export const COST_KEYS = new Set([
   'unitCost', 'netUnitCost', 'landedUnitCost', 'effectiveUnitCost', 'costSnapshot', 'freightUnitCost', 'weightedUnitCost', 'normalizedBaseUnitCost', 'netBaseUnitCost',
   'preDiscountBaseUnitCost', 'poUnitCost', 'poNetUnitCost', 'previousUnitCost', 'newUnitCost',
 ]);

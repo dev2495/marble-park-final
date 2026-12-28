@@ -154,7 +154,7 @@ export default function FollowUpsPage() {
         </div>
         <div className="relative ml-auto w-full max-w-xs">
           <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-[var(--ink-4)]" />
-          <input aria-label="Search follow-ups" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search name, code or mobile" className={cn(inputClass, 'h-9 pl-9')} />
+          <input type="search" aria-label="Search follow-ups" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search name, code or mobile" className={cn(inputClass, 'h-9 pl-9')} />
         </div>
         <select aria-label="Sort" value={sort} onChange={(event) => setSort(event.target.value as any)} className={cn(inputClass, 'h-9 w-auto')}><option value="oldest">Oldest first</option><option value="newest">Newest first</option><option value="most">Most missing</option></select>
       </div>

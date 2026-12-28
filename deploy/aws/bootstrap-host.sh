@@ -37,6 +37,7 @@ sudo install -d -m 0700 \
   /srv/marble-park/postgres \
   /srv/marble-park/assets \
   /srv/marble-park/backups \
+  /srv/marble-park/website \
   /srv/marble-park/caddy/data \
   /srv/marble-park/caddy/config
 sudo chown -R "$USER":"$USER" /srv/marble-park

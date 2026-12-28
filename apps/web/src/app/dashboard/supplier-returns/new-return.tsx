@@ -16,6 +16,7 @@ import { useDebouncedValue } from '@/hooks/use-debounced-value';
 import { isStone, stockInput, stockQty, tooPrecise } from '@/lib/stone';
 import { cn } from '@/lib/utils';
 import { serverMessage } from '@/lib/server-errors';
+import { ask } from '@/components/ui/ask';
 
 const CHOICES = gql`query SupplierReturnChoices($from: String!, $search: String, $goodsReceiptId: String, $lotId: String) { supplierReturnChoices(from: $from, search: $search, goodsReceiptId: $goodsReceiptId, lotId: $lotId, take: 40) }`;
 const VENDORS = gql`query SupplierReturnVendors { vendors(status: "active", take: 500) }`;
@@ -86,7 +87,7 @@ export function NewReturn({ start, onClose, onDone }: { start: Start; onClose: (
   });
 
   return (
-    <Dialog open onOpenChange={(open) => { if (!open && !busy.busyKey && (!chosen.length || window.confirm('Close without saving this return?'))) onClose(); }} dismissOnOverlay={false}>
+    <Dialog open onOpenChange={async (open) => { if (!open && !busy.busyKey && (!chosen.length || await ask({ title: 'Close without saving this return?', confirmLabel: 'Close without saving', cancelLabel: 'Keep editing', tone: 'danger' }))) onClose(); }} dismissOnOverlay={false}>
       <DialogContent showClose className="max-w-3xl">
         <form noValidate onSubmit={(event) => { event.preventDefault(); void submit(); }} className="stack-5">
           <DialogHeader><DialogTitle>Send goods back</DialogTitle><DialogDescription>First set the goods aside, so nobody sells them. You send them when the vehicle is here.</DialogDescription></DialogHeader>

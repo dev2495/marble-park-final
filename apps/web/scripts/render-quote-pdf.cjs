@@ -25,6 +25,7 @@ const { groupQuoteLines, requestedQuantityLabel } = require('@marble-park/pricin
 const { Document, Page, Text, View, StyleSheet, Image } = require('@react-pdf/renderer');
 const { renderToBuffer } = require('../../../scripts/lib/render-pdf.cjs');
 const { assetMime, pdfReadyImage } = require('../../../scripts/lib/pdf-image.cjs');
+const { fetchImage } = require('../../../scripts/lib/fetch-image.cjs');
 const { PRICING_VERSION, priceQuoteLines } = require('@marble-park/pricing-contract');
 const { formatBoxQuantity, isAreaStock, areaText } = require('@marble-park/pricing-contract/box-quantity');
 // Tiles, chemicals and stone go together on a tile quote. A stone line carries its own base unit.
@@ -229,10 +230,8 @@ function fmtDate(value) {
   if (!value) return '';
   const d = new Date(value);
   if (Number.isNaN(d.getTime())) return '';
-  const dd = String(d.getDate()).padStart(2, '0');
-  const mm = String(d.getMonth() + 1).padStart(2, '0');
-  const yyyy = d.getFullYear();
-  return `${dd}/${mm}/${yyyy}`;
+  // The date in India, whatever clock the server runs on.
+  return d.toLocaleDateString('en-GB', { timeZone: 'Asia/Kolkata', day: '2-digit', month: '2-digit', year: 'numeric' });
 }
 function safeJson(value, fallback) {
   if (value == null) return fallback;
@@ -255,10 +254,11 @@ function buildAbsoluteUrl(raw, requestUrl) {
 }
 
 function imageSrc(line, requestUrl) {
+  // Once the pictures were read here, the PDF library must not fetch an address by itself.
+  if ('_pdfImage' in line) return line._pdfImage;
   const media = safeJson(line.media, {});
   const firstGallery = Array.isArray(media.gallery) ? media.gallery[0] : null;
-  const raw = line._pdfImage
-    || line.quoteImage
+  const raw = line.quoteImage
     || line.customImageUrl
     || media.primaryUrl
     || media.primary
@@ -309,29 +309,9 @@ async function hydrateImages(payload, requestUrl, apiUrl) {
     if (!absolute || absolute.startsWith('data:')) return absolute;
     if (cache.has(absolute)) return cache.get(absolute);
     const task = (async () => {
-      const candidates = [];
-      try {
-        const parsed = new URL(absolute);
-        if (/^\/catalogue-images\//.test(parsed.pathname)) {
-          const apiOrigin = new URL(apiUrl).origin;
-          candidates.push(`${apiOrigin}${parsed.pathname}${parsed.search}`);
-        } else if (/^\/(?:brand|catalogue-art)\//.test(parsed.pathname)) {
-          candidates.push(`http://127.0.0.1:${process.env.PORT || 3000}${parsed.pathname}${parsed.search}`);
-        }
-      } catch {}
-      candidates.push(absolute);
-      for (const candidate of candidates) {
-        try {
-          const response = await fetch(candidate);
-          if (!response.ok) continue;
-          const content = Buffer.from(await response.arrayBuffer());
-          if (!content.length) continue;
-          const pdfImage = await pdfReadyImage(content, assetMime(candidate, response.headers.get('content-type')));
-          if (!pdfImage) continue;
-          return `data:${pdfImage.mime};base64,${pdfImage.content.toString('base64')}`;
-        } catch {}
-      }
-      return null;
+      const image = await fetchImage(absolute, requestUrl, apiUrl);
+      const pdfImage = image && await pdfReadyImage(image.content, assetMime(absolute, image.contentType));
+      return pdfImage ? `data:${pdfImage.mime};base64,${pdfImage.content.toString('base64')}` : null;
     })();
     cache.set(absolute, task);
     return task;
@@ -365,11 +345,13 @@ async function hydrateImages(payload, requestUrl, apiUrl) {
     quoteMeta.brandSelectionSnapshot = await Promise.all(quoteMeta.brandSelectionSnapshot.map(async (brand) => ({
       ...brand,
       logoUrl: await toDataUri(brand?.logoUrl || safeJson(brand?.metadata, {}).logoUrl),
+      metadata: { ...safeJson(brand?.metadata, {}), logoUrl: '' },
     })));
   }
   if (quoteMeta.coverImage) quoteMeta.coverImage = await toDataUri(quoteMeta.coverImage);
   quote.quoteMeta = quoteMeta;
   if (quote.coverImage) quote.coverImage = await toDataUri(quote.coverImage);
+  if (quote.customer?.coverImage) quote.customer = { ...quote.customer, coverImage: await toDataUri(quote.customer.coverImage) };
   return { ...payload, quote, settings, brands };
 }
 
@@ -919,7 +901,7 @@ function TileAreaTable({ group, requestUrl, brands, compact = false }) {
         ? `${areaText(rate.qty)}\nsq ft`
         : isTile
         ? `${rate.qty} ${inventoryUom}${inventoryUom !== 'PC' && piecesPerPack > 0 ? `\n${rate.qty * piecesPerPack} PC` : ''}`
-        : `${rate.qty} KG`;
+        : `${rate.qty} ${inventoryUom}`;
       const size = String(line.tileSize || line.size || line.dimensions || '').trim();
       return e(View, { key: `${line.sku || line.tileCode || index}`, style: [styles.tableRow, compact ? styles.tableRowCompact : null], wrap: false },
         e(View, { style: styles.tileImageCol },
@@ -935,7 +917,7 @@ function TileAreaTable({ group, requestUrl, brands, compact = false }) {
         e(Text, { style: [styles.td, styles.tileFulfilCol] }, fulfilment),
         e(Text, { style: [styles.td, styles.tileCoverageCol] }, isTile
           ? rate.basis === 'AREA'
-            ? `${rate.pricingQuantity.toFixed(6).replace(/\.?0+$/, '')}\n${rate.pricingUom}`
+            ? `${rate.pricingQuantity.toFixed(2)}\n${rate.pricingUom}`
             : Number(line.coveragePerPack || 0) > 0
               ? `${(rate.qty * Number(line.coveragePerPack)).toFixed(2)}\nSQFT`
               : '—'

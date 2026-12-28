@@ -34,6 +34,23 @@ export async function nextDocumentNumber(
   return `${prefixForYear}${String(counter.value).padStart(4, '0')}`;
 }
 
+/**
+ * The highest number already used with a prefix, worked out by the database. Reading every number of the
+ * year into the app for each new one grew slower with every order (Dec 2026). Model and field are names
+ * from the schema, written in the code, never typed by anyone.
+ */
+export function highestNumber(db: any, model: string, field: string) {
+  if (!/^[A-Za-z]+$/.test(model) || !/^[A-Za-z]+$/.test(field)) throw new Error('Unknown number column');
+  return async (prefix: string): Promise<string[]> => {
+    const rows = await db.$queryRawUnsafe(
+      `SELECT MAX(SUBSTRING("${field}" FROM CHAR_LENGTH($1::text) + 1)::numeric)::text AS serial
+       FROM "${model}" WHERE starts_with("${field}", $1::text) AND SUBSTRING("${field}" FROM CHAR_LENGTH($1::text) + 1) ~ '^[0-9]+$'`,
+      prefix,
+    );
+    return rows[0]?.serial ? [`${prefix}${rows[0].serial}`] : [];
+  };
+}
+
 const IST_OFFSET_MS = 330 * 60000;
 
 /**

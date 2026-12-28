@@ -545,7 +545,7 @@ export default function DisplayAssetsPage() {
               <>
                 <label className="block text-xs font-semibold text-[var(--ink-4)]">
                   Product or tile variant
-                  <Input
+                  <Input type="search"
                     className="mt-1"
                     value={productSearch}
                     onChange={(e) => setProductSearch(e.target.value)}
@@ -639,7 +639,7 @@ export default function DisplayAssetsPage() {
               <>
                 <label className="block text-xs font-semibold text-[var(--ink-4)]">
                   Find the exact received lot
-                  <Input
+                  <Input type="search"
                     className="mt-1"
                     value={lotSearch}
                     onChange={(e) => setLotSearch(e.target.value)}

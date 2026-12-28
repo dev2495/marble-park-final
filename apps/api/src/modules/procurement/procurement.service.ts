@@ -2,7 +2,7 @@ import { BadRequestException, Injectable, NotFoundException, Logger } from '@nes
 import { bought, costReplacementsTx } from '../supplier-returns/supplier-return-stock';
 import { coverFromCancelledOrdersTx, hasCoverToMove, spareIncoming } from '../common/incoming-cover';
 import { ulid } from 'ulid';
-import { nextDocumentNumber } from '../common/sequence';
+import { highestNumber, nextDocumentNumber } from '../common/sequence';
 import { assertInventoryPeriodOpenTx, isTileSelectionLine, normalizeJsonLines, quoteLineKey } from '../common/stock-posting';
 import { applyLotStockPostingTx } from '../common/lot-stock-posting';
 import { fillBackordersTx, type BackorderFill } from '../common/backorder-fill';
@@ -19,6 +19,8 @@ import { createOneOffProductTx, normalizeOneOffInput, type OneOffInput, type One
 import { cleanShade } from '../common/shade';
 import { readOptionalReason, readReason, saveReasonUse, type Reason } from '../reasons/reasons';
 import { readReceiptFreightTx, spreadReceiptFreightTx, type ReceiptFreightInput } from '../transport/receipt-freight';
+
+const SQFT_PER_SQM = 10.7639104;
 
 export interface CreatePurchaseOrderInput {
   demandIds?: string[];
@@ -535,6 +537,9 @@ export class ProcurementService {
           }
         }
       }
+      // Freight shared by buying value was shared without these rates: share it again on each receipt.
+      const receipts = await tx.goodsReceiptLine.findMany({ where: { id: { in: finalizedReceiptLineIds } }, select: { goodsReceiptNoteId: true } });
+      for (const receiptId of new Set<string>(receipts.map((row: any) => row.goodsReceiptNoteId))) await spreadReceiptFreightTx(tx, receiptId);
       await this.refreshPurchaseOrderCommercialTotalsTx(tx, order);
       await tx.auditEvent.create({
         data: {
@@ -1546,7 +1551,7 @@ export class ProcurementService {
           summary: `Posted ${note.grnNumber} for ${po.poNumber}`,
           metadata: { purchaseOrderId: po.id, inwardRateCapturedLineIds: capturedRateLineIds, pendingCostLineIds },
         },
-      }).catch(() => null);
+      });
       return note;
     }, { isolationLevel: 'Serializable', timeout: 30000 });
     }, 4, 'Someone was sending or receiving the same goods at that moment. Nothing was saved. Please try again.');
@@ -1714,7 +1719,7 @@ export class ProcurementService {
           summary: `Posted manual GRN ${note.grnNumber} from ${vendorName}${createdOneOffs.length ? ` with new one-off item${createdOneOffs.length === 1 ? '' : 's'} ${createdOneOffs.map((row) => row.sku).join(', ')}` : ''}`,
           metadata: { vendorName, ...(createdOneOffs.length ? { oneOffItems: createdOneOffs } : {}) },
         },
-      }).catch(() => null);
+      });
       return note;
       // Same strict mode as the PO receipt: two postings for one item cannot overwrite each other.
     }, { isolationLevel: 'Serializable', timeout: 20000 });
@@ -2249,7 +2254,7 @@ export class ProcurementService {
     grnNumber: string,
   ): Promise<{ complete: boolean } | null> {
     if (!demand?.sourceOrderId || !demand?.sourceLineKey || acceptedQuantity <= 0) return null;
-    const order = await tx.salesOrder.findUnique({ where: { id: demand.sourceOrderId } }).catch(() => null);
+    const order = await tx.salesOrder.findUnique({ where: { id: demand.sourceOrderId } });
     // A cancelled order takes nothing: the goods are received on the PO but not set aside for it.
     if (!order || ['cancelled', 'closed'].includes(String(order.status || ''))) return null;
     const demandLineId = String((demand.metadata as any)?.salesOrderLineId || '').trim();
@@ -2271,7 +2276,7 @@ export class ProcurementService {
         status: nextBackordered <= 0 ? 'ready' : 'partial_ready',
         updatedAt: new Date(),
       },
-    }).catch(() => null);
+    });
 
     // A direct order has no quote: never look one up with an empty id.
     const quote = order.quoteId ? await tx.quote.findUnique({ where: { id: order.quoteId } }) : null;
@@ -2285,7 +2290,7 @@ export class ProcurementService {
           type: 'stock_ready',
           message: `${line.sku || demand.sku} arrived on ${grnNumber}; special-order quantity is ready for dispatch.`,
         },
-      }).catch(() => null);
+      });
     }
 
     await tx.notification.createMany({
@@ -2335,7 +2340,7 @@ export class ProcurementService {
           metadata: { salesOrderId: order.id, grnId, demandId: demand.id },
         },
       ],
-    }).catch(() => null);
+    });
 
     await tx.stockLedgerEntry.create({
       data: {
@@ -2352,7 +2357,7 @@ export class ProcurementService {
         createdBy: actorUserId,
         metadata: { salesOrderId: order.id, lineKey: demand.sourceLineKey, demandId: demand.id, sku: line.sku || demand.sku },
       },
-    }).catch(() => null);
+    });
 
     const unit = String(line.unit || demand.unit || 'BOX').toUpperCase();
     await tx.auditEvent.create({
@@ -2616,6 +2621,24 @@ export class ProcurementService {
     };
   }
 
+  /**
+   * How many stock units one rate unit covers, 0 when it cannot be worked out. A box, pack or carton is the
+   * packing of the item. A tile bought by area covers part of a piece, so its factor is below one.
+   */
+  private purchaseRateFactor(rateUom: string, product: any): number {
+    const baseUom = String(product?.baseUom || 'PC').trim().toUpperCase();
+    const purchaseUom = String(product?.purchaseUom || baseUom).trim().toUpperCase();
+    const piecesPerPack = Math.max(1, Math.trunc(Number(product?.piecesPerPack || 1)));
+    if (rateUom === baseUom) return 1;
+    if (rateUom === purchaseUom || ['BOX', 'PACK', 'CARTON'].includes(rateUom)) return piecesPerPack;
+    if (rateUom !== 'SQFT' && rateUom !== 'SQM') return 0;
+    const sqftPerRateUnit = rateUom === 'SQM' ? SQFT_PER_SQM : 1;
+    if (isAreaStock(product)) return sqftPerRateUnit * stockFactor(product);
+    const sqftPerPack = Number(product?.coveragePerPack || 0);
+    if (!(sqftPerPack > 0)) return 0;
+    return (sqftPerRateUnit * (baseUom === 'PC' ? piecesPerPack : 1)) / sqftPerPack;
+  }
+
   private normalizePurchaseRate(row: any, product: any, label: string) {
     const enteredUnitCost = Number(row?.enteredUnitCost ?? row?.unitCost ?? 0);
     if (!Number.isFinite(enteredUnitCost) || enteredUnitCost <= 0) {
@@ -2624,12 +2647,9 @@ export class ProcurementService {
     const baseUom = String(product?.baseUom || 'PC').trim().toUpperCase();
     const purchaseUom = String(product?.purchaseUom || baseUom).trim().toUpperCase();
     const rateUom = String(row?.rateUom || purchaseUom || baseUom).trim().toUpperCase();
-    const piecesPerPack = Math.max(1, Math.trunc(Number(product?.piecesPerPack || 1)));
-    let rateUomFactor = 0;
-    if (rateUom === baseUom) rateUomFactor = 1;
-    else if (rateUom === purchaseUom || rateUom === 'BOX' || rateUom === 'PACK') rateUomFactor = piecesPerPack;
+    const rateUomFactor = this.purchaseRateFactor(rateUom, product);
     if (rateUomFactor <= 0) {
-      throw new BadRequestException(`${label} UOM ${rateUom} cannot be converted to ${baseUom}. Update the SKU packing master first.`);
+      throw new BadRequestException(`${label} UOM ${rateUom} cannot be converted to ${baseUom}. ${rateUom === 'SQFT' || rateUom === 'SQM' ? 'Add how much one box covers in Tile Master first.' : 'Update the SKU packing master first.'}`);
     }
     return {
       enteredUnitCost: this.unitCostOf(enteredUnitCost),
@@ -2645,12 +2665,9 @@ export class ProcurementService {
       const baseUom = String(product?.baseUom || 'PC').trim().toUpperCase();
       const purchaseUom = String(product?.purchaseUom || baseUom).trim().toUpperCase();
       const rateUom = String(row?.rateUom || purchaseUom || baseUom).trim().toUpperCase();
-      const piecesPerPack = Math.max(1, Math.trunc(Number(product?.piecesPerPack || 1)));
-      const rateUomFactor = rateUom === baseUom ? 1
-        : rateUom === purchaseUom || rateUom === 'BOX' || rateUom === 'PACK' ? piecesPerPack
-          : 0;
+      const rateUomFactor = this.purchaseRateFactor(rateUom, product);
       if (rateUomFactor <= 0) {
-        throw new BadRequestException(`${label} UOM ${rateUom} cannot be converted to ${baseUom}. Update the SKU packing master first.`);
+        throw new BadRequestException(`${label} UOM ${rateUom} cannot be converted to ${baseUom}. ${rateUom === 'SQFT' || rateUom === 'SQM' ? 'Add how much one box covers in Tile Master first.' : 'Update the SKU packing master first.'}`);
       }
       return { enteredUnitCost: 0, rateUom, rateUomFactor, unitCost: 0, costStatus: 'missing' as const };
     }
@@ -2716,19 +2733,13 @@ export class ProcurementService {
 
   private async generatePoNumber() {
     return nextDocumentNumber(this.prisma as any, 'purchase_order', 'PO', new Date(), {
-      existingNumbers: async (prefixForYear) => (await (this.prisma as any).purchaseOrder.findMany({
-        where: { poNumber: { startsWith: prefixForYear } },
-        select: { poNumber: true },
-      })).map((row: any) => row.poNumber),
+      existingNumbers: highestNumber(this.prisma, 'PurchaseOrder', 'poNumber'),
     });
   }
 
   private async generateGrnNumber() {
     return nextDocumentNumber(this.prisma as any, 'goods_receipt', 'GRN', new Date(), {
-      existingNumbers: async (prefixForYear) => (await (this.prisma as any).goodsReceiptNote.findMany({
-        where: { grnNumber: { startsWith: prefixForYear } },
-        select: { grnNumber: true },
-      })).map((row: any) => row.grnNumber),
+      existingNumbers: highestNumber(this.prisma, 'GoodsReceiptNote', 'grnNumber'),
     });
   }
 
@@ -2736,12 +2747,12 @@ export class ProcurementService {
     const locations = await tx.stockLocation.findMany({
       where: { status: 'active' },
       orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
-    }).catch(() => []);
+    });
     const flagged = locations.find((location: any) => location.metadata?.defaultStockScope);
     if (flagged) return flagged;
     const activePlant = locations.find((location: any) => location.type === 'plant');
     if (activePlant) return activePlant;
-    const existing = locations.find((location: any) => location.code === 'MAIN') || await tx.stockLocation.findFirst({ where: { code: 'MAIN' } }).catch(() => null);
+    const existing = locations.find((location: any) => location.code === 'MAIN') || await tx.stockLocation.findFirst({ where: { code: 'MAIN' } });
     if (existing) return existing;
     return tx.stockLocation.create({
       data: {

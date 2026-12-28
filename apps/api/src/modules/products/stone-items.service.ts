@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { ulid } from 'ulid';
 import { PrismaService } from '../prisma/prisma.service';
 import { inventoryTruthByProduct, zeroInventoryTruth } from '../common/inventory-truth';
@@ -7,7 +7,7 @@ import { ProductsService } from './products.service';
 
 export type StoneItemInput = {
   id?: string; name: string; sku?: string; stoneType: string; category?: string; colour?: string; finish?: string; thicknessMm?: number | null;
-  vendorId?: string | null; imageUrl?: string | null; mrp: number; rate?: number | null; lowestRate?: number | null; hsnCode?: string; weightKg?: number | null;
+  vendorId?: string | null; imageUrl?: string | null; mrp?: number | null; rate?: number | null; lowestRate?: number | null; hsnCode?: string; weightKg?: number | null;
   status?: string; reason?: string; expectedUpdatedAt?: string;
 };
 
@@ -89,22 +89,25 @@ export class StoneItemsService {
     throw new BadRequestException('Type a code for this item.');
   }
 
-  async save(input: StoneItemInput, actorUserId: string) {
+  async save(input: StoneItemInput, actorUserId: string, canPrice = true) {
     const name = clean(input.name);
     if (name.length < 2) throw new BadRequestException('Write the name of the stone.');
     const vendor = input.vendorId ? await this.prisma.vendor.findUnique({ where: { id: input.vendorId } }) : null;
     if (input.vendorId && (!vendor || vendor.status !== 'active')) throw new BadRequestException('Choose a supplier from the list.');
     const existing = input.id ? await this.prisma.product.findUnique({ where: { id: input.id } }) : null;
     if (input.id && (!existing || existing.baseUom !== AREA_BASE)) throw new NotFoundException('This stone item was not found. Refresh the page.');
-    if (!(Number(input.mrp) > 0)) throw new BadRequestException('Write the MRP per sq ft.');
+    if (canPrice && !(Number(input.mrp) > 0)) throw new BadRequestException('Write the MRP per sq ft.');
+    const priceSent = [[input.mrp, existing?.defaultMrpInclusive], [input.rate, existing?.defaultNrpInclusive ?? existing?.defaultMrpInclusive], [input.lowestRate, existing?.floorPriceInclusive]]
+      .some(([sent, kept]) => Number(sent || 0) > 0 && Math.abs(Number(sent) - Number(kept || 0)) > 0.0001);
+    if (!canPrice && priceSent) throw new ForbiddenException('Only people with the MRP Control Desk right can set or change a price. Save the stone without changing its price.');
     const media = withMainPhoto(existing?.media, input.imageUrl);
     const common: any = {
       name, category: clean(input.category) || 'Granite', finish: clean(input.finish), stoneType: input.stoneType, thicknessMm: input.thicknessMm ?? null, weightKg: input.weightKg ?? null,
-      defaultMrpInclusive: input.mrp, defaultNrpInclusive: input.rate || input.mrp, floorPriceInclusive: input.lowestRate || null, hsnCode: clean(input.hsnCode), ...(media === undefined ? {} : { media }),
+      ...(canPrice ? { defaultMrpInclusive: input.mrp, defaultNrpInclusive: input.rate || input.mrp, floorPriceInclusive: input.lowestRate || null } : {}), hsnCode: clean(input.hsnCode), ...(media === undefined ? {} : { media }),
     };
     const product = existing
-      ? await this.products.update(existing.id, { ...common, status: input.status || existing.status, mrpChangeReason: input.reason, expectedUpdatedAt: input.expectedUpdatedAt }, actorUserId)
-      : await this.products.create({ ...common, brand: '', sku: clean(input.sku) || await this.freeCode(name), mrpSource: 'MANUAL', taxClass: 'GST_18' }, actorUserId);
+      ? await this.products.update(existing.id, { ...common, status: input.status || existing.status, mrpChangeReason: input.reason, expectedUpdatedAt: input.expectedUpdatedAt }, actorUserId, canPrice)
+      : await this.products.create({ ...common, brand: '', sku: clean(input.sku) || await this.freeCode(name), mrpSource: 'MANUAL', taxClass: 'GST_18' }, actorUserId, canPrice);
     await this.prisma.$transaction(async (tx) => {
       const refs = product.sourceRefs && typeof product.sourceRefs === 'object' && !Array.isArray(product.sourceRefs) ? product.sourceRefs as any : {};
       if (input.colour !== undefined) await tx.product.update({ where: { id: product.id }, data: { sourceRefs: { ...refs, stone: { ...(refs.stone || {}), colour: clean(input.colour) } } } });

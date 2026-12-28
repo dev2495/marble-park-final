@@ -1,15 +1,11 @@
+import { indiaCalendarDay } from '../common/india-day';
 import { BadRequestException } from '@nestjs/common';
 
 export const REPORT_TIMEZONE = 'Asia/Kolkata';
 const DAY = 86_400_000;
 
 function indiaDate(value: Date): string {
-  return new Intl.DateTimeFormat('en-CA', {
-    timeZone: REPORT_TIMEZONE,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).format(value);
+  return indiaCalendarDay(value);
 }
 
 function parseDateOnly(value: string, end = false): Date {

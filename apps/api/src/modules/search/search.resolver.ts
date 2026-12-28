@@ -25,9 +25,13 @@ export class SearchResolver {
 
   /** Product picker search for quotes, orders, intents and procurement. */
   @Query(() => SearchResult)
-  async globalSearch(@Args('query') query: string, @Context() ctx: GraphqlRequestContext) {
+  async globalSearch(
+    @Args('query') query: string,
+    @Context() ctx: GraphqlRequestContext,
+    @Args('quoteType', { nullable: true, description: 'tile or cp_sanitary: only items that may go on that kind of quote.' }) quoteType?: string,
+  ) {
     await requireSession(this.prisma, ctx);
-    return { products: await this.searchService.products(query), leads: [], quotes: [] };
+    return { products: await this.searchService.products(query, quoteType), leads: [], quotes: [] };
   }
 
   /** Header search: grouped results, limited to what this person may open. */

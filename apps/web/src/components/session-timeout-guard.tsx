@@ -40,8 +40,8 @@ const END_SESSION = gql`
 
 const EVENT_KEY = 'mp_session_event';
 const CHANNEL_NAME = 'marble-park-session';
-const KEEPALIVE_MAX_GAP_MS = 60_000;
-const KEEPALIVE_TRAILING_MS = 1_500;
+const KEEPALIVE_GAP_MS = 60_000;
+const KEEPALIVE_RETRY_MS = 5_000;
 
 type SessionStatus = {
   expiresAt: string;
@@ -51,7 +51,7 @@ type SessionStatus = {
 };
 
 type SessionEvent = {
-  type: 'activity' | 'status' | 'logout';
+  type: 'status' | 'logout';
   at: number;
   expiresAt?: number;
 };
@@ -126,6 +126,7 @@ export function SessionTimeoutGuard() {
       // the server session expired. Keep the existing server-issued deadline
       // and retry on the next meaningful interaction. Explicit authentication
       // rejection still ends the browser session immediately.
+      lastKeepAliveRef.current = Date.now() - KEEPALIVE_GAP_MS + KEEPALIVE_RETRY_MS;
       if (isSessionAuthenticationError(error)) await finishSession('idle', false);
     } finally {
       keepAliveInFlightRef.current = false;
@@ -159,20 +160,18 @@ export function SessionTimeoutGuard() {
   useEffect(() => {
     const meaningfulActivity = (event: Event) => {
       if (endingRef.current || !event.isTrusted) return;
-      const now = Date.now();
-      publish({ type: 'activity', at: now }, channelRef.current);
-      if (trailingRef.current) window.clearTimeout(trailingRef.current);
-      if (now - lastKeepAliveRef.current >= KEEPALIVE_MAX_GAP_MS) {
-        void refreshFromMeaningfulActivity();
-        return;
-      }
-      trailingRef.current = window.setTimeout(() => void refreshFromMeaningfulActivity(), KEEPALIVE_TRAILING_MS);
+      // One call a minute at most: at once when the last was longer ago, else one when that minute is over.
+      const wait = lastKeepAliveRef.current + KEEPALIVE_GAP_MS - Date.now();
+      if (wait <= 0) { void refreshFromMeaningfulActivity(); return; }
+      if (trailingRef.current) return;
+      trailingRef.current = window.setTimeout(() => { trailingRef.current = null; void refreshFromMeaningfulActivity(); }, wait);
     };
     const eventNames: Array<keyof WindowEventMap> = ['pointerdown', 'keydown', 'touchstart', 'input', 'change', 'scroll'];
     eventNames.forEach((name) => window.addEventListener(name, meaningfulActivity, { capture: true, passive: true }));
     return () => {
       eventNames.forEach((name) => window.removeEventListener(name, meaningfulActivity, { capture: true }));
       if (trailingRef.current) window.clearTimeout(trailingRef.current);
+      trailingRef.current = null;
     };
   }, [refreshFromMeaningfulActivity]);
 

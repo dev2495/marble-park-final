@@ -1,10 +1,10 @@
 import { BadRequestException } from '@nestjs/common';
 import { Args, Context, Field, ID, InputType, Int, Mutation, Query, Resolver } from '@nestjs/graphql';
 import { GraphQLJSON } from 'graphql-scalars';
-import { GraphqlRequestContext, requireAnyPermission, requirePermission, requireRoles, requireSession, requireRolesOrPermission } from '../auth/session-context';
+import { GraphqlRequestContext, requireAnyPermission, requirePermission, requireRoles, requireRolesOrPermission } from '../auth/session-context';
 import { PrismaService } from '../prisma/prisma.service';
 import { ProcurementService } from './procurement.service';
-import { assertNoCostInput, inventoryCostView, procurementCostView as procurementView } from '../common/cost-visibility';
+import { assertNoCostInput, inventoryCostView, purchaseDemandView, procurementCostView as procurementView } from '../common/cost-visibility';
 import { stoneView } from '../common/stone-view';
 import { Type } from 'class-transformer';
 import { IsOptional, ValidateNested } from 'class-validator';
@@ -163,7 +163,7 @@ export class ProcurementResolver {
     @Args('status', { nullable: true }) status?: string,
     @Args('take', { nullable: true }) take?: number,
   ) {
-    const user = await requireSession(this.prisma, ctx);
+    const user = await requireAnyPermission(this.prisma, ctx, ['procurement.manage', 'goods_receipts.manage'], ['admin', 'owner', 'inventory_manager', 'sales_manager', 'office_staff', 'dispatch_ops']);
     return procurementCostView(await this.procurement.purchaseDemandQueue({ status, take }), user);
   }
 
@@ -173,13 +173,13 @@ export class ProcurementResolver {
     @Args('status', { nullable: true }) status?: string,
     @Args('take', { nullable: true }) take?: number,
   ) {
-    const user = await requireSession(this.prisma, ctx);
+    const user = await requireAnyPermission(this.prisma, ctx, ['procurement.manage', 'goods_receipts.manage'], ['admin', 'owner', 'inventory_manager', 'sales_manager', 'office_staff', 'dispatch_ops']);
     return procurementCostView(await this.procurement.purchaseOrders({ status, take }), user);
   }
 
   @Query(() => GraphQLJSON)
   async purchaseOrder(@Args('id', { type: () => ID }) id: string, @Context() ctx: GraphqlRequestContext) {
-    const user = await requireSession(this.prisma, ctx);
+    const user = await requireAnyPermission(this.prisma, ctx, ['procurement.manage', 'goods_receipts.manage'], ['admin', 'owner', 'inventory_manager', 'sales_manager', 'office_staff', 'dispatch_ops']);
     return procurementCostView(await this.procurement.purchaseOrder(id), user);
   }
 
@@ -196,13 +196,13 @@ export class ProcurementResolver {
     @Args('purchaseOrderId', { nullable: true }) purchaseOrderId?: string,
     @Args('take', { nullable: true }) take?: number,
   ) {
-    const user = await requireSession(this.prisma, ctx);
+    const user = await requireAnyPermission(this.prisma, ctx, ['procurement.manage', 'goods_receipts.manage'], ['admin', 'owner', 'inventory_manager', 'sales_manager', 'office_staff', 'dispatch_ops']);
     return inventoryCostView(procurementCostView(await this.procurement.goodsReceiptNotes({ purchaseOrderId, take }), user), user);
   }
 
   @Query(() => GraphQLJSON)
   async procurementSummary(@Context() ctx: GraphqlRequestContext) {
-    const user = await requireSession(this.prisma, ctx);
+    const user = await requireAnyPermission(this.prisma, ctx, ['procurement.manage', 'goods_receipts.manage'], ['admin', 'owner', 'inventory_manager', 'sales_manager', 'office_staff', 'dispatch_ops']);
     return procurementCostView(await this.procurement.procurementSummary(), user);
   }
 
@@ -216,7 +216,7 @@ export class ProcurementResolver {
     @Args('take', { type: () => Int, nullable: true }) take?: number,
   ) {
     const user = await requireRolesOrPermission(this.prisma, ctx, ['admin', 'owner', 'inventory_manager', 'sales_manager', 'sales', 'office_staff', 'dispatch_ops'], ['procurement.manage']);
-    return procurementCostView(await this.procurement.purchaseDemandPage({ search, status, sort, skip, take }), user);
+    return purchaseDemandView(stoneView(await this.procurement.purchaseDemandPage({ search, status, sort, skip, take })), user);
   }
 
   @Query(() => GraphQLJSON)

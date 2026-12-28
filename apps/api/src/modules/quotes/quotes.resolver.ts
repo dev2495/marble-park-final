@@ -577,7 +577,7 @@ export class QuotesResolver {
     const user = await requirePermission(this.prisma, ctx, 'quotes.manage', QUOTE_ROLES);
     const quote = await this.quotes.findById(id);
     if (!canManageQuotes(user) && quote.ownerId !== user.id) throw new Error('This quote is restricted');
-    return this.quotes.confirmQuote(id);
+    return this.quotes.confirmQuote(id, user.id);
   }
 
   @Mutation(() => QuoteOutput)

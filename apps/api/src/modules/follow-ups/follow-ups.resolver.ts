@@ -1,3 +1,4 @@
+import { assertMayEditCustomer } from '../customers/customer-access';
 import { Args, Context, Field, Float, ID, InputType, Int, Mutation, Query, Resolver } from '@nestjs/graphql';
 import { GraphQLJSON } from 'graphql-scalars';
 import { PrismaService } from '../prisma/prisma.service';
@@ -83,6 +84,7 @@ export class FollowUpsResolver {
     @Context() ctx: GraphqlRequestContext,
   ) {
     const user = await requirePermission(this.prisma, ctx, 'follow_ups.manage');
+    if (entityType === 'Customer') await assertMayEditCustomer(this.prisma, user, id);
     return this.followUps.completeRecord(entityType, id, values, markComplete, { id: user.id, canPrice: user.effectivePermissions.includes('pricing.manage') });
   }
 

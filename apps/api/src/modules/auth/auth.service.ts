@@ -6,6 +6,7 @@ import { AuditService } from '../audit/audit.service';
 import { ulid } from 'ulid';
 import * as bcrypt from 'bcrypt';
 import { randomBytes } from 'crypto';
+import { storedToken } from './stored-token';
 import { nextIdleExpiry, sessionIdleTimeoutMs, sessionWarningMs } from './session-policy';
 
 export interface LoginInput {
@@ -37,7 +38,19 @@ export class AuthService {
     private audit: AuditService,
   ) {}
 
+  /** One attempt at a time for the same email and address, so tries sent together cannot slip past the limit. */
+  private readonly attempts = new Map<string, Promise<unknown>>();
+
   async login(input: LoginInput, ipAddress?: string, userAgent?: string) {
+    if (String(input.email || '').length > 254 || String(input.password || '').length > 200) throw new UnauthorizedException('Invalid credentials');
+    const key = `${String(input.email || '').trim().toLowerCase()}|${ipAddress || ''}`;
+    const before = this.attempts.get(key) || Promise.resolve();
+    const turn = before.catch(() => undefined).then(() => this.attemptLogin(input, ipAddress, userAgent));
+    this.attempts.set(key, turn);
+    try { return await turn; } finally { if (this.attempts.get(key) === turn) this.attempts.delete(key); }
+  }
+
+  private async attemptLogin(input: LoginInput, ipAddress?: string, userAgent?: string) {
     const email = String(input.email || '').trim().toLowerCase();
     const sourceIp = String(ipAddress || 'unknown').trim();
     await this.assertLoginAllowed(email, sourceIp, userAgent);
@@ -123,14 +136,14 @@ export class AuthService {
   }
 
   async logoutByToken(token: string, reason = 'user') {
-    const session = await this.prisma.session.findUnique({ where: { token } }).catch(() => null);
+    const session = await this.prisma.session.findUnique({ where: { token: storedToken(token) } }).catch(() => null);
     if (!session) return { success: true };
     return this.logout(session.id, reason);
   }
 
   async validateSession(token: string): Promise<SessionPayload | null> {
     const session = await this.prisma.session.findUnique({
-      where: { token },
+      where: { token: storedToken(token) },
     });
 
     if (!session || session.expiresAt < new Date()) {
@@ -156,7 +169,7 @@ export class AuthService {
   }
 
   async sessionStatus(token: string): Promise<SessionStatusPayload> {
-    const session = await this.prisma.session.findUnique({ where: { token } });
+    const session = await this.prisma.session.findUnique({ where: { token: storedToken(token) } });
     const now = new Date();
     if (!session || session.expiresAt <= now) {
       if (session) await this.prisma.session.delete({ where: { id: session.id } }).catch(() => {});
@@ -172,7 +185,7 @@ export class AuthService {
 
   async keepSessionAlive(token: string): Promise<SessionStatusPayload> {
     const now = new Date();
-    const session = await this.prisma.session.findUnique({ where: { token } });
+    const session = await this.prisma.session.findUnique({ where: { token: storedToken(token) } });
     if (!session || session.expiresAt <= now) {
       if (session) await this.prisma.session.delete({ where: { id: session.id } }).catch(() => {});
       throw new UnauthorizedException('Session expired');
@@ -184,11 +197,11 @@ export class AuthService {
     }
     const expiresAt = nextIdleExpiry(now);
     const updated = await this.prisma.session.updateMany({
-      where: { token, expiresAt: { gt: now } },
+      where: { token: storedToken(token), expiresAt: { gt: now } },
       data: { lastActivityAt: now, expiresAt },
     });
     if (updated.count !== 1) {
-      await this.prisma.session.deleteMany({ where: { token } }).catch(() => {});
+      await this.prisma.session.deleteMany({ where: { token: storedToken(token) } }).catch(() => {});
       throw new UnauthorizedException('Session expired');
     }
     return this.statusPayload(expiresAt, now);
@@ -207,7 +220,7 @@ export class AuthService {
       data: {
         id: ulid(),
         userId,
-        token,
+        token: storedToken(token),
         expiresAt,
         lastActivityAt: now,
       } as any,
@@ -258,7 +271,7 @@ export class AuthService {
         data: {
           id: ulid(),
           userId: user.id,
-          token,
+          token: storedToken(token),
           expiresAt,
         } as any,
       }),
@@ -292,7 +305,7 @@ export class AuthService {
 
   async resetPassword(token: string, newPassword: string) {
     const resetToken = await this.prisma.passwordResetToken.findUnique({
-      where: { token },
+      where: { token: storedToken(token) },
     });
 
     const now = new Date();
@@ -307,7 +320,7 @@ export class AuthService {
     
     await this.prisma.$transaction(async (tx) => {
       const consumed = await tx.passwordResetToken.updateMany({
-        where: { id: resetToken.id, token, usedAt: null, expiresAt: { gt: now } },
+        where: { id: resetToken.id, usedAt: null, expiresAt: { gt: now } },
         data: { usedAt: now },
       });
       if (consumed.count !== 1) throw new BadRequestException('Invalid or expired token');

@@ -9,6 +9,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { gql } from '@/lib/gql';
 import { useMutation } from '@apollo/client/react';
+import { useDebouncedValue } from '@/hooks/use-debounced-value';
 import { useQuery } from '@/hooks/use-query';
 import { useLazyQuery } from '@/hooks/use-lazy-query';
 import type { TaxMode } from '../../quotes/_workspace/model';
@@ -94,7 +95,8 @@ export default function DirectSalesOrderPage() {
   const orderKey = useRef<{ signature: string; key: string } | null>(null);
 
   const setup = useQuery(SETUP);
-  const search = useQuery(SEARCH_PRODUCTS, { variables: { query: query.trim() }, skip: query.trim().length < 2 });
+  const typedQuery = useDebouncedValue(query.trim(), 250);
+  const search = useQuery(SEARCH_PRODUCTS, { variables: { query: typedQuery }, skip: typedQuery.length < 2 });
   const [loadProducts] = useLazyQuery(PRODUCTS_BY_IDS, { fetchPolicy: 'network-only' });
   const credit = useQuery(CREDIT, { variables: { customerId: customer?.id || '' }, skip: !customer?.id, fetchPolicy: 'network-only' });
   const [create, state] = useMutation(CREATE);

@@ -1,11 +1,11 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { gql } from '@/lib/gql';
-import { useMutation } from '@apollo/client/react';
+import { useApolloClient, useMutation } from '@apollo/client/react';
 import { useQuery } from '@/hooks/use-query';
-import { Search } from 'lucide-react';
+import { ScanLine, Search } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Field } from '@/components/ui/field';
@@ -13,14 +13,18 @@ import { Input } from '@/components/ui/input';
 import { PageHeader } from '@/components/ui/page-header';
 import { Pager } from '@/components/ui/pager';
 import { Skeleton } from '@/components/ui/skeleton';
+import { ask } from '@/components/ui/ask';
+import { DraftBanner } from '@/components/draft-banner';
+import { PhysicalQrScanner } from '@/components/physical-qr-scanner';
 import { NoAccessState, isAccessRefused } from '@/components/no-access-state';
 import { QueryErrorBanner } from '@/components/query-state';
 import { SHADE_RIGHTS, isTileProduct } from '@/components/inventory/lot-shade';
 import { REASON_CHOICES, ReasonPicker } from '@/components/reasons/reason-picker';
 import { useBusyAction } from '@/hooks/use-busy-action';
 import { useDebouncedValue } from '@/hooks/use-debounced-value';
+import { newestDraft, useLocalDraft } from '@/hooks/use-local-draft';
 import { useUnsavedChanges } from '@/hooks/use-unsaved-changes';
-import { entryPayload, entryProblem, entrySqft, isStone, newStoneEntry, splitText, type StoneEntry } from '@/lib/stone';
+import { entryPayload, entryProblem, entrySqft, isStone, newSlab, newStoneEntry, splitText, type StoneEntry } from '@/lib/stone';
 import { cn } from '@/lib/utils';
 import { StockCountExcel } from './stock-count-excel';
 import { CountRow, STOCK_COUNT_REASONS, WASTAGE_ID, signed, wastageOf, type CountedLine, type StoneSum } from './count-row';
@@ -39,6 +43,12 @@ const DATA = gql`
 const SHEET = gql`query StoneCountSheet($locationId: String!, $lotIds: [String!]) { stoneCountSheet(locationId: $locationId, lotIds: $lotIds) }`;
 const CREATE = gql`mutation CreateStockCountSession($input: StockCountInput!) { createStockCountSession(input: $input) }`;
 
+const BATCHES = gql`query StockCountBatches($lotIds: [String!]!, $locationId: String) { inventoryLots(lotIds: $lotIds, locationId: $locationId, take: 500) }`;
+const SCAN = gql`mutation StockCountScan($labelCode: String!, $input: InternalLabelScanInput) { scanInternalLabel(labelCode: $labelCode, input: $input) }`;
+
+/** What was counted at one godown and not sent yet. The batches themselves are read again when it is opened. */
+type Draft = { counts: Record<string, string>; stones: Record<string, StoneEntry>; ownReasons: Record<string, string>; notes: string; countType: string; periodKey: string };
+const rowsOf = (lots: any[], locationId: string) => lots.flatMap((lot: any) => (lot.balances || []).filter((balance: any) => !locationId || balance.locationId === locationId).map((balance: any) => ({ ...balance, lot, product: lot.product })));
 const PAGE_SIZE = 30;
 const FILTERS = [['all', 'All'], ['uncounted', 'Not counted'], ['entered', 'Counted'], ['variance', 'Different'], ['shade', 'Shade not written']] as const;
 const LINKS = [['Stock overview', '/dashboard/inventory/control'], ['Check stock against movements', '/dashboard/inventory/reconciliation'], ['Stock movements', '/dashboard/inventory/ledger'], ['Opening stock and month close', '/dashboard/inventory/opening-stock'], ['Transfers', '/dashboard/inventory/transfers'], ['Returns', '/dashboard/returns']] as const;
@@ -78,8 +88,14 @@ export default function StockCountPage() {
 
   const locations = useMemo<any[]>(() => data?.stockLocations || [], [data?.stockLocations]);
   const location = useMemo(() => locations.find((row) => row.id === locationId) || locations.find((row) => row.defaultStockScope) || locations[0], [locationId, locations]);
-  useEffect(() => { if (!locationId && location?.id) setLocationId(location.id); }, [location?.id, locationId]);
-  const rows = useMemo<any[]>(() => (data?.inventoryLots || []).flatMap((lot: any) => (lot.balances || []).filter((balance: any) => !locationId || balance.locationId === locationId).map((balance: any) => ({ ...balance, lot, product: lot.product }))), [data?.inventoryLots, locationId]);
+  const myId: string = data?.me?.id || '';
+  // Open on the godown whose count was not finished, so its saved count is offered.
+  useEffect(() => {
+    if (locationId || !location?.id || !myId) return;
+    const unfinished = newestDraft(`stock-count:${myId}:`);
+    setLocationId(locations.some((row) => row.id === unfinished) ? unfinished : location.id);
+  }, [location?.id, locationId, locations, myId]);
+  const rows = useMemo<any[]>(() => rowsOf(data?.inventoryLots || [], locationId), [data?.inventoryLots, locationId]);
   const byLot = useMemo(() => ({ ...kept, ...Object.fromEntries(rows.map((row) => [row.lotId, row])) }), [kept, rows]);
   const sessions = useMemo<any[]>(() => data?.stockCountSessions || [], [data?.stockCountSessions]);
   const waiting = sessions.filter(isWaiting).length;
@@ -120,7 +136,57 @@ export default function StockCountPage() {
   const noReason = different.filter(([lotId, line]) => !line.problem && !reasonOf(lotId)).length;
   const over = different.filter(([lotId, line]) => isStone(byLot[lotId].product) && line.variance < 0 && wastageOf(sums.get(lotId)?.used || 0, -line.variance + (sums.get(lotId)?.lost || 0)) > limit);
   const gap = (stone: boolean) => Math.round(different.filter(([lotId]) => isStone(byLot[lotId].product) === stone).reduce((total, [, line]) => total + Math.abs(line.variance), 0) * 100) / 100;
-  useUnsavedChanges(counted.length > 0, 'This count is not sent yet. Leave and lose it?');
+
+  // ---- saved on this device, for this person and godown
+  const client = useApolloClient();
+  const draftValue = useMemo<Draft>(() => ({ counts, stones, ownReasons, notes, countType, periodKey }), [counts, stones, ownReasons, notes, countType, periodKey]);
+  const draft = useLocalDraft<Draft>(`stock-count:${myId}:${locationId}`, draftValue, { enabled: Boolean(myId && locationId && counted.length) });
+  // While an older count waits for a choice, the new one is not saved yet, so the warning says so.
+  useUnsavedChanges(counted.length > 0, draft.restored ? 'This count is not sent yet. Leave and lose it?' : 'This count is not sent yet. It stays saved on this device for you to finish later.');
+  const restore = () => busy.run('restore', async () => {
+    const saved = draft.restored;
+    if (!saved) return;
+    setSendError('');
+    try {
+      const lotIds = Object.keys({ ...saved.counts, ...saved.stones });
+      const found: Record<string, any> = {};
+      for (let at = 0; at < lotIds.length; at += 500) {
+        const lots = (await client.query({ query: BATCHES, variables: { lotIds: lotIds.slice(at, at + 500), locationId }, fetchPolicy: 'network-only' })).data?.inventoryLots || [];
+        for (const row of rowsOf(lots, locationId)) if (row.lot.status === 'active') found[row.lotId] = row;
+      }
+      const here = <T,>(values: Record<string, T>) => Object.fromEntries(Object.entries(values || {}).filter(([lotId]) => found[lotId]));
+      // Counted since the page opened wins over the older draft.
+      setKept((current) => ({ ...found, ...current }));
+      setCounts((current) => ({ ...here(saved.counts), ...current }));
+      setStones((current) => ({ ...Object.fromEntries(Object.entries(here(saved.stones)).map(([lotId, entry]) => [lotId, { ...entry, slabs: entry.slabs.map((slab) => newSlab(slab.length, slab.width)) }])), ...current }));
+      setOwnReasons((current) => ({ ...here(saved.ownReasons), ...current }));
+      setNotes((current) => current || saved.notes || ''); setCountType(saved.countType || 'cycle'); setPeriodKey(saved.periodKey || '');
+      setFilter('entered'); setPage(1);
+      draft.dismissRestored();
+      const gone = lotIds.length - Object.keys(found).length;
+      if (gone) setSendError(`${batches(gone)} from the saved count ${gone === 1 ? 'is' : 'are'} no longer at this godown, so ${gone === 1 ? 'it was' : 'they were'} left out.`);
+    } catch (caught) { setSendError(errorText(caught)); }
+  });
+
+  // ---- scan a label to find its batch, one after another
+  const [scanOpen, setScanOpen] = useState(false);
+  const [scanNote, setScanNote] = useState('');
+  const [scanLabel, scanState] = useMutation(SCAN);
+  const jumpTo = useRef('');
+  async function onScan(code: string) {
+    setScanNote('');
+    try {
+      const reply = (await scanLabel({ variables: { labelCode: code, input: { action: 'stock_count', locationId, metadata: { surface: 'stock_count' } } } })).data?.scanInternalLabel;
+      const label = reply?.label;
+      if (reply?.result !== 'success' || !label?.product) { setScanNote(reply?.message || 'This label is not known.'); return; }
+      // A label without a batch still finds the item.
+      if (!label.lot) { setFilter('all'); setPage(1); setSearch(label.product.internalCode || label.product.sku); setScanNote(`${label.product.name}: this label has no batch. Choose the batch below.`); return; }
+      if (!(label.lot.balances || []).some((row: any) => row.locationId === locationId)) { setScanNote(`${label.product.name}, batch ${label.lot.lotNumber}, is not at ${location?.name} in the system.`); return; }
+      jumpTo.current = label.lot.id;
+      setFilter('all'); setPage(1); setSearch(label.lot.lotNumber);
+      setScanNote(`${label.product.name}, batch ${label.lot.lotNumber}. Enter the count below.`);
+    } catch (caught) { setScanNote(errorText(caught)); }
+  }
 
   const shown = rows.filter((row) => {
     const line = lines.get(row.lotId);
@@ -131,6 +197,14 @@ export default function StockCountPage() {
     return true;
   });
   const pageCount = Math.max(1, Math.ceil(shown.length / PAGE_SIZE));
+  // The scanned batch is on screen now: its quantity box is ready to type in.
+  const jumpShown = Boolean(jumpTo.current) && shown.some((row) => row.lotId === jumpTo.current);
+  useEffect(() => {
+    if (!jumpShown) return;
+    const box = document.getElementById(`count-${jumpTo.current}`);
+    jumpTo.current = '';
+    box?.focus(); box?.scrollIntoView({ block: 'center' });
+  }, [jumpShown, shown.length, term]);
   const at = Math.min(page, pageCount);
   const permissions: string[] = data?.me?.effectivePermissions || [];
   const canCount = permissions.includes('stock_counts.manage');
@@ -139,9 +213,9 @@ export default function StockCountPage() {
   const keep = (row: any) => setKept((current) => ({ ...current, [row.lotId]: row }));
   const forget = (lotId: string) => setOwnReasons((current) => { const next = { ...current }; delete next[lotId]; return next; });
   const clear = () => { setCounts({}); setStones({}); setKept({}); setOwnReasons({}); setSharedReason(''); setNotes(''); setRound((value) => value + 1); setPage(1); };
-  const changeLocation = (next: string) => {
-    if (counted.length && !window.confirm(`You counted ${batches(counted.length)} at ${location?.name}. Changing the godown clears them. Change it?`)) return;
-    clear(); setLocationId(next);
+  const changeLocation = async (next: string) => {
+    if (counted.length && !(await ask({ title: `Leave the count at ${location?.name}?`, description: draft.restored ? `${batches(counted.length)} counted here will be lost. The older saved count stays.` : `${batches(counted.length)} counted here ${counted.length === 1 ? 'stays' : 'stay'} saved on this device. Come back to this godown to finish.`, confirmLabel: 'Change godown', cancelLabel: 'Stay here' }))) return;
+    clear(); setScanNote(''); setLocationId(next);
   };
   const fromExcel = (next: Record<string, string>) => {
     const stone: Record<string, StoneEntry> = {}; const plain: Record<string, string> = {}; const found: Record<string, any> = {};
@@ -167,6 +241,7 @@ export default function StockCountPage() {
     try {
       const result = await create({ variables: { input: { scope: 'lot_location', countType, periodKey: periodKey.trim() || undefined, effectiveAt: new Date().toISOString(), device: 'web', locationId: location?.id, notes, submit: true, lines: JSON.stringify(input) } } });
       const session = result.data?.createStockCountSession;
+      if (!draft.restored) draft.clear();
       clear(); setSelectedId(session?.id || ''); setSent(`${session?.countNumber || 'The count'} is sent. Stock changes when it is approved.`); setView('sent');
       await Promise.all([refetch(), sheet.refetch().catch(() => undefined)]);
     } catch (caught) { setSendError(errorText(caught)); }
@@ -193,15 +268,20 @@ export default function StockCountPage() {
         : view === 'sent' ? <SentCounts sessions={sessions} selectedId={selectedId} onSelect={(id) => { setSelectedId(id); setSent(''); }} isOwner={['owner', 'admin'].includes(data?.me?.role)} onChanged={() => refetch()} />
         : (
           <>
+            {draft.restored ? <DraftBanner what={`A count at ${location?.name} is not sent yet: ${batches(Object.keys({ ...draft.restored.counts, ...draft.restored.stones }).length)}.`} savedAt={draft.savedAt} busy={busy.isBusy('restore')} onRestore={restore} onDiscard={draft.clear} /> : null}
             <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_22rem]">
               <section className="mp-panel overflow-hidden" aria-label="Batches to count">
                 <div className="stack-4 border-b border-[var(--line)] p-4 sm:p-5">
                   <div className="grid gap-4 sm:grid-cols-3">
-                    <Field label="Godown"><select className={selectClass} value={location?.id || ''} onChange={(event) => changeLocation(event.target.value)}>{locations.map((row) => <option key={row.id} value={row.id}>{row.name}</option>)}</select></Field>
+                    <Field label="Godown"><select className={selectClass} value={location?.id || ''} onChange={(event) => void changeLocation(event.target.value)}>{locations.map((row) => <option key={row.id} value={row.id}>{row.name}</option>)}</select></Field>
                     <Field label="Kind of count"><select className={selectClass} value={countType} onChange={(event) => { setCountType(event.target.value); if (event.target.value === 'cycle') setPeriodKey(''); }}><option value="cycle">Spot count</option><option value="monthly">Month-end count</option><option value="year_end">Year-end count</option></select></Field>
                     {countType !== 'cycle' ? <Field label={countType === 'monthly' ? 'Month' : 'Year'} required><Input className="h-11" value={periodKey} onChange={(event) => setPeriodKey(event.target.value)} placeholder={countType === 'year_end' ? '2026-27' : '2026-08'} /></Field> : null}
                   </div>
-                  <label className="relative block"><span className="sr-only">Search the batches</span><Search aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--ink-5)]" /><Input className="h-11 pl-10" value={search} onChange={(event) => { setSearch(event.target.value); setPage(1); }} placeholder="Item, code, batch or receipt number" /></label>
+                  <div className="flex gap-2">
+                    <label className="relative block min-w-0 flex-1"><span className="sr-only">Search the batches</span><Search aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--ink-5)]" /><Input type="search" className="h-11 pl-10" value={search} onChange={(event) => { setSearch(event.target.value); setPage(1); }} placeholder="Item, code, batch or receipt number" /></label>
+                    <Button type="button" variant="outline" className="h-11 shrink-0" aria-expanded={scanOpen} onClick={() => { setScanOpen((open) => !open); setScanNote(''); }}><ScanLine className="mr-2 h-4 w-4" aria-hidden="true" />{scanOpen ? 'Close scan' : 'Scan'}</Button>
+                  </div>
+                  {scanOpen ? <div className="rounded-lg border border-[var(--line)] bg-[var(--surface-2)] p-3"><PhysicalQrScanner compact continuous busy={scanState.loading} onDetected={onScan} feedback={scanNote} placeholder="Scan the label on the box, or type its code" />{scanNote ? <p role="status" className="mt-2 text-sm font-medium text-[var(--ink-2)]">{scanNote}</p> : null}</div> : null}
                   <div role="group" aria-label="Show" className="flex flex-wrap gap-2">
                     {FILTERS.map(([value, label]) => <button key={value} type="button" aria-pressed={filter === value} onClick={() => { setFilter(value); setPage(1); }} className={cn('min-h-11 rounded-full border px-3.5 text-[13px] font-medium focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-[var(--focus)]', filter === value ? 'border-[var(--brand-600)] bg-[var(--brand-50)] text-[var(--brand-700)]' : 'border-[var(--line)] text-[var(--ink-3)] hover:bg-[var(--bg-soft)]')}>{label}</button>)}
                   </div>

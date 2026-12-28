@@ -1,3 +1,4 @@
+import { indiaCalendarDay } from '../common/india-day';
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { ulid } from 'ulid';
 import { PrismaService } from '../prisma/prisma.service';
@@ -17,7 +18,7 @@ function clean(input: unknown, max: number) {
 
 // Showroom days run on India time.
 function dayRange(day?: string) {
-  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
+  const today = indiaCalendarDay(new Date());
   const start = new Date(`${day && /^\d{4}-\d{2}-\d{2}$/.test(day) ? day : today}T00:00:00+05:30`);
   return { start, end: new Date(start.getTime() + 24 * 60 * 60 * 1000) };
 }
@@ -40,9 +41,11 @@ export class ShowroomVisitsService {
       orderBy: { createdAt: 'desc' },
     });
     if (existing) {
+      // Only the phone that made this visit may correct its name; anyone else typing the number leaves it as it is.
+      const sameVisitor = Boolean(input.visitToken) && input.visitToken === existing.token;
       const updated = await (this.prisma as any).showroomVisit.update({
         where: { id: existing.id },
-        data: { name, city: city || existing.city, note: note || existing.note, lastSeenAt: now, updatedAt: now },
+        data: { ...(sameVisitor ? { name, city: city || existing.city } : {}), note: note || existing.note, lastSeenAt: now, updatedAt: now },
       });
       return { visitToken: updated.token, name: updated.name };
     }

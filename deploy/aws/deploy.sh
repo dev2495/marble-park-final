@@ -41,6 +41,14 @@ if [[ "$APP_HOST" == http://* || "$APP_HOST" == https://* || "$APP_HOST" == */* 
   exit 1
 fi
 
+# A build needs a few GB for a while. A full disk stops the database, so stop here instead.
+free_gb="$(( $(df -Pk "$(docker info --format '{{.DockerRootDir}}')" | awk 'NR == 2 { print $4 }') / 1048576 ))"
+if [[ "$free_gb" -lt "${MIN_FREE_GB:-5}" ]]; then
+  echo "Only $free_gb GB is free on this server; an update needs ${MIN_FREE_GB:-5} GB. Nothing was changed." >&2
+  echo "Free some space first: 'docker image ls' shows old releases, and $DATA_ROOT/backups holds the backups." >&2
+  exit 1
+fi
+
 export COMPOSE_PARALLEL_LIMIT=1
 docker compose --env-file .env config --quiet
 docker compose --env-file .env build --pull

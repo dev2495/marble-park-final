@@ -20,6 +20,7 @@ import { EmptyState } from '@/components/ui/empty-state';
 import { Skeleton } from '@/components/ui/skeleton';
 import { StatusPill, type StatusTone } from '@/components/ui/status-pill';
 import { ReasonPicker } from '@/components/reasons/reason-picker';
+import { useDocumentTitle } from '@/hooks/use-document-title';
 
 // Maps the old colour classes of the status helpers below to the shared status pill.
 const toneOf = (bg: string): StatusTone => (bg.includes('emerald') ? 'success' : bg.includes('amber') ? 'warning' : bg.includes('rose') ? 'danger' : bg.includes('blue') ? 'info' : 'neutral');
@@ -203,6 +204,7 @@ export default function LeadDetailPage() {
 
   const timeline = data?.leadTimeline;
   const lead = timeline?.lead;
+  useDocumentTitle(lead?.title ? `Lead: ${lead.title}` : null);
   const entries: any[] = timeline?.entries || [];
   const chains: any[] = timeline?.chains || [];
   const inFlight = timeline?.inFlight || { activeIntents: [], activeQuotes: [] };

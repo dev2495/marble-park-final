@@ -48,7 +48,7 @@ export async function evaluateStockAlertTransitionsTx(
   const productId = String(args.productId || '').trim();
   if (!productId) return;
   const balance = args.balance
-    || (await tx.inventoryBalance.findUnique({ where: { productId } }).catch(() => null));
+    || (await tx.inventoryBalance.findUnique({ where: { productId } }));
   if (!balance) return;
 
   const warning = Number(balance.lowStockThreshold ?? 0);
@@ -72,7 +72,7 @@ export async function evaluateStockAlertTransitionsTx(
         readAt: null,
       },
       data: { readAt: new Date() },
-    }).catch(() => null);
+    });
     return;
   }
 
@@ -86,13 +86,13 @@ export async function evaluateStockAlertTransitionsTx(
       type,
       readAt: null,
     },
-  }).catch(() => 0);
+  });
   if (existing > 0) return;
 
   const product = await tx.product.findUnique({
     where: { id: productId },
     select: { id: true, sku: true, name: true, lifecycle: true, baseUom: true, unit: true },
-  }).catch(() => null);
+  });
   // One-off items are never reordered, so they never raise a low-stock alert.
   if (product?.lifecycle === 'one_off') return;
   const sku = product?.sku || productId;
@@ -131,6 +131,6 @@ export async function evaluateStockAlertTransitionsTx(
         targetRole,
         metadata,
       },
-    }).catch(() => null);
+    });
   }
 }

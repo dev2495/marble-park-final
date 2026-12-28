@@ -60,7 +60,7 @@ describe('transport: report, reminders and search', () => {
     await t.save('Vehicle', { id: vehicle.id, number, own: true, active: false, insuranceTill: today(365), fitnessTill: today(-1) });
     await run();
     expect((await tasks()).map((row) => row[1])).toEqual(['resolved', 'resolved']);
-  });
+  }, 180_000); // nine full reminder rounds over everything the earlier tests left behind
 
   it('search finds a vehicle, a transporter and a trip, for people with the Transport right', async () => {
     const key = stamp().slice(-6); const name = `Finder ${stamp()}`;

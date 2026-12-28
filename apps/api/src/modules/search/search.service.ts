@@ -1,3 +1,4 @@
+import { indiaCalendarDay } from '../common/india-day';
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import type { SessionUser } from '../auth/session-context';
@@ -6,11 +7,17 @@ import { matchRank, numberVariants, phoneDigits, phoneToken, searchTokens } from
 import { ONE_OFF, oneOffStockReadings } from '../common/one-off';
 import { findProducts } from '../common/product-search';
 import { documentParty } from '@marble-park/pricing-contract/document-party';
+import { AREA_BASE } from '@marble-park/pricing-contract/box-quantity';
 import { vehicleKey } from '../transport/freight-rules';
 
 export type SearchItem = { id: string; kind: string; title: string; subtitle?: string; meta?: string; href: string; rank: number; when?: string | null };
 export type SearchGroup = { key: string; label: string; items: SearchItem[]; moreHref?: string };
 
+/** Tiles, chemicals and stone go on a Tile & Chemical quote, everything else on a CP & Sanitary one (inTileFamily). */
+const ON_TILE_QUOTES = { OR: [
+  { category: { equals: 'tiles', mode: 'insensitive' as const } }, { category: { equals: 'chemicals', mode: 'insensitive' as const } },
+  { baseUom: { equals: AREA_BASE, mode: 'insensitive' as const } },
+] };
 const PER_GROUP = 5;
 const FETCH = 25;
 const ci = (value: string) => ({ contains: value, mode: 'insensitive' as const });
@@ -40,7 +47,7 @@ export class SearchService {
   constructor(private prisma: PrismaService) {}
 
   /** Product lookup used by quote, order, counter, intent and procurement pickers: the typed phrase first, then its words in any order. */
-  async products(query: string) {
+  async products(query: string, quoteType?: string) {
     const q = String(query || '').trim().slice(0, 200);
     if (q.length < 1) return [];
     const normalized = q.toUpperCase();
@@ -50,13 +57,13 @@ export class SearchService {
         id: true, sku: true, internalCode: true, name: true, category: true, brand: true, finish: true,
         dimensions: true, unit: true, baseUom: true, purchaseUom: true, salesUom: true,
         piecesPerPack: true, coveragePerPack: true, allowLoose: true, media: true, status: true,
-        defaultMrpInclusive: true, defaultNrpInclusive: true, priceRateBasis: true, priceUom: true,
+        defaultMrpInclusive: true, defaultNrpInclusive: true, floorPriceInclusive: true, priceRateBasis: true, priceUom: true,
         mrpSource: true, pricingEffectiveFrom: true, pricingVersion: true, lifecycle: true,
       } as any,
       orderBy: [{ internalCode: 'asc' }, { name: 'asc' }],
     }) as any, (where) => this.prisma.product.count({ where }), {
       // A sold-out one-off item is archived by the sweep and leaves item search.
-      base: { NOT: { lifecycle: ONE_OFF, status: { not: 'active' } } },
+      base: { AND: [{ NOT: { lifecycle: ONE_OFF, status: { not: 'active' } } }, ...(quoteType === 'tile' ? [ON_TILE_QUOTES] : quoteType === 'cp_sanitary' ? [{ NOT: ON_TILE_QUOTES }] : [])] },
       phrase: [
         { name: ci(q) }, { sku: ci(q) }, { internalCode: ci(q) }, { brand: ci(q) },
         { aliases: { some: { normalizedValue: { contains: normalized }, status: 'active' } } },
@@ -347,7 +354,7 @@ export class SearchService {
       where: this.tokenWhere(ctx.tokens, (t) => [{ name: ci(t) }, { city: ci(t) }, { note: ci(t) }], ctx.digits ? [{ mobile: { contains: ctx.digits } }] : []),
       take: FETCH, orderBy: { createdAt: 'desc' }, select: { id: true, name: true, mobile: true, city: true, status: true, createdAt: true },
     });
-    const istDay = (value: Date) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(value);
+    const istDay = (value: Date) => indiaCalendarDay(value);
     return this.finish('walkins', 'Walk-ins', rows.map((row) => ({
       id: row.id, kind: 'walkin', title: row.name, subtitle: join(maskedMobile(row.mobile), row.city), meta: join(day(row.createdAt), words(row.status)),
       href: `/dashboard/walk-ins?day=${istDay(new Date(row.createdAt))}`, rank: matchRank(ctx.query, [row.name]) + (ctx.digits && String(row.mobile).includes(ctx.digits) ? 50 : 0), when: row.createdAt.toISOString(),

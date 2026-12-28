@@ -1,3 +1,4 @@
+import { indiaCalendarDay } from '../common/india-day';
 import type { PrismaService } from '../prisma/prisma.service';
 import { AGES, ageOf, loadFreightDues, payeeOf } from './freight-dues';
 import { clean, paise, tripCostPaise } from './freight-rules';
@@ -7,7 +8,7 @@ import { loadSlipGoods, paidFor } from './trip-costs';
 import { LATE_DAYS, tripState } from './trips.service';
 
 const n = (value: unknown) => Number(value || 0) || 0;
-const day = (value: Date) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date(value));
+const day = (value: Date) => indiaCalendarDay(new Date(value));
 const monthLabel = (key: string) => new Date(`${key}-15T12:00:00+05:30`).toLocaleDateString('en-IN', { month: 'long', year: 'numeric', timeZone: 'Asia/Kolkata' });
 const per = (amount: number, count: number) => (count > 0 ? Math.round(amount / count) / 100 : null);
 const kgText = (value: number) => Math.round(value * 100) / 100;

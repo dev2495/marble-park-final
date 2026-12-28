@@ -1,5 +1,6 @@
 /* eslint-disable */
 const React = require('react');
+const { fetchImage } = require('./lib/fetch-image.cjs');
 const { Document, Page, Text, View, StyleSheet, Image } = require('@react-pdf/renderer');
 const { renderToBuffer } = require('./lib/render-pdf.cjs');
 const { assetMime, pdfReadyImage } = require('./lib/pdf-image.cjs');
@@ -93,7 +94,8 @@ function fmtDate(value) {
   if (!value) return '';
   const d = new Date(value);
   if (Number.isNaN(d.getTime())) return '';
-  return `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}/${d.getFullYear()}`;
+  // The date in India, whatever clock the server runs on.
+  return d.toLocaleDateString('en-GB', { timeZone: 'Asia/Kolkata', day: '2-digit', month: '2-digit', year: 'numeric' });
 }
 
 function safeJson(value, fallback) {
@@ -140,22 +142,9 @@ function imageSrc(line, product, requestUrl) {
 async function embeddedImage(raw, requestUrl, apiUrl) {
   const url = buildAbsoluteUrl(raw, requestUrl);
   if (!url || url.startsWith('data:')) return url;
-  const parsed = new URL(url);
-  const candidates = [];
-  if (parsed.pathname.startsWith('/catalogue-images/')) candidates.push(`${new URL(apiUrl).origin}${parsed.pathname}${parsed.search}`);
-  else if (/^\/(?:brand|catalogue-art)\//.test(parsed.pathname)) candidates.push(`http://127.0.0.1:${process.env.PORT || 3000}${parsed.pathname}${parsed.search}`);
-  candidates.push(url);
-  for (const candidate of candidates) {
-    try {
-      const response = await fetch(candidate);
-      if (!response.ok) continue;
-      const bytes = Buffer.from(await response.arrayBuffer());
-      if (!bytes.length) continue;
-      const picture = await pdfReadyImage(bytes, assetMime(candidate, response.headers.get('content-type')));
-      if (picture) return `data:${picture.mime};base64,${picture.content.toString('base64')}`;
-    } catch {}
-  }
-  return null;
+  const image = await fetchImage(url, requestUrl, apiUrl);
+  const picture = image && await pdfReadyImage(image.content, assetMime(url, image.contentType));
+  return picture ? `data:${picture.mime};base64,${picture.content.toString('base64')}` : null;
 }
 
 /** The line's picture; when that file cannot be read, the next one it has, so a row is empty only when nothing works. */

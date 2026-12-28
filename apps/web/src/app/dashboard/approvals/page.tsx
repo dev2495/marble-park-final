@@ -55,7 +55,7 @@ export default function ApprovalsPage() {
   if (!confirmsCash && !seesPrices) return <NoAccessState area="approvals" pageTitle="Approvals" />;
   return (
     <div className="stack-6 pb-10">
-      <PageHeader title="Approvals" description={confirmsCash && seesPrices ? 'Cash to confirm, and quotes priced below the lowest rate.' : confirmsCash ? 'Cash taken by sales counts only after you confirm you have it.' : 'Quotes priced below the lowest rate.'} />
+      <PageHeader title="Approvals" description={confirmsCash && seesPrices ? 'Cash to confirm, and quotes below the lowest rate or above the discount limit.' : confirmsCash ? 'Cash taken by sales counts only after you confirm you have it.' : 'Quotes priced below the lowest rate.'} />
       {confirmsCash ? <CashWaitingSection /> : null}
       {seesPrices ? <PriceApprovals canDecide={decidesPrices} /> : null}
     </div>
@@ -90,14 +90,14 @@ function PriceApprovals({ canDecide }: { canDecide: boolean }) {
     <section className="overflow-hidden rounded-xl border border-[var(--line)] bg-[var(--surface)]" aria-labelledby="price-approvals">
       <header className="flex flex-wrap items-baseline justify-between gap-2 border-b border-[var(--line)] px-4 py-3">
         <div className="min-w-0">
-          <h2 id="price-approvals" className="text-lg font-semibold text-[var(--ink)]">Quotes below the lowest rate</h2>
+          <h2 id="price-approvals" className="text-lg font-semibold text-[var(--ink)]">Quotes waiting for a price decision</h2>
           <p className="text-sm text-[var(--ink-4)]">{canDecide ? 'Approve the price, or send the quote back to its salesperson.' : 'The owner decides these.'}</p>
         </div>
         {total ? <p className="text-sm font-semibold tabular-nums text-[var(--ink-2)]">{total.toLocaleString('en-IN')} waiting</p> : null}
       </header>
       {error ? <div className="p-4"><QueryErrorBanner error={error} onRetry={() => refetch()} /></div> : null}
       {loading && !data ? <div role="status" aria-label="Loading quotes" className="stack-3 p-4"><Skeleton className="h-16 w-full" /><Skeleton className="h-16 w-full" /></div> : null}
-      {data && !quotes.length ? <EmptyState icon={BadgeIndianRupee} title="No quote is waiting" description="A quote priced below the lowest rate shows here before it can go to the customer." /> : null}
+      {data && !quotes.length ? <EmptyState icon={BadgeIndianRupee} title="No quote is waiting" description="A quote below the lowest rate, or above the discount limit in Settings, shows here before it can go to the customer." /> : null}
       <ul className="divide-y divide-[var(--line)]">
         {quotes.map((quote) => (
           <li key={quote.id} className="grid gap-3 px-4 py-4 sm:grid-cols-[1fr_auto] sm:items-center lg:grid-cols-[1fr_auto_auto] lg:gap-6">
@@ -107,7 +107,7 @@ function PriceApprovals({ canDecide }: { canDecide: boolean }) {
               <p className="text-sm text-[var(--ink-4)]">Sales: {quote.owner?.name || 'nobody yet'}{quote.projectName ? `. ${quote.projectName}` : ''}</p>
               {quote.approval?.availabilityIssues?.length > 0 ? <p className="mt-1 text-sm text-[var(--warning-fg)]">{quote.approval.availabilityIssues.length === 1 ? '1 item is' : `${quote.approval.availabilityIssues.length} items are`} short in stock</p> : null}
             </div>
-            <div className="sm:text-right"><p className="text-xl font-semibold tabular-nums text-[var(--ink)]">{money(quote.commercialTotal)}</p><p className="text-sm text-[var(--ink-4)]">{Number(quote.discountPercent) > 0 ? `${quote.discountPercent}% off the whole quote` : 'No discount on the whole quote'}</p></div>
+            <div className="sm:text-right"><p className="text-xl font-semibold tabular-nums text-[var(--ink)]">{money(quote.commercialTotal)}</p><p className="text-sm text-[var(--ink-4)]">{Number(quote.approval?.totalDiscountPercent) > 0 ? `${quote.approval.totalDiscountPercent}% below MRP in total${Number(quote.approval.totalDiscountPercent) > Number(quote.approval.discountLimitPercent ?? 100) ? `, limit ${quote.approval.discountLimitPercent}%` : ''}` : Number(quote.discountPercent) > 0 ? `${quote.discountPercent}% off the whole quote` : 'No discount on the whole quote'}</p></div>
             {canDecide ? <div className="flex flex-wrap gap-2 sm:col-span-2 lg:col-span-1">
               <Button className="min-h-11" onClick={() => open('approve', quote)}>Approve price</Button>
               <Button variant="outline" className="min-h-11" onClick={() => open('refuse', quote)}>Refuse price</Button>

@@ -90,7 +90,7 @@ function RightsEditor({ catalog, role, value, onChange }: { catalog?: Catalog; r
         </div>
         <div className="relative ml-auto">
           <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-[var(--ink-4)]" />
-          <input aria-label="Search rights" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search rights" className="h-8 w-44 rounded-md border border-[var(--line)] bg-[var(--surface)] pl-8 pr-2 text-xs" />
+          <input type="search" aria-label="Search rights" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search rights" className="h-8 w-44 rounded-md border border-[var(--line)] bg-[var(--surface)] pl-8 pr-2 text-xs" />
         </div>
         <label className="flex items-center gap-1.5 text-xs text-[var(--ink-3)]"><input type="checkbox" checked={onlyChanged} onChange={(event) => setOnlyChanged(event.target.checked)} />Only changes</label>
         {counts.allowed + counts.denied ? <button type="button" onClick={() => onChange({})} className="text-xs font-semibold text-[var(--brand-700)] hover:underline">Reset to role defaults</button> : null}
@@ -151,7 +151,7 @@ function RoleMatrix({ catalog, users }: { catalog?: Catalog; users: any[] }) {
         </div>
         <div className="relative">
           <Search className="pointer-events-none absolute left-2.5 top-2.5 h-4 w-4 text-[var(--ink-4)]" />
-          <Input aria-label="Search rights" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search rights" className="w-56 pl-8" />
+          <Input type="search" aria-label="Search rights" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search rights" className="w-56 pl-8" />
         </div>
       </div>
       <div className="overflow-x-auto">
@@ -320,7 +320,7 @@ export default function UsersPage() {
         <section className="grid gap-4 lg:grid-cols-[20rem_minmax(0,1fr)]">
           <div className="mp-panel flex max-h-[calc(100vh-12rem)] flex-col overflow-hidden">
             <div className="stack-2 border-b border-[var(--line)] p-3">
-              <div className="relative"><Search className="pointer-events-none absolute left-2.5 top-2.5 h-4 w-4 text-[var(--ink-4)]" /><Input aria-label="Search users" value={userSearch} onChange={(event) => setUserSearch(event.target.value)} placeholder="Search name, email, phone" className="pl-8" /></div>
+              <div className="relative"><Search className="pointer-events-none absolute left-2.5 top-2.5 h-4 w-4 text-[var(--ink-4)]" /><Input type="search" aria-label="Search users" value={userSearch} onChange={(event) => setUserSearch(event.target.value)} placeholder="Search name, email, phone" className="pl-8" /></div>
               <select aria-label="Filter by role" value={roleFilter} onChange={(event) => setRoleFilter(event.target.value)} className={cn(selectClass, 'h-9 text-xs')}><option value="all">All roles</option>{ROLES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select>
             </div>
             <div className="flex-1 stack-1 overflow-y-auto p-2">

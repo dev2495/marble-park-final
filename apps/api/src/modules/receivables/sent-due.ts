@@ -109,12 +109,14 @@ export async function loadHeldMoney(db: any, customerIds: string[], receiptsOnly
   const live = orders.filter((row) => row.status !== 'cancelled');
   const liveIds = new Set(live.map((row) => row.id));
   for (const row of [...receipts, ...notes]) if (!row.salesOrderId || !liveIds.has(row.salesOrderId)) add(row.customerId, paise(row.unappliedAmount));
+  const receiptsOn = new Map<string, number>();
+  for (const row of receipts) if (row.salesOrderId) receiptsOn.set(row.salesOrderId, (receiptsOn.get(row.salesOrderId) || 0) + paise(row.unappliedAmount));
   for (let start = 0; start < live.length; start += CHUNK) {
     const chunk = live.slice(start, start + CHUNK);
     const money = await loadOrderMoney(db, chunk.map((row) => row.id));
     for (const order of chunk) {
       const extra = paise(money.get(order.id)?.extraPaid);
-      add(order.customerId, receiptsOnly ? Math.min(extra, receipts.filter((row: any) => row.salesOrderId === order.id).reduce((sum: number, row: any) => sum + paise(row.unappliedAmount), 0)) : extra);
+      add(order.customerId, receiptsOnly ? Math.min(extra, receiptsOn.get(order.id) || 0) : extra);
     }
   }
   return held;
