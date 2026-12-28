@@ -1,96 +1,61 @@
 'use client';
 
-import { gql, useQuery } from '@apollo/client';
-import { motion } from 'framer-motion';
-import { CalendarClock, Mail, Phone, PlusCircle } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { gql } from '@/lib/gql';
+import { useMutation } from '@apollo/client/react';
+import { useQuery } from '@/hooks/use-query';
+import { useDebouncedValue } from '@/hooks/use-debounced-value';
+import { CalendarClock, Mail, Phone, Plus, Search } from 'lucide-react';
 import Link from 'next/link';
+import { Button } from '@/components/ui/button';
 import { QueryErrorBanner } from '@/components/query-state';
-import { UserAvatar } from '@/components/user-avatar';
+import { ConfirmDialog } from '@/components/ui/confirm-dialog';
+import { EmptyState } from '@/components/ui/empty-state';
+import { Skeleton } from '@/components/ui/skeleton';
+import { StatusPill, type StatusTone } from '@/components/ui/status-pill';
 
-const GET_LEADS = gql`
-  query Leads {
-    leads {
-      id
-      title
-      source
-      stage
-      expectedValue
-      notes
-      nextActionAt
-      customer
-      owner
-    }
-  }
-`;
+const DATA = gql`query Leads($search: String, $stage: String, $skip: Float, $take: Float) { leads(search: $search, stage: $stage, skip: $skip, take: $take) { id title source stage expectedValue notes nextActionAt customer owner } leadSummary(search: $search, stage: $stage) }`;
+const UPDATE_STAGE = gql`mutation UpdateLeadStage($id: ID!, $stage: String!) { updateLeadStage(id: $id, stage: $stage) { id stage } }`;
+const stages = ['all', 'new', 'contacted', 'qualified', 'proposal', 'negotiation', 'won', 'lost'];
 
-const stages = [
-  { title: 'New', id: 'new' },
-  { title: 'Contacted', id: 'contacted' },
-  { title: 'Quoted', id: 'quoted' },
-  { title: 'Negotiation', id: 'negotiation' },
-  { title: 'Won', id: 'won' },
-];
-
-function currency(value?: number) {
-  return `₹${Number(value || 0).toLocaleString('en-IN')}`;
-}
+const stageTone = (stage: string): StatusTone => (stage === 'won' ? 'success' : stage === 'lost' ? 'danger' : stage === 'new' ? 'neutral' : stage === 'negotiation' ? 'warning' : 'info');
+function money(value: number) { return `₹${Number(value || 0).toLocaleString('en-IN')}`; }
 
 export default function LeadsPipelinePage() {
-  const { data, loading, error, refetch } = useQuery(GET_LEADS);
-  const leads = data?.leads || [];
+  const [stage, setStage] = useState('all');
+  const [search, setSearch] = useState('');
+  // The header search's "See all" links here with ?search=.
+  useEffect(() => { const value = new URLSearchParams(window.location.search).get('search'); if (value) setSearch(value); }, []);
+  const debouncedSearch = useDebouncedValue(search.trim(), 300);
+  const [page, setPage] = useState(0);
+  const pageSize = 30;
+  const { data, loading, error, refetch } = useQuery(DATA, { variables: { search: debouncedSearch || undefined, stage: stage === 'all' ? undefined : stage, skip: page * pageSize, take: pageSize + 1 }, fetchPolicy: 'cache-and-network' });
+  const [updateStage, updateState] = useMutation(UPDATE_STAGE, { onCompleted: () => refetch() });
+  // Marking a lead lost closes the deal, so it is confirmed first.
+  const [lostTarget, setLostTarget] = useState<any>(null);
+  const changeStage = (lead: any, next: string) => {
+    if (updateState.loading) return;
+    if (next === 'lost') { setLostTarget(lead); return; }
+    void updateStage({ variables: { id: lead.id, stage: next } }).catch(() => undefined);
+  };
+  const leadPage = useMemo<any[]>(() => data?.leads || [], [data?.leads]);
+  const leads = leadPage.slice(0, pageSize);
+  const hasNext = leadPage.length > pageSize;
+  const rows = leads;
+  const pipelineValue = data?.leadSummary ? Number(data.leadSummary.openValue || 0) : leads.filter((lead: any) => !['won', 'lost'].includes(lead.stage)).reduce((sum: number, lead: any) => sum + Number(lead.expectedValue || 0), 0);
+  // Over every lead the search and stage match, not only this page.
+  const leadSummary = data?.leadSummary || null;
+  const overdue = leadSummary ? Number(leadSummary.overdue || 0) : leads.filter((lead: any) => lead.nextActionAt && new Date(lead.nextActionAt) < new Date() && !['won', 'lost'].includes(lead.stage)).length;
 
-  return (
-    <div className="flex h-[calc(100vh-10rem)] flex-col gap-6 overflow-hidden pb-4">
-      <section className="flex flex-col justify-between gap-4 rounded-r5 mp-card bg-white border border-[#e4e4e7] p-6 text-[#18181b] lg:flex-row lg:items-end">
-        <div>
-          <p className="text-xs font-medium uppercase tracking-[0.14em] text-[#71717a]">CRM pipeline</p>
-          <h1 className="mt-2 font-display text-3xl font-bold tracking-[-0.02em] text-[#18181b]">Lead movement without sales confusion.</h1>
-          <p className="mt-2 max-w-2xl text-sm text-[#52525b]">Track walk-ins, architects, BOQs, follow-ups and quote-stage handoffs in one board.</p>
-        </div>
-        <Link href="/dashboard/leads/new" className="inline-flex h-12 items-center justify-center gap-2 rounded-2xl bg-white px-5 text-sm font-semibold text-[#18181b] shadow-xl">
-          <PlusCircle className="h-5 w-5" /> Add lead
-        </Link>
-      </section>
-
-      {error ? <QueryErrorBanner error={error} onRetry={() => refetch()} /> : null}
-
-      <div className="flex-1 overflow-x-auto pb-4 custom-scrollbar">
-        <div className="flex h-full min-w-max gap-4">
-          {stages.map((stage) => {
-            const rows = leads.filter((lead: any) => lead.stage === stage.id || (stage.id === 'quoted' && lead.stage === 'proposal'));
-            return (
-              <section key={stage.id} className="flex h-full w-80 flex-col overflow-hidden rounded-r5 border border-[#e4e4e7]/12 bg-white/72 shadow-lg shadow-[#475569]/8 backdrop-blur">
-                <div className="border-b border-[#e4e4e7]/10 bg-[#eff6ff]/75 p-4">
-                  <div className="flex items-center justify-between">
-                    <h2 className="font-semibold text-[#18181b]">{stage.title}</h2>
-                    <span className="rounded-full bg-white/70 px-2.5 py-1 text-xs font-black text-[#1d4ed8]">{rows.length}</span>
-                  </div>
-                </div>
-                <div className="flex-1 space-y-3 overflow-y-auto p-3 custom-scrollbar">
-                  {loading ? <p className="p-4 text-sm font-bold text-[#52525b]">Loading...</p> : rows.map((lead: any, index: number) => (
-                    <motion.article key={lead.id} initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: index * 0.03 }} className="rounded-r4 bg-white/80 p-4 shadow-sm transition hover:-translate-y-0.5 hover:shadow-xl">
-                      <div className="mb-3 flex items-center gap-3">
-                        <UserAvatar user={lead.customer} size="md" />
-                        <div className="min-w-0">
-                          <p className="truncate text-xs font-black uppercase tracking-wider text-[#52525b]">{lead.customer?.name || lead.source}</p>
-                          <p className="truncate text-[11px] font-bold text-[#52525b]">{lead.owner?.name || 'Unassigned'}</p>
-                        </div>
-                      </div>
-                      <Link href={`/dashboard/leads/${lead.id}`} className="line-clamp-2 text-base font-black leading-tight text-[#18181b] hover:underline">{lead.title}</Link>
-                      <p className="mt-2 line-clamp-2 text-xs font-semibold leading-5 text-[#52525b]">{lead.notes}</p>
-                      <div className="mt-4 flex items-center justify-between border-t border-[#e4e4e7]/10 pt-3">
-                        <span className="text-sm font-black text-[#059669]">{currency(lead.expectedValue)}</span>
-                        <div className="flex gap-2 text-[#52525b]"><Phone className="h-4 w-4" /><Mail className="h-4 w-4" /><CalendarClock className="h-4 w-4" /></div>
-                      </div>
-                    </motion.article>
-                  ))}
-                  {!loading && rows.length === 0 && <div className="rounded-r4 border border-dashed border-[#e4e4e7]/20 p-8 text-center text-sm font-bold text-[#52525b]">No leads here</div>}
-                </div>
-              </section>
-            );
-          })}
-        </div>
-      </div>
-    </div>
-  );
+  return <div className="stack-5 pb-10">
+    {error ? <QueryErrorBanner error={error} onRetry={() => refetch()}/> : null}
+    {updateState.error ? <QueryErrorBanner error={updateState.error}/> : null}
+    <header className="mp-page-header"><div className="min-w-0"><p className="mp-eyebrow">CRM pipeline</p><h1 className="mp-page-title">Showroom leads and follow-ups</h1><p className="mp-page-sub">Open the customer, capture exact product intent, revise quotes and keep the next action visible on phone or tablet.</p></div><Button asChild><Link href="/dashboard/leads/new"><Plus className="mr-2 h-4 w-4"/>New lead</Link></Button></header>
+    <section className="grid gap-4 border-b border-[var(--line)] pb-4 sm:grid-cols-[1fr_auto_auto] sm:items-end"><label className="flex h-11 max-w-lg items-center rounded-md border border-[var(--line)] bg-[var(--bg-soft)] px-3"><Search className="mr-2 h-4 w-4 text-[var(--ink-4)]"/><input aria-label="Search leads by customer, project or requirement" value={search} onChange={(event) => { setSearch(event.target.value); setPage(0); }} placeholder="Customer, mobile, project, source or requirement" className="w-full bg-transparent text-sm outline-hidden"/></label><div><p className="text-xl font-semibold tabular-nums text-[var(--ink)]">{money(pipelineValue)}</p><p className="text-xs text-[var(--ink-4)]">Open pipeline</p></div><div><p className={`text-xl font-semibold tabular-nums ${overdue ? 'text-red-700' : 'text-emerald-700'}`}>{overdue}</p><p className="text-xs text-[var(--ink-4)]">Follow-ups overdue</p></div></section>
+    <div className="flex gap-1 overflow-x-auto rounded-md border border-[var(--line)] bg-[var(--surface)] p-1">{stages.map((item) => <button key={item} type="button" aria-pressed={stage === item} onClick={() => { setStage(item); setPage(0); }} className={`h-11 min-w-fit sm:h-9 rounded px-3 text-xs font-semibold capitalize ${stage === item ? 'bg-[var(--ink)] text-[var(--surface)]' : 'text-[var(--ink-3)] hover:bg-[var(--bg-soft)]'}`}>{item === 'proposal' ? 'Quoted' : item}</button>)}</div>
+    <section className="mp-panel overflow-hidden"><div className="divide-y divide-[var(--line)]">{rows.map((lead: any) => { const overdueAction = lead.nextActionAt && new Date(lead.nextActionAt) < new Date() && !['won', 'lost'].includes(lead.stage); return <article key={lead.id} className="grid gap-3 p-4 md:grid-cols-[1.5fr_1fr_auto] md:items-center"><div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><StatusPill tone={stageTone(lead.stage)} className="capitalize">{lead.stage === 'proposal' ? 'quoted' : lead.stage}</StatusPill><span className="text-xs text-[var(--ink-4)]">{lead.source}</span></div><Link href={`/dashboard/leads/${lead.id}`} className="mt-2 block truncate font-semibold text-[var(--ink)] hover:text-[var(--brand-700)]">{lead.title}</Link><p className="mt-1 truncate text-xs text-[var(--ink-4)]">{lead.customer?.name || 'Customer pending'} · {lead.owner?.name || 'Unassigned'}</p></div><div><p className="font-semibold tabular-nums text-[var(--ink)]">{money(lead.expectedValue)}</p><p className={`mt-1 flex items-center gap-1 text-xs ${overdueAction ? 'font-semibold text-red-700' : 'text-[var(--ink-4)]'}`}><CalendarClock className="h-3.5 w-3.5"/>{lead.nextActionAt ? new Date(lead.nextActionAt).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : 'Next action not set'}</p></div><div className="flex items-center gap-2">{lead.customer?.mobile ? <a title="Call customer" aria-label={`Call ${lead.customer?.name || 'customer'}`} href={`tel:${lead.customer.mobile}`} className="grid h-11 w-11 place-items-center rounded-md border border-[var(--line)] text-[var(--ink-3)] hover:bg-[var(--bg-soft)]"><Phone className="h-4 w-4"/></a> : <span title="No mobile number saved" role="img" aria-label="No mobile number saved" className="grid h-11 w-11 place-items-center rounded-md border border-dashed border-[var(--line)] text-[var(--ink-5)]"><Phone className="h-4 w-4"/></span>}{lead.customer?.email ? <a title="Email customer" aria-label={`Email ${lead.customer?.name || 'customer'}`} href={`mailto:${lead.customer.email}`} className="grid h-11 w-11 place-items-center rounded-md border border-[var(--line)] text-[var(--ink-3)] hover:bg-[var(--bg-soft)]"><Mail className="h-4 w-4"/></a> : <span title="No email saved" role="img" aria-label="No email saved" className="grid h-11 w-11 place-items-center rounded-md border border-dashed border-[var(--line)] text-[var(--ink-5)]"><Mail className="h-4 w-4"/></span>}<select aria-label={`Stage for ${lead.title}`} value={lead.stage === 'quoted' ? 'proposal' : lead.stage} disabled={updateState.loading} onChange={(event) => changeStage(lead, event.target.value)} className="h-11 rounded-md border border-[var(--line)] bg-[var(--bg-soft)] px-2 text-xs font-semibold">{stages.filter((item) => item !== 'all').map((item) => <option key={item} value={item}>{item === 'proposal' ? 'Quoted' : item}</option>)}</select></div></article>; })}</div>{loading && !rows.length ? <div role="status" aria-label="Loading leads" className="grid gap-3 p-4"><Skeleton className="h-16 w-full"/><Skeleton className="h-16 w-full"/><Skeleton className="h-16 w-full"/></div> : null}{!loading && !error && !rows.length ? <EmptyState icon={Search} title="No leads in this view" description="Try another stage or clear the search." action={<Button asChild variant="outline"><Link href="/dashboard/leads/new">New lead</Link></Button>}/> : null}</section>
+    <div className="flex items-center justify-between"><Button variant="outline" disabled={page === 0 || loading} onClick={() => setPage((value) => Math.max(0, value - 1))}>Previous</Button><span className="text-xs font-semibold text-[var(--ink-4)]">Lead page {page + 1}</span><Button variant="outline" disabled={!hasNext || loading} onClick={() => setPage((value) => value + 1)}>Next</Button></div>
+    <ConfirmDialog open={Boolean(lostTarget)} onOpenChange={(open) => { if (!open) setLostTarget(null); }} title="Mark this lead as lost?" description={`${lostTarget?.title || 'This lead'} moves out of the open pipeline. You can move it back to another stage later.`} confirmLabel="Mark as lost" cancelLabel="Keep open" tone="danger" busy={updateState.loading}
+      onConfirm={async () => { try { await updateStage({ variables: { id: lostTarget.id, stage: 'lost' } }); setLostTarget(null); } catch { /* shown in the banner above */ } }} />
+  </div>;
 }

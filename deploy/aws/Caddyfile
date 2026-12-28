@@ -1,0 +1,74 @@
+{$APP_HOST} {
+	encode zstd gzip
+
+	@api path /graphql /healthz /readyz /catalogue-images/manual/* /api/document-vault/*
+	@login path / /login /reset-password
+	reverse_proxy @api api:4000
+	reverse_proxy web:3000
+	header @login Cache-Control "no-store, no-cache, must-revalidate, max-age=0"
+
+	header {
+		Content-Security-Policy "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'self'; form-action 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; img-src 'self' data: blob:; font-src 'self' data: https://fonts.gstatic.com; connect-src 'self'; media-src 'self' blob:; worker-src 'self' blob:; frame-src 'self' blob:; manifest-src 'self'; upgrade-insecure-requests"
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "SAMEORIGIN"
+		X-Permitted-Cross-Domain-Policies "none"
+		Cross-Origin-Opener-Policy "same-origin"
+		Cross-Origin-Resource-Policy "same-origin"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		Permissions-Policy "camera=(self), microphone=(), geolocation=()"
+		-Server
+		-X-Powered-By
+	}
+
+	log {
+		output stdout
+		format json
+	}
+}
+
+# The ERP's previous address. Printed QR stickers and links already sent to
+# customers use it, so every path is sent on to the same path at APP_HOST.
+# Must differ from APP_HOST.
+{$LEGACY_APP_HOST:65-1-24-110.sslip.io} {
+	redir https://{$APP_HOST}{uri} permanent
+}
+
+# Public website (static build of website/, synced to ${DATA_ROOT}/website).
+# Takes effect once marblepark.in and www.marblepark.in point at this server.
+marblepark.in {
+	redir https://www.marblepark.in{uri} permanent
+}
+
+www.marblepark.in {
+	encode zstd gzip
+	root * /srv/website
+	file_server
+
+	@hashed path /assets/*
+	header @hashed Cache-Control "public, max-age=31536000, immutable"
+	@media path /media/* /og.jpg /favicon.svg
+	header @media Cache-Control "public, max-age=604800"
+	@page path / /index.html
+	header @page Cache-Control "no-cache"
+
+	# Single-page site: unknown paths go back to the entrance.
+	handle_errors 404 {
+		redir * / 302
+	}
+
+	header {
+		Content-Security-Policy "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; worker-src 'self' blob:; upgrade-insecure-requests"
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		Permissions-Policy "camera=(), microphone=(), geolocation=()"
+		-Server
+	}
+
+	log {
+		output stdout
+		format json
+	}
+}

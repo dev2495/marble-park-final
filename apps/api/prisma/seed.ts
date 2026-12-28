@@ -1,10 +1,116 @@
 const { PrismaClient } = require('@prisma/client');
+const { prismaAdapter } = require('../src/modules/prisma/create-prisma-client');
 const bcrypt = require('bcrypt');
 const { ulid } = require('ulid');
 
-const prisma = new PrismaClient();
+const prisma = new PrismaClient({ adapter: prismaAdapter() });
 
-async function main() {
+const productionCategories = [
+  ['SANITARYWARE', 'Sanitaryware'],
+  ['FAUCETS', 'Faucets'],
+  ['FAUCETS_SHOWERS', 'Faucets & Showers'],
+  ['TILES', 'Tiles'],
+  ['KITCHEN_SINKS', 'Kitchen Sinks'],
+  ['BATH_ACCESSORIES', 'Bath Accessories'],
+];
+
+const productionFinishes = [
+  ['CHROME', 'Chrome'],
+  ['GLOSS_WHITE', 'Gloss White'],
+  ['MATT', 'Matt'],
+  ['POLISHED', 'Polished'],
+  ['SATIN_STEEL', 'Satin Steel'],
+  ['BLACK', 'Black'],
+  ['BRUSHED_NICKEL', 'Brushed Nickel'],
+];
+
+const productionTileSizes = [
+  ['600X600', '600 x 600 mm', 4],
+  ['600X1200', '600 x 1200 mm', 2],
+  ['1200X600', '1200 x 600 mm', 2],
+  ['800X800', '800 x 800 mm', 2],
+];
+
+async function ensureProductionProductMasters() {
+  const now = new Date();
+  for (const [code, name] of productionCategories) {
+    const existing = await prisma.productCategory.findUnique({ where: { code } })
+      || await prisma.productCategory.findUnique({ where: { name } });
+    if (existing) {
+      await prisma.productCategory.update({ where: { id: existing.id }, data: { code: existing.code || code, status: 'active', updatedAt: now } });
+    } else {
+      await prisma.productCategory.create({ data: { id: ulid(), code, name, description: 'Retail product category', status: 'active', sortOrder: 100, metadata: { source: 'production-baseline' }, updatedAt: now } });
+    }
+  }
+  for (const [code, name] of productionFinishes) {
+    const existing = await prisma.productFinish.findFirst({ where: { code } })
+      || await prisma.productFinish.findUnique({ where: { name } });
+    if (existing) {
+      await prisma.productFinish.update({ where: { id: existing.id }, data: { code: existing.code || code, status: 'active', updatedAt: now } });
+    } else {
+      await prisma.productFinish.create({ data: { id: ulid(), code, name, description: 'Retail product finish', status: 'active', sortOrder: 100, metadata: { source: 'production-baseline' }, updatedAt: now } });
+    }
+  }
+  for (const [code, name, pcsPerBox] of productionTileSizes) {
+    const [widthMm, heightMm] = String(code).split('X').map(Number);
+    const effectivePieces = Number(pcsPerBox);
+    const areaPerPieceSqM = widthMm * heightMm / 1_000_000;
+    const areaPerPieceSqFt = areaPerPieceSqM * 10.7639104167;
+    const existing = await prisma.tileSize.findUnique({ where: { code: String(code) } })
+      || await prisma.tileSize.findUnique({ where: { name: String(name) } });
+    if (existing) {
+      const existingPieces = Number(existing.pcsPerBox || 0) || effectivePieces;
+      await prisma.tileSize.update({ where: { id: existing.id }, data: {
+        code: existing.code || String(code), uom: existing.uom || 'BOX', pcsPerBox: existingPieces,
+        widthMm: existing.widthMm ?? widthMm, heightMm: existing.heightMm ?? heightMm,
+        areaPerPieceSqM: existing.areaPerPieceSqM ?? areaPerPieceSqM,
+        areaPerPieceSqFt: existing.areaPerPieceSqFt ?? areaPerPieceSqFt,
+        areaPerBoxSqM: existing.areaPerBoxSqM ?? areaPerPieceSqM * existingPieces,
+        areaPerBoxSqFt: existing.areaPerBoxSqFt ?? areaPerPieceSqFt * existingPieces,
+        status: 'active', updatedAt: now,
+      } });
+    } else {
+      await prisma.tileSize.create({ data: {
+        id: ulid(), code: String(code), name: String(name), uom: 'BOX', pcsPerBox: effectivePieces,
+        widthMm, heightMm, areaPerPieceSqM, areaPerPieceSqFt,
+        areaPerBoxSqM: areaPerPieceSqM * effectivePieces, areaPerBoxSqFt: areaPerPieceSqFt * effectivePieces,
+        description: 'Common tile size; adjust pack conversion per SKU where required', status: 'active', sortOrder: 100,
+        metadata: { source: 'production-baseline' }, updatedAt: now,
+      } });
+    }
+  }
+}
+
+async function bootstrapProduction() {
+  const email = String(process.env.BOOTSTRAP_OWNER_EMAIL || '').trim().toLowerCase();
+  const password = String(process.env.BOOTSTRAP_OWNER_PASSWORD || '');
+  const name = String(process.env.BOOTSTRAP_OWNER_NAME || 'Devarsh').trim();
+  const phone = String(process.env.BOOTSTRAP_OWNER_PHONE || '').trim();
+  if (!email || !password) {
+    throw new Error('BOOTSTRAP_OWNER_EMAIL and BOOTSTRAP_OWNER_PASSWORD are required. Use SEED_MODE=demo only for disposable demo data.');
+  }
+  if (password.length < 12) throw new Error('BOOTSTRAP_OWNER_PASSWORD must be at least 12 characters.');
+  const existingOwner = await prisma.user.findUnique({ where: { email } });
+  const owner = existingOwner || await prisma.user.create({
+    data: {
+      id: ulid(),
+      email,
+      passwordHash: await bcrypt.hash(password, 12),
+      name,
+      role: 'owner',
+      phone,
+      active: true,
+      passwordChangedAt: new Date(),
+    },
+  });
+  await ensureProductionProductMasters();
+  console.log(existingOwner
+    ? `Production owner already exists; preserved user-managed credentials and profile for ${owner.email}`
+    : `Production owner created: ${owner.email}`);
+  console.log('Production Product Master categories, finishes and tile sizes ready.');
+}
+
+async function seedDemo() {
   console.log('Seeding Database for Marble Park retail ops...');
 
   await prisma.activity.deleteMany();
@@ -20,6 +126,7 @@ async function main() {
   await prisma.inventoryBalance.deleteMany();
   await prisma.product.deleteMany();
   await prisma.customer.deleteMany();
+  await (prisma as any).architect.deleteMany();
   await prisma.user.deleteMany();
 
   const passwordHash = await bcrypt.hash('password123', 10);
@@ -77,13 +184,41 @@ async function main() {
     });
   }
 
+  const architect1 = await (prisma as any).architect.create({
+    data: {
+      id: ulid(),
+      name: 'Arc. Gauravbhai Patel',
+      firmName: 'Patel Design Studio',
+      phone: '9876501001',
+      email: 'gaurav@patelstudio.in',
+      city: 'Ahmedabad',
+      status: 'active',
+      notes: 'Frequent bathroom and kitchen consulting partner.',
+      updatedAt: new Date(),
+    },
+  });
+
+  const architect2 = await (prisma as any).architect.create({
+    data: {
+      id: ulid(),
+      name: 'Studio Nexus',
+      firmName: 'Studio Nexus Architects',
+      phone: '9876501002',
+      email: 'projects@studionexus.in',
+      city: 'Mumbai',
+      status: 'active',
+      notes: 'Commercial washroom selections.',
+      updatedAt: new Date(),
+    },
+  });
+
   const customer1 = await prisma.customer.create({
     data: {
       id: ulid(),
       name: 'Gupta Residence Upgrade',
       email: 'gaurav@guptaco.in',
       mobile: '9833398333',
-      architectName: 'Arc. Gauravbhai Patel',
+      architectName: architect1.name,
       siteAddress: 'Satellite Road, Ahmedabad',
       city: 'Ahmedabad',
       updatedAt: new Date(),
@@ -96,7 +231,7 @@ async function main() {
       name: 'Nexus Commercial Washroom Project',
       email: 'procurement@nexus.in',
       mobile: '9844498444',
-      architectName: 'Studio Nexus',
+      architectName: architect2.name,
       siteAddress: 'Andheri Kurla Road',
       city: 'Mumbai',
       updatedAt: new Date(),
@@ -143,6 +278,8 @@ async function main() {
       leadId: lead1.id,
       customerId: customer1.id,
       ownerId: sales.id,
+      architectId: architect1.id,
+      architectName: architect1.name,
       status: 'sent',
       approvalStatus: 'approved',
       discountPercent: 7.5,
@@ -157,8 +294,9 @@ async function main() {
         { sku: 'TIL-STAT-6001200', name: 'Statuario Porcelain Tile 600x1200', qty: 42, price: 1450, total: 60900 },
       ],
       versions: [],
+      quoteMeta: { architectName: architect1.name, remarks: 'Seed quote with consulting architect.' },
       updatedAt: new Date(),
-    },
+    } as any,
   });
 
   await prisma.followUpTask.create({
@@ -176,7 +314,9 @@ async function main() {
   console.log('--- SEEDING COMPLETE ---');
 }
 
-main()
+const run = process.env.SEED_MODE === 'demo' ? seedDemo : bootstrapProduction;
+
+run()
   .catch((error) => {
     console.error(error);
     process.exit(1);

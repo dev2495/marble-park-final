@@ -38,7 +38,7 @@ marble_park/
 │   │           ├── dashboards/ # Analytics
 │   │           ├── documents/ # PDF/Email
 │   │           └── imports/   # Excel import
-│   └── web/           # Next.js 14 Frontend
+│   └── web/           # Next.js 16 frontend
 │       └── src/
 │           ├── app/        # App router pages
 │           └── components/  # UI components
@@ -48,8 +48,8 @@ marble_park/
 
 ## Tech Stack
 
-- **Frontend**: Next.js 14, Tailwind CSS, shadcn/ui, Apollo Client
-- **Backend**: NestJS, GraphQL, Prisma ORM
+- **Frontend**: Next.js 16, React 19, Tailwind CSS 4, shadcn/ui, Apollo Client 4
+- **Backend**: Node.js 26, NestJS 12, GraphQL, Prisma 7, PostgreSQL 16
 - **Database**: PostgreSQL (existing)
 - **Auth**: JWT + Session
 

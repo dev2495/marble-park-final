@@ -1,13 +1,22 @@
 import type { Metadata } from 'next';
 import './globals.css';
+import './kit.css';
+import './theme-status.css';
 import { Providers } from './providers';
+import { AskHost } from '@/components/ui/ask';
 
 export const metadata: Metadata = {
-  title: 'Marble Park | Premium Bath Solutions',
+  // Server pages can export `metadata.title = 'Quotes'` and get
+  // "Quotes | Marble Park". Dashboard pages are client pages: the dashboard
+  // layout sets document.title from the menu entry (useDocumentTitle).
+  title: {
+    default: 'Marble Park | Premium Bath Solutions',
+    template: '%s | Marble Park',
+  },
   description: 'Marble Park - Premium Bath Solutions CRM & Inventory Management',
   icons: {
-    icon: '/favicon.svg',
-    shortcut: '/favicon.svg',
+    icon: '/brand/marble-park-logo-square.png',
+    shortcut: '/brand/marble-park-logo-square.png',
   },
 };
 
@@ -36,6 +45,9 @@ const THEME_INIT = `
 })();
 `.trim();
 
+/** Loaded from the page head: inside globals.css it would sit after Tailwind's rules, where browsers ignore it. */
+const FONTS = 'https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Fraunces:opsz,wght@9..144,500;9..144,700;9..144,900&family=JetBrains+Mono:wght@400;500;600&display=swap';
+
 export default function RootLayout({
   children,
 }: {
@@ -45,9 +57,12 @@ export default function RootLayout({
     <html lang="en" suppressHydrationWarning>
       <head>
         <script dangerouslySetInnerHTML={{ __html: THEME_INIT }} />
+        <link rel="preconnect" href="https://fonts.googleapis.com" />
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
+        <link rel="stylesheet" href={FONTS} />
       </head>
       <body className="font-sans antialiased">
-        <Providers>{children}</Providers>
+        <Providers>{children}<AskHost /></Providers>
       </body>
     </html>
   );

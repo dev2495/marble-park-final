@@ -1,7 +1,9 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { gql, useMutation, useQuery } from '@apollo/client';
+import { gql } from '@/lib/gql';
+import { useMutation } from '@apollo/client/react';
+import { useQuery } from '@/hooks/use-query';
 import { CheckCircle2, ImagePlus, KeyRound, Loader2, ShieldCheck, Trash2, UserCircle } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -33,6 +35,19 @@ const CHANGE_PASSWORD = gql`
   }
 `;
 
+const UPLOAD_PROFILE_AVATAR = gql`
+  mutation UploadProfileAvatar($filename: String!, $contentBase64: String!, $scope: String) {
+    uploadStoredAsset(filename: $filename, contentBase64: $contentBase64, scope: $scope) { result }
+  }
+`;
+
+async function fileBase64(file: File) {
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  let binary = '';
+  for (let offset = 0; offset < bytes.length; offset += 0x8000) binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000));
+  return btoa(binary);
+}
+
 function daysAgo(d?: string | null): string {
   if (!d) return 'never';
   const t = new Date(d).getTime();
@@ -55,15 +70,18 @@ export default function ProfilePage() {
         localStorage.setItem('user', JSON.stringify({ ...stored, ...result.updateMyProfile }));
       } catch {}
       setProfileSaved(Date.now());
+      setEmailPassword('');
       refetch();
     },
   });
   const [changePassword, { loading: changing, error: passwordError }] = useMutation(CHANGE_PASSWORD);
+  const [uploadAvatar] = useMutation(UPLOAD_PROFILE_AVATAR);
 
   const me = data?.me;
 
   const [profile, setProfile] = useState({ name: '', email: '', phone: '', bio: '', avatarUrl: '' });
   const [pwd, setPwd] = useState({ currentPassword: '', newPassword: '', confirm: '' });
+  const [emailPassword, setEmailPassword] = useState('');
   const [profileSaved, setProfileSaved] = useState<number | null>(null);
   const [passwordSaved, setPasswordSaved] = useState<number | null>(null);
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
@@ -79,30 +97,28 @@ export default function ProfilePage() {
       bio: me.bio || '',
       avatarUrl: me.avatarUrl || '',
     });
-  }, [me]);
+  }, [me?.id]); // eslint-disable-line react-hooks/exhaustive-deps -- a refresh must not clear what was typed
 
   async function handleAvatarUpload(file: File | null) {
     if (!file) return;
     setUploadError(null);
     setUploadingAvatar(true);
     try {
-      const fd = new FormData();
-      fd.append('file', file);
-      fd.append('scope', 'product-image'); // reuse the image upload path
-      const res = await fetch('/api/upload', {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${localStorage.getItem('auth_token') || ''}` },
-        body: fd,
-      });
-      const json = await res.json();
-      if (!res.ok || !json.publicUrl) throw new Error(json.error || 'Upload failed');
-      setProfile((cur) => ({ ...cur, avatarUrl: json.publicUrl }));
+      if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type) || file.size <= 0 || file.size > 5 * 1024 * 1024) {
+        throw new Error('Use a JPG, PNG, or WebP image smaller than 5 MB.');
+      }
+      const result = await uploadAvatar({ variables: { filename: file.name, contentBase64: await fileBase64(file), scope: 'profile-avatar' } });
+      const publicUrl = result.data?.uploadStoredAsset?.result?.publicUrl;
+      if (!publicUrl) throw new Error('Upload failed');
+      setProfile((cur) => ({ ...cur, avatarUrl: publicUrl }));
     } catch (err) {
       setUploadError((err as any)?.message || 'Upload failed');
     } finally {
       setUploadingAvatar(false);
     }
   }
+
+  const emailChanged = !!me && profile.email.trim().toLowerCase() !== String(me.email || '').toLowerCase();
 
   function handleProfileSubmit(event: React.FormEvent) {
     event.preventDefault();
@@ -111,12 +127,13 @@ export default function ProfilePage() {
         input: {
           name: profile.name,
           email: profile.email,
+          ...(emailChanged ? { currentPassword: emailPassword } : {}),
           phone: profile.phone,
           bio: profile.bio || null,
           avatarUrl: profile.avatarUrl || null,
         },
       },
-    });
+    }).catch(() => undefined); // shown through saveError
   }
 
   async function handlePasswordSubmit(event: React.FormEvent) {
@@ -126,25 +143,21 @@ export default function ProfilePage() {
       setPasswordValidationError('New password and confirmation do not match.');
       return;
     }
-    if (pwd.newPassword.length < 8) {
-      setPasswordValidationError('New password must be at least 8 characters.');
+    if (pwd.newPassword.length < 12) {
+      setPasswordValidationError('New password must be at least 12 characters.');
       return;
     }
     try {
-      const { data: result, errors } = await changePassword({
+      const { data: result } = await changePassword({
         variables: { input: { currentPassword: pwd.currentPassword, newPassword: pwd.newPassword } },
       });
-      if (errors?.length) {
-        setPasswordValidationError(errors.map((e) => e.message).join(' • '));
-        return;
-      }
       if (result?.changeMyPassword?.ok) {
         setPasswordSaved(Date.now());
         setPwd({ currentPassword: '', newPassword: '', confirm: '' });
         refetch();
       }
     } catch (err) {
-      // Apollo mutate throws on network failure; the passwordError is shown by the banner.
+      // A refused or failed change throws; the passwordError is shown by the banner.
       // eslint-disable-next-line no-console
       console.error(err);
     }
@@ -155,7 +168,7 @@ export default function ProfilePage() {
   }
 
   return (
-    <div className="space-y-6">
+    <div className="stack-6">
       <GreetingStrip
         role={me?.role || 'user'}
         name={me?.name}
@@ -168,7 +181,7 @@ export default function ProfilePage() {
           <div className="flex flex-col items-center text-center">
             <UserAvatar user={{ id: me?.id, name: profile.name || me?.name, email: me?.email, avatarUrl: profile.avatarUrl || me?.avatarUrl }} size="xl" ringed />
             <h2 className="mt-4 font-display text-xl font-bold text-[#18181b]">{profile.name || me?.name || 'Your profile'}</h2>
-            <p className="mt-1 text-xs text-[#71717a] capitalize">{(me?.role || '').replace('_', ' ')}</p>
+            <p className="mt-1 text-xs text-[var(--ink-4)] capitalize">{(me?.role || '').replace('_', ' ')}</p>
             <p className="mt-3 text-[11px] text-[#52525b]"><span className="font-semibold text-[#18181b]">Member since</span> · {me?.createdAt ? new Date(me.createdAt).toLocaleDateString('en-IN', { month: 'long', year: 'numeric' }) : '—'}</p>
             <p className="text-[11px] text-[#52525b]"><span className="font-semibold text-[#18181b]">Password</span> · {daysAgo(me?.passwordChangedAt)}</p>
 
@@ -192,23 +205,29 @@ export default function ProfilePage() {
         {/* ── Personal details form ── */}
         <Panel title="Personal details" subtitle="Update your name, contact and short bio" tone="brand">
           <form onSubmit={handleProfileSubmit} className="grid gap-4 md:grid-cols-2">
-            <label className="block space-y-1.5">
+            <label className="block stack-1.5">
               <span className="text-xs font-medium text-[#52525b]">Full name</span>
               <Input value={profile.name} onChange={(e) => setProfile({ ...profile, name: e.target.value })} required />
             </label>
-            <label className="block space-y-1.5">
+            <label className="block stack-1.5">
               <span className="text-xs font-medium text-[#52525b]">Email</span>
               <Input value={profile.email} onChange={(e) => setProfile({ ...profile, email: e.target.value })} type="email" required />
             </label>
-            <label className="block space-y-1.5">
+            {emailChanged ? (
+              <label className="block stack-1.5 md:col-span-2">
+                <span className="text-xs font-medium text-[#52525b]">Your current password (needed to change your login email)</span>
+                <Input value={emailPassword} onChange={(e) => setEmailPassword(e.target.value)} type="password" autoComplete="current-password" required />
+              </label>
+            ) : null}
+            <label className="block stack-1.5">
               <span className="text-xs font-medium text-[#52525b]">Phone</span>
               <Input value={profile.phone} onChange={(e) => setProfile({ ...profile, phone: e.target.value })} />
             </label>
-            <label className="block space-y-1.5">
+            <label className="block stack-1.5">
               <span className="text-xs font-medium text-[#52525b]">Role</span>
               <Input value={(me?.role || '').replace('_', ' ')} disabled />
             </label>
-            <label className="block space-y-1.5 md:col-span-2">
+            <label className="block stack-1.5 md:col-span-2">
               <span className="text-xs font-medium text-[#52525b]">Short bio</span>
               <textarea
                 value={profile.bio}
@@ -216,9 +235,9 @@ export default function ProfilePage() {
                 rows={3}
                 maxLength={280}
                 placeholder="One sentence about you (≤ 280 chars). Shown on the team page."
-                className="min-h-[5rem] w-full rounded-md border border-[#e4e4e7] bg-white px-3 py-2 text-sm text-[#18181b] placeholder:text-[#a1a1aa] focus:border-[#60a5fa] focus:outline-none focus:ring-2 focus:ring-[rgba(37,99,235,0.35)]"
+                className="min-h-[5rem] w-full rounded-md border border-[#e4e4e7] bg-white px-3 py-2 text-sm text-[#18181b] placeholder:text-[var(--ink-4)] focus:border-[#60a5fa] focus:outline-hidden focus:ring-2 focus:ring-[rgba(37,99,235,0.35)]"
               />
-              <p className="text-[10px] text-[#a1a1aa]">{profile.bio.length}/280</p>
+              <p className="text-xs text-[var(--ink-4)]">{profile.bio.length}/280</p>
             </label>
             <div className="md:col-span-2 flex items-center justify-between gap-3">
               {saveError ? <QueryErrorBanner error={saveError} /> : null}
@@ -231,19 +250,19 @@ export default function ProfilePage() {
 
       <section className="grid gap-3 xl:grid-cols-2">
         <Panel title="Change password" subtitle={`Last changed ${daysAgo(me?.passwordChangedAt)}`} tone="warning">
-          <form onSubmit={handlePasswordSubmit} className="space-y-4">
-            <label className="block space-y-1.5">
+          <form onSubmit={handlePasswordSubmit} className="stack-4">
+            <label className="block stack-1.5">
               <span className="text-xs font-medium text-[#52525b]">Current password</span>
               <Input value={pwd.currentPassword} onChange={(e) => setPwd({ ...pwd, currentPassword: e.target.value })} type="password" required />
             </label>
-            <label className="block space-y-1.5">
+            <label className="block stack-1.5">
               <span className="text-xs font-medium text-[#52525b]">New password</span>
-              <Input value={pwd.newPassword} onChange={(e) => setPwd({ ...pwd, newPassword: e.target.value })} type="password" required minLength={8} />
-              <p className="text-[10px] text-[#a1a1aa]">At least 8 characters. Use letters, numbers and a symbol for best strength.</p>
+              <Input value={pwd.newPassword} onChange={(e) => setPwd({ ...pwd, newPassword: e.target.value })} type="password" required minLength={12} />
+              <p className="text-xs text-[var(--ink-4)]">At least 12 characters. Use a long, unique phrase with numbers and a symbol.</p>
             </label>
-            <label className="block space-y-1.5">
+            <label className="block stack-1.5">
               <span className="text-xs font-medium text-[#52525b]">Confirm new password</span>
-              <Input value={pwd.confirm} onChange={(e) => setPwd({ ...pwd, confirm: e.target.value })} type="password" required minLength={8} />
+              <Input value={pwd.confirm} onChange={(e) => setPwd({ ...pwd, confirm: e.target.value })} type="password" required minLength={12} />
             </label>
             {passwordValidationError ? <p role="alert" className="rounded-md border border-red-200 bg-red-50 p-2 text-xs font-medium text-red-700">{passwordValidationError}</p> : null}
             {passwordError ? <QueryErrorBanner error={passwordError} /> : null}
@@ -255,14 +274,14 @@ export default function ProfilePage() {
         </Panel>
 
         <Panel title="Security & sessions" subtitle="Account safety overview" tone="success">
-          <ul className="space-y-3">
+          <ul className="stack-3">
             <li className="flex items-start gap-3 rounded-r3 border border-[#f4f4f5] bg-white p-3">
               <span className="grid h-8 w-8 shrink-0 place-items-center rounded-md bg-[#d1fae5] text-[#047857]">
                 <ShieldCheck className="h-4 w-4" />
               </span>
               <div className="min-w-0">
                 <p className="text-sm font-semibold text-[#18181b]">Password is set</p>
-                <p className="text-xs text-[#71717a]">Last changed {daysAgo(me?.passwordChangedAt)}. We recommend rotating every 90 days.</p>
+                <p className="text-xs text-[var(--ink-4)]">Last changed {daysAgo(me?.passwordChangedAt)}. We recommend rotating every 90 days.</p>
               </div>
             </li>
             <li className="flex items-start gap-3 rounded-r3 border border-[#f4f4f5] bg-white p-3">
@@ -271,7 +290,7 @@ export default function ProfilePage() {
               </span>
               <div className="min-w-0">
                 <p className="text-sm font-semibold text-[#18181b]">Account active</p>
-                <p className="text-xs text-[#71717a]">{me?.active ? 'Your account is enabled.' : 'Your account is disabled.'} Created {me?.createdAt ? new Date(me.createdAt).toLocaleDateString('en-IN') : '—'}.</p>
+                <p className="text-xs text-[var(--ink-4)]">{me?.active ? 'Your account is enabled.' : 'Your account is disabled.'} Created {me?.createdAt ? new Date(me.createdAt).toLocaleDateString('en-IN') : '—'}.</p>
               </div>
             </li>
           </ul>

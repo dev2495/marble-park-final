@@ -2,9 +2,10 @@
 const path = require('path');
 const ExcelJS = require('exceljs');
 const { PrismaClient } = require('@prisma/client');
+const { prismaAdapter } = require('../src/modules/prisma/create-prisma-client');
 const { ulid } = require('ulid');
 
-const prisma = new PrismaClient();
+const prisma = new PrismaClient({ adapter: prismaAdapter() });
 const root = path.resolve(__dirname, '../../..');
 
 const sources = [

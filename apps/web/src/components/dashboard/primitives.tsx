@@ -1,7 +1,5 @@
 'use client';
 
-import { motion, useMotionValue, useTransform, animate } from 'framer-motion';
-import { useEffect } from 'react';
 import { ArrowUpRight, type LucideIcon } from 'lucide-react';
 import Link from 'next/link';
 import { UserAvatar } from '@/components/user-avatar';
@@ -11,8 +9,8 @@ import { UserAvatar } from '@/components/user-avatar';
  *
  * Goals:
  *   • Six per-role dashboards should look like one product, not six.
- *   • Animation is *baked in* — every KPI tile animates its number into
- *     place, every grid staggers its entry. Pages stay declarative.
+ *   • Figures and tiles appear at once, without entry animation, so the home
+ *     screen is ready to read as soon as its data is.
  *   • Tones (brand/success/warning/danger/violet/sky/neutral) are the only
  *     opinions a caller needs to make. Everything else is fixed.
  */
@@ -29,78 +27,18 @@ const TONE_TEXT: Record<Tone, string> = {
   neutral: 'text-[var(--ink-3)]',
 };
 
-// ── Number countup ──────────────────────────────────────────────────────
-// Animates a numeric value from 0 (or `from`) to its target over `duration`.
-// Format function lets the caller render money/percent/qty in their own
-// style. The animation only fires when the *target* changes — so a refetch
-// that produces the same number stays still.
-export function Countup({
-  value,
-  from = 0,
-  duration = 0.9,
-  format = (v) => Math.round(v).toLocaleString('en-IN'),
-  className = '',
-}: {
-  value: number;
-  from?: number;
-  duration?: number;
-  format?: (v: number) => string;
-  className?: string;
-}) {
-  const mv = useMotionValue(from);
-  const rounded = useTransform(mv, (latest) => format(latest));
-  useEffect(() => {
-    const controls = animate(mv, value, { duration, ease: [0.22, 1, 0.36, 1] });
-    return () => controls.stop();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [value]);
-  return <motion.span className={className}>{rounded as any}</motion.span>;
+/** A figure in the app's own format. Shown at once: people read these all day, so they do not count up. */
+export function Countup({ value, format = (v) => Math.round(v).toLocaleString('en-IN'), className = '' }: { value: number; format?: (v: number) => string; className?: string }) {
+  return <span className={className}>{format(value)}</span>;
 }
 
-// ── Animated grid (staggered entry) ─────────────────────────────────────
-export function MotionGrid({
-  children,
-  className = '',
-  delay = 0,
-}: {
-  children: React.ReactNode;
-  className?: string;
-  delay?: number;
-}) {
-  return (
-    <motion.div
-      className={className}
-      initial="hidden"
-      animate="show"
-      transition={{ delayChildren: delay, staggerChildren: 0.05 }}
-      variants={{ hidden: {}, show: {} }}
-    >
-      {children}
-    </motion.div>
-  );
+// ── Grid ────────────────────────────────────────────────────────────────
+export function MotionGrid({ children, className = '' }: { children: React.ReactNode; className?: string }) {
+  return <div className={className}>{children}</div>;
 }
 
-export function MotionItem({
-  children,
-  className = '',
-  index = 0,
-}: {
-  children: React.ReactNode;
-  className?: string;
-  index?: number;
-}) {
-  return (
-    <motion.div
-      variants={{
-        hidden: { opacity: 0, y: 8 },
-        show: { opacity: 1, y: 0, transition: { duration: 0.32, ease: [0.22, 1, 0.36, 1] } },
-      }}
-      className={className}
-      custom={index}
-    >
-      {children}
-    </motion.div>
-  );
+export function MotionItem({ children, className = '' }: { children: React.ReactNode; className?: string }) {
+  return <div className={className}>{children}</div>;
 }
 
 // ── KPI tile ────────────────────────────────────────────────────────────
@@ -123,7 +61,7 @@ export function KpiTile({
   tone?: Tone;
   href?: string;
   loading?: boolean;
-  /** If provided + value is numeric, animates the number into place. */
+  /** How a numeric value is written. */
   format?: (v: number) => string;
   numeric?: boolean;
   /** Optional trend % vs prior period — rendered as a tiny pill. */
@@ -149,10 +87,10 @@ export function KpiTile({
         </p>
         {trend ? (
           <div className="mt-2 flex items-center gap-1.5">
-            <span className={`inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${trend.delta >= 0 ? 'bg-[var(--success-bg)] text-[var(--success)]' : 'bg-[var(--danger-bg)] text-[var(--danger)]'}`}>
+            <span className={`inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5 text-xs font-semibold ${trend.delta >= 0 ? 'bg-[var(--success-bg)] text-[var(--success)]' : 'bg-[var(--danger-bg)] text-[var(--danger)]'}`}>
               {trend.delta >= 0 ? '▲' : '▼'} {Math.abs(trend.delta).toFixed(1)}%
             </span>
-            <span className="text-[10px] text-[var(--ink-4)]">{trend.label}</span>
+            <span className="text-xs text-[var(--ink-4)]">{trend.label}</span>
           </div>
         ) : null}
         {caption ? <p className="mt-2 truncate text-xs text-[var(--ink-3)]">{caption}</p> : null}
@@ -274,9 +212,11 @@ export function moneyShort(value: number): string {
 export function moneyExact(value: number): string {
   return `₹${Math.round(Number(value || 0)).toLocaleString('en-IN')}`;
 }
+/** Quote value before GST, the same rule as the owner reports (sum of each line's taxable value). */
 export function quoteTotal(lines: any): number {
-  return (Array.isArray(lines) ? lines : []).reduce(
-    (sum, line) => sum + Number(line.qty || line.quantity || 0) * Number(line.price || line.sellPrice || 0),
-    0,
-  );
+  return Math.round((Array.isArray(lines) ? lines : []).reduce((sum, line) => sum + Number(line?.taxableValue || 0), 0) * 100) / 100;
+}
+/** Same "confirmed" rule as the owner reports. */
+export function isQuoteConfirmed(quote: any): boolean {
+  return ['confirmed', 'won', 'ordered', 'partially_ordered', 'closed'].includes(String(quote?.status || '')) || Boolean(quote?.confirmedAt);
 }

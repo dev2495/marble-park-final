@@ -1,7 +1,8 @@
 'use client';
 
 import { useMemo } from 'react';
-import { gql, useQuery } from '@apollo/client';
+import { gql } from '@/lib/gql';
+import { useQuery } from '@/hooks/use-query';
 import Link from 'next/link';
 import {
   AreaChart, Area, ResponsiveContainer, Tooltip, XAxis, YAxis, CartesianGrid,
@@ -27,7 +28,7 @@ const OFFICE_DASH = gql`
     approvedQuotes: quotes(status: "approved") {
       id quoteNumber lines customer owner createdAt
     }
-    salesOrderStats(range: "month")
+    salesOrderStats(range: "this_month")
     ownerDashboard { recentQuotes }
   }
 `;
@@ -65,12 +66,12 @@ export function OfficeStaffDashboard({ effectiveRole, user }: { effectiveRole: s
   const tiles: Array<{ label: string; value: any; caption: string; icon: any; tone: Tone; href: string; numeric?: boolean; format?: (v: number) => string }> = [
     { label: 'Intents to quote', value: intentsPending.length, caption: intentsPending.length ? 'Sales captured, awaiting your quote' : 'Inbox zero', icon: ListChecks, tone: intentsPending.length ? 'brand' : 'success', href: '/dashboard/intents', numeric: true },
     { label: 'Pending approval', value: pendingApproval.length, caption: 'Quotes generated, owner approval pending', icon: ClipboardCheck, tone: pendingApproval.length ? 'warning' : 'neutral', href: '/dashboard/approvals', numeric: true },
-    { label: 'Orders booked · MTD', value: orderStats.totalOrders || 0, caption: `${moneyShort(orderStats.totalValue || 0)} this month`, icon: ShoppingBag, tone: 'success', href: '/dashboard/orders', numeric: true },
-    { label: 'Cash advance · MTD', value: Number(orderStats.cashAdvance || 0), caption: 'Collected on cash orders', icon: IndianRupee, tone: 'violet', href: '/dashboard/orders', numeric: true, format: moneyShort },
+    { label: 'Orders booked this month', value: orderStats.totalOrders || 0, caption: `${moneyShort(orderStats.totalValue || 0)} since the 1st`, icon: ShoppingBag, tone: 'success', href: '/dashboard/orders', numeric: true },
+    { label: 'Received on this month’s orders', value: Number(orderStats.cashAdvance || 0), caption: 'Cash orders made since the 1st', icon: IndianRupee, tone: 'violet', href: '/dashboard/orders', numeric: true, format: moneyShort },
   ];
 
   return (
-    <div className="space-y-6">
+    <div className="stack-6">
       {error ? <QueryErrorBanner error={error} onRetry={() => refetch()} /> : null}
 
       <GreetingStrip
@@ -80,7 +81,7 @@ export function OfficeStaffDashboard({ effectiveRole, user }: { effectiveRole: s
         subtitle="Intents to convert, quotes to push through, orders to confirm."
         actions={
           <>
-            <Button asChild size="sm"><Link href="/dashboard/intents"><ListChecks className="mr-1.5 h-4 w-4" /> Intent desk</Link></Button>
+            <Button asChild size="sm"><Link href="/dashboard/intents"><ListChecks className="mr-1.5 h-4 w-4" /> Intents</Link></Button>
             <Button asChild variant="outline" size="sm"><Link href="/dashboard/quotes/new"><Plus className="mr-1.5 h-4 w-4" /> New quote</Link></Button>
             <Button asChild variant="outline" size="sm"><Link href="/dashboard/orders">Sales orders</Link></Button>
           </>
@@ -112,7 +113,7 @@ export function OfficeStaffDashboard({ effectiveRole, user }: { effectiveRole: s
       </Panel>
 
       <section className="grid gap-3 xl:grid-cols-2">
-        <Panel title="Quotes ready to convert" subtitle="Approved quotes — turn into sales orders" tone="success" rightAction={<Link href="/dashboard/quotes" className="text-xs font-medium text-[#1d4ed8] hover:underline">Quote register</Link>}>
+        <Panel title="Quotes ready to convert" subtitle="Approved quotes, ready to turn into sales orders" tone="success" rightAction={<Link href="/dashboard/quotes" className="text-xs font-medium text-[#1d4ed8] hover:underline">Quote register</Link>}>
           {approvedQuotes.length ? (
             <ul className="divide-y divide-[#f4f4f5]">
               {approvedQuotes.slice(0, 6).map((q: any) => (
@@ -121,7 +122,7 @@ export function OfficeStaffDashboard({ effectiveRole, user }: { effectiveRole: s
                     <UserAvatar user={q.owner} size="sm" />
                     <div className="min-w-0">
                       <Link href={`/dashboard/quotes/${q.id}`} className="block truncate text-sm font-semibold text-[#18181b] hover:underline">{q.quoteNumber}</Link>
-                      <p className="truncate text-[11px] text-[#71717a]">{q.customer?.name || 'Customer'} · {q.owner?.name || 'Sales'}</p>
+                      <p className="truncate text-[11px] text-[var(--ink-4)]">{q.customer?.name || 'Customer'} · {q.owner?.name || 'Sales'}</p>
                     </div>
                   </div>
                   <div className="ml-2 flex shrink-0 items-center gap-2">
@@ -138,13 +139,13 @@ export function OfficeStaffDashboard({ effectiveRole, user }: { effectiveRole: s
 
         <Panel title="Approval log" subtitle="Recent owner approvals & rejections" tone="violet" rightAction={<Link href="/dashboard/approvals" className="text-xs font-medium text-[#1d4ed8] hover:underline">Approval desk</Link>}>
           {recentQuotes.length ? (
-            <ul className="space-y-1">
+            <ul className="stack-1">
               {recentQuotes.slice(0, 6).map((q: any) => (
                 <li key={q.id} className="flex items-center justify-between gap-3 rounded-r3 px-2 py-1.5 hover:bg-[#fafafa]">
                   <Link href={`/dashboard/quotes/${q.id}`} className="flex min-w-0 items-center gap-2">
                     <FileSpreadsheet className="h-3.5 w-3.5 shrink-0 text-[#2563eb]" />
                     <span className="truncate text-sm font-medium text-[#18181b]">{q.quoteNumber}</span>
-                    <span className="truncate text-[11px] text-[#71717a]">· {q.customer?.name || '—'}</span>
+                    <span className="truncate text-[11px] text-[var(--ink-4)]">· {q.customer?.name || '—'}</span>
                   </Link>
                   <span className="shrink-0 text-xs tabular-nums text-[#52525b]">{moneyShort(quoteTotal(q.lines))}</span>
                 </li>

@@ -4,7 +4,6 @@ generator client {
 
 datasource db {
   provider = "postgresql"
-  url      = env("DATABASE_URL")
 }
 
 model Activity {
@@ -27,15 +26,58 @@ model Activity {
 }
 
 model AppSetting {
-  id                        String   @id
-  canonicalAppUrl           String
-  quotePrefix               String
-  challanPrefix             String
-  approvalDiscountThreshold Float
-  companyName               String
-  supportPhone              String
-  supportEmail              String
-  updatedAt                 DateTime
+  id                                String   @id
+  canonicalAppUrl                   String
+  quotePrefix                       String
+  challanPrefix                     String
+  approvalDiscountThreshold         Float
+  companyName                       String
+  logoUrl                           String   @default("/brand/marble-park-logo.png")
+  companyAddress                    String   @default("")
+  gstNumber                         String   @default("")
+  website                           String   @default("")
+  quotationTitle                    String   @default("PROFORMA / QUOTATION")
+  documentTagline                   String   @default("Premium bath, tile and surface selections for considered spaces.")
+  defaultTerms                      String   @default("")
+  /// Named terms to choose on a quote: [{ id, name, text }]
+  quoteTermSets                     Json     @default("[]")
+  bankDetails                       String   @default("")
+  documentFooter                    String   @default("")
+  quoteBrandSelectionMode           String   @default("all")
+  quoteBrandIds                     Json     @default("[]")
+  tileQuoteBrandSelectionMode       String   @default("all")
+  tileQuoteBrandIds                 Json     @default("[]")
+  cpSanitaryQuoteBrandSelectionMode String   @default("all")
+  cpSanitaryQuoteBrandIds           Json     @default("[]")
+  supportPhone                      String
+  supportEmail                      String
+  /// Customer product pages (/p, /s, /scan) open without a login while this is on.
+  publicCatalogueEnabled            Boolean  @default(true)
+  /// What customer pages show as price: hidden, mrp, or nrp (NRP with MRP for reference).
+  publicPriceMode                   String   @default("mrp")
+  /// Document numbers restart each "calendar" year (1 Jan, default) or each "financial" year (1 Apr, India time).
+  documentNumberingPeriod           String   @default("calendar")
+  /// When on, invoices show CGST + SGST or IGST by customer state, HSN per line, and "BILL OF SUPPLY" for orders without GST.
+  invoiceGstSplitEnabled            Boolean  @default(false)
+  /// When on, open quotes past their valid-until date become expired (sweep, on open) and cannot be sent, shared, followed up or ordered until re-dated. Off = no expiry rules.
+  quoteExpiryEnabled                Boolean  @default(false)
+  /// UPI, NEFT, cheque and card entries by sales also wait for the office, like cash does.
+  confirmSalesNonCash               Boolean  @default(false)
+  /// Two shades of one item on a load: only an owner or admin may send them.
+  mixedShadeOwnerOnly               Boolean  @default(false)
+  /// Print what the customer still has to pay on the dispatch slip.
+  showBalanceOnSlip                 Boolean  @default(true)
+  /// Off: a credit order is a tag and a dispatch job only, with no payments, balance, ledger or invoice.
+  trackCreditMoney                  Boolean  @default(false)
+  /// Goods on one slip above this value show "e-way bill number missing". 0 turns the reminder off.
+  ewayReminderValue                 Int      @default(50000)
+  /// Stone counted short: wastage above this % of what was used needs an owner.
+  stoneWastageLimit                 Float    @default(5)
+  /// The customer a counter sale without a name is written to.
+  counterCustomerId                 String?
+  /// Photo on page 1 of a selection quote (no prices) when the quote has no cover of its own.
+  selectionCoverImage               String   @default("/brand/showroom-front.jpg")
+  updatedAt                         DateTime
 }
 
 model AuditEvent {
@@ -51,10 +93,11 @@ model AuditEvent {
   @@index([actorUserId])
   @@index([createdAt(sort: Desc)])
   @@index([entityType, entityId], map: "AuditEvent_entity_idx")
+  @@index([action, createdAt(sort: Desc)], map: "AuditEvent_action_created_idx")
 }
 
 model Customer {
-  id               String            @id
+  id               String                   @id
   name             String
   mobile           String
   email            String?
@@ -65,37 +108,147 @@ model Customer {
   city             String
   state            String?
   notes            String?
-  tags             Json              @default("[]")
-  createdAt        DateTime          @default(now())
+  tags             Json                     @default("[]")
+  /// The one customer that nameless counter sales belong to.
+  isWalkIn         Boolean                  @default(false)
+  createdAt        DateTime                 @default(now())
   updatedAt        DateTime
   leads            Lead[]
   quotes           Quote[]
   dispatchJobs     DispatchJob[]
   dispatchChallans DispatchChallan[]
+  salesOrders      SalesOrder[]
+  billingProfiles  CustomerBillingProfile[]
 
   @@index([name])
   @@index([mobile])
   @@index([email])
   @@index([gstNo])
+  @@index([updatedAt(sort: Desc)])
+}
+
+/// A name the customer bills in (their own, or a company of theirs). Quotes, orders and
+/// invoices keep a copy (billTo) so later edits never change a document already issued.
+model CustomerBillingProfile {
+  id         String    @id
+  customer   Customer  @relation(fields: [customerId], references: [id])
+  customerId String
+  name       String
+  /// GSTIN of this billing name. When set, the state is taken from its first two digits.
+  gstin      String?
+  address    String    @default("")
+  city       String    @default("")
+  state      String?
+  stateCode  String?
+  isDefault  Boolean   @default(false)
+  archivedAt DateTime?
+  createdBy  String
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime
+
+  @@index([customerId])
+  @@index([name])
+  @@index([gstin])
+}
+
+/// A customer who checked in from the showroom scan poster. Staff see it in
+/// Walk-ins and turn it into a customer and quote; it never edits Customer by itself.
+model ShowroomVisit {
+  id         String              @id
+  token      String              @unique
+  name       String
+  mobile     String
+  city       String              @default("")
+  note       String              @default("")
+  customerId String?
+  /// The quote this visit turned into (set when the quote is saved from the walk-in).
+  quoteId    String?
+  status     String              @default("open")
+  handledBy  String?
+  lastSeenAt DateTime            @default(now())
+  createdAt  DateTime            @default(now())
+  updatedAt  DateTime
+  scans      ShowroomVisitScan[]
+
+  @@index([createdAt(sort: Desc)])
+  @@index([mobile])
+  @@index([status, createdAt(sort: Desc)])
+  @@index([customerId])
+  @@index([quoteId])
+}
+
+/// One product a walk-in scanned during their visit.
+model ShowroomVisitScan {
+  id        String        @id
+  visit     ShowroomVisit @relation(fields: [visitId], references: [id], onDelete: Cascade)
+  visitId   String
+  productId String
+  scanCount Int           @default(1)
+  createdAt DateTime      @default(now())
+  updatedAt DateTime
+
+  @@unique([visitId, productId])
+  @@index([productId])
+}
+
+/// Consulting architect / firm master — selected per quote for PDF, filters and reports.
+model Architect {
+  id             String   @id
+  name           String
+  phone          String?
+  email          String?
+  firmName       String?
+  city           String?
+  address        String?
+  registrationNo String?
+  status         String   @default("active")
+  notes          String?
+  metadata       Json     @default("{}")
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime
+  quotes         Quote[]
+
+  @@index([name])
+  @@index([status])
+  @@index([firmName])
+  @@index([city])
 }
 
 model DispatchChallan {
-  id              String      @id
-  challanNumber   String      @unique
-  quote           Quote       @relation(fields: [quoteId], references: [id])
-  quoteId         String
-  dispatchJob     DispatchJob @relation(fields: [dispatchJobId], references: [id])
+  id              String        @id
+  challanNumber   String        @unique
+  quote           Quote?        @relation(fields: [quoteId], references: [id])
+  quoteId         String?
+  salesOrder      SalesOrder?   @relation("SalesOrderChallans", fields: [salesOrderId], references: [id])
+  salesOrderId    String?
+  dispatchJob     DispatchJob   @relation(fields: [dispatchJobId], references: [id])
   dispatchJobId   String
-  customer        Customer    @relation(fields: [customerId], references: [id])
+  /// The vehicle trip this slip went on. Null on slips made before loads existed.
+  load            DispatchLoad? @relation(fields: [loadId], references: [id])
+  loadId          String?
+  /// Place in the trip, 1 first.
+  stopOrder       Int?
+  lrNumber        String?
+  ewayBillNumber  String?
+  ewayBillDate    DateTime?
+  ewayValidTill   DateTime?
+  /// Weight when the slip was made, and whether any of it was estimated.
+  weightKg        Decimal?      @db.Decimal(12, 2)
+  weightEstimated Boolean       @default(false)
+  /// This slip's part of the load's freight, loading and other cost.
+  freightShare    Decimal       @default(0) @db.Decimal(18, 2)
+  customer        Customer      @relation(fields: [customerId], references: [id])
   customerId      String
   status          String
-  createdAt       DateTime    @default(now())
+  createdAt       DateTime      @default(now())
   packedAt        DateTime?
   dispatchedAt    DateTime?
   deliveredAt     DateTime?
   vehicleNumber   String?
   driverName      String?
   transporterName String?
+  /// 'vehicle' or 'self_pickup'. Null on challans made before the transport form.
+  transportMode   String?
   contactPhone    String
   siteAddress     String
   remarks         String
@@ -104,16 +257,20 @@ model DispatchChallan {
   updatedAt       DateTime
 
   @@index([quoteId])
+  @@index([salesOrderId])
   @@index([dispatchJobId])
   @@index([customerId])
   @@index([status])
   @@index([createdAt(sort: Desc)])
+  @@index([loadId])
 }
 
 model DispatchJob {
   id               String            @id
-  quote            Quote             @relation(fields: [quoteId], references: [id])
-  quoteId          String            @unique
+  quote            Quote?            @relation(fields: [quoteId], references: [id])
+  quoteId          String?
+  salesOrder       SalesOrder?       @relation("SalesOrderDispatchJob", fields: [salesOrderId], references: [id])
+  salesOrderId     String?           @unique
   customer         Customer          @relation(fields: [customerId], references: [id])
   customerId       String
   siteAddress      String
@@ -125,6 +282,7 @@ model DispatchJob {
   updatedAt        DateTime
   dispatchChallans DispatchChallan[]
 
+  @@index([quoteId])
   @@index([customerId])
   @@index([ownerId])
   @@index([status])
@@ -150,22 +308,26 @@ model FollowUpTask {
 }
 
 model InventoryBalance {
-  id                String   @id
-  product           Product  @relation(fields: [productId], references: [id])
-  productId         String   @unique
-  onHand            Int
-  reserved          Int
-  available         Int
-  damaged           Int
-  hold              Int
-  /// When `available` drops at or below this number the product is flagged as
-  /// "low stock" on dashboards. 0 disables the alert. Default = 5 covers
-  /// "almost empty" for retail showrooms; sales managers override per SKU.
-  lowStockThreshold Int      @default(5)
-  /// Optional explicit reorder point. If non-null and `available` <= this,
-  /// the product is flagged for purchase planning.
-  reorderPoint      Int?
-  updatedAt         DateTime
+  id                     String   @id
+  product                Product  @relation(fields: [productId], references: [id])
+  productId              String   @unique
+  onHand                 Int
+  reserved               Int
+  available              Int
+  damaged                Int
+  hold                   Int
+  /// Warning level — when available drops at or below this (>0) emit stock_warning
+  /// (unless already critical). 0 disables the warning tier. Default = 5.
+  lowStockThreshold      Int      @default(5)
+  /// Critical breach level. When available <= this (>0), emit stock_critical.
+  criticalStockThreshold Int?
+  /// Optional explicit reorder point for purchase planning (procurement).
+  /// Kept separate from alert tiers; not the primary UI alert threshold.
+  reorderPoint           Int?
+  updatedAt              DateTime
+
+  @@index([available, updatedAt(sort: Desc)])
+  @@index([reserved, updatedAt(sort: Desc)])
 }
 
 model InventoryInwardBatch {
@@ -233,23 +395,36 @@ model PurchaseDemand {
   @@index([status])
   @@index([expectedDate])
   @@index([createdAt(sort: Desc)])
+  @@index([customerId])
+  @@index([ownerId])
+  @@index([preferredVendorId])
 }
 
 model PurchaseOrder {
-  id           String    @id
-  poNumber     String    @unique
-  vendorId     String?
-  vendorName   String
-  status       String    @default("draft")
-  expectedDate DateTime?
-  sentAt       DateTime?
-  orderedAt    DateTime?
-  closedAt     DateTime?
-  createdBy    String
-  notes        String    @default("")
-  metadata     Json      @default("{}")
-  createdAt    DateTime  @default(now())
-  updatedAt    DateTime
+  id              String              @id
+  poNumber        String              @unique
+  vendorId        String?
+  vendorName      String
+  status          String              @default("draft")
+  expectedDate    DateTime?
+  sentAt          DateTime?
+  orderedAt       DateTime?
+  closedAt        DateTime?
+  createdBy       String
+  notes           String              @default("")
+  /// Optional header discount % applied to qty × unitCost before GST. 0 = none.
+  discountPercent Decimal             @default(0) @db.Decimal(8, 4)
+  /// Optional GST %. Null/0 = no GST on this PO.
+  taxRate         Decimal?            @db.Decimal(8, 4)
+  subtotal        Decimal             @default(0) @db.Decimal(18, 2)
+  discountAmount  Decimal             @default(0) @db.Decimal(18, 2)
+  taxableValue    Decimal             @default(0) @db.Decimal(18, 2)
+  taxAmount       Decimal             @default(0) @db.Decimal(18, 2)
+  grandTotal      Decimal             @default(0) @db.Decimal(18, 2)
+  metadata        Json                @default("{}")
+  createdAt       DateTime            @default(now())
+  updatedAt       DateTime
+  lines           PurchaseOrderLine[]
 
   @@index([vendorId])
   @@index([vendorName])
@@ -259,8 +434,9 @@ model PurchaseOrder {
 }
 
 model PurchaseOrderLine {
-  id                String   @id
+  id                String        @id
   purchaseOrderId   String
+  purchaseOrder     PurchaseOrder @relation(fields: [purchaseOrderId], references: [id], onDelete: Restrict)
   purchaseDemandId  String?
   productId         String?
   sku               String
@@ -268,25 +444,42 @@ model PurchaseOrderLine {
   category          String
   brand             String
   finish            String?
-  unit              String   @default("PC")
+  unit              String        @default("PC")
   orderedQuantity   Int
-  receivedQuantity  Int      @default(0)
-  cancelledQuantity Int      @default(0)
-  unitCost          Float    @default(0)
-  status            String   @default("ordered")
-  metadata          Json     @default("{}")
-  createdAt         DateTime @default(now())
+  receivedQuantity  Int           @default(0)
+  cancelledQuantity Int           @default(0)
+  /// Supplier rate exactly as entered on the PO, before header discount and GST.
+  enteredUnitCost   Decimal       @default(0) @db.Decimal(18, 6)
+  /// UOM for enteredUnitCost (for example BOX or PC).
+  rateUom           String        @default("PC")
+  /// Number of base units represented by one rate UOM at PO issue time.
+  rateUomFactor     Decimal       @default(1) @db.Decimal(18, 6)
+  /// Pre-discount cost normalized to one base unit. Kept in unitCost for compatibility.
+  unitCost          Decimal       @default(0) @db.Decimal(18, 6)
+  /// Net pre-tax acquisition cost per base unit after the PO discount.
+  netUnitCost       Decimal       @default(0) @db.Decimal(18, 6)
+  costStatus        String        @default("complete")
+  discountPercent   Decimal       @default(0) @db.Decimal(8, 4)
+  taxRate           Decimal       @default(0) @db.Decimal(8, 4)
+  taxableValue      Decimal       @default(0) @db.Decimal(18, 2)
+  taxAmount         Decimal       @default(0) @db.Decimal(18, 2)
+  lineTotal         Decimal       @default(0) @db.Decimal(18, 2)
+  status            String        @default("ordered")
+  metadata          Json          @default("{}")
+  createdAt         DateTime      @default(now())
   updatedAt         DateTime
 
   @@index([purchaseOrderId])
   @@index([purchaseDemandId])
   @@index([productId])
   @@index([status])
+  @@index([costStatus, createdAt(sort: Desc)])
 }
 
 model GoodsReceiptNote {
-  id              String   @id
-  grnNumber       String   @unique
+  id              String             @id
+  grnNumber       String             @unique
+  idempotencyKey  String?            @unique
   purchaseOrderId String?
   vendorId        String?
   vendorName      String
@@ -294,37 +487,54 @@ model GoodsReceiptNote {
   supplierBill    String?
   receivedDate    DateTime
   receivedBy      String
-  status          String   @default("posted")
-  notes           String   @default("")
-  attachments     Json     @default("[]")
-  createdAt       DateTime @default(now())
+  /// Incoming freight: 'supplier_pays' (nothing to do), 'we_pay' or 'in_bill' (already inside the supplier's bill).
+  freightTerms    String             @default("supplier_pays")
+  freightCost     Decimal            @default(0) @db.Decimal(18, 2)
+  transporterId   String?
+  lrNumber        String?
+  vehicleNumber   String?
+  status          String             @default("posted")
+  notes           String             @default("")
+  attachments     Json               @default("[]")
+  /// Append-only correction summaries. The canonical before/after trail remains in AuditEvent.
+  metadata        Json               @default("{}")
+  createdAt       DateTime           @default(now())
   updatedAt       DateTime
+  lines           GoodsReceiptLine[]
 
   @@index([purchaseOrderId])
   @@index([vendorName])
   @@index([receivedDate])
   @@index([createdAt(sort: Desc)])
+  @@index([vendorId])
+  @@index([transporterId])
 }
 
 model GoodsReceiptLine {
-  id                  String   @id
+  id                  String           @id
   goodsReceiptNoteId  String
+  goodsReceiptNote    GoodsReceiptNote @relation(fields: [goodsReceiptNoteId], references: [id], onDelete: Restrict)
   purchaseOrderLineId String?
   productId           String?
+  lot                 InventoryLot?    @relation(fields: [lotId], references: [id])
+  lotId               String?
   sku                 String
   name                String
   orderedQuantity     Int
   receivedQuantity    Int
   acceptedQuantity    Int
-  damagedQuantity     Int      @default(0)
+  damagedQuantity     Int              @default(0)
   location            String?
-  unitCost            Float    @default(0)
-  metadata            Json     @default("{}")
-  createdAt           DateTime @default(now())
+  unitCost            Decimal          @default(0) @db.Decimal(18, 6)
+  landedUnitCost      Decimal?         @db.Decimal(18, 6)
+  costStatus          String           @default("complete")
+  metadata            Json             @default("{}")
+  createdAt           DateTime         @default(now())
 
   @@index([goodsReceiptNoteId])
   @@index([purchaseOrderLineId])
   @@index([productId])
+  @@index([lotId])
 }
 
 model Lead {
@@ -352,6 +562,7 @@ model Lead {
   @@index([stage])
   @@index([nextActionAt])
   @@index([createdAt(sort: Desc)])
+  @@index([updatedAt(sort: Desc)])
 }
 
 model LeadIntent {
@@ -381,26 +592,65 @@ model LeadIntent {
   @@index([referencesQuoteId])
   @@index([lockedBy])
   @@index([createdAt(sort: Desc)])
+  @@index([customerId])
+  @@index([quoteId])
+  @@index([salesOrderId])
 }
 
 model Notification {
-  id           String    @id
-  title        String
-  message      String
-  type         String
-  entityType   String?
-  entityId     String?
-  href         String?
-  targetUserId String?
-  targetRole   String?
-  metadata     Json      @default("{}")
-  readAt       DateTime?
-  createdAt    DateTime  @default(now())
+  id               String                  @id
+  title            String
+  message          String
+  type             String
+  entityType       String?
+  entityId         String?
+  href             String?
+  targetUserId     String?
+  targetRole       String?
+  metadata         Json                    @default("{}")
+  readAt           DateTime?
+  createdAt        DateTime                @default(now())
+  taskKey          String?                 @unique
+  category         String                  @default("updates")
+  priority         String                  @default("normal")
+  status           String                  @default("open")
+  targetPermission String?
+  assignedUserId   String?
+  dueAt            DateTime?
+  resolvedAt       DateTime?
+  reconciledAt     DateTime?
+  deliveredAt      DateTime?
+  deliveryAttempts Int                     @default(0)
+  deliveryError    String?
+  retryAt          DateTime?
+  recipients       NotificationRecipient[]
 
   @@index([targetUserId])
   @@index([targetRole])
   @@index([readAt])
   @@index([createdAt(sort: Desc)])
+  @@index([deliveredAt, retryAt])
+  @@index([category, status, dueAt])
+  @@index([assignedUserId])
+}
+
+model NotificationRecipient {
+  notificationId String
+  userId         String
+  notification   Notification @relation(fields: [notificationId], references: [id], onDelete: Cascade)
+  readAt         DateTime?
+  archivedAt     DateTime?
+  snoozedUntil   DateTime?
+  createdAt      DateTime     @default(now())
+
+  @@id([notificationId, userId])
+  @@index([userId, archivedAt, readAt])
+}
+
+model NotificationPreference {
+  userId      String   @id
+  muteUpdates Boolean  @default(false)
+  updatedAt   DateTime @updatedAt
 }
 
 model PasswordResetToken {
@@ -416,82 +666,361 @@ model PasswordResetToken {
 }
 
 model ProductCategory {
-  id          String   @id
-  name        String   @unique
-  code        String?
+  id          String    @id
+  name        String    @unique
+  code        String?   @unique
   description String?
-  status      String   @default("active")
-  sortOrder   Int      @default(0)
-  metadata    Json     @default("{}")
-  createdAt   DateTime @default(now())
+  status      String    @default("active")
+  sortOrder   Int       @default(0)
+  metadata    Json      @default("{}")
+  createdAt   DateTime  @default(now())
   updatedAt   DateTime
+  products    Product[] @relation("ProductCategoryMaster")
 }
 
 model ProductBrand {
-  id          String   @id
-  name        String   @unique
+  id          String    @id
+  name        String    @unique
   code        String?
   description String?
-  status      String   @default("active")
-  sortOrder   Int      @default(0)
-  metadata    Json     @default("{}")
-  createdAt   DateTime @default(now())
+  status      String    @default("active")
+  sortOrder   Int       @default(0)
+  metadata    Json      @default("{}")
+  createdAt   DateTime  @default(now())
   updatedAt   DateTime
+  products    Product[] @relation("ProductBrandMaster")
 }
 
 model ProductFinish {
-  id          String   @id
-  name        String   @unique
+  id          String    @id
+  name        String    @unique
   code        String?
   description String?
-  status      String   @default("active")
-  sortOrder   Int      @default(0)
-  metadata    Json     @default("{}")
-  createdAt   DateTime @default(now())
+  status      String    @default("active")
+  sortOrder   Int       @default(0)
+  metadata    Json      @default("{}")
+  createdAt   DateTime  @default(now())
   updatedAt   DateTime
+  products    Product[] @relation("ProductFinishMaster")
+}
+
+model ProductMaterial {
+  id          String    @id
+  name        String    @unique
+  code        String?
+  description String?
+  status      String    @default("active")
+  sortOrder   Int       @default(0)
+  metadata    Json      @default("{}")
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime
+  products    Product[] @relation("ProductMaterialMaster")
+
+  @@index([status])
+  @@index([sortOrder])
+}
+
+model UnitOfMeasure {
+  id           String   @id
+  code         String   @unique
+  name         String
+  dimension    String   @default("count")
+  decimalScale Int      @default(0)
+  status       String   @default("active")
+  sortOrder    Int      @default(0)
+  metadata     Json     @default("{}")
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime
+
+  @@index([dimension])
+  @@index([status])
+}
+
+model TaxCode {
+  id        String   @id
+  code      String   @unique
+  name      String
+  hsnCode   String?
+  rate      Float    @default(18)
+  status    String   @default("active")
+  sortOrder Int      @default(0)
+  metadata  Json     @default("{}")
+  createdAt DateTime @default(now())
+  updatedAt DateTime
+
+  @@index([hsnCode])
+  @@index([status])
 }
 
 model TileSize {
-  id          String   @id
-  name        String   @unique
-  code        String?
-  uom         String   @default("BOX")
-  pcsPerBox   Int      @default(0)
-  description String?
-  status      String   @default("active")
-  sortOrder   Int      @default(0)
-  metadata    Json     @default("{}")
-  createdAt   DateTime @default(now())
+  id               String    @id
+  name             String    @unique
+  code             String?   @unique
+  uom              String    @default("BOX")
+  pcsPerBox        Int       @default(0)
+  widthMm          Float?
+  heightMm         Float?
+  thicknessMm      Float?
+  areaPerPieceSqM  Float?
+  areaPerPieceSqFt Float?
+  areaPerBoxSqM    Float?
+  areaPerBoxSqFt   Float?
+  description      String?
+  status           String    @default("active")
+  sortOrder        Int       @default(0)
+  metadata         Json      @default("{}")
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime
+  products         Product[] @relation("ProductTileSizeMaster")
+
+  @@index([status, sortOrder])
+}
+
+model TileDesign {
+  id          String    @id
+  designCode  String    @unique
+  name        String
+  brand       String    @default("")
+  collection  String?
+  material    String?
+  surface     String?
+  style       String?
+  colour      String?
+  pattern     String?
+  usage       Json      @default("[]")
+  origin      String?
+  description String    @default("")
+  media       Json      @default("{}")
+  tags        Json      @default("[]")
+  status      String    @default("active")
+  metadata    Json      @default("{}")
+  createdAt   DateTime  @default(now())
   updatedAt   DateTime
+  variants    Product[] @relation("ProductTileDesignMaster")
+
+  @@index([name])
+  @@index([brand])
+  @@index([surface])
+  @@index([status, updatedAt(sort: Desc)])
 }
 
 model Product {
-  id           String            @id
-  sku          String            @unique
-  name         String
-  category     String
-  brand        String
-  finish       String
-  dimensions   String
-  unit         String
-  tags         Json
-  sellPrice    Float
-  floorPrice   Float
-  taxClass     String
-  status       String
-  media        Json
-  sourceRefs   Json
-  description  String
-  createdAt    DateTime          @default(now())
-  updatedAt    DateTime
-  balances     InventoryBalance?
-  reservations Reservation[]
+  id                   String                    @id
+  sku                  String                    @unique
+  name                 String
+  category             String
+  brand                String
+  finish               String
+  dimensions           String
+  unit                 String
+  tags                 Json
+  /// Obsolete compatibility columns. Active pricing must use the governed defaults below.
+  sellPrice            Float                     @default(0)
+  floorPrice           Float                     @default(0)
+  costPrice            Float                     @default(0)
+  mrp                  Float?
+  mrpRateBasis         String?
+  mrpVerifiedAt        DateTime?
+  mrpVerifiedById      String?
+  mrpSource            String?
+  defaultMrpInclusive  Decimal?                  @db.Decimal(18, 2)
+  defaultNrpInclusive  Decimal?                  @db.Decimal(18, 2)
+  floorPriceInclusive  Decimal?                  @db.Decimal(18, 2)
+  priceRateBasis       String?
+  priceUom             String?
+  pricingEffectiveFrom DateTime?
+  pricingVersion       String                    @default("unified_retail_v1")
+  taxClass             String
+  status               String
+  media                Json
+  sourceRefs           Json
+  description          String
+  internalCode         String?                   @unique
+  /// Random, non-sequential id for the public customer page /p/<token>. Assigned on first use.
+  publicToken          String?                   @unique
+  categoryId           String?
+  brandId              String?
+  finishId             String?
+  materialId           String?
+  tileSizeId           String?
+  tileDesignId         String?
+  baseUom              String                    @default("PC")
+  purchaseUom          String                    @default("PC")
+  salesUom             String                    @default("PC")
+  piecesPerPack        Int                       @default(1)
+  coveragePerPack      Float                     @default(0)
+  hsnCode              String?
+  trackLots            Boolean                   @default(true)
+  allowLoose           Boolean                   @default(false)
+  /// Weight of one selling unit in kg (a box, a piece, a sq ft). Null = not written, so it is estimated.
+  weightKg             Decimal?                  @db.Decimal(10, 3)
+  /// Stone only: granite, marble, quartz, kota, other. Such an item is stocked in hundredths of a sq ft (baseUom SQFT100).
+  stoneType            String?
+  thicknessMm          Float?
+  /// regular, or one_off: came in once and will not be restocked (no reorder, no alerts, no backorder; archived at zero).
+  lifecycle            String                    @default("regular")
+  categoryMaster       ProductCategory?          @relation("ProductCategoryMaster", fields: [categoryId], references: [id])
+  brandMaster          ProductBrand?             @relation("ProductBrandMaster", fields: [brandId], references: [id])
+  finishMaster         ProductFinish?            @relation("ProductFinishMaster", fields: [finishId], references: [id])
+  materialMaster       ProductMaterial?          @relation("ProductMaterialMaster", fields: [materialId], references: [id])
+  tileSizeMaster       TileSize?                 @relation("ProductTileSizeMaster", fields: [tileSizeId], references: [id])
+  tileDesignMaster     TileDesign?               @relation("ProductTileDesignMaster", fields: [tileDesignId], references: [id])
+  createdAt            DateTime                  @default(now())
+  updatedAt            DateTime
+  balances             InventoryBalance?
+  reservations         Reservation[]
+  aliases              ProductAlias[]
+  displaySamples       DisplaySample[]
+  inventoryLots        InventoryLot[]
+  lotLedgerEntries     InventoryLotLedgerEntry[]
+  openingStockLines    OpeningStockLine[]
+  transferLines        StockTransferLine[]
+  pickLines            PickLine[]
+  labelInstances       InternalLabelInstance[]
+  stockCountLines      StockCountLine[]
+  adjustmentApprovals  StockAdjustmentApproval[]
+  returnLines          ReturnLine[]
+  periodSnapshots      InventoryPeriodSnapshot[]
+  mrpHistory           ProductMrpHistory[]
+  publicStat           ProductPublicStat?
 
   @@index([brand])
   @@index([category])
   @@index([finish])
   @@index([status])
   @@index([name])
+  @@index([categoryId])
+  @@index([brandId])
+  @@index([finishId])
+  @@index([materialId])
+  @@index([tileSizeId])
+  @@index([tileDesignId, tileSizeId, status])
+  @@index([mrp])
+  @@index([mrpRateBasis])
+  @@index([defaultMrpInclusive])
+  @@index([status, defaultMrpInclusive])
+  @@index([defaultNrpInclusive])
+  @@index([priceRateBasis])
+  @@index([lifecycle, status])
+}
+
+/// Customer-facing reach of one product: public page views and showroom sticker scans.
+model ProductPublicStat {
+  product      Product   @relation(fields: [productId], references: [id], onDelete: Cascade)
+  productId    String    @id
+  views        Int       @default(0)
+  qrScans      Int       @default(0)
+  lastViewedAt DateTime?
+  updatedAt    DateTime  @default(now())
+}
+
+/// A no-login link to a hand-picked set of products, sent to a customer by staff.
+model CatalogueShare {
+  id           String    @id
+  token        String    @unique
+  title        String
+  note         String    @default("")
+  productIds   Json      @default("[]")
+  createdBy    String
+  expiresAt    DateTime
+  revokedAt    DateTime?
+  viewCount    Int       @default(0)
+  lastViewedAt DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime
+
+  @@index([createdBy, createdAt(sort: Desc)])
+  @@index([expiresAt])
+}
+
+/// Append-only MRP history for one permanent Product Master SKU.
+/// Other commercial/default-price edits remain available through AuditEvent;
+/// this table is deliberately limited to MRP so the statutory price trail is
+/// easy to read and cannot be confused with NRP, floor policy, or lot cost.
+model ProductMrpHistory {
+  id                   String    @id
+  product              Product   @relation(fields: [productId], references: [id], onDelete: Restrict)
+  productId            String
+  previousMrpInclusive Decimal?  @db.Decimal(18, 2)
+  newMrpInclusive      Decimal   @db.Decimal(18, 2)
+  priceRateBasis       String
+  priceUom             String
+  source               String?
+  reason               String
+  changedById          String
+  effectiveFrom        DateTime?
+  metadata             Json      @default("{}")
+  createdAt            DateTime  @default(now())
+
+  @@index([productId, createdAt(sort: Desc)], map: "ProductMrpHistory_product_created_idx")
+  @@index([changedById, createdAt(sort: Desc)], map: "ProductMrpHistory_actor_created_idx")
+  @@index([createdAt(sort: Desc)], map: "ProductMrpHistory_created_idx")
+}
+
+model ProductAlias {
+  id              String   @id
+  product         Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+  productId       String
+  type            String
+  value           String
+  normalizedValue String
+  status          String   @default("active")
+  isPrimary       Boolean  @default(false)
+  metadata        Json     @default("{}")
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime
+
+  @@unique([type, normalizedValue])
+  @@index([productId, status])
+  @@index([normalizedValue])
+}
+
+model DisplaySample {
+  id               String                  @id
+  sampleNumber     String                  @unique
+  product          Product                 @relation(fields: [productId], references: [id])
+  productId        String
+  internalCode     String                  @unique
+  locationId       String?
+  displayZone      String?
+  displayPosition  String?
+  imageUrl         String?
+  sourceLotId      String?
+  issuedQuantity   Int                     @default(0)
+  condition        String                  @default("good")
+  lastInspectedAt  DateTime?
+  nextInspectionAt DateTime?
+  removalReason    String?
+  status           String                  @default("active")
+  sellable         Boolean                 @default(false)
+  installedAt      DateTime?
+  removedAt        DateTime?
+  metadata         Json                    @default("{}")
+  createdAt        DateTime                @default(now())
+  updatedAt        DateTime
+  labelInstances   InternalLabelInstance[]
+
+  @@index([productId])
+  @@index([locationId])
+  @@index([status])
+  @@index([sourceLotId])
+  @@index([nextInspectionAt])
+}
+
+model DisplaySampleEvent {
+  id              String   @id
+  displaySampleId String
+  action          String
+  fromStatus      String?
+  toStatus        String?
+  quantity        Int      @default(0)
+  reason          String
+  createdBy       String
+  metadata        Json     @default("{}")
+  createdAt       DateTime @default(now())
+
+  @@index([displaySampleId, createdAt(sort: Desc)])
+  @@index([action, createdAt(sort: Desc)])
 }
 
 model Quote {
@@ -503,11 +1032,27 @@ model Quote {
   customerId          String
   owner               User              @relation(fields: [ownerId], references: [id])
   ownerId             String
+  /// Consulting architect on this quote (optional; one customer can use many architects).
+  architect           Architect?        @relation(fields: [architectId], references: [id])
+  architectId         String?
+  /// Denormalized snapshot for PDF / history if the master row is later renamed.
+  architectName       String?
   title               String
   status              String
   approvalStatus      String
   discountPercent     Float
+  commercialTotal     Decimal           @default(0) @db.Decimal(18, 2)
+  /// Freight, loading and unloading the customer pays: [{ kind, label, amount }], GST already in. Included in commercialTotal.
+  charges             Json              @default("[]")
+  chargesTotal        Decimal           @default(0) @db.Decimal(18, 2)
+  quoteDiscountMode   String            @default("PERCENT")
+  quoteDiscountValue  Decimal           @default(0) @db.Decimal(18, 2)
+  pricingVersion      String            @default("unified_retail_v1")
+  pricingStatus       String            @default("incomplete")
   displayMode         String            @default("priced")
+  /// Customer-facing quotation family. Tile quotes accept Tiles + Chemicals;
+  /// CP/Sanitary quotes accept every other governed product category.
+  quoteType           String            @default("cp_sanitary")
   projectName         String
   createdAt           DateTime          @default(now())
   validUntil          DateTime
@@ -518,6 +1063,8 @@ model Quote {
   lines               Json
   versions            Json
   quoteMeta           Json              @default("{}")
+  /// Who the quote is made out to when it is not the customer's own name: { profileId, name, gstin, address, city, state, stateCode }. Null = the customer.
+  billTo              Json?
   approval            Json?
   intentId            String?
   supersedesQuoteId   String?
@@ -526,139 +1073,283 @@ model Quote {
   updatedAt           DateTime
   activities          Activity[]
   reservations        Reservation[]
-  dispatchJobs        DispatchJob?
+  dispatchJobs        DispatchJob[]
   dispatchChallan     DispatchChallan[]
+  shares              QuoteShare[]
 
   @@index([leadId])
   @@index([customerId])
   @@index([ownerId])
+  @@index([ownerId, createdAt(sort: Desc)])
+  @@index([ownerId, status, createdAt(sort: Desc)])
+  @@index([architectId])
+  @@index([architectName])
   @@index([status])
+  @@index([status, createdAt(sort: Desc)])
+  @@index([commercialTotal])
+  @@index([status, commercialTotal(sort: Desc)])
+  @@index([quoteType, createdAt(sort: Desc)])
+  @@index([quoteType, status, createdAt(sort: Desc)])
   @@index([approvalStatus])
   @@index([validUntil])
   @@index([intentId])
   @@index([supersedesQuoteId])
   @@index([supersededByQuoteId])
   @@index([createdAt(sort: Desc)])
+  @@index([updatedAt(sort: Desc)])
+}
+
+model QuoteShare {
+  id            String    @id
+  token         String    @unique
+  quote         Quote     @relation(fields: [quoteId], references: [id], onDelete: Cascade)
+  quoteId       String
+  createdBy     String
+  allowDownload Boolean   @default(true)
+  expiresAt     DateTime
+  revokedAt     DateTime?
+  viewCount     Int       @default(0)
+  lastViewedAt  DateTime?
+  createdAt     DateTime  @default(now())
+
+  @@index([quoteId, createdAt(sort: Desc)])
+  @@index([expiresAt])
+  @@index([revokedAt])
 }
 
 model Reservation {
-  id        String   @id
-  quote     Quote    @relation(fields: [quoteId], references: [id])
-  quoteId   String
-  product   Product  @relation(fields: [productId], references: [id])
-  productId String
-  quantity  Int
-  status    String
-  createdAt DateTime @default(now())
-  updatedAt DateTime
+  id               String           @id
+  quote            Quote?           @relation(fields: [quoteId], references: [id])
+  quoteId          String?
+  salesOrderId     String?
+  salesOrderLineId String?
+  product          Product          @relation(fields: [productId], references: [id])
+  productId        String
+  locationId       String?
+  quantity         Int
+  status           String
+  /// A waiting quantity owed back to this order because its held stock was moved to another order. Filled first.
+  owed             Boolean          @default(false)
+  /// Trace of splits and moves: { splitFrom, movedFrom, movedTo, reason, ... }.
+  metadata         Json             @default("{}")
+  createdAt        DateTime         @default(now())
+  updatedAt        DateTime
+  lotAllocations   LotReservation[]
 
   @@index([quoteId, status])
+  @@index([salesOrderId, status])
+  @@index([salesOrderLineId])
   @@index([productId, status])
+  @@index([locationId, status])
   @@index([status])
   @@index([createdAt(sort: Desc)])
 }
 
 model Session {
-  id        String   @id
-  token     String   @unique
-  userId    String
-  expiresAt DateTime
-  createdAt DateTime @default(now())
+  id             String   @id
+  token          String   @unique
+  userId         String
+  expiresAt      DateTime
+  lastActivityAt DateTime @default(now())
+  createdAt      DateTime @default(now())
 
   @@index([userId])
   @@index([expiresAt])
 }
 
 model SalesOrder {
-  id            String   @id
-  orderNumber   String   @unique
-  quoteId       String   @unique
-  leadId        String
-  customerId    String
-  ownerId       String
-  status        String
-  paymentMode   String
-  paymentStatus String
-  advanceAmount Float
-  totalAmount   Float
-  lines         Json
-  notes         String
-  documents     Json     @default("{}")
-  createdAt     DateTime @default(now())
-  updatedAt     DateTime
+  id                 String           @id
+  orderNumber        String           @unique
+  quoteId            String?
+  idempotencyKey     String?          @unique
+  leadId             String
+  customerId         String
+  ownerId            String
+  status             String
+  paymentMode        String
+  paymentStatus      String
+  paymentTerms       String           @default("")
+  promisedDate       DateTime?
+  advanceAmount      Decimal          @db.Decimal(18, 2)
+  totalAmount        Decimal          @db.Decimal(18, 2)
+  /// Freight, loading and unloading the customer pays: [{ kind, label, amount }], GST already in. Included in totalAmount.
+  charges            Json             @default("[]")
+  chargesTotal       Decimal          @default(0) @db.Decimal(18, 2)
+  quoteDiscountMode  String           @default("PERCENT")
+  quoteDiscountValue Decimal          @default(0) @db.Decimal(18, 2)
+  pricingVersion     String           @default("unified_retail_v1")
+  lines              Json
+  notes              String
+  documents          Json             @default("{}")
+  /// Copy of the bill-to party, taken from the quote or chosen on a direct order. Null = the customer.
+  billTo             Json?
+  /// Deliver everything in one go: part challans are refused unless an owner overrides.
+  deliverComplete    Boolean          @default(false)
+  /// 'order', or 'counter' for a sale paid and taken at the counter.
+  channel            String           @default("order")
+  createdAt          DateTime         @default(now())
+  updatedAt          DateTime
+  customer           Customer         @relation(fields: [customerId], references: [id])
+  owner              User             @relation(fields: [ownerId], references: [id])
+  lineItems          SalesOrderLine[]
 
+  dispatchJob      DispatchJob?      @relation("SalesOrderDispatchJob")
+  dispatchChallans DispatchChallan[] @relation("SalesOrderChallans")
+  pickLists        PickList[]
+
+  @@index([quoteId])
   @@index([leadId])
   @@index([customerId])
   @@index([ownerId])
   @@index([paymentMode])
+  @@index([promisedDate, status])
   @@index([createdAt(sort: Desc)])
+  @@index([status])
+  @@index([ownerId, createdAt(sort: Desc)])
+  @@index([paymentStatus])
 }
 
 model QuoteLine {
-  id            String   @id
-  quoteId       String
-  lineKey       String
-  lineNo        Int
-  productId     String?
-  sku           String
-  name          String
-  category      String
-  brand         String
-  finish        String?
-  area          String?
-  unit          String   @default("PC")
-  quantity      Int
-  unitPrice     Float    @default(0)
-  lineTotal     Float    @default(0)
-  status        String   @default("quoted")
-  isTileSpecial Boolean  @default(false)
-  metadata      Json     @default("{}")
-  createdAt     DateTime @default(now())
-  updatedAt     DateTime
+  id                              String    @id
+  quoteId                         String
+  lineKey                         String
+  lineNo                          Int
+  productId                       String?
+  sku                             String
+  name                            String
+  category                        String
+  brand                           String
+  finish                          String?
+  area                            String?
+  unit                            String    @default("PC")
+  quantity                        Float
+  orderedQuantity                 Float     @default(0)
+  cancelledQuantity               Float     @default(0)
+  closedQuantity                  Float     @default(0)
+  listPrice                       Float     @default(0)
+  mrp                             Float?
+  mrpRateBasis                    String?
+  mrpSource                       String?   @default("quote_entry")
+  mrpConfirmedAt                  DateTime?
+  mrpConfirmedById                String?
+  unitPrice                       Float     @default(0)
+  discountPercent                 Float     @default(0)
+  taxRate                         Float     @default(18)
+  taxableValue                    Float     @default(0)
+  taxAmount                       Float     @default(0)
+  grossLineTotal                  Float     @default(0)
+  lineTotal                       Float     @default(0)
+  pricingVersion                  String    @default("unified_retail_v1")
+  priceRateBasis                  String?
+  mrpInclusive                    Decimal?  @db.Decimal(18, 2)
+  nrpMode                         String?
+  nrpInput                        Decimal?  @db.Decimal(18, 6)
+  nrpInclusive                    Decimal?  @db.Decimal(18, 2)
+  nrpExclusive                    Decimal?  @db.Decimal(18, 2)
+  specialMode                     String    @default("NONE")
+  specialInput                    Decimal?  @db.Decimal(18, 6)
+  specialRateInclusive            Decimal?  @db.Decimal(18, 2)
+  specialRateExclusive            Decimal?  @db.Decimal(18, 2)
+  quoteDiscountMode               String    @default("PERCENT")
+  quoteDiscountValue              Decimal   @default(0) @db.Decimal(18, 2)
+  quoteDiscountAllocatedInclusive Decimal   @default(0) @db.Decimal(18, 2)
+  taxableValueInclusive           Decimal?  @db.Decimal(18, 2)
+  taxAmountInclusive              Decimal?  @db.Decimal(18, 2)
+  grossLineTotalInclusive         Decimal?  @db.Decimal(18, 2)
+  costSnapshot                    Float?
+  costSnapshotSource              String?
+  costSnapshotAt                  DateTime?
+  status                          String    @default("quoted")
+  isTileSpecial                   Boolean   @default(false)
+  metadata                        Json      @default("{}")
+  createdAt                       DateTime  @default(now())
+  updatedAt                       DateTime
 
   @@unique([quoteId, lineKey])
   @@index([quoteId])
   @@index([productId])
   @@index([status])
+  @@index([status, createdAt(sort: Desc), id])
+  @@index([mrp])
+  @@index([mrpConfirmedById])
   @@index([createdAt(sort: Desc)])
 }
 
 model SalesOrderLine {
-  id                  String   @id
-  salesOrderId        String
-  quoteId             String
-  quoteLineId         String?
-  lineKey             String
-  lineNo              Int
-  productId           String?
-  sku                 String
-  name                String
-  category            String
-  brand               String
-  finish              String?
-  area                String?
-  unit                String   @default("PC")
-  orderedQuantity     Int
-  reservedQuantity    Int      @default(0)
-  backorderedQuantity Int      @default(0)
-  allocatedQuantity   Int      @default(0)
-  dispatchedQuantity  Int      @default(0)
-  deliveredQuantity   Int      @default(0)
-  returnedQuantity    Int      @default(0)
-  unitPrice           Float    @default(0)
-  lineTotal           Float    @default(0)
-  status              String   @default("open")
-  isTileSpecial       Boolean  @default(false)
-  metadata            Json     @default("{}")
-  createdAt           DateTime @default(now())
-  updatedAt           DateTime
+  id                              String           @id
+  salesOrderId                    String
+  quoteId                         String?
+  quoteLineId                     String?
+  lineKey                         String
+  lineNo                          Int
+  productId                       String?
+  sku                             String
+  name                            String
+  category                        String
+  brand                           String
+  finish                          String?
+  area                            String?
+  unit                            String           @default("PC")
+  orderedQuantity                 Float
+  reservedQuantity                Float            @default(0)
+  backorderedQuantity             Float            @default(0)
+  allocatedQuantity               Float            @default(0)
+  dispatchedQuantity              Float            @default(0)
+  deliveredQuantity               Float            @default(0)
+  returnedQuantity                Float            @default(0)
+  listPrice                       Float            @default(0)
+  mrp                             Float?
+  mrpRateBasis                    String?
+  mrpSource                       String?          @default("quote_entry")
+  mrpConfirmedAt                  DateTime?
+  mrpConfirmedById                String?
+  unitPrice                       Float            @default(0)
+  discountPercent                 Float            @default(0)
+  taxRate                         Float            @default(18)
+  taxableValue                    Float            @default(0)
+  taxAmount                       Float            @default(0)
+  grossLineTotal                  Float            @default(0)
+  lineTotal                       Float            @default(0)
+  pricingVersion                  String           @default("unified_retail_v1")
+  priceRateBasis                  String?
+  mrpInclusive                    Decimal?         @db.Decimal(18, 2)
+  nrpMode                         String?
+  nrpInput                        Decimal?         @db.Decimal(18, 6)
+  nrpInclusive                    Decimal?         @db.Decimal(18, 2)
+  nrpExclusive                    Decimal?         @db.Decimal(18, 2)
+  specialMode                     String           @default("NONE")
+  specialInput                    Decimal?         @db.Decimal(18, 6)
+  specialRateInclusive            Decimal?         @db.Decimal(18, 2)
+  specialRateExclusive            Decimal?         @db.Decimal(18, 2)
+  quoteDiscountMode               String           @default("PERCENT")
+  quoteDiscountValue              Decimal          @default(0) @db.Decimal(18, 2)
+  quoteDiscountAllocatedInclusive Decimal          @default(0) @db.Decimal(18, 2)
+  taxableValueInclusive           Decimal?         @db.Decimal(18, 2)
+  taxAmountInclusive              Decimal?         @db.Decimal(18, 2)
+  grossLineTotalInclusive         Decimal?         @db.Decimal(18, 2)
+  costSnapshot                    Float?
+  costSnapshotSource              String?
+  costSnapshotAt                  DateTime?
+  status                          String           @default("open")
+  isTileSpecial                   Boolean          @default(false)
+  metadata                        Json             @default("{}")
+  createdAt                       DateTime         @default(now())
+  updatedAt                       DateTime
+  order                           SalesOrder       @relation(fields: [salesOrderId], references: [id], onDelete: Cascade)
+  lotReservations                 LotReservation[]
+  pickLines                       PickLine[]
+  returnLines                     ReturnLine[]
 
   @@unique([salesOrderId, lineKey])
   @@index([salesOrderId])
   @@index([quoteId])
   @@index([productId])
   @@index([status])
+  @@index([mrp])
   @@index([createdAt(sort: Desc)])
+  @@index([quoteLineId])
+  @@index([brand])
+  @@index([category])
 }
 
 model DocumentJob {
@@ -685,6 +1376,49 @@ model DocumentJob {
   @@index([createdAt(sort: Desc)])
 }
 
+model VaultAsset {
+  id           String       @id
+  title        String
+  description  String       @default("")
+  category     String       @default("General")
+  originalName String
+  storageKey   String       @unique
+  contentType  String
+  extension    String
+  sizeBytes    Int
+  checksum     String
+  mediaKind    String
+  status       String       @default("active")
+  uploadedBy   String
+  archivedAt   DateTime?
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime
+  shares       VaultShare[]
+
+  @@index([status, createdAt(sort: Desc)])
+  @@index([category, status])
+  @@index([mediaKind, status])
+  @@index([uploadedBy])
+}
+
+model VaultShare {
+  id            String     @id
+  token         String     @unique
+  assetId       String
+  asset         VaultAsset @relation(fields: [assetId], references: [id], onDelete: Cascade)
+  createdBy     String
+  allowDownload Boolean    @default(true)
+  expiresAt     DateTime?
+  revokedAt     DateTime?
+  viewCount     Int        @default(0)
+  lastViewedAt  DateTime?
+  createdAt     DateTime   @default(now())
+
+  @@index([assetId, revokedAt])
+  @@index([expiresAt])
+  @@index([createdBy])
+}
+
 model PaymentReceipt {
   id            String    @id
   receiptNumber String    @unique
@@ -709,6 +1443,193 @@ model PaymentReceipt {
   @@index([receivedAt(sort: Desc)])
 }
 
+// Receivables is deliberately separate from the legacy order-time receipt
+// record above. An order is a commercial commitment; an invoice represents
+// dispatchable value, a payment represents money received, and allocations
+// show exactly how money/credits were applied to invoices.
+model CustomerCreditProfile {
+  id                  String   @id
+  customerId          String   @unique
+  creditLimit         Float    @default(0)
+  defaultPaymentTerms String   @default("")
+  creditHold          Boolean  @default(false)
+  holdReason          String   @default("")
+  collectionOwnerId   String?
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime
+
+  @@index([creditHold])
+  @@index([collectionOwnerId])
+}
+
+model SalesInvoice {
+  id             String               @id
+  invoiceNumber  String               @unique
+  idempotencyKey String?              @unique
+  salesOrderId   String
+  quoteId        String?
+  customerId     String
+  status         String               @default("posted")
+  issueDate      DateTime             @default(now())
+  dueDate        DateTime?
+  taxableValue   Decimal              @default(0) @db.Decimal(18, 2)
+  taxAmount      Decimal              @default(0) @db.Decimal(18, 2)
+  totalAmount    Decimal              @default(0) @db.Decimal(18, 2)
+  openAmount     Decimal              @default(0) @db.Decimal(18, 2)
+  paymentTerms   String               @default("")
+  notes          String               @default("")
+  createdBy      String
+  postedAt       DateTime?
+  voidedAt       DateTime?
+  voidedBy       String?
+  createdAt      DateTime             @default(now())
+  updatedAt      DateTime
+  metadata       Json                 @default("{}")
+  /// Frozen bill-to party at posting. The invoice prints and taxes from this, never from the live customer.
+  billTo         Json?
+  lines          SalesInvoiceLine[]
+  allocations    CustomerAllocation[]
+
+  @@index([salesOrderId])
+  @@index([customerId, status])
+  @@index([dueDate])
+  @@index([issueDate(sort: Desc)])
+  @@index([quoteId])
+  @@index([createdAt(sort: Desc)])
+}
+
+model SalesInvoiceLine {
+  id                              String       @id
+  salesInvoice                    SalesInvoice @relation(fields: [salesInvoiceId], references: [id], onDelete: Cascade)
+  salesInvoiceId                  String
+  dispatchLineId                  String       @unique
+  salesOrderLineId                String?
+  productId                       String?
+  sku                             String
+  name                            String
+  brand                           String       @default("")
+  finish                          String?
+  unit                            String       @default("PC")
+  quantity                        Float
+  unitPrice                       Decimal      @default(0) @db.Decimal(18, 2)
+  taxRate                         Decimal      @default(0) @db.Decimal(8, 4)
+  taxableValue                    Decimal      @default(0) @db.Decimal(18, 2)
+  taxAmount                       Decimal      @default(0) @db.Decimal(18, 2)
+  grossLineTotal                  Decimal      @default(0) @db.Decimal(18, 2)
+  costSnapshot                    Decimal?     @db.Decimal(18, 6)
+  pricingVersion                  String       @default("unified_retail_v1")
+  priceRateBasis                  String?
+  mrpInclusive                    Decimal?     @db.Decimal(18, 2)
+  nrpMode                         String?
+  nrpInput                        Decimal?     @db.Decimal(18, 6)
+  nrpInclusive                    Decimal?     @db.Decimal(18, 2)
+  specialMode                     String       @default("NONE")
+  specialInput                    Decimal?     @db.Decimal(18, 6)
+  specialRateInclusive            Decimal?     @db.Decimal(18, 2)
+  quoteDiscountAllocatedInclusive Decimal      @default(0) @db.Decimal(18, 2)
+  costSnapshotSource              String?
+  costSnapshotAt                  DateTime?
+  createdAt                       DateTime     @default(now())
+  metadata                        Json         @default("{}")
+
+  @@index([salesInvoiceId])
+  @@index([salesOrderLineId])
+  @@index([productId])
+}
+
+model CustomerPayment {
+  id              String    @id
+  receiptNumber   String    @unique
+  idempotencyKey  String?   @unique
+  legacyReceiptId String?   @unique
+  customerId      String
+  salesOrderId    String?
+  paymentMode     String
+  moneyAccount    String    @default("undeposited")
+  amount          Float
+  unappliedAmount Float     @default(0)
+  status          String    @default("posted")
+  receivedAt      DateTime  @default(now())
+  valueDate       DateTime?
+  reference       String?
+  notes           String    @default("")
+  attachmentUrls  Json      @default("[]")
+  createdBy       String
+  postedAt        DateTime?
+  voidedAt        DateTime?
+  voidedBy        String?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime
+  metadata        Json      @default("{}")
+
+  @@index([customerId, status])
+  @@index([salesOrderId])
+  @@index([paymentMode])
+  @@index([receivedAt(sort: Desc)])
+  @@index([createdAt(sort: Desc)])
+}
+
+model CustomerAllocation {
+  id             String       @id
+  customerId     String
+  salesInvoice   SalesInvoice @relation(fields: [salesInvoiceId], references: [id], onDelete: Cascade)
+  salesInvoiceId String
+  sourceType     String
+  sourceId       String
+  amount         Float
+  status         String       @default("posted")
+  createdBy      String
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime
+  metadata       Json         @default("{}")
+
+  @@unique([sourceType, sourceId, salesInvoiceId])
+  @@index([customerId, status])
+  @@index([salesInvoiceId, status])
+  @@index([sourceType, sourceId, status])
+}
+
+model CustomerLedgerEntry {
+  id          String   @id
+  entryNumber String   @unique
+  customerId  String
+  sourceType  String
+  sourceId    String
+  sourceKey   String   @unique
+  effectiveAt DateTime @default(now())
+  debit       Float    @default(0)
+  credit      Float    @default(0)
+  narration   String   @default("")
+  createdBy   String
+  createdAt   DateTime @default(now())
+  metadata    Json     @default("{}")
+
+  @@index([customerId, effectiveAt(sort: Desc)])
+  @@index([sourceType, sourceId])
+}
+
+model CollectionTask {
+  id             String    @id
+  customerId     String
+  salesInvoiceId String?
+  ownerId        String?
+  status         String    @default("open")
+  priority       String    @default("normal")
+  dueAt          DateTime?
+  completedAt    DateTime?
+  note           String    @default("")
+  outcome        String    @default("")
+  createdBy      String
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime
+  metadata       Json      @default("{}")
+
+  @@index([customerId, status])
+  @@index([salesInvoiceId])
+  @@index([ownerId, status])
+  @@index([dueAt])
+}
+
 model SequenceCounter {
   scope     String   @id
   value     Int      @default(0)
@@ -716,16 +1637,29 @@ model SequenceCounter {
 }
 
 model StockLocation {
-  id        String   @id
-  code      String   @unique
-  name      String
-  type      String   @default("showroom")
-  status    String   @default("active")
-  address   String?
-  sortOrder Int      @default(0)
-  metadata  Json     @default("{}")
-  createdAt DateTime @default(now())
-  updatedAt DateTime
+  id                   String                    @id
+  code                 String                    @unique
+  name                 String
+  type                 String                    @default("showroom")
+  status               String                    @default("active")
+  address              String?
+  sortOrder            Int                       @default(0)
+  metadata             Json                      @default("{}")
+  createdAt            DateTime                  @default(now())
+  updatedAt            DateTime
+  lotBalances          InventoryLotBalance[]
+  lotLedgerEntries     InventoryLotLedgerEntry[]
+  openingStockSessions OpeningStockSession[]
+  countLines           StockCountLine[]
+  transferSources      StockTransfer[]           @relation("StockTransferSource")
+  transferDestinations StockTransfer[]           @relation("StockTransferDestination")
+  pickLists            PickList[]
+  pickLines            PickLine[]
+  lotReservations      LotReservation[]
+  countSessions        StockCountSession[]
+  adjustmentApprovals  StockAdjustmentApproval[]
+  dispatchLines        DispatchLine[]
+  periodSnapshots      InventoryPeriodSnapshot[]
 
   @@index([status])
   @@index([type])
@@ -750,6 +1684,8 @@ model StockLedgerEntry {
   id               String   @id
   productId        String?
   locationId       String?
+  lotId            String?
+  idempotencyKey   String?  @unique
   type             String
   quantity         Int
   direction        String
@@ -764,68 +1700,568 @@ model StockLedgerEntry {
 
   @@index([productId])
   @@index([locationId])
+  @@index([lotId])
   @@index([type])
   @@index([referenceType, referenceId])
   @@index([createdAt(sort: Desc)])
 }
 
+model InventoryLot {
+  id                  String                    @id
+  lotNumber           String                    @unique
+  product             Product                   @relation(fields: [productId], references: [id])
+  productId           String
+  sourceType          String
+  sourceId            String
+  sourceLineId        String?
+  supplierBatch       String?
+  /// Shade written on the box. Null = nobody has written it yet.
+  shade               String?
+  /// Staff looked and the box carries no shade.
+  shadeNotMarked      Boolean                   @default(false)
+  qualityStatus       String                    @default("available")
+  receivedAt          DateTime
+  manufacturedAt      DateTime?
+  expiryAt            DateTime?
+  unitCost            Decimal                   @default(0) @db.Decimal(18, 6)
+  /// Incoming freight per base unit, beside the buying cost. Used for margin, never for stock value.
+  freightUnitCost     Decimal                   @default(0) @db.Decimal(18, 6)
+  /// Stone: the slabs of this lot as received, [{ lengthFt, widthFt, sqft }].
+  slabs               Json?
+  costStatus          String                    @default("complete")
+  status              String                    @default("active")
+  attributes          Json                      @default("{}")
+  metadata            Json                      @default("{}")
+  createdBy           String
+  createdAt           DateTime                  @default(now())
+  updatedAt           DateTime
+  balances            InventoryLotBalance[]
+  ledgerEntries       InventoryLotLedgerEntry[]
+  reservations        LotReservation[]
+  openingLines        OpeningStockLine[]
+  transferLines       StockTransferLine[]
+  countLines          StockCountLine[]
+  pickLines           PickLine[]
+  labelInstances      InternalLabelInstance[]
+  returnLines         ReturnLine[]
+  adjustmentApprovals StockAdjustmentApproval[]
+  dispatchLines       DispatchLine[]
+  periodSnapshots     InventoryPeriodSnapshot[]
+  goodsReceiptLines   GoodsReceiptLine[]
+
+  @@unique([sourceType, sourceId, sourceLineId])
+  @@index([productId, status])
+  @@index([productId, receivedAt, id])
+  @@index([supplierBatch])
+  @@index([receivedAt(sort: Desc)])
+  @@index([qualityStatus])
+  @@index([sourceId])
+  @@index([productId, shade])
+}
+
+model InventoryLotBalance {
+  id         String        @id
+  lot        InventoryLot  @relation(fields: [lotId], references: [id], onDelete: Cascade)
+  lotId      String
+  location   StockLocation @relation(fields: [locationId], references: [id])
+  locationId String
+  onHand     Int           @default(0)
+  reserved   Int           @default(0)
+  damaged    Int           @default(0)
+  hold       Int           @default(0)
+  available  Int           @default(0)
+  updatedAt  DateTime
+
+  @@unique([lotId, locationId])
+  @@index([locationId, available])
+  @@index([lotId])
+}
+
+model InventoryLotLedgerEntry {
+  id               String        @id
+  idempotencyKey   String        @unique
+  product          Product       @relation(fields: [productId], references: [id])
+  productId        String
+  lot              InventoryLot  @relation(fields: [lotId], references: [id])
+  lotId            String
+  location         StockLocation @relation(fields: [locationId], references: [id])
+  locationId       String
+  type             String
+  direction        String
+  quantity         Int
+  onHandDelta      Int           @default(0)
+  reservedDelta    Int           @default(0)
+  damagedDelta     Int           @default(0)
+  holdDelta        Int           @default(0)
+  balanceAfter     Json
+  referenceType    String
+  referenceId      String
+  sourceDocumentNo String?
+  unitCost         Decimal       @default(0) @db.Decimal(18, 6)
+  reason           String
+  createdBy        String
+  metadata         Json          @default("{}")
+  /// Business date of the movement when the posting carries one (stock count, opening stock); null = createdAt.
+  effectiveAt      DateTime?
+  createdAt        DateTime      @default(now())
+
+  @@index([productId, createdAt(sort: Desc)])
+  @@index([lotId, createdAt(sort: Desc)])
+  @@index([locationId, createdAt(sort: Desc)])
+  @@index([referenceType, referenceId])
+  @@index([type])
+}
+
+model OpeningStockSession {
+  id            String             @id
+  sessionNumber String             @unique
+  status        String             @default("draft")
+  location      StockLocation      @relation(fields: [locationId], references: [id])
+  locationId    String
+  effectiveAt   DateTime
+  fiscalYear    String
+  valuationMode String             @default("unit_cost")
+  notes         String             @default("")
+  createdBy     String
+  submittedBy   String?
+  approvedBy    String?
+  submittedAt   DateTime?
+  approvedAt    DateTime?
+  postedAt      DateTime?
+  metadata      Json               @default("{}")
+  createdAt     DateTime           @default(now())
+  updatedAt     DateTime
+  lines         OpeningStockLine[]
+
+  @@index([locationId])
+  @@index([status])
+  @@index([effectiveAt(sort: Desc)])
+  @@index([fiscalYear])
+}
+
+model OpeningStockLine {
+  id                    String              @id
+  openingStockSession   OpeningStockSession @relation(fields: [openingStockSessionId], references: [id], onDelete: Cascade)
+  openingStockSessionId String
+  product               Product             @relation(fields: [productId], references: [id])
+  productId             String
+  lot                   InventoryLot?       @relation(fields: [lotId], references: [id])
+  lotId                 String?
+  lotCode               String?
+  quantity              Int
+  unitCost              Decimal             @default(0) @db.Decimal(18, 6)
+  costStatus            String              @default("incomplete")
+  supplierBatch         String?
+  qualityStatus         String              @default("available")
+  rackBin               String?
+  status                String              @default("counted")
+  metadata              Json                @default("{}")
+  createdAt             DateTime            @default(now())
+  updatedAt             DateTime
+
+  @@index([openingStockSessionId])
+  @@index([productId])
+  @@index([lotId])
+  @@index([status])
+}
+
+model StockTransfer {
+  id                    String              @id
+  transferNumber        String              @unique
+  status                String              @default("draft")
+  sourceLocation        StockLocation       @relation("StockTransferSource", fields: [sourceLocationId], references: [id])
+  sourceLocationId      String
+  destinationLocation   StockLocation       @relation("StockTransferDestination", fields: [destinationLocationId], references: [id])
+  destinationLocationId String
+  requestedBy           String
+  approvedBy            String?
+  dispatchedBy          String?
+  receivedBy            String?
+  requestedAt           DateTime            @default(now())
+  approvedAt            DateTime?
+  dispatchedAt          DateTime?
+  receivedAt            DateTime?
+  notes                 String              @default("")
+  metadata              Json                @default("{}")
+  createdAt             DateTime            @default(now())
+  updatedAt             DateTime
+  lines                 StockTransferLine[]
+
+  @@index([sourceLocationId, status])
+  @@index([destinationLocationId, status])
+  @@index([requestedAt(sort: Desc)])
+}
+
+model StockTransferLine {
+  id                 String        @id
+  stockTransfer      StockTransfer @relation(fields: [stockTransferId], references: [id], onDelete: Cascade)
+  stockTransferId    String
+  product            Product       @relation(fields: [productId], references: [id])
+  productId          String
+  lot                InventoryLot  @relation(fields: [lotId], references: [id])
+  lotId              String
+  requestedQuantity  Int
+  dispatchedQuantity Int           @default(0)
+  receivedQuantity   Int           @default(0)
+  damagedQuantity    Int           @default(0)
+  status             String        @default("requested")
+  metadata           Json          @default("{}")
+  createdAt          DateTime      @default(now())
+  updatedAt          DateTime
+
+  @@unique([stockTransferId, lotId])
+  @@index([productId])
+  @@index([lotId])
+  @@index([status])
+}
+
+model LotReservation {
+  id               String         @id
+  reservation      Reservation    @relation(fields: [reservationId], references: [id], onDelete: Cascade)
+  reservationId    String
+  salesOrderLine   SalesOrderLine @relation(fields: [salesOrderLineId], references: [id])
+  salesOrderLineId String
+  lot              InventoryLot   @relation(fields: [lotId], references: [id])
+  lotId            String
+  location         StockLocation  @relation(fields: [locationId], references: [id])
+  locationId       String
+  quantity         Int
+  status           String         @default("reserved")
+  reservedAt       DateTime       @default(now())
+  releasedAt       DateTime?
+  metadata         Json           @default("{}")
+  updatedAt        DateTime
+
+  @@unique([reservationId, lotId, locationId])
+  @@index([salesOrderLineId, status])
+  @@index([lotId, locationId, status])
+  @@index([locationId])
+}
+
+model PickList {
+  id           String        @id
+  pickNumber   String        @unique
+  salesOrder   SalesOrder    @relation(fields: [salesOrderId], references: [id])
+  salesOrderId String
+  location     StockLocation @relation(fields: [locationId], references: [id])
+  locationId   String
+  status       String        @default("draft")
+  assignedTo   String?
+  createdBy    String
+  startedAt    DateTime?
+  completedAt  DateTime?
+  cancelledAt  DateTime?
+  notes        String        @default("")
+  metadata     Json          @default("{}")
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime
+  lines        PickLine[]
+
+  @@index([salesOrderId, status])
+  @@index([locationId, status])
+  @@index([createdAt(sort: Desc)])
+}
+
+model PickLine {
+  id                String         @id
+  pickList          PickList       @relation(fields: [pickListId], references: [id], onDelete: Cascade)
+  pickListId        String
+  salesOrderLine    SalesOrderLine @relation(fields: [salesOrderLineId], references: [id])
+  salesOrderLineId  String
+  product           Product        @relation(fields: [productId], references: [id])
+  productId         String
+  lot               InventoryLot   @relation(fields: [lotId], references: [id])
+  lotId             String
+  location          StockLocation  @relation(fields: [locationId], references: [id])
+  locationId        String
+  requestedQuantity Int
+  pickedQuantity    Int            @default(0)
+  packedQuantity    Int            @default(0)
+  status            String         @default("pending")
+  pickedBy          String?
+  pickedAt          DateTime?
+  metadata          Json           @default("{}")
+  createdAt         DateTime       @default(now())
+  updatedAt         DateTime
+  dispatchLines     DispatchLine[]
+
+  @@unique([pickListId, salesOrderLineId, lotId, locationId])
+  @@index([salesOrderLineId])
+  @@index([lotId, locationId])
+  @@index([status])
+  @@index([productId])
+  @@index([locationId])
+}
+
+model InternalLabelJob {
+  id              String                  @id
+  jobNumber       String                  @unique
+  sourceType      String
+  sourceId        String
+  template        String
+  templateVersion Int                     @default(1)
+  labelTemplateId String?
+  quantity        Int
+  status          String                  @default("queued")
+  requestedBy     String
+  completedBy     String?
+  requestedAt     DateTime                @default(now())
+  completedAt     DateTime?
+  error           String?
+  metadata        Json                    @default("{}")
+  createdAt       DateTime                @default(now())
+  updatedAt       DateTime
+  instances       InternalLabelInstance[]
+  printRuns       InternalLabelPrintRun[]
+
+  @@index([sourceType, sourceId])
+  @@index([status, requestedAt(sort: Desc)])
+  @@index([labelTemplateId])
+}
+
+model InternalLabelTemplate {
+  id             String   @id
+  code           String
+  version        Int      @default(1)
+  name           String
+  subjectTypes   Json     @default("[]")
+  paperType      String   @default("sheet")
+  widthMm        Float
+  heightMm       Float
+  pageWidthMm    Float?
+  pageHeightMm   Float?
+  columns        Int      @default(1)
+  rows           Int      @default(1)
+  gapXMm         Float    @default(0)
+  gapYMm         Float    @default(0)
+  marginTopMm    Float    @default(0)
+  marginRightMm  Float    @default(0)
+  marginBottomMm Float    @default(0)
+  marginLeftMm   Float    @default(0)
+  status         String   @default("active")
+  definition     Json     @default("{}")
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime
+
+  @@unique([code, version])
+  @@index([status, code])
+}
+
+model InternalLabelPrintRun {
+  id               String           @id
+  runNumber        String           @unique
+  labelJob         InternalLabelJob @relation(fields: [labelJobId], references: [id])
+  labelJobId       String
+  templateCode     String
+  templateVersion  Int              @default(1)
+  selectedLabelIds Json
+  copies           Int              @default(1)
+  status           String           @default("prepared")
+  reason           String?
+  cancelReason     String?
+  requestedBy      String
+  confirmedBy      String?
+  cancelledBy      String?
+  preparedAt       DateTime         @default(now())
+  confirmedAt      DateTime?
+  cancelledAt      DateTime?
+  metadata         Json             @default("{}")
+  createdAt        DateTime         @default(now())
+  updatedAt        DateTime
+
+  @@index([labelJobId, createdAt(sort: Desc)])
+  @@index([status, createdAt(sort: Desc)])
+}
+
+model InternalLabelInstance {
+  id              String              @id
+  labelCode       String              @unique
+  labelJob        InternalLabelJob    @relation(fields: [labelJobId], references: [id], onDelete: Cascade)
+  labelJobId      String
+  product         Product?            @relation(fields: [productId], references: [id])
+  productId       String?
+  lot             InventoryLot?       @relation(fields: [lotId], references: [id])
+  lotId           String?
+  displaySample   DisplaySample?      @relation(fields: [displaySampleId], references: [id])
+  displaySampleId String?
+  unitNumber      Int?
+  status          String              @default("active")
+  printCount      Int                 @default(0)
+  lastPrintedAt   DateTime?
+  voidedAt        DateTime?
+  voidReason      String?
+  metadata        Json                @default("{}")
+  createdAt       DateTime            @default(now())
+  updatedAt       DateTime
+  scans           InternalScanEvent[]
+
+  @@index([labelJobId])
+  @@index([productId])
+  @@index([lotId])
+  @@index([displaySampleId])
+  @@index([status])
+}
+
+model InternalScanEvent {
+  id              String                 @id
+  labelInstance   InternalLabelInstance? @relation(fields: [labelInstanceId], references: [id])
+  labelInstanceId String?
+  labelCode       String
+  action          String
+  actorUserId     String
+  locationId      String?
+  entityType      String?
+  entityId        String?
+  result          String                 @default("success")
+  metadata        Json                   @default("{}")
+  createdAt       DateTime               @default(now())
+
+  @@index([labelCode, createdAt(sort: Desc)])
+  @@index([actorUserId, createdAt(sort: Desc)])
+  @@index([entityType, entityId])
+  @@index([labelInstanceId])
+  @@index([locationId])
+}
+
 model StockCountSession {
-  id          String    @id
-  countNumber String    @unique
-  status      String    @default("draft")
-  scope       String    @default("all")
+  id          String           @id
+  countNumber String           @unique
+  status      String           @default("draft")
+  scope       String           @default("all")
+  countType   String           @default("cycle")
+  periodKey   String?
+  effectiveAt DateTime         @default(now())
+  location    StockLocation?   @relation(fields: [locationId], references: [id])
   locationId  String?
-  notes       String    @default("")
+  notes       String           @default("")
   createdBy   String
   approvedBy  String?
-  startedAt   DateTime  @default(now())
+  startedAt   DateTime         @default(now())
   submittedAt DateTime?
   approvedAt  DateTime?
-  createdAt   DateTime  @default(now())
+  frozenAt    DateTime?
+  postedAt    DateTime?
+  createdAt   DateTime         @default(now())
   updatedAt   DateTime
-  metadata    Json      @default("{}")
+  metadata    Json             @default("{}")
+  lines       StockCountLine[]
 
   @@index([status])
   @@index([locationId])
+  @@index([countType, periodKey])
   @@index([startedAt(sort: Desc)])
 }
 
 model StockCountLine {
-  id               String   @id
+  id               String            @id
+  stockCount       StockCountSession @relation(fields: [stockCountId], references: [id], onDelete: Cascade)
   stockCountId     String
+  product          Product           @relation(fields: [productId], references: [id])
   productId        String
+  lot              InventoryLot?     @relation(fields: [lotId], references: [id])
+  lotId            String?
+  location         StockLocation?    @relation(fields: [locationId], references: [id])
+  locationId       String?
   expectedQuantity Int
   countedQuantity  Int
   variance         Int
-  reason           String   @default("")
-  status           String   @default("counted")
-  createdAt        DateTime @default(now())
+  unitCost         Float             @default(0)
+  varianceValue    Float             @default(0)
+  reason           String            @default("")
+  status           String            @default("counted")
+  adjustmentPosted Boolean           @default(false)
+  createdAt        DateTime          @default(now())
   updatedAt        DateTime
-  metadata         Json     @default("{}")
+  metadata         Json              @default("{}")
 
-  @@unique([stockCountId, productId])
+  @@unique([stockCountId, productId, lotId, locationId])
   @@index([stockCountId])
   @@index([productId])
+  @@index([lotId])
+  @@index([locationId])
   @@index([status])
 }
 
 model StockAdjustmentApproval {
-  id          String    @id
+  id          String         @id
+  product     Product        @relation(fields: [productId], references: [id])
   productId   String
+  lot         InventoryLot?  @relation(fields: [lotId], references: [id])
+  lotId       String?
+  location    StockLocation? @relation(fields: [locationId], references: [id])
+  locationId  String?
   quantity    Int
   type        String
-  status      String    @default("pending")
+  status      String         @default("pending")
   reason      String
   requestedBy String
   approvedBy  String?
   referenceId String?
-  createdAt   DateTime  @default(now())
+  createdAt   DateTime       @default(now())
   decidedAt   DateTime?
-  metadata    Json      @default("{}")
+  metadata    Json           @default("{}")
 
   @@index([productId])
+  @@index([lotId])
+  @@index([locationId])
   @@index([status])
   @@index([createdAt(sort: Desc)])
+}
+
+model InventoryPeriodClose {
+  id               String                    @id
+  closeNumber      String                    @unique
+  periodType       String
+  periodKey        String                    @unique
+  status           String                    @default("draft")
+  effectiveAt      DateTime
+  openedAt         DateTime?
+  countSessionId   String?
+  totalQuantity    Int                       @default(0)
+  totalValue       Float                     @default(0)
+  varianceQuantity Int                       @default(0)
+  varianceValue    Float                     @default(0)
+  createdBy        String
+  reviewedBy       String?
+  closedBy         String?
+  reviewedAt       DateTime?
+  closedAt         DateTime?
+  notes            String                    @default("")
+  metadata         Json                      @default("{}")
+  createdAt        DateTime                  @default(now())
+  updatedAt        DateTime
+  snapshots        InventoryPeriodSnapshot[]
+
+  @@index([periodType])
+  @@index([status])
+  @@index([effectiveAt(sort: Desc)])
+  @@index([countSessionId])
+}
+
+model InventoryPeriodSnapshot {
+  id                     String               @id
+  inventoryPeriodClose   InventoryPeriodClose @relation(fields: [inventoryPeriodCloseId], references: [id], onDelete: Cascade)
+  inventoryPeriodCloseId String
+  product                Product              @relation(fields: [productId], references: [id])
+  productId              String
+  lot                    InventoryLot?        @relation(fields: [lotId], references: [id])
+  lotId                  String?
+  location               StockLocation        @relation(fields: [locationId], references: [id])
+  locationId             String
+  onHand                 Int
+  reserved               Int
+  damaged                Int
+  hold                   Int
+  available              Int
+  unitCost               Float                @default(0)
+  stockValue             Float                @default(0)
+  metadata               Json                 @default("{}")
+  createdAt              DateTime             @default(now())
+
+  @@unique([inventoryPeriodCloseId, productId, lotId, locationId])
+  @@index([productId])
+  @@index([lotId])
+  @@index([locationId])
 }
 
 model ProductVendor {
@@ -892,30 +2328,43 @@ model DispatchPackage {
 }
 
 model DispatchLine {
-  id                 String   @id
+  id                 String         @id
   dispatchJobId      String
   challanId          String?
   salesOrderId       String?
   salesOrderLineId   String?
   dispatchKey        String
   productId          String?
+  pickLine           PickLine?      @relation(fields: [pickLineId], references: [id])
+  pickLineId         String?
+  lot                InventoryLot?  @relation(fields: [lotId], references: [id])
+  lotId              String?
+  location           StockLocation? @relation(fields: [locationId], references: [id])
+  locationId         String?
   sku                String
   name               String
   orderedQuantity    Int
-  packedQuantity     Int      @default(0)
-  dispatchedQuantity Int      @default(0)
-  deliveredQuantity  Int      @default(0)
-  returnedQuantity   Int      @default(0)
-  status             String   @default("packed")
-  createdAt          DateTime @default(now())
+  packedQuantity     Int            @default(0)
+  dispatchedQuantity Int            @default(0)
+  deliveredQuantity  Int            @default(0)
+  returnedQuantity   Int            @default(0)
+  /// Not taken at delivery and back in the godown: fit to sell / set aside broken (base units).
+  cameBackGood       Int            @default(0)
+  cameBackDamaged    Int            @default(0)
+  status             String         @default("packed")
+  createdAt          DateTime       @default(now())
   updatedAt          DateTime
-  metadata           Json     @default("{}")
+  metadata           Json           @default("{}")
+  returnLines        ReturnLine[]
 
   @@index([dispatchJobId])
   @@index([challanId])
   @@index([salesOrderId])
   @@index([salesOrderLineId])
   @@index([productId])
+  @@index([pickLineId])
+  @@index([lotId])
+  @@index([locationId])
   @@index([status])
 }
 
@@ -943,7 +2392,7 @@ model Shipment {
 model DeliveryProof {
   id              String   @id
   shipmentId      String?
-  challanId       String
+  challanId       String   @unique
   receivedByName  String
   receivedByPhone String?
   proofType       String   @default("manual")
@@ -960,21 +2409,22 @@ model DeliveryProof {
 }
 
 model ReturnOrder {
-  id           String    @id
-  returnNumber String    @unique
-  salesOrderId String?
-  challanId    String?
-  customerId   String?
-  status       String    @default("draft")
-  reason       String
-  refundMode   String?
-  refundAmount Float     @default(0)
-  createdBy    String
-  approvedBy   String?
-  receivedAt   DateTime?
-  createdAt    DateTime  @default(now())
-  updatedAt    DateTime
-  metadata     Json      @default("{}")
+  id             String    @id
+  returnNumber   String    @unique
+  idempotencyKey String?   @unique
+  salesOrderId   String?
+  challanId      String?
+  customerId     String?
+  status         String    @default("draft")
+  reason         String
+  refundMode     String?
+  refundAmount   Decimal   @default(0) @db.Decimal(18, 2)
+  createdBy      String
+  approvedBy     String?
+  receivedAt     DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime
+  metadata       Json      @default("{}")
 
   @@index([salesOrderId])
   @@index([challanId])
@@ -983,51 +2433,159 @@ model ReturnOrder {
   @@index([createdAt(sort: Desc)])
 }
 
+model CreditNote {
+  id               String   @id
+  creditNoteNumber String   @unique
+  returnOrderId    String   @unique
+  salesOrderId     String?
+  customerId       String?
+  amount           Decimal  @db.Decimal(18, 2)
+  unappliedAmount  Decimal  @default(0) @db.Decimal(18, 2)
+  refundMode       String
+  status           String   @default("issued")
+  issuedAt         DateTime @default(now())
+  createdBy        String
+  notes            String   @default("")
+  metadata         Json     @default("{}")
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime
+
+  @@index([salesOrderId])
+  @@index([customerId])
+  @@index([status])
+  @@index([issuedAt(sort: Desc)])
+}
+
 model ReturnLine {
-  id            String   @id
-  returnOrderId String
-  productId     String?
-  sku           String
-  name          String
-  quantity      Int
-  disposition   String   @default("inspect")
-  status        String   @default("pending")
-  createdAt     DateTime @default(now())
-  updatedAt     DateTime
-  metadata      Json     @default("{}")
+  id                              String          @id
+  returnOrderId                   String
+  dispatchLine                    DispatchLine?   @relation(fields: [dispatchLineId], references: [id])
+  dispatchLineId                  String?
+  salesOrderLine                  SalesOrderLine? @relation(fields: [salesOrderLineId], references: [id])
+  salesOrderLineId                String?
+  product                         Product?        @relation(fields: [productId], references: [id])
+  productId                       String?
+  lot                             InventoryLot?   @relation(fields: [lotId], references: [id])
+  lotId                           String?
+  locationId                      String?
+  sku                             String
+  name                            String
+  unit                            String          @default("PC")
+  quantity                        Int
+  acceptedQuantity                Int             @default(0)
+  resellQuantity                  Int             @default(0)
+  damagedQuantity                 Int             @default(0)
+  supplierReturnQuantity          Int             @default(0)
+  disposition                     String          @default("inspect")
+  status                          String          @default("pending")
+  pricingVersion                  String          @default("legacy_unverified")
+  priceRateBasis                  String?
+  mrpInclusive                    Decimal?        @db.Decimal(18, 2)
+  nrpMode                         String?
+  nrpInput                        Decimal?        @db.Decimal(18, 6)
+  nrpInclusive                    Decimal?        @db.Decimal(18, 2)
+  specialMode                     String          @default("NONE")
+  specialInput                    Decimal?        @db.Decimal(18, 6)
+  specialRateInclusive            Decimal?        @db.Decimal(18, 2)
+  quoteDiscountAllocatedInclusive Decimal         @default(0) @db.Decimal(18, 2)
+  taxableValue                    Decimal         @default(0) @db.Decimal(18, 2)
+  taxAmount                       Decimal         @default(0) @db.Decimal(18, 2)
+  grossLineTotal                  Decimal         @default(0) @db.Decimal(18, 2)
+  costSnapshot                    Decimal?        @db.Decimal(18, 6)
+  costSnapshotSource              String?
+  costSnapshotAt                  DateTime?
+  createdAt                       DateTime        @default(now())
+  updatedAt                       DateTime
+  metadata                        Json            @default("{}")
 
   @@index([returnOrderId])
+  @@index([dispatchLineId])
+  @@index([salesOrderLineId])
   @@index([productId])
+  @@index([lotId])
+  @@index([locationId])
   @@index([status])
 }
 
 model User {
-  id                String         @id
-  name              String
-  email             String         @unique
-  passwordHash      String
-  role              String
-  phone             String
-  active            Boolean        @default(true)
+  id                  String         @id
+  name                String
+  email               String         @unique
+  passwordHash        String
+  role                String
+  phone               String
+  active              Boolean        @default(true)
   /// Optional uploaded avatar URL. When null the UI falls back to a
   /// deterministic colour + initials block derived from `id`.
-  avatarUrl         String?
+  avatarUrl           String?
   /// One-line bio shown on the profile page. Not validated; kept short
   /// (<= 280 chars) in the resolver.
-  bio               String?
+  bio                 String?
   /// Per-user RBAC changes layered on top of the base role. Keys map to
   /// explicit permissions such as users.manage or products.manage.
   permissionOverrides Json           @default("{}")
   /// Audit trail for password rotations. Used by the profile page to show
   /// "last changed N days ago" + by future password-expiry policies.
-  passwordChangedAt DateTime?
-  createdAt         DateTime       @default(now())
-  updatedAt         DateTime       @updatedAt
-  leads             Lead[]
-  quotes            Quote[]
-  activities        Activity[]
-  followUps         FollowUpTask[]
-  dispatchJobs      DispatchJob[]
+  passwordChangedAt   DateTime?
+  createdAt           DateTime       @default(now())
+  updatedAt           DateTime       @updatedAt
+  leads               Lead[]
+  quotes              Quote[]
+  activities          Activity[]
+  followUps           FollowUpTask[]
+  dispatchJobs        DispatchJob[]
+  salesOrders         SalesOrder[]
+  reportPresets       ReportPreset[]
+}
+
+/// A validated presentation preset for a report. `config` contains only
+/// report-registry keys (filters, comparison, dimensions, columns and sort),
+/// never SQL or arbitrary Prisma field names.
+model ReportPreset {
+  id            String   @id
+  owner         User     @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  ownerId       String
+  reportId      String
+  name          String
+  sharedRole    String?
+  isDefault     Boolean  @default(false)
+  schemaVersion Int      @default(1)
+  config        Json     @default("{}")
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@unique([ownerId, reportId, name])
+  @@index([ownerId, reportId, updatedAt(sort: Desc)])
+  @@index([sharedRole, reportId])
+}
+
+/// Versioned company targets used by governed target-versus-actual reports.
+/// Revisions supersede prior rows and voids preserve the full commercial audit trail.
+model ReportingTarget {
+  id             String    @id
+  targetKey      String
+  version        Int       @default(1)
+  metricKey      String
+  periodStart    DateTime
+  periodEnd      DateTime
+  scopeType      String    @default("company")
+  scopeId        String?
+  amount         Float
+  status         String    @default("active")
+  notes          String    @default("")
+  createdBy      String
+  supersededById String?
+  voidedAt       DateTime?
+  voidedBy       String?
+  voidReason     String?
+  metadata       Json      @default("{}")
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  @@unique([targetKey, version])
+  @@index([metricKey, periodStart, status])
+  @@index([scopeType, scopeId, periodStart])
+  @@index([status, updatedAt(sort: Desc)])
 }
 
 model Vendor {
@@ -1049,4 +2607,291 @@ model Vendor {
 
   @@index([name])
   @@index([status])
+}
+
+/// One vehicle going out (or one customer collecting), with a slip per order on it.
+model DispatchLoad {
+  id              String            @id
+  loadNumber      String            @unique
+  idempotencyKey  String            @unique
+  /// 'own_vehicle', 'transporter' or 'self_pickup'
+  transportMode   String
+  vehicleNumber   String?
+  driverName      String?
+  driverPhone     String?
+  transporterName String?
+  /// What we pay, GST included. Split over the slips for margin in the next release.
+  freightCost     Decimal           @default(0) @db.Decimal(18, 2)
+  loadingCost     Decimal           @default(0) @db.Decimal(18, 2)
+  otherCost       Decimal           @default(0) @db.Decimal(18, 2)
+  otherCostReason String?
+  /// 'we_pay', 'charged' (we pay, and the order charges the customer) or 'customer_pays' (straight to the transporter).
+  freightTerms    String            @default("we_pay")
+  transporter     Transporter?      @relation(fields: [transporterId], references: [id])
+  transporterId   String?
+  vehicle         Vehicle?          @relation(fields: [vehicleId], references: [id])
+  vehicleId       String?
+  /// The rate that was suggested, as it was then: { rateId, basis, amount, minimum, suggested }.
+  rateSnapshot    Json?
+  weightKg        Decimal?          @db.Decimal(12, 2)
+  weightEstimated Boolean           @default(false)
+  notes           String            @default("")
+  createdBy       String
+  createdAt       DateTime          @default(now())
+  updatedAt       DateTime
+  leftAt          DateTime?
+  /// The vehicle came back and the trip was checked in.
+  returnedAt      DateTime?
+  returnedBy      String?
+  metadata        Json              @default("{}")
+  challans        DispatchChallan[]
+
+  @@index([createdAt(sort: Desc)])
+  @@index([vehicleNumber])
+  @@index([transporterId, createdAt(sort: Desc)])
+  @@index([vehicleId, createdAt(sort: Desc)])
+  @@index([leftAt])
+}
+
+/// Money someone says they took, waiting for the office. It is not a payment until confirmed.
+model PaymentRequest {
+  id             String    @id
+  idempotencyKey String    @unique
+  customerId     String
+  salesOrderId   String?
+  paymentMode    String    @default("cash")
+  amount         Decimal   @db.Decimal(18, 2)
+  reference      String?
+  notes          String    @default("")
+  /// The day the money came, for modes other than cash.
+  receivedAt     DateTime?
+  /// 'waiting', 'confirmed', 'not_received' or 'withdrawn'
+  status         String    @default("waiting")
+  requestedBy    String
+  requestedAt    DateTime  @default(now())
+  decidedBy      String?
+  decidedAt      DateTime?
+  decisionReason String?
+  /// The receipt made when it was confirmed.
+  paymentId      String?   @unique
+  updatedAt      DateTime
+  metadata       Json      @default("{}")
+
+  @@index([status, requestedAt])
+  @@index([customerId, status])
+  @@index([salesOrderId, status])
+  @@index([requestedBy, status])
+}
+
+/// One correction of a receipt: how it read before and after.
+model CustomerPaymentChange {
+  id        String   @id
+  paymentId String
+  before    Json
+  after     Json
+  reason    String
+  changedBy String
+  changedAt DateTime @default(now())
+
+  @@index([paymentId, changedAt(sort: Desc)])
+}
+
+/// The Reasons master: what staff pick instead of typing.
+model ReasonCode {
+  id        String   @id
+  /// Where it is offered, one of REASON_USES (order_cancel, customer_return ...).
+  use       String
+  code      String   @unique
+  label     String
+  needsNote Boolean  @default(false)
+  status    String   @default("active")
+  sortOrder Int      @default(0)
+  createdBy String   @default("system")
+  createdAt DateTime @default(now())
+  updatedAt DateTime
+
+  @@unique([use, label])
+  @@index([use, status, sortOrder])
+}
+
+/// Each time a reason was given, with the wording as it was then.
+model ReasonUse {
+  id           String   @id
+  use          String
+  reasonCodeId String?
+  label        String
+  note         String   @default("")
+  entityType   String
+  entityId     String
+  quantity     Decimal? @db.Decimal(18, 3)
+  unit         String?
+  amount       Decimal? @db.Decimal(18, 2)
+  actorUserId  String
+  createdAt    DateTime @default(now())
+
+  @@index([use, createdAt(sort: Desc)])
+  @@index([reasonCodeId])
+  @@index([entityType, entityId])
+}
+
+model Transporter {
+  id            String         @id
+  name          String         @unique
+  phone         String?
+  contactPerson String?
+  city          String?
+  gstNo         String?
+  notes         String         @default("")
+  status        String         @default("active")
+  createdBy     String
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime
+  vehicles      Vehicle[]
+  loads         DispatchLoad[]
+
+  @@index([status, name])
+}
+
+model Vehicle {
+  id            String         @id
+  /// Capital letters and digits only, so GJ 05 AB 1234 and gj05ab1234 are one vehicle.
+  number        String         @unique
+  /// As people write it.
+  displayNumber String
+  own           Boolean        @default(false)
+  transporter   Transporter?   @relation(fields: [transporterId], references: [id])
+  transporterId String?
+  vehicleType   String         @default("Tempo")
+  capacityKg    Int?
+  driverName    String?
+  driverPhone   String?
+  insuranceTill DateTime?
+  fitnessTill   DateTime?
+  permitTill    DateTime?
+  pollutionTill DateTime?
+  notes         String         @default("")
+  status        String         @default("active")
+  createdBy     String
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime
+  loads         DispatchLoad[]
+
+  @@index([status, own])
+  @@index([transporterId])
+}
+
+/// What a trip should cost. A change is a new row; the old one is switched off, so past trips keep their rate.
+model FreightRate {
+  id            String   @id
+  /// Null = any transporter.
+  transporterId String?
+  /// Null = any area / any vehicle type.
+  area          String?
+  vehicleType   String?
+  /// 'trip', 'kg', 'box' or 'stop'
+  basis         String   @default("trip")
+  amount        Decimal  @db.Decimal(18, 2)
+  minimum       Decimal  @default(0) @db.Decimal(18, 2)
+  status        String   @default("active")
+  createdBy     String
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime
+
+  @@index([status, transporterId, area])
+}
+
+/// Freight paid to a transporter (or for our own trips), for one or several trips or incoming deliveries.
+model FreightPayment {
+  id             String               @id
+  paymentNumber  String               @unique
+  idempotencyKey String               @unique
+  transporterId  String?
+  paidTo         String
+  paidOn         DateTime
+  paymentMode    String
+  reference      String?
+  billNumber     String?
+  amount         Decimal              @db.Decimal(18, 2)
+  notes          String               @default("")
+  status         String               @default("paid")
+  cancelReason   String?
+  cancelledBy    String?
+  cancelledAt    DateTime?
+  createdBy      String
+  createdAt      DateTime             @default(now())
+  updatedAt      DateTime
+  lines          FreightPaymentLine[]
+
+  @@index([transporterId, paidOn(sort: Desc)])
+  @@index([status])
+}
+
+model FreightPaymentLine {
+  id        String         @id
+  payment   FreightPayment @relation(fields: [paymentId], references: [id], onDelete: Cascade)
+  paymentId String
+  /// 'load' (DispatchLoad) or 'receipt' (GoodsReceiptNote)
+  forType   String
+  forId     String
+  amount    Decimal        @db.Decimal(18, 2)
+
+  @@unique([paymentId, forType, forId])
+  @@index([forType, forId])
+}
+
+/// Goods going back to a supplier.
+model SupplierReturn {
+  id             String               @id
+  returnNumber   String               @unique
+  idempotencyKey String?              @unique
+  vendorId       String?
+  vendorName     String
+  goodsReceiptId String?
+  /// 'set_aside', 'sent', 'settled' or 'cancelled'
+  status         String               @default("set_aside")
+  /// What we want: 'replacement' or 'money'
+  wants          String               @default("replacement")
+  reason         String
+  /// 'replaced', 'money_back', 'part' or 'refused', once settled
+  outcome        String?
+  expectedAmount Decimal              @default(0) @db.Decimal(18, 2)
+  settledAmount  Decimal              @default(0) @db.Decimal(18, 2)
+  supplierNote   String?
+  sentAt         DateTime?
+  sentBy         String?
+  vehicleNumber  String?
+  lrNumber       String?
+  settledAt      DateTime?
+  settledBy      String?
+  notes          String               @default("")
+  createdBy      String
+  createdAt      DateTime             @default(now())
+  updatedAt      DateTime
+  metadata       Json                 @default("{}")
+  lines          SupplierReturnLine[]
+
+  @@index([status, createdAt(sort: Desc)])
+  @@index([vendorId])
+}
+
+model SupplierReturnLine {
+  id               String         @id
+  supplierReturn   SupplierReturn @relation(fields: [supplierReturnId], references: [id], onDelete: Cascade)
+  supplierReturnId String
+  productId        String
+  lotId            String
+  locationId       String
+  sku              String
+  name             String
+  /// Base units, like the stock.
+  quantity         Int
+  /// Where it was taken from when set aside: 'available', 'damaged' or 'hold'
+  takenFrom        String
+  replacedQuantity Int            @default(0)
+  unitCost         Decimal        @default(0) @db.Decimal(18, 6)
+  metadata         Json           @default("{}")
+
+  @@index([supplierReturnId])
+  @@index([productId])
+  @@index([lotId])
 }

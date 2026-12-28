@@ -1,8 +1,11 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import { isAreaStock } from '../common/stock-units';
+import { sellingQuantityOf } from '../common/whole-quantity';
 import { QuotesService } from '../quotes/quotes.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { ulid } from 'ulid';
+import { PUBLIC_USER_SELECT } from '../common/public-user';
 
 export interface CreateLeadInput {
   customerId: string;
@@ -33,24 +36,69 @@ const LEAD_STAGES = ['new', 'contacted', 'qualified', 'proposal', 'quoted', 'neg
 export class LeadsService {
   constructor(private prisma: PrismaService, private quotes: QuotesService, private notifications: NotificationsService) {}
 
+  async completeFollowUp(id: string, outcome: string, user: any) {
+    const note = String(outcome || '').trim();
+    if (note.length < 3 || note.length > 2000) throw new BadRequestException('Record an outcome between 3 and 2,000 characters.');
+    return this.prisma.$transaction(async tx => {
+      const task = await tx.followUpTask.findUnique({ where: { id } });
+      if (!task) throw new NotFoundException('Follow-up not found');
+      if (task.ownerId !== user.id && !['owner','admin','sales_manager'].includes(user.role)) throw new ForbiddenException('Only the assigned salesperson or their manager can complete this follow-up.');
+      if (task.status === 'completed') return task;
+      if (!['pending','open'].includes(task.status)) throw new BadRequestException('This follow-up is no longer open.');
+      const claimed = await tx.followUpTask.updateMany({ where: { id, status: { in: ['pending','open'] } }, data: { status: 'completed', updatedAt: new Date() } });
+      if (!claimed.count) throw new BadRequestException('Follow-up changed. Refresh before trying again.');
+      await tx.activity.create({ data: { id: ulid(), leadId: task.leadId, userId: user.id, type: 'followup_completed', message: note } });
+      await tx.auditEvent.create({ data: { id: ulid(), actorUserId: user.id, action: 'followup.complete', entityType: 'FollowUpTask', entityId: id, summary: note, metadata: { leadId: task.leadId, previousStatus: task.status } } });
+      return tx.followUpTask.findUnique({ where: { id } });
+    });
+  }
+
   /**
    * GraphQL-facing list. Returns BARE rows; resolver fans relations through
    * DataLoader so listing 100 leads triggers 1 findMany + 1 batched
    * Customer/User load instead of 1 + 100 + 100 selects.
    */
-  async findAll(args?: { ownerId?: string; stage?: string; search?: string }): Promise<any[]> {
-    const where: any = {};
+  /** The list's filter: owner, stage, and a search over title, notes, source and the customer (name or mobile). */
+  private leadWhere(args?: { ownerId?: string; stage?: string; search?: string }) {
+    // Walk-in counter sales share one closed lead that nobody follows up.
+    const where: any = { customer: { is: { isWalkIn: false } } };
     if (args?.ownerId) where.ownerId = args.ownerId;
-    if (args?.stage) where.stage = args.stage;
-    if (args?.search) {
+    if (args?.stage) where.stage = args.stage === 'proposal' ? { in: ['proposal', 'quoted'] } : args.stage;
+    const search = String(args?.search || '').trim().slice(0, 80);
+    if (search) {
+      const digits = search.replace(/\D/g, '');
       where.OR = [
-        { title: { contains: args.search, mode: 'insensitive' } },
-        { notes: { contains: args.search, mode: 'insensitive' } },
+        { title: { contains: search, mode: 'insensitive' } },
+        { notes: { contains: search, mode: 'insensitive' } },
+        { source: { contains: search, mode: 'insensitive' } },
+        { customer: { is: { OR: [
+          { name: { contains: search, mode: 'insensitive' } },
+          ...(digits.length >= 4 ? [{ mobile: { contains: digits.slice(-10) } }] : []),
+        ] } } },
       ];
     }
+    return where;
+  }
+
+  /** Overdue follow-ups and open pipeline over every lead the list's filter matches (not one page). */
+  async summary(args?: { ownerId?: string; stage?: string; search?: string }) {
+    const where = this.leadWhere(args);
+    const open = { AND: [where, { stage: { notIn: ['won', 'lost'] } }] };
+    const [overdue, value, total] = await Promise.all([
+      this.prisma.lead.count({ where: { AND: [open, { nextActionAt: { lt: new Date() } }] } } as any),
+      this.prisma.lead.aggregate({ where: open, _sum: { expectedValue: true } } as any),
+      this.prisma.lead.count({ where } as any),
+    ]);
+    return { overdue, openValue: Number((value as any)?._sum?.expectedValue || 0), total };
+  }
+
+  async findAll(args?: { ownerId?: string; stage?: string; search?: string; take?: number; skip?: number }): Promise<any[]> {
+    const where = this.leadWhere(args);
     return this.prisma.lead.findMany({
       where,
-      orderBy: { createdAt: 'desc' },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      take: Math.min(Math.max(Number(args?.take) || 50, 1), 101),
+      skip: Math.max(Number(args?.skip) || 0, 0),
     } as any) as any;
   }
 
@@ -64,7 +112,7 @@ export class LeadsService {
   async findById(id: string): Promise<any> {
     const lead = await this.prisma.lead.findUnique({
       where: { id },
-      include: { customer: true, owner: true, quotes: true, followUps: true, activities: { orderBy: { createdAt: 'desc' } } },
+      include: { customer: true, owner: { select: PUBLIC_USER_SELECT }, quotes: true, followUps: true, activities: { orderBy: { createdAt: 'desc' } } },
     } as any) as any;
     if (!lead) throw new NotFoundException('Lead not found');
     const intents = await this.prisma.leadIntent.findMany({ where: { leadId: id }, orderBy: { createdAt: 'desc' } }).catch(() => []);
@@ -88,11 +136,11 @@ export class LeadsService {
           notes: data.notes || '',
           updatedAt: new Date(),
         },
-        include: { customer: true, owner: true },
+        include: { customer: true, owner: { select: PUBLIC_USER_SELECT } },
       } as any) as any;
 
       if (intentRows.length) {
-        await tx.leadIntent.create({
+        const intent = await tx.leadIntent.create({
           data: {
             id: ulid(),
             leadId: lead.id,
@@ -115,7 +163,7 @@ export class LeadsService {
             type: 'intent_created',
             message: `Lead intent captured with ${intentRows.length} row(s).`,
           },
-        }).catch(() => null);
+        });
         await tx.notification.create({
           data: {
             id: ulid(),
@@ -123,58 +171,81 @@ export class LeadsService {
             message: `${lead.title} has ${intentRows.length} selection row(s) waiting for office quote generation.`,
             type: 'intent_submitted',
             entityType: 'LeadIntent',
-            entityId: lead.id,
+            entityId: intent.id,
             href: '/dashboard/intents',
             targetRole: 'office_staff',
             metadata: { leadId: lead.id, rowCount: intentRows.length },
           },
-        }).catch(() => null);
+        });
       }
+      await tx.auditEvent.create({ data: { id: ulid(), actorUserId: createdBy, action: 'lead.create', entityType: 'Lead', entityId: lead.id, summary: `Lead "${lead.title}" created`, metadata: { customerId: lead.customerId, source: lead.source } } as any });
       return lead;
     });
   }
 
-  async update(id: string, data: UpdateLeadInput): Promise<any> {
-    await this.findById(id);
-    return this.prisma.lead.update({
-      where: { id },
-      data,
-      include: { customer: true, owner: true },
-    } as any) as any;
+  private async recordLeadAudit(actorUserId: string | undefined, action: string, leadId: string, summary: string, metadata: Record<string, any> = {}) {
+    try {
+      await this.prisma.auditEvent.create({ data: { id: ulid(), actorUserId: actorUserId || 'system', action, entityType: 'Lead', entityId: leadId, summary, metadata } as any });
+    } catch (error) {
+      console.error(`AUDIT_WRITE_FAILED action=${action} lead=${leadId}`, (error as Error).message);
+    }
   }
 
-  async updateStage(id: string, stage: string): Promise<any> {
+  async update(id: string, data: UpdateLeadInput, actorUserId?: string): Promise<any> {
+    const before = await this.findById(id);
+    const updated = await this.prisma.lead.update({
+      where: { id },
+      data,
+      include: { customer: true, owner: { select: PUBLIC_USER_SELECT } },
+    } as any) as any;
+    await this.recordLeadAudit(actorUserId, 'lead.update', id, `Lead "${before.title}" updated`, { fields: Object.keys(data || {}) });
+    return updated;
+  }
+
+  async updateStage(id: string, stage: string, actorUserId?: string): Promise<any> {
     if (!LEAD_STAGES.includes(stage)) {
       throw new Error(`Invalid stage: ${stage}`);
     }
-    await this.findById(id);
-    return this.prisma.lead.update({
+    const before = await this.findById(id);
+    const updated = await this.prisma.lead.update({
       where: { id },
       data: { stage, lastContactAt: new Date() },
-      include: { customer: true, owner: true },
+      include: { customer: true, owner: { select: PUBLIC_USER_SELECT } },
     } as any) as any;
+    await this.recordLeadAudit(actorUserId, 'lead.stage.change', id, `Lead "${before.title}" moved from ${before.stage} to ${stage}`, { from: before.stage, to: stage });
+    return updated;
   }
 
-  async delete(id: string) {
-    await this.findById(id);
-    return this.prisma.lead.delete({ where: { id } });
+  async delete(id: string, actorUserId?: string) {
+    const before = await this.findById(id);
+    const removed = await this.prisma.lead.delete({ where: { id } });
+    await this.recordLeadAudit(actorUserId, 'lead.delete', id, `Lead "${before.title}" deleted`, { title: before.title, stage: before.stage, customerId: before.customerId });
+    return removed;
   }
 
-  async timeline(leadId: string) {
+  /** `orderOwnerId`: a salesperson sees the orders they are on, and what was sent, paid and returned on those (a lead may have been someone else's before). */
+  async timeline(leadId: string, orderOwnerId?: string) {
     const lead = await this.findById(leadId);
     const quoteList: any[] = Array.isArray(lead.quotes) ? lead.quotes : [];
     const quoteIds = quoteList.map((quote: any) => quote.id).filter(Boolean);
 
-    const [intents, dispatchJobs, challans, salesOrders] = await Promise.all([
+    const [intents, allJobs, allChallans, allOrders] = await Promise.all([
       this.prisma.leadIntent.findMany({ where: { leadId }, orderBy: { createdAt: 'desc' } }),
       quoteIds.length ? this.prisma.dispatchJob.findMany({ where: { quoteId: { in: quoteIds } } }).catch(() => []) : [],
       quoteIds.length ? this.prisma.dispatchChallan.findMany({ where: { quoteId: { in: quoteIds } } }).catch(() => []) : [],
       quoteIds.length ? this.prisma.salesOrder.findMany({ where: { quoteId: { in: quoteIds } } }).catch(() => []) : [],
     ]);
+    const salesOrders = (allOrders as any[]).filter((order) => !orderOwnerId || order.ownerId === orderOwnerId);
+    const hidden = new Set((allOrders as any[]).filter((order) => !salesOrders.includes(order)).map((order) => order.id));
+    // An old job or challan without an order number belongs to the quote, and shows only when none of its orders are hidden.
+    const visible = (row: any) => (row.salesOrderId ? !hidden.has(row.salesOrderId) : !hidden.size);
+    const dispatchJobs = (allJobs as any[]).filter(visible);
+    // What the trip cost us is not for the timeline sales read.
+    const challans = (allChallans as any[]).filter(visible).map(({ freightShare: _ours, ...challan }) => challan);
     const orderIds = (salesOrders as any[]).map((order) => order.id).filter(Boolean);
     const challanIds = (challans as any[]).map((challan) => challan.id).filter(Boolean);
     const [paymentReceipts, returnOrders] = await Promise.all([
-      orderIds.length ? this.prisma.paymentReceipt.findMany({ where: { salesOrderId: { in: orderIds } }, orderBy: { receivedAt: 'desc' } }).catch(() => []) : [],
+      orderIds.length ? this.prisma.customerPayment.findMany({ where: { salesOrderId: { in: orderIds }, status: 'posted' }, orderBy: { receivedAt: 'desc' } }) : [],
       orderIds.length || challanIds.length
         ? this.prisma.returnOrder.findMany({
             where: {
@@ -318,6 +389,10 @@ export class LeadsService {
     const lead = await this.findById(intent.leadId);
     const rows = this.normalizeRows(intent.rows);
     const lines = await this.intentRowsToQuoteLines(rows);
+    const referencesQuoteId = (intent as any).referencesQuoteId || null;
+    const parentQuote = referencesQuoteId
+      ? await this.prisma.quote.findUnique({ where: { id: referencesQuoteId } })
+      : null;
     const quote = await this.quotes.create({
       leadId: intent.leadId,
       customerId: intent.customerId,
@@ -333,28 +408,35 @@ export class LeadsService {
         remarks: note || intent.notes || '',
       },
       intentId: intent.id,
-      supersedesQuoteId: (intent as any).referencesQuoteId || null,
-    } as any);
-    const pdfUrl = `/api/pdf/quote/${quote.id}`;
-    await this.prisma.leadIntent.update({
-      where: { id: intent.id },
-      data: { status: 'converted', quoteId: quote.id, lockedBy: null, lockedAt: null, updatedAt: new Date() } as any,
-    });
-    await this.prisma.lead.update({
-      where: { id: intent.leadId },
-      data: { stage: 'quoted', nextActionAt: new Date(Date.now() + 86400000), updatedAt: new Date() },
-    });
-    await this.prisma.followUpTask.create({
-      data: {
-        id: ulid(),
-        leadId: intent.leadId,
-        ownerId: intent.ownerId,
-        dueAt: new Date(Date.now() + 86400000),
-        status: 'pending',
-        notes: `Quote ${quote.quoteNumber} ready from office. Share PDF: ${pdfUrl}`,
-        updatedAt: new Date(),
+      supersedesQuoteId: referencesQuoteId,
+      architectId: (parentQuote as any)?.architectId || undefined,
+      saveAsDraft: true,
+      // One step: the intent is claimed, the lead moved and the follow-up made in the quote's own
+      // transaction. A double tap finds the intent already claimed and makes no second quote.
+      afterCreateTx: async (tx: any, created: any) => {
+        const claimed = await tx.leadIntent.updateMany({
+          where: { id: intent.id, quoteId: null, status: { notIn: ['cancelled', 'converted', 'quoted'] } },
+          data: { status: 'converted', quoteId: created.id, lockedBy: null, lockedAt: null, updatedAt: new Date() },
+        });
+        if (claimed.count !== 1) throw new BadRequestException('A quote was already built from this intent. Open it from the intent.');
+        await tx.lead.update({ where: { id: intent.leadId }, data: { stage: 'quoted', nextActionAt: new Date(Date.now() + 86400000), updatedAt: new Date() } });
+        const draftPricing = created.pricingStatus === 'incomplete' || created.status === 'incomplete_pricing';
+        await tx.followUpTask.create({
+          data: {
+            id: ulid(),
+            leadId: intent.leadId,
+            ownerId: intent.ownerId,
+            dueAt: new Date(Date.now() + 86400000),
+            status: 'pending',
+            notes: draftPricing ? `Complete missing pricing for ${created.quoteNumber} before sharing.` : created.approvalStatus === 'pending' ? `Follow up on price approval for ${created.quoteNumber} before confirmation.` : `Follow up with the customer on ${created.quoteNumber}.`,
+            updatedAt: new Date(),
+          },
+        });
       },
-    }).catch(() => null);
+    } as any, createdBy);
+    // The quote's own pricing status says whether pricing is missing (the old line flags were never set).
+    const incompletePricing = quote.pricingStatus === 'incomplete' || quote.status === 'incomplete_pricing';
+    const pdfUrl = `/api/pdf/quote/${quote.id}`;
     await this.prisma.activity.create({
       data: {
         id: ulid(),
@@ -367,34 +449,40 @@ export class LeadsService {
     }).catch(() => null);
     await this.notifications.createMany([
       {
-        title: 'Quote PDF generated',
-        message: `${quote.quoteNumber} is ready from office. Share the PDF and continue follow-up.`,
+        title: incompletePricing ? 'Quote pricing needs completion' : quote.approvalStatus === 'pending' ? 'Quote awaiting price approval' : 'Quote prepared by office',
+        message: incompletePricing
+          ? `${quote.quoteNumber} is saved as a draft. Add MRP to every line before sharing or confirming.`
+          : quote.approvalStatus === 'pending' ? `${quote.quoteNumber} needs price approval before confirmation.` : `${quote.quoteNumber} is ready from office. Open the quote to share its PDF.`,
         type: 'quote_generated',
         entityType: 'Quote',
         entityId: quote.id,
         href: `/dashboard/leads/${intent.leadId}`,
         targetUserId: intent.ownerId,
-        metadata: { pdfUrl, intentId: intent.id, displayMode: quote.displayMode },
+        metadata: { pdfUrl, intentId: intent.id, displayMode: quote.displayMode, incompletePricing },
       },
       {
-        title: 'Quote ready for owner visibility',
-        message: `${quote.quoteNumber} was generated from an intent. It can be shared, confirmed, and converted without an owner approval stop.`,
+        title: 'Quotation status updated',
+        message: incompletePricing
+          ? `${quote.quoteNumber} was generated from an intent and needs MRP completion before commercial actions.`
+          : quote.approvalStatus === 'pending' ? `${quote.quoteNumber} requires price approval before confirmation.` : `${quote.quoteNumber} was prepared from an intent with complete pricing.`,
         type: 'quote_ready',
         entityType: 'Quote',
         entityId: quote.id,
         href: `/dashboard/quotes/${quote.id}`,
         targetRole: 'owner',
-        metadata: { intentId: intent.id, pdfUrl, displayMode: quote.displayMode },
+        metadata: { intentId: intent.id, pdfUrl, displayMode: quote.displayMode, incompletePricing },
       },
       {
-        title: 'Quote ready for admin visibility',
-        message: `${quote.quoteNumber} was generated from an intent and is unblocked for confirmation.`,
+        title: 'Quotation status updated',
+        message: incompletePricing
+          ? `${quote.quoteNumber} was generated from an intent and needs MRP completion before confirmation.`
+          : quote.approvalStatus === 'pending' ? `${quote.quoteNumber} requires price approval before confirmation.` : `${quote.quoteNumber} was prepared from an intent with complete pricing.`,
         type: 'quote_ready',
         entityType: 'Quote',
         entityId: quote.id,
         href: `/dashboard/quotes/${quote.id}`,
         targetRole: 'admin',
-        metadata: { intentId: intent.id, pdfUrl, displayMode: quote.displayMode },
+        metadata: { intentId: intent.id, pdfUrl, displayMode: quote.displayMode, incompletePricing },
       },
     ]);
     return { intentId: intent.id, quote, pdfUrl };
@@ -405,7 +493,8 @@ export class LeadsService {
       this.prisma.lead.count({ where: { stage: 'new' } }),
       this.prisma.lead.count({ where: { stage: 'contacted' } }),
       this.prisma.lead.count({ where: { stage: 'qualified' } }),
-      this.prisma.lead.count({ where: { stage: 'proposal' } }),
+      // "Quoted" leads are shown as Proposal everywhere (list filter does the same), so they count here too.
+      this.prisma.lead.count({ where: { stage: { in: ['proposal', 'quoted'] } } }),
       this.prisma.lead.count({ where: { stage: 'negotiation' } }),
       this.prisma.lead.count({ where: { stage: 'won' } }),
       this.prisma.lead.count({ where: { stage: 'lost' } }),
@@ -462,8 +551,8 @@ export class LeadsService {
       ...row,
       type: 'tile',
       category: 'Tiles',
-      productId: undefined,
-      sku: tileCode,
+      productId: String(row.productId || '').trim(),
+      sku: String(row.sku || tileCode).trim(),
       name: String(row.name || `Tile ${tileCode} ${tileSize}`).trim(),
       tileCode,
       tileSize,
@@ -474,11 +563,11 @@ export class LeadsService {
       unit: uom === 'box' ? 'BOX' : 'PC',
       pcsPerBox: Number(row.pcsPerBox || 0),
       price,
-      sellPrice: price,
+      indicativeNrpInclusive: price,
       area: row.area || row.room || 'General Selection',
-      source: 'tile-intent',
-      inventoryTracked: false,
-      nonStock: true,
+      source: 'product-master-tile',
+      inventoryTracked: true,
+      nonStock: false,
     };
   }
 
@@ -489,14 +578,13 @@ export class LeadsService {
 
     if (!activeRows.length) return [];
 
-    const productRows = activeRows.filter((row) => !this.isTileRow(row));
+    const productRows = activeRows;
     const missingProduct = productRows.find((row) => !row.productId);
     if (missingProduct) {
       throw new BadRequestException(
-        'Every non-tile intent row must use a Product Master SKU. Create or select the SKU in Product Master before making an intent or quote.',
+        'Every intent row, including tile designs, must use a Product Master SKU. Create or select the SKU in Product Master before making an intent or quote.',
       );
     }
-    if (!productRows.length) return activeRows.map((row) => this.normalizeTileRow(row));
 
     const productIds = Array.from(new Set(productRows.map((row) => row.productId)));
     type LeadIntentProductRow = {
@@ -507,7 +595,10 @@ export class LeadsService {
       brand: string;
       finish: string | null;
       unit: string;
-      sellPrice: any;
+      baseUom: string | null;
+      defaultMrpInclusive: any;
+      defaultNrpInclusive: any;
+      priceRateBasis: string | null;
       media: any;
     };
     const products = await this.prisma.product.findMany({
@@ -519,8 +610,10 @@ export class LeadsService {
         category: true,
         brand: true,
         finish: true,
-        unit: true,
-        sellPrice: true,
+        unit: true, baseUom: true,
+        defaultMrpInclusive: true,
+        defaultNrpInclusive: true,
+        priceRateBasis: true,
         media: true,
       },
     }) as LeadIntentProductRow[];
@@ -531,10 +624,21 @@ export class LeadsService {
     }
 
     return activeRows.map((row) => {
-      if (this.isTileRow(row)) return this.normalizeTileRow(row);
       const product = productMap.get(row.productId)!;
-      const price = Number(row.price || row.sellPrice || product.sellPrice || 0);
+      if (this.isTileRow(row)) return this.normalizeTileRow({
+        ...row,
+        productId: product.id,
+        sku: product.sku,
+        name: product.name,
+        brand: product.brand,
+        finish: product.finish || row.finish || '',
+        unit: row.unit || product.unit || 'BOX',
+        price: Number(row.price || row.sellPrice || product.defaultNrpInclusive || 0),
+        media: product.media || row.media || {},
+      });
+      const price = Number(row.price || row.sellPrice || product.defaultNrpInclusive || 0);
       if (!Number.isFinite(price) || price < 0) throw new BadRequestException(`${product.sku} has an invalid price`);
+      const qty = isAreaStock(product) ? sellingQuantityOf(row.qty, product, 'SQFT', product.sku) : Math.trunc(row.qty);
       return {
         ...row,
         productId: product.id,
@@ -543,11 +647,12 @@ export class LeadsService {
         category: product.category,
         brand: product.brand,
         finish: product.finish || row.finish || '',
-        unit: row.unit || product.unit || 'PC',
-        qty: Math.trunc(row.qty),
-        quantity: Math.trunc(row.qty),
+        // Stone is asked for in sq ft with two decimals; everything else in whole units.
+        ...(isAreaStock(product) ? { unit: 'SQFT', baseUom: product.baseUom } : { unit: row.unit || product.unit || 'PC' }),
+        qty,
+        quantity: qty,
         price,
-        sellPrice: price,
+        indicativeNrpInclusive: price,
         media: product.media || row.media || {},
         area: row.area || row.room || 'General Selection',
         source: 'product-master',
@@ -578,9 +683,15 @@ export class LeadsService {
         brand: product.brand,
         finish: product.finish || row.finish || '',
         qty: Number(row.qty || row.quantity || 0),
-        unit: row.unit || product?.unit || 'PC',
-        price: Number(row.price || row.sellPrice || product?.sellPrice || 0),
-        sellPrice: Number(row.price || row.sellPrice || product?.sellPrice || 0),
+        unit: isAreaStock(product) ? 'SQFT' : row.unit || product?.unit || 'PC',
+        mrpInclusive: row.mrpInclusive ?? row.mrp ?? (product.defaultMrpInclusive == null ? null : Number(product.defaultMrpInclusive)),
+        nrpMode: row.nrpMode || row.baseDecisionMode || 'FIXED_NRP',
+        nrpInput: row.nrpInput ?? row.baseDecisionValue ?? row.nrpInclusive ?? row.price ?? row.sellPrice ?? (product.defaultNrpInclusive == null ? 0 : Number(product.defaultNrpInclusive)),
+        specialMode: row.specialMode || row.specialDecisionMode || 'NONE',
+        specialInput: row.specialInput ?? row.specialDecisionValue ?? 0,
+        priceRateBasis: row.priceRateBasis || row.mrpRateBasis || row.rateBasis || product.priceRateBasis || null,
+        mrpSource: row.mrpSource || 'quote_entry',
+        taxRate: row.taxRate === undefined ? 18 : Number(row.taxRate),
         media: product.media || row.media || {},
         area: row.area || row.room || 'General Selection',
         quoteImage: row.quoteImage || row.customImageUrl || '',

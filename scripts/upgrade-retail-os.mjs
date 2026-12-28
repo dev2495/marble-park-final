@@ -1,11 +1,11 @@
 import { createRequire } from 'module';
+import { createPrismaClient } from './lib/prisma-client.cjs';
 
 const require = createRequire(import.meta.url);
-const { PrismaClient } = require('@prisma/client');
 const bcrypt = require('bcrypt');
 const { ulid } = require('ulid');
 
-const prisma = new PrismaClient();
+const prisma = createPrismaClient();
 
 const roleUsers = [
   { email: 'admin@marblepark.com', name: 'Marble Park Admin', role: 'admin', phone: '9820098299' },

@@ -18,6 +18,8 @@ coverage/
 
 # Runtime/test artifacts
 .playwright-mcp/
+.playwright-cli/
+output/
 *.log
 npm-debug.log*
 yarn-debug.log*
@@ -39,6 +41,7 @@ data folder n sample/
 apps/web/public/catalogue-images/extracted/
 apps/web/public/catalogue-images/imports/
 apps/web/public/catalogue-images/manual/
+apps/web/public/catalogue-images/delivery-photos/
 
 # Local AI worktrees
 .claude/

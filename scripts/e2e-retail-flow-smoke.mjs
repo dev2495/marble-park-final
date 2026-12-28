@@ -1,20 +1,13 @@
+import { assert, createApiClient } from './lib/api-client.mjs';
 const API = process.env.API_URL || 'http://localhost:4000/graphql';
+const TEST_EMAIL = process.env.TEST_EMAIL || 'admin@marblepark.com';
+const TEST_PASSWORD = process.env.TEST_PASSWORD || 'password123';
 
-async function gql(query, variables = {}, token) {
-  const res = await fetch(API, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) },
-    body: JSON.stringify({ query, variables }),
-  });
-  const json = await res.json();
-  if (json.errors?.length) throw new Error(json.errors.map((e) => e.message).join('; '));
-  return json.data;
-}
-function assert(condition, message) { if (!condition) throw new Error(message); }
+const { gql } = createApiClient(API);
 function unique(prefix) { return `${prefix}-${Date.now().toString(36).toUpperCase()}`; }
 
 async function main() {
-  const login = await gql(`mutation($input: LoginInput!) { login(input: $input) { token user { id role } } }`, { input: { email: 'admin@marblepark.com', password: 'password123' } });
+  const login = await gql(`mutation($input: LoginInput!) { login(input: $input) { token user { id role } } }`, { input: { email: TEST_EMAIL, password: TEST_PASSWORD } });
   const token = login.login.token;
   const sku = unique('E2E-HR');
 
@@ -27,7 +20,7 @@ async function main() {
   const inventoryId = inventoryData.createInventory.id;
 
   const customerData = await gql(`mutation($input: CreateCustomerInput!) { createCustomer(input: $input) { id name mobile city } }`, {
-    input: { name: `E2E Patel Residence ${sku}`, phone: '9898989898', email: `${sku.toLowerCase()}@example.com`, city: 'Ahmedabad', address: 'E2E Site Road', gstNo: '24ABCDE1234F1Z5', notes: 'E2E customer', forceCreate: true },
+    input: { name: `E2E Patel Residence ${sku}`, phone: `9${String(Math.floor(Math.random() * 1e9)).padStart(9, '0')}` /* unique: phone is the customer identity */, email: `${sku.toLowerCase()}@example.com`, city: 'Ahmedabad', address: 'E2E Site Road', gstNo: '24ABCDE1234F1Z5', notes: 'E2E customer', forceCreate: true },
   }, token);
   const customer = customerData.createCustomer;
 
@@ -38,7 +31,7 @@ async function main() {
   await gql(`mutation($id: ID!, $stage: String!) { updateLeadStage(id: $id, stage: $stage) { id stage } }`, { id: lead.id, stage: 'contacted' }, token);
   await gql(`mutation($id: ID!, $stage: String!) { updateLeadStage(id: $id, stage: $stage) { id stage } }`, { id: lead.id, stage: 'proposal' }, token);
 
-  const lines = JSON.stringify([{ productId: product.id, sku: product.sku, name: product.name, qty: 2, unit: 'PC', price: product.sellPrice, sellPrice: product.sellPrice, media: { primary: '/catalogue-images/new-style-products-p011-106-98195b773d7d52.png', source: 'e2e' } }]);
+  const lines = JSON.stringify([{ productId: product.id, sku: product.sku, name: product.name, qty: 2, unit: 'PC', price: product.sellPrice, sellPrice: product.sellPrice, mrp: Number(product.sellPrice || 0) * 1.2, mrpRateBasis: 'PIECE', media: { primary: '/catalogue-images/new-style-products-p011-106-98195b773d7d52.png', source: 'e2e' } }]);
   const quoteData = await gql(`mutation($input: CreateQuoteInput!) { createQuote(input: $input) { id quoteNumber status approvalStatus lines } }`, {
     input: { leadId: lead.id, customerId: customer.id, title: 'E2E quote with image and stock', projectName: 'E2E Bathroom', notes: 'E2E quote', lines },
   }, token);

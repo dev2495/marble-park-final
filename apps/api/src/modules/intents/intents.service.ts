@@ -1,8 +1,11 @@
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { ulid } from 'ulid';
 import { PrismaService } from '../prisma/prisma.service';
+import { isAreaStock } from '../common/stock-units';
+import { sellingQuantityOf } from '../common/whole-quantity';
 import { AuditService } from '../audit/audit.service';
 import { NotificationsService } from '../notifications/notifications.service';
+import { readOptionalReason, saveReasonUse } from '../reasons/reasons';
 
 // Intent states — single source of truth.
 // draft           -> sales is still building the selection
@@ -30,11 +33,13 @@ export interface IntentRow {
   qty?: number;
   quantity?: number;
   price?: number;
+  /** Legacy intent payload only. New clients use price/indicativeNrpInclusive. */
   sellPrice?: number;
   unit?: string;
   area?: string;
   room?: string;
   notes?: string;
+  media?: any;
   // tile shorthand path
   tileCode?: string;
   tileSize?: string;
@@ -53,12 +58,14 @@ export class IntentsService {
 
   // ---------- lookups ----------
 
-  async findOne(id: string) {
-    const intent = await this.maybeAutoRelease(await this.getRaw(id));
+  async findOne(id: string, viewer?: { id: string; seesAll: boolean }) {
+    const found = await this.getRaw(id);
+    if (viewer) await this.assertMayView(found, viewer);
+    const intent = await this.maybeAutoRelease(found);
     return this.attachRelations([intent]).then((rows) => rows[0]);
   }
 
-  async list(args: { status?: string; leadId?: string; ownerId?: string; lockedBy?: string; pendingOnly?: boolean; mineOnly?: boolean; userId?: string }) {
+  async list(args: { status?: string; leadId?: string; ownerId?: string; lockedBy?: string; pendingOnly?: boolean; mineOnly?: boolean; userId?: string; search?: string }) {
     const where: any = {};
     if (args.status) where.status = args.status;
     if (args.pendingOnly) where.status = { in: ['pending_quote', 'in_quote'] };
@@ -66,7 +73,24 @@ export class IntentsService {
     if (args.ownerId) where.ownerId = args.ownerId;
     if (args.lockedBy) where.lockedBy = args.lockedBy;
     if (args.mineOnly && args.userId) where.ownerId = args.userId;
-    const rows = await this.prisma.leadIntent.findMany({ where, orderBy: { createdAt: 'desc' }, take: 200 });
+    // Search on the server (lead title, customer name or mobile, notes), so an older intent is found
+    // too; the page used to search only the 200 rows it had loaded.
+    const search = String(args.search || '').trim().slice(0, 80);
+    if (search) {
+      const digits = search.replace(/\D/g, '');
+      const [leads, customers] = await Promise.all([
+        this.prisma.lead.findMany({ where: { title: { contains: search, mode: 'insensitive' } }, select: { id: true }, take: 500 } as any),
+        this.prisma.customer.findMany({ where: { OR: [{ name: { contains: search, mode: 'insensitive' } }, ...(digits.length >= 4 ? [{ mobile: { contains: digits.slice(-10) } }] : [])] }, select: { id: true }, take: 500 } as any),
+      ]);
+      where.OR = [
+        { notes: { contains: search, mode: 'insensitive' } },
+        ...((leads as any[]).length ? [{ leadId: { in: (leads as any[]).map((row) => row.id) } }] : []),
+        ...((customers as any[]).length ? [{ customerId: { in: (customers as any[]).map((row) => row.id) } }] : []),
+      ];
+    }
+    // The waiting work (pending or being quoted) is listed in full; history is the latest 200.
+    const active = args.pendingOnly || ['pending_quote', 'in_quote', 'draft'].includes(String(args.status || ''));
+    const rows = await this.prisma.leadIntent.findMany({ where, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], ...(active ? {} : { take: 200 }) });
     const released = await Promise.all(rows.map((row) => this.maybeAutoRelease(row)));
     return this.attachRelations(released);
   }
@@ -166,6 +190,8 @@ export class IntentsService {
     }
     if (input.notes !== undefined) data.notes = input.notes || '';
     if (input.followUpReason !== undefined) data.followUpReason = input.followUpReason || '';
+    // Saving while holding the lock keeps it: the 30-minute idle window counts from the last save.
+    if (intent.status === 'in_quote' && intent.lockedBy === actor.id) data.lockedAt = new Date();
     const updated = await this.prisma.leadIntent.update({ where: { id }, data });
     await this.recordActivity(intent.leadId, actor.id, 'intent.edited', `Intent updated while ${intent.status}.`);
     return this.attachRelations([updated]).then((r) => r[0]);
@@ -198,22 +224,29 @@ export class IntentsService {
   }
 
   // Office staff claims a pending intent, preventing sales-side edits.
-  async pickUp(id: string, actor: { id: string; role: string }) {
-    if (!['admin', 'owner', 'sales_manager', 'office_staff'].includes(actor.role)) {
+  async pickUp(id: string, actor: { id: string; role: string; canManageQuotes?: boolean }) {
+    if (!actor.canManageQuotes && !['admin', 'owner', 'sales_manager', 'office_staff'].includes(actor.role)) {
       throw new ForbiddenException('Only office staff or managers can pick up intents.');
     }
     const intent = await this.maybeAutoRelease(await this.getRaw(id));
     if (intent.status === 'in_quote') {
-      if (intent.lockedBy === actor.id) return this.attachRelations([intent]).then((r) => r[0]);
+      // Picking it up again keeps the lock alive during a long build (the 30-minute window restarts).
+      if (intent.lockedBy === actor.id) {
+        const refreshed = await this.prisma.leadIntent.update({ where: { id }, data: { lockedAt: new Date(), updatedAt: new Date() } });
+        return this.attachRelations([refreshed]).then((r) => r[0]);
+      }
       throw new BadRequestException('Another user has already picked up this intent.');
     }
     if (intent.status !== 'pending_quote') {
       throw new BadRequestException(`Intent is ${intent.status}, cannot pick up.`);
     }
-    const updated = await this.prisma.leadIntent.update({
-      where: { id },
+    // Claim only if still waiting: two people tapping Pick up at once cannot both get it.
+    const claimed = await this.prisma.leadIntent.updateMany({
+      where: { id, status: 'pending_quote' },
       data: { status: 'in_quote', lockedBy: actor.id, lockedAt: new Date(), updatedAt: new Date() },
     });
+    if (claimed.count !== 1) throw new BadRequestException('Another user has already picked up this intent.');
+    const updated = await this.getRaw(id);
     await this.recordActivity(intent.leadId, actor.id, 'intent.picked_up', 'Office staff started building the quote.');
     return this.attachRelations([updated]).then((r) => r[0]);
   }
@@ -225,7 +258,7 @@ export class IntentsService {
     if (intent.status !== 'in_quote') {
       throw new BadRequestException(`Intent is ${intent.status}, nothing to release.`);
     }
-    if (!force && intent.lockedBy !== actor.id && !['admin', 'owner', 'sales_manager'].includes(actor.role)) {
+    if (intent.lockedBy !== actor.id && !['admin', 'owner', 'sales_manager'].includes(actor.role)) {
       throw new ForbiddenException('Only the locker or a manager can release this intent.');
     }
     const updated = await this.prisma.leadIntent.update({
@@ -238,15 +271,17 @@ export class IntentsService {
 
   // Sales nudges staff to release a locked intent because the customer just
   // requested another change. Doesn't mutate state — only sends a notification.
-  async requestChanges(id: string, actor: { id: string; role: string }, message?: string) {
-    const intent = await this.maybeAutoRelease(await this.getRaw(id));
+  async requestChanges(id: string, actor: { id: string; role: string; name?: string; seesAll: boolean }, message?: string) {
+    const found = await this.getRaw(id);
+    await this.assertMayView(found, actor);
+    const intent = await this.maybeAutoRelease(found);
     if (intent.status !== 'in_quote') {
       throw new BadRequestException(`Intent is ${intent.status}, nothing to request changes on.`);
     }
     const lead = await this.prisma.lead.findUnique({ where: { id: intent.leadId } });
     await this.notifications.create({
       title: 'Intent edit requested',
-      message: `${actor.id} wants to edit the intent for ${lead?.title || 'a lead'}. ${message ? `"${message.slice(0, 120)}"` : 'Please release the lock when ready.'}`,
+      message: `${actor.name || 'A colleague'} wants to edit the intent for ${lead?.title || 'a lead'}. ${message ? `"${message.slice(0, 120)}"` : 'Please release the lock when ready.'}`,
       type: 'intent_edit_requested',
       entityType: 'LeadIntent',
       entityId: id,
@@ -258,16 +293,22 @@ export class IntentsService {
     return { success: true };
   }
 
-  async cancel(id: string, actor: { id: string; role: string }, reason?: string) {
+  async cancel(id: string, actor: { id: string; role: string }, reasonInput?: string) {
     const intent = await this.maybeAutoRelease(await this.getRaw(id));
     if (intent.status === 'converted' || intent.status === 'quoted') {
       throw new BadRequestException('Converted intents cannot be cancelled. Cancel the resulting quote instead.');
     }
     if (intent.status === 'cancelled') return this.attachRelations([intent]).then((r) => r[0]);
     this.assertEditable(intent, actor, { allowInQuoteForManagers: true });
-    const updated = await this.prisma.leadIntent.update({
-      where: { id },
-      data: { status: 'cancelled', lockedBy: null, lockedAt: null, updatedAt: new Date() },
+    const given = await readOptionalReason(this.prisma, 'request_cancel', reasonInput);
+    const reason = given?.text;
+    const updated = await this.prisma.$transaction(async (tx) => {
+      const cancelled = await tx.leadIntent.update({
+        where: { id },
+        data: { status: 'cancelled', lockedBy: null, lockedAt: null, updatedAt: new Date() },
+      });
+      await saveReasonUse(tx, given, { entityType: 'LeadIntent', entityId: id, actorUserId: actor.id });
+      return cancelled;
     });
     await this.recordActivity(intent.leadId, actor.id, 'intent.cancelled', reason ? `Cancelled: ${reason}` : 'Intent cancelled.');
     await this.audit.record({
@@ -346,6 +387,13 @@ export class IntentsService {
     }
   }
 
+  /** Their own, one they wrote, or one on a lead that is theirs now. */
+  private async assertMayView(intent: any, viewer: { id: string; seesAll: boolean }) {
+    if (viewer.seesAll || intent.ownerId === viewer.id || intent.createdBy === viewer.id) return;
+    const lead = await this.prisma.lead.findUnique({ where: { id: intent.leadId }, select: { ownerId: true } });
+    if (lead?.ownerId !== viewer.id) throw new ForbiddenException('This selection belongs to a colleague.');
+  }
+
   private assertLeadAccess(lead: any, actor: { id: string; role: string }) {
     const isManager = ['admin', 'owner', 'sales_manager'].includes(actor.role);
     if (!isManager && actor.role !== 'office_staff' && lead.ownerId !== actor.id) {
@@ -384,8 +432,8 @@ export class IntentsService {
       ...row,
       type: 'tile',
       category: 'Tiles',
-      productId: undefined,
-      sku: tileCode,
+      productId: String(row.productId || '').trim(),
+      sku: String(row.sku || tileCode).trim(),
       name: String(row.name || `Tile ${tileCode} ${tileSize}`).trim(),
       tileCode,
       tileSize,
@@ -396,16 +444,15 @@ export class IntentsService {
       unit: uom === 'box' ? 'BOX' : 'PC',
       pcsPerBox: Number(row.pcsPerBox || 0),
       price,
-      sellPrice: price,
+      indicativeNrpInclusive: price,
       area: row.area || row.room || 'General Selection',
-      source: 'tile-intent',
-      inventoryTracked: false,
-      nonStock: true,
+      source: 'product-master-tile',
+      inventoryTracked: true,
+      nonStock: false,
     };
   }
 
-  // Validate that intent rows reference real, active products. Non-stock tile
-  // rows are allowed, but normal catalogue rows must come from Product Master.
+  // Every intent row, including tile designs, must resolve to active Product Master.
   private async validateRows(rows: IntentRow[]) {
     const active = rows
       .map((row) => ({
@@ -417,10 +464,10 @@ export class IntentsService {
 
     if (!active.length) return [];
 
-    const productRows = active.filter((row) => !this.isTileRow(row));
+    const productRows = active;
     const missingProduct = productRows.find((row) => !row.productId);
     if (missingProduct) {
-      throw new BadRequestException('Every non-tile intent row must use a Product Master SKU.');
+      throw new BadRequestException('Every intent row, including tile designs, must use a Product Master SKU.');
     }
 
     const productIds = Array.from(new Set(productRows.map((row) => row.productId).filter(Boolean)));
@@ -432,13 +479,14 @@ export class IntentsService {
       brand: string;
       finish: string | null;
       unit: string;
-      sellPrice: any;
+      baseUom: string | null;
+      defaultNrpInclusive: any;
       media: any;
     };
     const products: IntentProductRow[] = productIds.length
       ? await this.prisma.product.findMany({
           where: { id: { in: productIds }, status: 'active' },
-          select: { id: true, sku: true, name: true, category: true, brand: true, finish: true, unit: true, sellPrice: true, media: true },
+          select: { id: true, sku: true, name: true, category: true, brand: true, finish: true, unit: true, baseUom: true, defaultNrpInclusive: true, media: true },
         }) as IntentProductRow[]
       : [];
     const productMap = new Map(products.map((product) => [product.id, product]));
@@ -448,10 +496,21 @@ export class IntentsService {
     }
 
     return active.map((row) => {
-      if (this.isTileRow(row)) return this.normalizeTileRow(row);
       const product = productMap.get(row.productId)!;
-      const price = Number(row.price || row.sellPrice || product.sellPrice || 0);
+      if (this.isTileRow(row)) return this.normalizeTileRow({
+        ...row,
+        productId: product.id,
+        sku: product.sku,
+        name: product.name,
+        brand: product.brand,
+        finish: product.finish || row.finish || '',
+        unit: row.unit || product.unit || 'BOX',
+        price: Number(row.price || row.sellPrice || product.defaultNrpInclusive || 0),
+        media: product.media || (row as any).media || {},
+      });
+      const price = Number(row.price || row.sellPrice || product.defaultNrpInclusive || 0);
       if (!Number.isFinite(price) || price < 0) throw new BadRequestException(`${product.sku} has an invalid price`);
+      const qty = isAreaStock(product) ? sellingQuantityOf(row.qty, product, 'SQFT', product.sku) : Math.trunc(row.qty);
       return {
         ...row,
         productId: product.id,
@@ -460,11 +519,12 @@ export class IntentsService {
         category: product.category,
         brand: product.brand,
         finish: product.finish || row.finish || '',
-        unit: row.unit || product.unit || 'PC',
-        qty: Math.trunc(row.qty),
-        quantity: Math.trunc(row.qty),
+        // Stone is asked for in sq ft with two decimals; everything else in whole units.
+        ...(isAreaStock(product) ? { unit: 'SQFT', baseUom: product.baseUom } : { unit: row.unit || product.unit || 'PC' }),
+        qty,
+        quantity: qty,
         price,
-        sellPrice: price,
+        indicativeNrpInclusive: price,
         media: product.media || (row as any).media || {},
         area: row.area || row.room || 'General Selection',
         source: 'product-master',

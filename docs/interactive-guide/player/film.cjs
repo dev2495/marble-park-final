@@ -1,0 +1,6 @@
+// node film.cjs <flow> <en|hi|gu> <out.mp4> : the guide as a captioned film, frame by frame
+const {serve,pw}=require("./serve.cjs"),{spawn}=require("child_process"),[id,lang,out]=process.argv.slice(2),FPS=20
+;(async()=>{const s=await serve(),b=await pw.chromium.launch(),p=await b.newPage({viewport:{width:1280,height:720}}); await p.goto(s.url); await p.waitForTimeout(500); await p.evaluate(([i,l])=>film.start(i,l),[id,lang]); await p.waitForTimeout(500)
+const ff=spawn("ffmpeg",["-y","-loglevel","error","-f","image2pipe","-framerate",String(FPS),"-c:v","mjpeg","-i","-","-c:v","libx264","-pix_fmt","yuv420p","-crf","27","-preset","slow","-tune","animation","-g","200","-movflags","+faststart",out],{stdio:["pipe","inherit","inherit"]}); const n=await p.evaluate(()=>film.count); let frames=0
+for(let k=0;k<n;k++){ if(k) await p.evaluate(()=>film.next()); let end=1,same=null; for(let f=0;f/FPS<end;f++,frames++){ end=await p.evaluate((t)=>film.at(t),f/FPS); const j=f/FPS<4.2||!same?await p.screenshot({type:"jpeg",quality:88}):same; same=j; if(!ff.stdin.write(j)) await new Promise(r=>ff.stdin.once("drain",r)) } }
+ff.stdin.end(); await new Promise(r=>ff.on("close",r)); await b.close(); s.close(); console.log(out,(frames/FPS).toFixed(0)+" s",(require("fs").statSync(out).size/1e6).toFixed(1)+" MB") })()

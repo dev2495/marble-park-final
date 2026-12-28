@@ -1,7 +1,8 @@
 'use client';
 
 import { useMemo } from 'react';
-import { gql, useQuery } from '@apollo/client';
+import { gql } from '@/lib/gql';
+import { useQuery } from '@/hooks/use-query';
 import Link from 'next/link';
 import {
   BarChart, Bar, ResponsiveContainer, Tooltip, XAxis, YAxis, CartesianGrid, Cell,
@@ -39,8 +40,7 @@ const ADMIN_DASH = gql`
     quotes(status: "pending_approval") {
       id quoteNumber lines customer owner createdAt
     }
-    customers(search: "") { id }
-    salesOrderStats(range: "month")
+    salesOrderStats(range: "this_month")
   }
 `;
 
@@ -63,7 +63,6 @@ export function AdminDashboard({ effectiveRole, user }: { effectiveRole: string;
 
   const users = useMemo<any[]>(() => data?.users || [], [data?.users]);
   const approvalQuotes = useMemo<any[]>(() => data?.quotes || [], [data?.quotes]);
-  const customers = useMemo<any[]>(() => data?.customers || [], [data?.customers]);
   const ownerStats = useMemo(() => data?.ownerDashboard?.stats || {}, [data?.ownerDashboard?.stats]);
   const orderStats = data?.salesOrderStats || {};
 
@@ -98,27 +97,27 @@ export function AdminDashboard({ effectiveRole, user }: { effectiveRole: string;
   const hygiene = useMemo(() => {
     const items: Array<{ label: string; count: number; tone: Tone; href: string }> = [];
     items.push({ label: 'Product image coverage', count: Number(ownerStats.catalogueImageCoverage || 0), tone: (ownerStats.catalogueImageCoverage || 0) > 80 ? 'success' : 'warning', href: '/dashboard/master-data/products' });
-    items.push({ label: 'Total customers', count: customers.length, tone: 'neutral', href: '/dashboard/customers' });
+    items.push({ label: 'Total customers', count: Number(ownerStats.totalCustomers || 0), tone: 'neutral', href: '/dashboard/customers' });
     items.push({ label: 'Total catalogue SKUs', count: Number(ownerStats.totalProducts || 0), tone: 'neutral', href: '/dashboard/products' });
     return items;
-  }, [ownerStats, customers]);
+  }, [ownerStats]);
 
   const tiles: Array<{ label: string; value: any; caption: string; icon: any; tone: Tone; href: string; numeric?: boolean; format?: (v: number) => string }> = [
     { label: 'Active users', value: activeUsers.length, caption: `${users.length} total · ${inactiveUsers.length} disabled`, icon: Users, tone: 'success', href: '/dashboard/users', numeric: true },
     { label: 'Approvals across all teams', value: totalApprovals, caption: `${approvalQuotes.length} quote exceptions`, icon: ClipboardCheck, tone: totalApprovals ? 'warning' : 'neutral', href: '/dashboard/approvals', numeric: true },
     { label: 'New users · 30d', value: recentUsers.length, caption: recentUsers.length ? 'Recent joiners' : 'No new joiners', icon: UserCheck, tone: 'brand', href: '/dashboard/users', numeric: true },
-    { label: 'Business revenue · MTD', value: Number(orderStats.totalValue || 0), caption: `${orderStats.totalOrders || 0} orders · admin view`, icon: IndianRupee, tone: 'violet', href: '/dashboard/orders', numeric: true, format: moneyShort },
+    { label: 'Order bookings this month', value: Number(orderStats.totalValue || 0), caption: `${orderStats.totalOrders || 0} orders since the 1st`, icon: IndianRupee, tone: 'violet', href: '/dashboard/orders', numeric: true, format: moneyShort },
   ];
 
   const secondary: Array<{ label: string; value: any; caption: string; icon: any; tone: Tone; href: string; numeric?: boolean }> = [
     { label: 'Disabled accounts', value: inactiveUsers.length, caption: inactiveUsers.length ? 'Review or restore' : 'None disabled', icon: UserX, tone: inactiveUsers.length ? 'warning' : 'neutral', href: '/dashboard/users', numeric: true },
-    { label: 'Customers on file', value: customers.length, caption: 'Master records', icon: Users, tone: 'brand', href: '/dashboard/customers', numeric: true },
+    { label: 'Customers on file', value: Number(ownerStats.totalCustomers || 0), caption: 'Master records', icon: Users, tone: 'brand', href: '/dashboard/customers', numeric: true },
     { label: 'Catalogue SKUs', value: Number(ownerStats.totalProducts || 0), caption: 'Active product master', icon: Boxes, tone: 'sky', href: '/dashboard/products', numeric: true },
-    { label: 'System integrations', value: 'Healthy', caption: 'Postgres · Apollo · PDF render', icon: ServerCog, tone: 'success', href: '/dashboard/settings' },
+    { label: 'System checks', value: 'Verify live', caption: 'Open health endpoints and logs', icon: ServerCog, tone: 'neutral', href: '/dashboard/settings' },
   ];
 
   return (
-    <div className="space-y-6">
+    <div className="stack-6">
       {error ? <QueryErrorBanner error={error} onRetry={() => refetch()} /> : null}
 
       <GreetingStrip
@@ -155,11 +154,11 @@ export function AdminDashboard({ effectiveRole, user }: { effectiveRole: string;
                 </BarChart>
               </ResponsiveContainer>
             </div>
-          ) : <EmptyState>No users yet — create one.</EmptyState>}
+          ) : <EmptyState>No users yet. Create one.</EmptyState>}
         </Panel>
 
         <Panel title="Approval load" subtitle={`${totalApprovals} item${totalApprovals === 1 ? '' : 's'} across queues`} tone="warning">
-          <ul className="space-y-2">
+          <ul className="stack-2">
             {approvalBreakdown.map((b) => (
               <li key={b.label}>
                 <Link
@@ -172,7 +171,7 @@ export function AdminDashboard({ effectiveRole, user }: { effectiveRole: string;
                     </span>
                     <span className="text-sm font-medium text-[#27272a]">{b.label}</span>
                   </div>
-                  <span className="rounded-full bg-[#fde68a] px-2 py-0.5 text-[11px] font-semibold text-[#b45309]">{b.count}</span>
+                  <span className="rounded-full bg-[#fde68a] px-2 py-0.5 text-[11px] font-semibold text-[#92400e]">{b.count}</span>
                 </Link>
               </li>
             ))}
@@ -187,8 +186,8 @@ export function AdminDashboard({ effectiveRole, user }: { effectiveRole: string;
       <section className="grid gap-3 xl:grid-cols-[1.2fr_1fr]">
         <Panel title="Team directory" subtitle={`${activeUsers.length} active member${activeUsers.length === 1 ? '' : 's'}`} tone="success" rightAction={<Link href="/dashboard/users" className="text-xs font-medium text-[#1d4ed8] hover:underline">Manage</Link>}>
           <div className="overflow-hidden rounded-r3 border border-[#f4f4f5]">
-            <table className="w-full text-sm">
-              <thead className="bg-[#fafafa] text-left text-[11px] font-semibold uppercase tracking-wider text-[#71717a]">
+            <table className="mp-table-skin w-full text-sm">
+              <thead className="bg-[#fafafa] text-left text-[11px] font-semibold uppercase tracking-wider text-[var(--ink-4)]">
                 <tr>
                   <th className="px-3 py-2.5">Person</th>
                   <th className="px-3 py-2.5">Role</th>
@@ -204,7 +203,7 @@ export function AdminDashboard({ effectiveRole, user }: { effectiveRole: string;
                         <UserAvatar user={u} size="sm" />
                         <div className="min-w-0">
                           <p className="truncate text-sm font-medium text-[#18181b]">{u.name}</p>
-                          <p className="truncate text-[11px] text-[#71717a]">{u.email}</p>
+                          <p className="truncate text-[11px] text-[var(--ink-4)]">{u.email}</p>
                         </div>
                       </div>
                     </td>
@@ -222,7 +221,7 @@ export function AdminDashboard({ effectiveRole, user }: { effectiveRole: string;
                     <td className="px-3 py-2.5 text-[11px] text-[#52525b]">{u.createdAt ? new Date(u.createdAt).toLocaleDateString('en-IN') : '—'}</td>
                   </tr>
                 ))}
-                {!loading && !activeUsers.length ? <tr><td colSpan={4} className="px-3 py-6 text-center text-sm text-[#71717a]">No active users.</td></tr> : null}
+                {!loading && !activeUsers.length ? <tr><td colSpan={4} className="px-3 py-6 text-center text-sm text-[var(--ink-4)]">No active users.</td></tr> : null}
               </tbody>
             </table>
           </div>
@@ -230,14 +229,14 @@ export function AdminDashboard({ effectiveRole, user }: { effectiveRole: string;
 
         <Panel title="Recent joiners" subtitle="Users added in the last 30 days" tone="violet" rightAction={<Link href="/dashboard/users" className="text-xs font-medium text-[#1d4ed8] hover:underline">All users</Link>}>
           {recentUsers.length ? (
-            <ul className="space-y-1.5">
+            <ul className="stack-1.5">
               {recentUsers.map((u: any) => (
                 <li key={u.id} className="flex items-center justify-between rounded-r3 border border-[#f4f4f5] bg-white px-3 py-2">
                   <div className="flex min-w-0 items-center gap-2.5">
                     <UserAvatar user={u} size="sm" />
                     <div className="min-w-0">
                       <p className="truncate text-sm font-semibold text-[#18181b]">{u.name}</p>
-                      <p className="truncate text-[11px] capitalize text-[#71717a]">{(u.role || '').replace('_', ' ')}</p>
+                      <p className="truncate text-[11px] capitalize text-[var(--ink-4)]">{(u.role || '').replace('_', ' ')}</p>
                     </div>
                   </div>
                   <p className="shrink-0 text-[11px] text-[#52525b]">{new Date(u.createdAt).toLocaleDateString('en-IN', { month: 'short', day: 'numeric' })}</p>
@@ -271,7 +270,7 @@ export function AdminDashboard({ effectiveRole, user }: { effectiveRole: string;
               { icon: UserCog, label: 'Create user', href: '/dashboard/users' },
               { icon: Settings, label: 'System settings', href: '/dashboard/settings' },
               { icon: Database, label: 'Master data', href: '/dashboard/master-data' },
-              { icon: Activity, label: 'View notifications', href: '/dashboard' },
+              { icon: Activity, label: 'Work inbox', href: '/dashboard/notifications' },
               { icon: KeyRound, label: 'Change my password', href: '/dashboard/profile#change-password' },
             ].map((a) => (
               <Link
@@ -287,33 +286,33 @@ export function AdminDashboard({ effectiveRole, user }: { effectiveRole: string;
         </Panel>
 
         <Panel title="Security overview" subtitle="Account and access posture" tone="success">
-          <ul className="space-y-2">
+          <ul className="stack-2">
             <li className="flex items-start gap-3 rounded-r3 border border-[#f4f4f5] bg-white p-3">
               <span className="mp-kpi-icon-success grid h-8 w-8 place-items-center rounded-md"><ShieldCheck className="h-4 w-4" /></span>
               <div className="min-w-0">
                 <p className="text-sm font-semibold text-[#18181b]">Session-based auth</p>
-                <p className="text-xs text-[#71717a]">JWT bearer with server-side session table. Expired sessions auto-cleared.</p>
+                <p className="text-xs text-[var(--ink-4)]">JWT bearer with server-side session table. Expired sessions auto-cleared.</p>
               </div>
             </li>
             <li className="flex items-start gap-3 rounded-r3 border border-[#f4f4f5] bg-white p-3">
               <span className="mp-kpi-icon-brand grid h-8 w-8 place-items-center rounded-md"><BadgeCheck className="h-4 w-4" /></span>
               <div className="min-w-0">
                 <p className="text-sm font-semibold text-[#18181b]">Role-aware GraphQL</p>
-                <p className="text-xs text-[#71717a]">Every resolver enforces role through requireRoles/requireSession.</p>
+                <p className="text-xs text-[var(--ink-4)]">Every resolver enforces role through requireRoles/requireSession.</p>
               </div>
             </li>
             <li className="flex items-start gap-3 rounded-r3 border border-[#f4f4f5] bg-white p-3">
               <span className="mp-kpi-icon-violet grid h-8 w-8 place-items-center rounded-md"><History className="h-4 w-4" /></span>
               <div className="min-w-0">
                 <p className="text-sm font-semibold text-[#18181b]">Audit trail captured</p>
-                <p className="text-xs text-[#71717a]">Quote creates / approvals / status changes recorded in AuditEvent.</p>
+                <p className="text-xs text-[var(--ink-4)]">Quote creates / approvals / status changes recorded in AuditEvent.</p>
               </div>
             </li>
           </ul>
         </Panel>
 
         <Panel title="System status" subtitle="Infrastructure & integrations" tone="violet">
-          <ul className="space-y-2">
+          <ul className="stack-2">
             {[
               { label: 'Postgres', state: 'Healthy', tone: 'success' as Tone },
               { label: 'GraphQL API', state: 'Healthy', tone: 'success' as Tone },
@@ -325,7 +324,7 @@ export function AdminDashboard({ effectiveRole, user }: { effectiveRole: string;
                   <span className={`h-2 w-2 rounded-full ${s.tone === 'success' ? 'bg-[#059669]' : 'bg-[#a1a1aa]'}`} />
                   <span className="text-sm font-medium text-[#27272a]">{s.label}</span>
                 </div>
-                <span className={`text-[11px] font-semibold ${s.tone === 'success' ? 'text-[#047857]' : 'text-[#71717a]'}`}>{s.state}</span>
+                <span className={`text-[11px] font-semibold ${s.tone === 'success' ? 'text-[#047857]' : 'text-[var(--ink-4)]'}`}>{s.state}</span>
               </li>
             ))}
           </ul>

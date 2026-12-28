@@ -1,13 +1,26 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { OwnerDashboard } from '@/components/dashboard/owner-dashboard';
-import { AdminDashboard } from '@/components/dashboard/admin-dashboard';
-import { SalesManagerDashboard } from '@/components/dashboard/sales-manager-dashboard';
-import { SalesRepDashboard } from '@/components/dashboard/sales-rep-dashboard';
-import { InventoryManagerDashboard } from '@/components/dashboard/inventory-manager-dashboard';
-import { DispatchOpsDashboard } from '@/components/dashboard/dispatch-ops-dashboard';
-import { OfficeStaffDashboard } from '@/components/dashboard/office-staff-dashboard';
+import dynamic from 'next/dynamic';
+
+function Waiting() {
+  return (
+    <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
+      {Array.from({ length: 4 }).map((_, i) => (
+        <div key={i} className="h-32 animate-pulse rounded-r5 border border-[#e4e4e7] bg-white" />
+      ))}
+    </div>
+  );
+}
+
+// Each person sees one home screen, so only that one is downloaded.
+const OwnerDashboard = dynamic(() => import('@/components/dashboard/owner-dashboard').then((m) => m.OwnerDashboard), { loading: Waiting });
+const AdminDashboard = dynamic(() => import('@/components/dashboard/admin-dashboard').then((m) => m.AdminDashboard), { loading: Waiting });
+const SalesManagerDashboard = dynamic(() => import('@/components/dashboard/sales-manager-dashboard').then((m) => m.SalesManagerDashboard), { loading: Waiting });
+const SalesRepDashboard = dynamic(() => import('@/components/dashboard/sales-rep-dashboard').then((m) => m.SalesRepDashboard), { loading: Waiting });
+const InventoryManagerDashboard = dynamic(() => import('@/components/dashboard/inventory-manager-dashboard').then((m) => m.InventoryManagerDashboard), { loading: Waiting });
+const DispatchOpsDashboard = dynamic(() => import('@/components/dashboard/dispatch-ops-dashboard').then((m) => m.DispatchOpsDashboard), { loading: Waiting });
+const OfficeStaffDashboard = dynamic(() => import('@/components/dashboard/office-staff-dashboard').then((m) => m.OfficeStaffDashboard), { loading: Waiting });
 
 /**
  * /dashboard — role-aware command center.
@@ -40,13 +53,7 @@ export default function DashboardRouter() {
   }, []);
 
   if (!ready || !user) {
-    return (
-      <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
-        {Array.from({ length: 4 }).map((_, i) => (
-          <div key={i} className="h-32 animate-pulse rounded-r5 border border-[#e4e4e7] bg-white" />
-        ))}
-      </div>
-    );
+    return <Waiting />;
   }
 
   // Common props passed into every dashboard.

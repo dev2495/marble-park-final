@@ -26,9 +26,7 @@ const DropdownMenuContent = React.forwardRef<
       ref={ref}
       sideOffset={sideOffset}
       className={cn(
-        'z-50 min-w-[12rem] overflow-hidden rounded-lg border border-[var(--line)] bg-[var(--surface)]/95 p-1.5 text-[var(--ink-2)] shadow-md-soft backdrop-blur-xl',
-        'data-[state=open]:animate-fade-in data-[state=open]:animate-slide-in',
-        'data-[side=bottom]:slide-in-from-top-1 data-[side=top]:slide-in-from-bottom-1',
+        'mp-pop z-50 min-w-[12rem] overflow-hidden rounded-lg border border-[var(--line)] bg-[var(--surface)]/95 p-1.5 text-[var(--ink-2)] shadow-[var(--sh-pop)] backdrop-blur-xl',
         className,
       )}
       {...props}
@@ -44,11 +42,11 @@ const DropdownMenuItem = React.forwardRef<
   <DropdownMenuPrimitive.Item
     ref={ref}
     className={cn(
-      'relative flex cursor-pointer select-none items-center gap-2.5 rounded-md px-2.5 py-2 text-sm outline-none transition-colors',
+      'relative flex cursor-pointer select-none items-center gap-2.5 rounded-md px-2.5 py-2 pointer-coarse:min-h-11 text-sm outline-hidden transition-colors',
       'focus:bg-[var(--bg-soft)] focus:text-[var(--ink)] data-[highlighted]:bg-[var(--bg-soft)] data-[highlighted]:text-[var(--ink)]',
       'data-[disabled]:pointer-events-none data-[disabled]:opacity-50',
       danger
-        ? 'text-[var(--danger)] focus:bg-[var(--danger-bg)] focus:text-[var(--danger)] data-[highlighted]:bg-[var(--danger-bg)] data-[highlighted]:text-[var(--danger)]'
+        ? 'text-[var(--danger-fg)] focus:bg-[var(--danger-bg)] focus:text-[var(--danger-fg)] data-[highlighted]:bg-[var(--danger-bg)] data-[highlighted]:text-[var(--danger-fg)]'
         : 'text-[var(--ink-2)]',
       inset ? 'pl-8' : '',
       className,
@@ -64,7 +62,7 @@ const DropdownMenuLabel = React.forwardRef<
 >(({ className, ...props }, ref) => (
   <DropdownMenuPrimitive.Label
     ref={ref}
-    className={cn('px-2.5 py-1.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-[var(--ink-4)]', className)}
+    className={cn('px-2.5 py-1.5 text-xs font-semibold uppercase tracking-[0.14em] text-[var(--ink-4)]', className)}
     {...props}
   />
 ));
@@ -86,7 +84,7 @@ const DropdownMenuRadioItem = React.forwardRef<
   <DropdownMenuPrimitive.RadioItem
     ref={ref}
     className={cn(
-      'relative flex cursor-pointer select-none items-center rounded-md py-2 pl-8 pr-2.5 text-sm outline-none transition-colors',
+      'relative flex cursor-pointer select-none items-center rounded-md py-2 pl-8 pr-2.5 text-sm outline-hidden transition-colors',
       'text-[var(--ink-2)] focus:bg-[var(--bg-soft)] focus:text-[var(--ink)] data-[highlighted]:bg-[var(--bg-soft)] data-[highlighted]:text-[var(--ink)]',
       className,
     )}
@@ -103,7 +101,7 @@ const DropdownMenuRadioItem = React.forwardRef<
 DropdownMenuRadioItem.displayName = DropdownMenuPrimitive.RadioItem.displayName;
 
 const DropdownMenuShortcut = ({ className, ...props }: React.HTMLAttributes<HTMLSpanElement>) => (
-  <span className={cn('ml-auto text-[10px] font-medium tracking-widest text-[var(--ink-5)]', className)} {...props} />
+  <span className={cn('ml-auto text-xs font-medium tracking-widest text-[var(--ink-5)]', className)} {...props} />
 );
 DropdownMenuShortcut.displayName = 'DropdownMenuShortcut';
 

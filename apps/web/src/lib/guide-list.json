@@ -1,0 +1,191 @@
+[
+  {
+    "id": "start",
+    "title": "Start here",
+    "sub": "Sign in, the menu, search, your work inbox and help",
+    "roles": [
+      "Sales",
+      "Sales Manager",
+      "Office",
+      "Inventory",
+      "Dispatch",
+      "Owner"
+    ],
+    "screens": 17
+  },
+  {
+    "id": "visit",
+    "title": "Showroom visit to enquiry",
+    "sub": "The customer scans a sticker, sales writes down what they want, and the office makes the quote",
+    "roles": [
+      "Sales",
+      "Sales Manager",
+      "Office"
+    ],
+    "screens": 28
+  },
+  {
+    "id": "quote",
+    "title": "Make a quotation",
+    "sub": "Tiles by area, granite by size, bags, freight, a low price for the owner, the PDF and the link",
+    "roles": [
+      "Sales",
+      "Sales Manager",
+      "Office",
+      "Owner"
+    ],
+    "screens": 34
+  },
+  {
+    "id": "change",
+    "title": "Change a quote, and other quote types",
+    "sub": "Change a sent quote, give one without prices, and make the picture sheet for the architect",
+    "roles": [
+      "Sales",
+      "Sales Manager",
+      "Office"
+    ],
+    "screens": 15
+  },
+  {
+    "id": "order",
+    "title": "Quote to order",
+    "sub": "Order all or part of a quote, take an advance, bill in another name, and an order without a quote",
+    "roles": [
+      "Office",
+      "Sales Manager",
+      "Owner"
+    ],
+    "screens": 26
+  },
+  {
+    "id": "amend",
+    "title": "Change or cancel an order",
+    "sub": "Add boxes, move stock to an urgent order, and cancel an order with money on it",
+    "roles": [
+      "Sales Manager",
+      "Owner"
+    ],
+    "screens": 21
+  },
+  {
+    "id": "counter",
+    "title": "Counter sale",
+    "sub": "The customer pays and takes the goods now: scan, take the money, print one paper",
+    "roles": [
+      "Office",
+      "Sales Manager",
+      "Owner"
+    ],
+    "screens": 15
+  },
+  {
+    "id": "money",
+    "title": "Payments and advances",
+    "sub": "Sales takes cash, the office confirms it, a wrong amount is corrected, and an advance is used",
+    "roles": [
+      "Sales",
+      "Office",
+      "Sales Manager",
+      "Owner"
+    ],
+    "screens": 28
+  },
+  {
+    "id": "buy",
+    "title": "Buying: shortage to purchase order",
+    "sub": "See what the orders need, split it between two suppliers, and send each one a PDF",
+    "roles": [
+      "Inventory",
+      "Office",
+      "Owner"
+    ],
+    "screens": 14
+  },
+  {
+    "id": "inward",
+    "title": "Goods in and labels",
+    "sub": "Receive a tempo against its purchase order, write the shade, print stickers, and goods without an order",
+    "roles": [
+      "Inventory",
+      "Office",
+      "Owner"
+    ],
+    "screens": 23
+  },
+  {
+    "id": "stone",
+    "title": "Granite and stone",
+    "sub": "Slabs come in by size, are sold by the cut size, and the wastage is counted",
+    "roles": [
+      "Inventory",
+      "Sales",
+      "Office",
+      "Owner"
+    ],
+    "screens": 25
+  },
+  {
+    "id": "display",
+    "title": "Display pieces",
+    "sub": "Put a tile on the showroom wall from stock, print its sticker, and add a free sample",
+    "roles": [
+      "Inventory",
+      "Owner"
+    ],
+    "screens": 17
+  },
+  {
+    "id": "send",
+    "title": "Dispatch",
+    "sub": "Load one vehicle for two customers, print the slips, close them, and what to do when delivery fails or two shades come up",
+    "roles": [
+      "Dispatch",
+      "Owner"
+    ],
+    "screens": 26
+  },
+  {
+    "id": "trips",
+    "title": "Transport and freight",
+    "sub": "Give the driver one sheet, write the LR number, and pay the transporter",
+    "roles": [
+      "Dispatch",
+      "Office",
+      "Owner"
+    ],
+    "screens": 15
+  },
+  {
+    "id": "back",
+    "title": "Returns",
+    "sub": "A customer brings tiles back, and broken goods go back to the supplier",
+    "roles": [
+      "Dispatch",
+      "Inventory",
+      "Office",
+      "Owner"
+    ],
+    "screens": 17
+  },
+  {
+    "id": "count",
+    "title": "Stock count, transfer and month end",
+    "sub": "Count the godown, get it approved, move tiles to the showroom, and close the month",
+    "roles": [
+      "Inventory",
+      "Owner"
+    ],
+    "screens": 19
+  },
+  {
+    "id": "setup",
+    "title": "Setup and owner's desk",
+    "sub": "Add a new tile with its rates, give someone a right, set the discount limit, and open the reports",
+    "roles": [
+      "Owner",
+      "Inventory"
+    ],
+    "screens": 21
+  }
+]

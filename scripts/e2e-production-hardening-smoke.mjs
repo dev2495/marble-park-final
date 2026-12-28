@@ -1,19 +1,10 @@
+import { assert, createApiClient } from './lib/api-client.mjs';
 const API = process.env.API_URL || 'http://localhost:4000/graphql';
+const TEST_EMAIL = process.env.TEST_EMAIL || 'admin@marblepark.com';
+const TEST_PASSWORD = process.env.TEST_PASSWORD || 'password123';
 
-async function gql(query, variables = {}, token) {
-  const res = await fetch(API, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) },
-    body: JSON.stringify({ query, variables }),
-  });
-  const json = await res.json();
-  if (json.errors?.length) throw new Error(json.errors.map((error) => error.message).join('; '));
-  return json.data;
-}
+const { gql } = createApiClient(API);
 
-function assert(condition, message) {
-  if (!condition) throw new Error(message);
-}
 
 function unique(prefix) {
   return `${prefix}-${Date.now().toString(36).toUpperCase()}`;
@@ -22,7 +13,7 @@ function unique(prefix) {
 async function main() {
   const login = await gql(
     `mutation($input: LoginInput!) { login(input: $input) { token user { id email role } } }`,
-    { input: { email: 'admin@marblepark.com', password: 'password123' } },
+    { input: { email: TEST_EMAIL, password: TEST_PASSWORD } },
   );
   const token = login.login.token;
   const sku = unique('PROD-HARDEN');
@@ -53,7 +44,7 @@ async function main() {
     {
       input: {
         name: `Production Smoke Vendor ${sku}`,
-        phone: '9000000011',
+        phone: `9${String(Math.floor(Math.random() * 1e9)).padStart(9, '0')}` /* unique: phone is the customer identity */,
         email: `${sku.toLowerCase()}@vendor.example`,
         city: 'Ahmedabad',
         state: 'Gujarat',
@@ -134,14 +125,14 @@ async function main() {
     { id: count.id },
     token,
   )).approveStockCountSession;
-  assert(approvedCount.status === 'approved', 'stock count should approve and post variance');
+  assert(approvedCount.status === 'posted', 'stock count should approve and post variance atomically');
 
   const customer = (await gql(
     `mutation($input: CreateCustomerInput!) { createCustomer(input: $input) { id name } }`,
     {
       input: {
         name: `Production Hardening Customer ${sku}`,
-        phone: '9898981212',
+        phone: `9${String(Math.floor(Math.random() * 1e9)).padStart(9, '0')}` /* unique: phone is the customer identity */,
         email: `${sku.toLowerCase()}@example.com`,
         city: 'Ahmedabad',
         address: 'Production hardening site',
@@ -155,7 +146,7 @@ async function main() {
     { input: { customerId: customer.id, title: 'Production hardening quote order', source: 'Showroom', stage: 'new', notes: 'Smoke flow.' } },
     token,
   )).createLead;
-  const lines = JSON.stringify([{ productId: product.id, sku: product.sku, name: product.name, category: product.category, brand: product.brand, finish: product.finish, qty: 1, unit: 'PC', price: product.sellPrice }]);
+  const lines = JSON.stringify([{ productId: product.id, sku: product.sku, name: product.name, category: product.category, brand: product.brand, finish: product.finish, qty: 1, unit: 'PC', price: product.sellPrice, mrp: Number(product.sellPrice || 0) * 1.2, mrpRateBasis: 'PIECE' }]);
   const quote = (await gql(
     `mutation($input: CreateQuoteInput!) { createQuote(input: $input) { id quoteNumber lines } }`,
     { input: { leadId: lead.id, customerId: customer.id, title: 'Production hardening quote', projectName: 'Production Smoke', lines } },
@@ -170,13 +161,37 @@ async function main() {
 
   const job = (await gql(`query { dispatchJobs { id quoteId status } }`, {}, token)).dispatchJobs.find((row) => row.quoteId === quote.id);
   assert(job, 'sales order conversion should create dispatch job');
+  const pick = (await gql(
+    `mutation($input: CreatePickListInput!) { createPickList(input: $input) }`,
+    { input: { salesOrderId: order.id, locationId: plant.id, notes: 'Production hardening exact-lot pick' } },
+    token,
+  )).createPickList;
+  assert(pick.lines.length === 1, 'reserved order should create one exact-lot pick line');
+  await gql(`mutation($id: ID!, $action: String!) { transitionPickList(id: $id, action: $action) }`, { id: pick.id, action: 'start' }, token);
+  await gql(
+    `mutation($id: ID!, $action: String!, $input: PickListTransitionInput) { transitionPickList(id: $id, action: $action, input: $input) }`,
+    { id: pick.id, action: 'pick', input: { lines: JSON.stringify(pick.lines.map((line) => ({ pickLineId: line.id, pickedQuantity: line.requestedQuantity }))) } },
+    token,
+  );
+  await gql(
+    `mutation($id: ID!, $action: String!, $input: PickListTransitionInput) { transitionPickList(id: $id, action: $action, input: $input) }`,
+    { id: pick.id, action: 'pack', input: { lines: JSON.stringify(pick.lines.map((line) => ({ pickLineId: line.id, packedQuantity: line.requestedQuantity }))) } },
+    token,
+  );
+  await gql(`mutation($id: ID!, $action: String!) { transitionPickList(id: $id, action: $action) }`, { id: pick.id, action: 'complete' }, token);
   const challan = (await gql(
     `mutation($input: CreateChallanInput!) { createChallan(input: $input) { id challanNumber status } }`,
-    { input: { jobId: job.id, transporter: 'Production Smoke Transport', vehicleNo: 'SMOKE-95', driverName: 'Smoke Driver', driverPhone: '9000000095' } },
+    { input: { jobId: job.id, pickListId: pick.id, transporter: 'Production Smoke Transport', vehicleNo: 'SMOKE-95', driverName: 'Smoke Driver', driverPhone: '9000000095' } },
     token,
   )).createChallan;
   await gql(`mutation($id: ID!, $status: String!) { updateChallanStatus(id: $id, status: $status) { id status } }`, { id: challan.id, status: 'dispatched' }, token);
-  await gql(`mutation($id: ID!, $status: String!) { updateChallanStatus(id: $id, status: $status) { id status } }`, { id: challan.id, status: 'delivered' }, token);
+  await gql(
+    `mutation($id: ID!, $input: ConfirmDeliveryInput!) { confirmDelivery(id: $id, input: $input) }`,
+    { id: challan.id, input: { receivedByName: 'Production Smoke Customer', receivedByPhone: '9000000096', proofType: 'otp', notes: 'Production hardening delivery proof' } },
+    token,
+  );
+  const dispatchLine = (await gql(`query { returnableDispatchLines(take: 120) }`, {}, token)).returnableDispatchLines.find((line) => line.challanId === challan.id);
+  assert(dispatchLine?.returnableQuantity === 1, 'delivered pick line should be available for controlled return');
 
   const returnOrder = (await gql(
     `mutation($input: ReturnOrderInput!) { createReturnOrder(input: $input) }`,
@@ -190,7 +205,7 @@ async function main() {
         reason: 'Production hardening return smoke',
         refundMode: 'store_credit',
         refundAmount: 0,
-        lines: JSON.stringify([{ productId: product.id, sku: product.sku, name: product.name, quantity: 1, disposition: 'resell' }]),
+        lines: JSON.stringify([{ dispatchLineId: dispatchLine.id, productId: product.id, sku: product.sku, name: product.name, quantity: 1, disposition: 'resell' }]),
       },
     },
     token,
@@ -198,10 +213,10 @@ async function main() {
   assert(returnOrder.returnNumber?.startsWith('RT/'), 'return order should receive a controlled return number');
 
   const finalData = await gql(
-    `query($productId: String, $locationId: String) {
+    `query($productId: String, $locationId: String, $customerId: ID!) {
       inventoryBalances(productId: $productId) { id productId onHand available reserved damaged product { sku } }
       documentJobs(take: 60)
-      paymentReceipts(take: 60)
+      customerAccount(customerId: $customerId)
       stockCountSessions(take: 20)
       returnOrders(take: 20)
       stockLedgerEntries(productId: $productId, take: 80)
@@ -209,7 +224,7 @@ async function main() {
       stockReconciliation(productId: $productId, take: 10)
       productionReadinessSummary
     }`,
-    { productId: product.id, locationId: plant.id },
+    { productId: product.id, locationId: plant.id, customerId: customer.id },
     token,
   );
 
@@ -217,8 +232,8 @@ async function main() {
   assert(balance?.onHand >= 5, 'final inventory should reflect GRN, approved count, dispatch, and return');
   assert(finalData.documentJobs.some((jobRow) => jobRow.entityId === quote.id), 'quote document job should exist');
   assert(finalData.documentJobs.some((jobRow) => jobRow.entityId === order.id), 'sales order document job should exist');
-  assert(finalData.paymentReceipts.some((receipt) => receipt.salesOrderId === order.id && receipt.status === 'posted'), 'payment receipt should exist for full advance');
-  assert(finalData.stockCountSessions.some((session) => session.id === approvedCount.id && session.status === 'approved'), 'approved stock count should be queryable');
+  assert(finalData.customerAccount?.payments?.some((receipt) => receipt.salesOrderId === order.id && receipt.status === 'posted' && Number(receipt.amount) === Number(product.sellPrice)), 'customer account should expose the posted full advance receipt');
+  assert(finalData.stockCountSessions.some((session) => session.id === approvedCount.id && session.status === 'posted'), 'posted stock count should be queryable');
   assert(finalData.returnOrders.some((row) => row.id === returnOrder.id), 'return order should be queryable');
   assert(finalData.stockLedgerEntries.some((row) => row.referenceType === 'ReturnOrder' && row.referenceId === returnOrder.id), 'return should post stock ledger entry');
   assert(finalData.stockLedgerEntries.some((row) => row.type === 'dispatch' && row.direction === 'out' && row.locationId === plant.id), 'dispatch should consume from the default plant stock scope');

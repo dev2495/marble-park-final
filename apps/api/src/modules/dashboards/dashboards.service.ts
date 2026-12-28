@@ -1,5 +1,10 @@
+import { PUBLIC_USER_SELECT } from '../common/public-user';
+import { stockStatus, stockThreshold } from '../common/stock-status';
 import { Injectable } from '@nestjs/common';
+import { inventoryTruthByProduct, zeroInventoryTruth } from '../common/inventory-truth';
 import { PrismaService } from '../prisma/prisma.service';
+import { COUNTED_QUOTE_WHERE, CONFIRMED_QUOTE_STATUSES, countedQuoteValues, isQuoteConfirmed } from '../owner-reports/quote-value';
+import { isAreaStock, mrpPerBaseUnit } from '../common/stock-units';
 
 @Injectable()
 export class DashboardsService {
@@ -21,29 +26,26 @@ export class DashboardsService {
     ] = await Promise.all([
       this.prisma.lead.count(),
       this.prisma.lead.count({ where: { stage: 'new' } }),
-      this.prisma.quote.count(),
-      this.prisma.quote.count({ where: { status: 'sent' } }),
-      this.prisma.quote.count({ where: { status: 'confirmed' } }),
+      this.prisma.quote.count({ where: COUNTED_QUOTE_WHERE as any }),
+      this.prisma.quote.count({ where: { ...COUNTED_QUOTE_WHERE, status: 'sent' } as any }),
+      this.prisma.quote.count({ where: { ...COUNTED_QUOTE_WHERE, OR: [{ status: { in: CONFIRMED_QUOTE_STATUSES } }, { confirmedAt: { not: null } }] } as any }),
       this.prisma.product.count(),
-      this.prisma.product.findMany({ select: { media: true } }),
+      // Counted in the database instead of loading every product's media on each call (same rule as before).
+      this.prisma.$queryRawUnsafe<Array<{ count: number }>>(`SELECT COUNT(*)::int AS count FROM "Product" WHERE jsonb_typeof(media) = 'object' AND ((media->>'primary') IS NOT NULL AND (media->>'primary') NOT IN ('', 'false', '0', 'null') OR (jsonb_typeof(media->'gallery') = 'array' AND jsonb_array_length(media->'gallery') > 0))`),
       this.prisma.customer.count(),
       this.prisma.user.count({ where: { active: true } }),
-      this.prisma.dispatchJob.count({ where: { status: { not: 'delivered' } } as any }),
+      // Open dispatch work only: delivered and cancelled jobs are finished.
+      this.prisma.dispatchJob.count({ where: { status: { in: ['pending', 'packed', 'dispatched'] } } as any }),
       this.prisma.dispatchJob.count({ where: { status: 'pending' } }),
     ]);
-    const catalogueImages = (productsForImageCoverage as any[]).filter((product) => {
-      const media: any = product.media || {};
-      return Boolean(media.primary || (Array.isArray(media.gallery) && media.gallery.length));
-    }).length;
+    const catalogueImages = Number((productsForImageCoverage as any[])[0]?.count || 0);
 
-    const allQuotes = await this.prisma.quote.findMany({
-      include: { customer: true, owner: true },
-      orderBy: { createdAt: 'desc' },
-    } as any) as any[];
-    const totalQuoteValue = allQuotes.reduce((sum, quote) => sum + this.quoteTotal(quote.lines), 0);
+    // Same value rule as the owner reports: pre-GST taxable value, replaced and cancelled revisions left out.
+    const allQuotes = await countedQuoteValues(this.prisma);
+    const totalQuoteValue = allQuotes.reduce((sum, quote) => sum + quote.taxable, 0);
     const confirmedQuoteValue = allQuotes
-      .filter((quote) => quote.status === 'confirmed')
-      .reduce((sum, quote) => sum + this.quoteTotal(quote.lines), 0);
+      .filter((quote) => isQuoteConfirmed(quote))
+      .reduce((sum, quote) => sum + quote.taxable, 0);
 
     const salesUsers = await this.prisma.user.findMany({
       where: { active: true, role: { in: ['owner', 'admin', 'sales_manager', 'sales'] } as any },
@@ -64,7 +66,7 @@ export class DashboardsService {
     const userPerformance = salesUsers.map((user) => {
       const ownedQuotes = allQuotes.filter((quote) => quote.ownerId === user.id);
       const leads: any = leadGroups.find((row: any) => row.ownerId === user.id);
-      const confirmed = ownedQuotes.filter((quote) => quote.status === 'confirmed');
+      const confirmed = ownedQuotes.filter((quote) => isQuoteConfirmed(quote));
       return {
         id: user.id,
         name: user.name,
@@ -74,8 +76,8 @@ export class DashboardsService {
         pipelineValue: leads?._sum?.expectedValue || 0,
         quotes: ownedQuotes.length,
         confirmedQuotes: confirmed.length,
-        quoteValue: ownedQuotes.reduce((sum, quote) => sum + this.quoteTotal(quote.lines), 0),
-        wonValue: confirmed.reduce((sum, quote) => sum + this.quoteTotal(quote.lines), 0),
+        quoteValue: ownedQuotes.reduce((sum, quote) => sum + quote.taxable, 0),
+        wonValue: confirmed.reduce((sum, quote) => sum + quote.taxable, 0),
       };
     });
 
@@ -108,7 +110,8 @@ export class DashboardsService {
     });
     
     const recentLeadsOwners = await this.prisma.user.findMany({
-      where: { id: { in: recentLeadsRaw.map(l => l.ownerId) } }
+      where: { id: { in: recentLeadsRaw.map(l => l.ownerId) } },
+      select: PUBLIC_USER_SELECT,
     });
 
     const recentLeads = recentLeadsRaw.map(l => ({
@@ -147,11 +150,13 @@ export class DashboardsService {
   }
 
   async getSalesDashboard(ownerId: string): Promise<any> {
-    const [myLeads, myQuotes, wonQuotes] = await Promise.all([
+    const [myLeads, myCountedQuotes] = await Promise.all([
       this.prisma.lead.count({ where: { ownerId } }),
-      this.prisma.quote.count({ where: { ownerId } }),
-      this.prisma.quote.count({ where: { ownerId, status: 'confirmed' } }),
+      countedQuoteValues(this.prisma, ownerId),
     ]);
+    const myQuotes = myCountedQuotes.length;
+    const myConfirmed = myCountedQuotes.filter((quote) => isQuoteConfirmed(quote));
+    const wonQuotes = myConfirmed.length;
 
     const pendingFollowupsRaw = await this.prisma.followUpTask.findMany({
       where: {
@@ -191,7 +196,9 @@ export class DashboardsService {
         myLeads,
         myQuotes,
         wonQuotes,
-        quoteValue: quotes.reduce((sum, quote) => sum + this.quoteTotal(quote.lines), 0),
+        // Whole book of live quotes, not just the five recent ones listed below.
+        quoteValue: myCountedQuotes.reduce((sum, quote) => sum + quote.taxable, 0),
+        wonValue: myConfirmed.reduce((sum, quote) => sum + quote.taxable, 0),
       },
       pendingFollowups,
       recentQuotes: quotes,
@@ -199,9 +206,16 @@ export class DashboardsService {
   }
 
   async getInventoryDashboard(): Promise<any> {
-    const balances = await this.prisma.inventoryBalance.findMany({
-      include: { product: true },
-    } as any) as any[];
+    const [balances, truth] = await Promise.all([
+      this.prisma.inventoryBalance.findMany({
+        select: {
+          productId: true, lowStockThreshold: true, reorderPoint: true,
+          product: { select: { category: true, lifecycle: true, defaultMrpInclusive: true, baseUom: true, priceUom: true, salesUom: true, unit: true, piecesPerPack: true, coveragePerPack: true } },
+        },
+      } as any) as Promise<any[]>,
+      inventoryTruthByProduct(this.prisma, null),
+    ]);
+    const stockedBefore = new Set((await this.prisma.inventoryLot.findMany({ distinct: ['productId'], select: { productId: true } } as any) as any[]).map((row) => row.productId));
 
     const summary = {
       totalQuantity: 0,
@@ -210,27 +224,57 @@ export class DashboardsService {
       lowStock: 0,
       outOfStock: 0,
       totalValue: 0,
+      // Value of stock at Product Master MRP (GST included), and what could not be valued.
+      mrpValue: 0,
+      mrpMissingProducts: 0,
+      mrpMissingUnits: 0,
+      // Cost value covers only units whose lot carries a cost; the rest are listed as missing.
+      costedUnits: 0,
+      missingCostUnits: 0,
+      missingCostProducts: 0,
+      stockedProducts: 0,
+      // Granite and other stone, in sq ft: never added to pieces and boxes.
+      stoneSqft: 0,
+      stoneAvailableSqft: 0,
+      stoneReservedSqft: 0,
+      stoneMissingCostSqft: 0,
+      stoneMrpMissingSqft: 0,
     };
 
     for (const balance of balances) {
-      summary.totalQuantity += balance.onHand;
-      summary.totalAvailable += balance.available;
-      summary.totalReserved += balance.reserved;
-      const threshold = balance.reorderPoint ?? balance.lowStockThreshold ?? 5;
-      if (Number(threshold) > 0 && balance.available <= Number(threshold)) summary.lowStock++;
-      if (balance.available === 0) summary.outOfStock++;
-      summary.totalValue += balance.available * (balance.product.sellPrice || 0);
+      const stock = truth.get(balance.productId) || zeroInventoryTruth(balance.productId);
+      const stone = isAreaStock(balance.product);
+      if (stone) {
+        summary.stoneSqft += stock.onHand / 100;
+        summary.stoneAvailableSqft += stock.available / 100;
+        summary.stoneReservedSqft += stock.reserved / 100;
+      } else {
+        summary.totalQuantity += stock.onHand;
+        summary.totalAvailable += stock.available;
+        summary.totalReserved += stock.reserved;
+      }
+      const status = stockStatus({ everStocked: stockedBefore.has(balance.productId), onHand: stock.onHand, available: stock.available, threshold: stockThreshold(balance.product?.category, balance.lowStockThreshold, balance.reorderPoint), lifecycle: balance.product?.lifecycle });
+      // A sold-out one-off item is not a stock problem: it will not be restocked.
+      if ((status === 'Running low' || status === 'Ran out') && balance.product?.lifecycle !== 'one_off') summary.lowStock++;
+      if (status === 'Ran out') summary.outOfStock++;
+      summary.totalValue += stock.onHandValue;
+      if (stock.onHand > 0) {
+        summary.stockedProducts++;
+        // On hand is in stock base units (pieces for boxed tiles); convert MRP to that unit first.
+        const mrp = mrpPerBaseUnit(balance.product);
+        if (mrp > 0) summary.mrpValue += Math.round(stock.onHand * mrp * 100) / 100;
+        else { summary.mrpMissingProducts++; if (stone) summary.stoneMrpMissingSqft += stock.onHand / 100; else summary.mrpMissingUnits += stock.onHand; }
+        const missing = Math.min(stock.onHand, stock.missingCostQuantity);
+        if (stone) summary.stoneMissingCostSqft += missing / 100;
+        else {
+          summary.missingCostUnits += missing;
+          summary.costedUnits += stock.onHand - missing;
+        }
+        if (missing > 0) summary.missingCostProducts++;
+      }
     }
 
+    for (const key of ['stoneSqft', 'stoneAvailableSqft', 'stoneReservedSqft', 'stoneMissingCostSqft', 'stoneMrpMissingSqft'] as const) summary[key] = Math.round(summary[key] * 100) / 100;
     return { stats: summary, summary };
-  }
-
-  private quoteTotal(lines: any) {
-    const parsed = Array.isArray(lines) ? lines : [];
-    return parsed.reduce((sum, line: any) => {
-      const qty = Number(line.qty || line.quantity || 0);
-      const price = Number(line.price || line.sellPrice || 0);
-      return sum + qty * price;
-    }, 0);
   }
 }
