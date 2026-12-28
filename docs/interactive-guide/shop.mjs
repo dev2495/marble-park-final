@@ -25,7 +25,7 @@ for (const [login, name] of Object.entries(PEOPLE)) await prisma.user.updateMany
 token = (await gql('mutation($input: LoginInput!) { login(input: $input) { token } }', { input: { email: 'owner@marblepark.com', password: 'password123' } })).login.token;
 await gql('mutation($input: UpdateSettingsInput!) { updateAppSettings(input: $input) { data } }', { input: {
   companyName: 'Marble Park', companyAddress: 'Sample showroom, Vapi', gstNumber: '', supportPhone: '98250 00000', supportEmail: 'showroom@example.com',
-  website: 'www.example.com', documentFooter: '', bankDetails: 'Account name: Marble Park (sample)\nBank: Sample Bank\nAccount no.: 0000 0000 0000',
+  website: 'www.example.com', approvalDiscountThreshold: 40, documentFooter: '', bankDetails: 'Account name: Marble Park (sample)\nBank: Sample Bank\nAccount no.: 0000 0000 0000',
   defaultTerms: 'Prices are valid for 15 days.\nGoods once cut are not taken back.\nFreight and unloading are extra.',
 } });
 

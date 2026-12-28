@@ -41,9 +41,9 @@ record('quote', async ({ as, beat, type, look }) => {
   await beat(p, 'freight', button('Freight'), null, { wait: 300 });
   await beat(p, 'freight_amount', p.getByLabel(/freight/i).and(p.locator('input')), type(1200));
   await beat(p, 'low', p.getByLabel(/^(NRP|Price).*Black Galaxy/), type(240), { wait: 400 });
+  await beat(p, 'warning', p.getByText('Below floor price', { exact: true }).locator('xpath=ancestor::*[self::section or self::div][1]'), look);
   await beat(p, 'confirm', button('Confirm quote'), null, { wait: 2500 });
   await beat(p, 'waiting', p.getByText('Waiting for owner price approval'), look);
-  await beat(p, 'warning', p.getByText('Below floor price', { exact: true }).locator('xpath=ancestor::*[self::section or self::div][1]'), look);
   const quote = new URL(p.url()).pathname;
 
   p = await as('owner');
