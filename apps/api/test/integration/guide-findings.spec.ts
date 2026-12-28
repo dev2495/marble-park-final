@@ -72,7 +72,7 @@ describe('faults found while recording the guides', () => {
   it('the customer page of a sticker works without an app address, and never says the finish', async () => {
     const w = await h.world(admin, { stock: 1 });
     const token = publicToken(14);
-    await h.prisma.product.update({ where: { id: w.product.id }, data: { publicToken: token, name: `Harness spout ${w.stamp} - Chrome` } as any });
+    await h.prisma.product.update({ where: { id: w.product.id }, data: { publicToken: token, name: `Harness spout ${w.stamp} - Chrome`, description: 'Brass, Chrome, 600 mm' } as any });
     const settings = (await h.prisma.appSetting.findFirst({ orderBy: { updatedAt: 'desc' } }))!;
     const page = async () => (await h.publicGql(`query($t: String!) { publicCatalogueProduct(token: $t) }`, { t: token })).data.publicCatalogueProduct;
     const address = (canonicalAppUrl: string) => h.prisma.appSetting.update({ where: { id: settings.id }, data: { canonicalAppUrl } });
@@ -82,6 +82,7 @@ describe('faults found while recording the guides', () => {
       await address('not an address');
       const got = await page();
       expect(got.product.name).toBe(`Harness spout ${w.stamp}`);
+      expect(got.product.description).toBe('Brass, 600 mm');
       expect(got.product).not.toHaveProperty('finish');
       expect(JSON.stringify(got.product)).not.toMatch(/chrome/i);
 

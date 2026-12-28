@@ -23,4 +23,24 @@ function customerItemName(item) {
   return name;
 }
 
-module.exports = { customerItemName };
+/**
+ * A description as a customer reads it. Catalogue texts list the finish between commas ("Stainless steel, Chrome, 600 mm"),
+ * so the part that says it is left out whole and the rest still reads well.
+ */
+function customerItemText(text, finish) {
+  const value = String(text || '').trim();
+  const said = String(finish || '').trim();
+  if (!value || !said) return value;
+  const word = said.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+');
+  const names = new RegExp(`(^|[^\\p{L}\\p{N}])${word}($|[^\\p{L}\\p{N}])`, 'iu');
+  // Even places hold the parts, odd places what stands between them.
+  const pieces = value.split(/(\s*[,;·|\n]\s*|\.\s+)/);
+  let kept = '';
+  for (let index = 0; index < pieces.length; index += 2) {
+    if (!pieces[index].trim() || names.test(pieces[index])) continue;
+    kept += (kept ? pieces[index - 1] : '') + pieces[index];
+  }
+  return kept.trim();
+}
+
+module.exports = { customerItemName, customerItemText };

@@ -1,3 +1,4 @@
+import { customerItemText } from '@marble-park/pricing-contract/customer-name';
 import { appAddress } from '../../src/modules/common/app-address';
 import { assertIntentQuantities } from '../../src/modules/common/intent-rows';
 import { ImportsService } from '../../src/modules/imports/imports.service';
@@ -17,6 +18,16 @@ describe('what a customer sees after scanning a sticker', () => {
     expect(page.code).toBe('MP-OS-CARV');
     expect(page.design).toMatchObject({ name: 'Onyx Sky', colour: 'Sky' });
     expect(JSON.stringify(page)).not.toMatch(/carving|finish|surface/i);
+  });
+
+  it('leaves the part of a description that says the finish out, and keeps the rest', () => {
+    expect(customerItemText('Stainless steel, Black Chrome, 600x8 mm, 2.5 kg', 'BLACK  CHROME')).toBe('Stainless steel, 600x8 mm, 2.5 kg');
+    expect(customerItemText('Matt, vitrified, 1200x600', 'Matt')).toBe('vitrified, 1200x600');
+    expect(customerItemText('Wall hung basin. Comes in White finish. Fixing set included.', 'white')).toBe('Wall hung basin. Fixing set included.');
+    expect(customerItemText('Matter of taste, 4 mm', 'Matt')).toBe('Matter of taste, 4 mm');
+    expect(customerItemText('Chrome', 'Chrome')).toBe('');
+    expect(customerItemText('Brass body', '')).toBe('Brass body');
+    expect(customerItemText('Shower, 4+1, brass', '4+1')).toBe('Shower, brass');
   });
 
   it('the app address is used only when it is a web address', () => {

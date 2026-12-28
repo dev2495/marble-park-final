@@ -6,7 +6,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { brandedLabelQrDataUrl } from '../common/branded-label-qr';
 import { parseLabelCode } from '../common/label-code';
 import { appAddress } from '../common/app-address';
-import { customerItemName } from '@marble-park/pricing-contract/customer-name';
+import { customerItemName, customerItemText } from '@marble-park/pricing-contract/customer-name';
 
 // One-off items (came in once, will not be restocked) are hidden from the website,
 // share links and showroom scans by default (decision 5). Staff screens still show them.
@@ -154,7 +154,7 @@ export class PublicCatalogueService {
     return {
       ...base,
       photos,
-      description: String(product.description || design?.description || '').trim(),
+      description: customerItemText(product.description || design?.description, product.finish),
       design: isTile && design ? {
         name: design.name || '',
         collection: design.collection || '',
