@@ -24,12 +24,13 @@ record('setup', async ({ as, beat, type, pick, look, button, dialog, paper }) =>
   await p.go('/dashboard/master-data/imports');
   await beat(p, 'excel', button(p, 'Latest Excel template'), look);
   await p.go('/dashboard/users');
-  await beat(p, 'user', button(p, /Rajesh/).first(), null, { wait: 700 });
-  await beat(p, 'right', p.getByLabel('Search rights'), { ...type('price'), do: async (spot) => { await spot.fill('price'); await p.waitForTimeout(600); } });
-  await beat(p, 'allow', button(p, 'Allow').last(), null, { wait: 500 });
+  await beat(p, 'user', button(p, /Vikram/).first(), null, { wait: 700 });
+  await beat(p, 'right', p.getByLabel('Search rights'), { ...type('MRP'), do: async (spot) => { await spot.fill('MRP'); await p.waitForTimeout(600); } });
+  await beat(p, 'allow', p.locator('button', { hasText: /^Allow$/ }), null, { wait: 500 });
   await beat(p, 'save_user', button(p, 'Save', true), null, { wait: 1200 });
   await p.go('/dashboard/settings');
   await beat(p, 'limit', p.getByLabel(/^APPROVAL DISCOUNT/i), look);
   await p.go('/dashboard/reports');
-  await beat(p, 'x', p.getByLabel(/nope/), type(3), { wait: 500 });
+
+  await beat(p, 'reports', p.getByText('Stock at MRP', { exact: true }).first(), look);
 });

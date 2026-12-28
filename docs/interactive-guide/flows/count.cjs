@@ -24,5 +24,11 @@ record('count', async ({ as, beat, type, pick, look, button, dialog, paper }) =>
   await beat(p, 'move_make', button(p, 'Create transfer'), null, { wait: 1800 });
   await beat(p, 'move_approve', button(p, 'Approve'), null, { wait: 1500 });
   await beat(p, 'move_send', button(p, 'Dispatch', true), null, { wait: 1500 });
-  await beat(p, 'x', p.getByLabel(/nope/), type(3), { wait: 500 });
+  await beat(p, 'move_got', button(p, 'Receive', true), null, { wait: 1500 });
+  await beat(p, 'move_done', p.getByText('ST/2026/0001').first(), look);
+  await o.go('/dashboard/inventory/control');
+  await beat(o, 'close_open', button(o, /^Period close/), null, { wait: 900 });
+  await beat(o, 'close_month', o.getByLabel(/^Month/), look);
+  await beat(o, 'close_count', o.getByLabel(/^Posted physical count/), look);
+  await beat(o, 'close_lock', button(o, /^Close and lock/), look);
 });

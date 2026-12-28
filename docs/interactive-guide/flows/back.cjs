@@ -31,9 +31,13 @@ record('back', async ({ as, beat, type, pick, look, button, dialog, paper }) => 
   await v.go('/dashboard/supplier-returns');
   await beat(v, 'send_back', button(v, 'Send goods back'), null, { wait: 900 });
 
-  await beat(v, 'pick_supplier', button(v, 'Choose the supplier'), null, { wait: 700 });
-  await beat(v, 'supplier_pick', v.locator('button', { hasText: 'Morbi Tile House' }).last(), null, { wait: 500 });
-  await beat(v, 'reason', dialog(v).getByLabel('Broken on arrival'), null, { wait: 300 });
-  await beat(v, 'aside', dialog(v).getByRole('button', { name: 'Set goods aside' }), null, { wait: 1800 });
-  await beat(v, 'x', v.getByLabel(/nope/), type(3), { wait: 500 });
+  await beat(v, 'pick_batch', dialog(v).locator('label', { hasText: 'Calacatta White' }), null, { wait: 500 });
+  await beat(v, 'reason', dialog(v).locator('label', { hasText: 'Broken on arrival' }), null, { wait: 300 });
+  await beat(v, 'aside', dialog(v).getByRole('button', { name: /^Set aside/ }), null, { wait: 1800 });
+  await beat(v, 'aside_done', v.getByText('Set aside').first(), look);
+
+  await beat(v, 'gone', button(v, /^Send 4 pc to/), null, { wait: 1500 });
+  await beat(v, 'got_shade', v.getByLabel(/^Shade/), type('C7'));
+  await beat(v, 'got', button(v, 'Receive the new goods'), null, { wait: 1800 });
+  await beat(v, 'settled', button(v, /^\d+ Settled|Settled/), look);
 });

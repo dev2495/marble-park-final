@@ -40,10 +40,8 @@ record('send', async ({ as, beat, type, pick, look, button, dialog, paper }) => 
   await p.go('/dashboard/dispatch');
   await p.getByLabel(/^Send Calacatta/).first().click();
   await p.waitForTimeout(900);
-  await beat(p, 'shade', p.getByText(/C1.*C7|two shades/i).last().locator('xpath=ancestor::*[.//button or .//input][1]'), look, { top: 420 });
-
-
-
-  await beat(p, 'shade_pick', p.getByText(/C1.*C7|two shades/i).last().locator('xpath=ancestor::*[.//button or .//input][1]').locator('button, input').first(), null, { wait: 700 });
-  await beat(p, 'x', p.getByLabel(/nope/), type(3), { wait: 500 });
+  const choice = p.getByText(/^Two shades of one item/).locator('xpath=ancestor::*[.//button][1]');
+  await beat(p, 'shade', choice, look, { top: 560 });
+  await beat(p, 'shade_pick', button(p, 'Send both shades'), null, { wait: 700 });
+  await beat(p, 'shade_load', p.getByText('This load').locator('xpath=ancestor::*[.//button][1]'), look);
 });

@@ -48,5 +48,9 @@ record('stone', async ({ as, beat, type, pick, look, button, dialog, paper }) =>
   await beat(p, 'count_type', p.getByLabel(/^Total sq ft/), type(130), { wait: 700 });
   await beat(p, 'count_why', p.getByRole('button', { name: /^Clear/ }), look);
   await beat(p, 'count_send', button(p, /^Send .* for approval/), null, { wait: 1800 });
-  await beat(p, 'x', p.getByLabel(/nope/), type(3), { wait: 500 });
+  const o = await as('owner');
+  await o.go('/dashboard/inventory/stock-count');
+  await beat(o, 'count_owner', button(o, /^Sent counts/), null, { wait: 900 });
+  await beat(o, 'count_ok', button(o, /^Approve and change/), null, { wait: 1500 });
+  await beat(o, 'count_done', o.getByText(/^Stock was changed/), look);
 });
