@@ -14,12 +14,14 @@ record('change', async ({ as, beat, type, pick, look, button, dialog, paper }) =
   await beat(p, 'save_letter', button(p, /^Save as Shanti-0001a/), null, { wait: 1800 });
   await beat(p, 'saved', p.getByRole('main').getByText('Shanti-0001a').first(), look);
   await beat(p, 'plain', p.getByLabel(/^PDF type/), pick('Selection only'), { wait: 1500 });
+  await beat(p, 'plain_save', button(p, 'Save changes'), null, { wait: 1800 });
   await beat(p, 'plain_pdf', button(p, 'PDF'), null, { wait: 600 });
   await beat(p, 'plain_open', dialog(p).getByRole('link', { name: /^Quotation PDF/ }), { do: async () => {} });
-  await paper(p, `/api/pdf/quote/${new URL(p.url()).pathname.split('/').pop()}`, [[0, 'plain_paper'], [1, 'plain_paper2']]);
+  await paper(p, `/api/pdf/quote/${new URL(p.url()).pathname.split('/').pop()}`, [[0, 'plain_paper']]);
   await p.keyboard.press('Escape');
   await beat(p, 'architect', button(p, 'Architect'), null, { wait: 500 });
   await beat(p, 'architect_pick', dialog(p).locator('button', { hasText: 'Asha Design Studio' }), null, { wait: 1500 });
+  await beat(p, 'architect_save', button(p, 'Save changes'), null, { wait: 1800 });
   await button(p, 'PDF').click();
   await p.waitForTimeout(500);
   await beat(p, 'bundle', dialog(p).getByRole('link', { name: /^Architect bundle/ }), { do: async () => {} });

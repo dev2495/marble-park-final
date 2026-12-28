@@ -12,7 +12,7 @@ record('money', async ({ as, beat, type, pick, look, button, dialog }) => {
   await beat(p, 'take', button(p, /^Take payment for/), null, { wait: 600 });
   await beat(p, 'amount', dialog(p).getByLabel(/^Amount/), type(5000), { wait: 300 });
   await beat(p, 'send', inDialog(p, /^Send .* to the office/), null, { wait: 1500 });
-  await beat(p, 'waits', p.getByText(/waiting|to confirm/i), look);
+  await beat(p, 'waits', dialog(p).getByRole('heading').first(), look);
 
   p = await as('office');
   await p.go('/dashboard/approvals');
@@ -20,7 +20,7 @@ record('money', async ({ as, beat, type, pick, look, button, dialog }) => {
   await beat(p, 'confirm_yes', inDialog(p, /^Yes, confirm/), null, { wait: 1500 });
   await p.go(`/dashboard/orders/${made.id}`);
   await beat(p, 'money_tab', p.getByRole('button', { name: /^Money/ }).or(p.getByRole('tab', { name: /^Money/ })), null, { wait: 700 });
-  await beat(p, 'ledger', p.getByText('LEDGER', { exact: true }).or(p.getByText('Ledger', { exact: true })), look, { top: 200 });
+  await beat(p, 'ledger', p.getByText('Still to pay', { exact: true }).last(), look);
 
   // The office types 6,000 for a UPI payment of 16,000. A manager puts it right.
   await beat(p, 'record', button(p, 'Record payment'), null, { wait: 600 });
@@ -28,14 +28,14 @@ record('money', async ({ as, beat, type, pick, look, button, dialog }) => {
   await beat(p, 'wrong', dialog(p).getByLabel(/^Amount/), type(6000), { wait: 300 });
   await beat(p, 'reference', dialog(p).getByLabel(/^UPI reference/), type('UPI 5512'));
   await beat(p, 'save', inDialog(p, /^Save payment/), null, { wait: 1500 });
-  await beat(p, 'due', p.getByText('Part paid').first(), look);
+  await beat(p, 'due', dialog(p).getByText('Still to pay').locator('..'), look);
 
   p = await as('manager');
   await p.go(`/dashboard/orders/${made.id}?tab=money`);
   await beat(p, 'correct', button(p, /^Correct payment/), null, { wait: 600 });
   await beat(p, 'right', dialog(p).getByLabel(/^Amount/), { ...type(16000), do: async (spot) => { await spot.fill('16000'); await dialog(p).getByLabel('Amount was typed wrong').check(); } }, { wait: 300 });
   await beat(p, 'right_save', inDialog(p, 'Save correction'), null, { wait: 1500 });
-  await beat(p, 'kept', p.getByText('RCPT/2026/0002').first(), look);
+  await beat(p, 'kept', p.getByText(/^Corrected once/), look);
 
   p = await as('sales');
   await p.go(`/dashboard/customers/${shanti.id}`);

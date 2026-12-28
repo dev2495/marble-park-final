@@ -43,5 +43,7 @@ record('send', async ({ as, beat, type, pick, look, button, dialog, paper }) => 
   const choice = p.getByText(/^Two shades of one item/).locator('xpath=ancestor::*[.//button][1]');
   await beat(p, 'shade', choice, look, { top: 560 });
   await beat(p, 'shade_pick', button(p, 'Send both shades'), null, { wait: 700 });
-  await beat(p, 'shade_load', p.getByText('This load').locator('xpath=ancestor::*[.//button][1]'), look);
+  await beat(p, 'shade_why', p.locator('label, button', { hasText: 'Customer saw both and agreed' }), null, { wait: 600 });
+  await beat(p, 'shade_vehicle', button(p, /GJ 15 XX 0101/), null, { wait: 600 });
+  await beat(p, 'shade_ready', button(p, /^Make 1 slip/), look);
 });

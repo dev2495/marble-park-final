@@ -53,6 +53,7 @@ const size = await prisma.tileSize.upsert({
 });
 const need = async (model, name) => prisma[model].upsert({ where: { name }, update: { status: 'active' }, create: { id: `guide-${name.toLowerCase().replace(/\W+/g, '-')}`, name, status: 'active', updatedAt: new Date() } });
 await need('productBrand', 'Marble Park Select');
+await prisma.productBrand.updateMany({ where: { name: 'Marble Park Select' }, data: { code: 'MPS' } });
 for (const finish of ['Polished', 'Matt']) await need('productFinish', finish);
 
 // The seed's own items carry real brand names and no checked stock, so the sample shop does not have them.

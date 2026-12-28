@@ -23,7 +23,7 @@ exports.record = async (name, run) => {
   const dir = path.join(__dirname, 'out', name);
   fs.rmSync(dir, { recursive: true, force: true });
   fs.mkdirSync(dir, { recursive: true });
-  const browser = await chromium.launch();
+  const browser = await chromium.launch({ args: ['--lang=en-GB'], env: { ...process.env, LANGUAGE: 'en_GB' } });
   const beats = [];
   const pages = {};
   let current;

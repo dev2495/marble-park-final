@@ -9,7 +9,7 @@ record('setup', async ({ as, beat, type, pick, look, button, dialog, paper }) =>
   await beat(p, 'name', p.getByLabel(/^Design name/), type('Onyx Honey'));
   await beat(p, 'brand', p.locator('button', { hasText: 'Select from Brand Master' }), null, { wait: 500 });
   await beat(p, 'brand_pick', p.getByText('Marble Park Select', { exact: true }).last(), null, { wait: 500 });
-  await beat(p, 'photo', p.locator('input[type=file]').first().locator('xpath=ancestor::*[2]'), { do: async () => { await p.locator('input[type=file][accept*=image]').first().setInputFiles(require('path').join(__dirname, '../out/photos/manual/guide-onyx.jpg')); } }, { wait: 1500 });
+  await beat(p, 'photo', p.getByText(/^Design images/).locator('xpath=ancestor::*[.//input[@type="file"]][1]'), { do: async () => { await p.locator('input[type=file][accept*=image]').first().setInputFiles(require('path').join(__dirname, '../out/photos/manual/guide-onyx.jpg')); } }, { wait: 1500 });
   await beat(p, 'save_design', button(p, 'Save and clear design'), null, { wait: 1800 });
   await beat(p, 'first', button(p, 'Create first variant').or(p.locator('button', { hasText: 'Create first variant' })), null, { wait: 900 });
   await beat(p, 'size', p.locator('button', { hasText: 'Select size' }), null, { wait: 600 });
@@ -26,7 +26,7 @@ record('setup', async ({ as, beat, type, pick, look, button, dialog, paper }) =>
   await p.go('/dashboard/users');
   await beat(p, 'user', button(p, /Vikram/).first(), null, { wait: 700 });
   await beat(p, 'right', p.getByLabel('Search rights'), { ...type('MRP'), do: async (spot) => { await spot.fill('MRP'); await p.waitForTimeout(600); } });
-  await beat(p, 'allow', p.locator('button', { hasText: /^Allow$/ }), null, { wait: 500 });
+  await beat(p, 'allow', p.locator('button', { hasText: /^Allow$/ }).last(), null, { wait: 500 });
   await beat(p, 'save_user', button(p, 'Save', true), null, { wait: 1200 });
   await p.go('/dashboard/settings');
   await beat(p, 'limit', p.getByLabel(/^APPROVAL DISCOUNT/i), look);

@@ -16,7 +16,7 @@ record('order', async ({ as, beat, type, pick, look, button, dialog }) => {
   await beat(p, 'advance', dialog(p).getByLabel(/^Advance received now/), type(5000), { wait: 400 });
   await beat(p, 'paid_by', inDialog('Cash'), null, { wait: 400 });
   await beat(p, 'create', inDialog('Create sales order'), null, { wait: 1800 });
-  await beat(p, 'order_page', p.getByRole('main').getByRole('heading').first(), look);
+  await beat(p, 'order_page', dialog(p).getByText(/^Sales order SO/), look);
 
   await p.go(`/dashboard/quotes/${made.id}`);
   await beat(p, 'left', button(p, 'Order remaining'), null, { wait: 600 });
@@ -27,7 +27,7 @@ record('order', async ({ as, beat, type, pick, look, button, dialog }) => {
   await beat(p, 'bill_name', dialog(p).getByRole('textbox', { name: /^Billing name/ }), { ...type('Shanti Developers'), do: async (spot) => { await spot.fill('Shanti Developers'); await dialog(p).getByRole('combobox', { name: 'State' }).selectOption({ label: 'Gujarat' }); await dialog(p).getByRole('textbox', { name: 'City' }).fill('Vapi'); } });
   await beat(p, 'bill_save', inDialog('Save and use'), null, { wait: 900 });
   await beat(p, 'create2', inDialog('Create sales order'), null, { wait: 1800 });
-  await beat(p, 'order2', p.getByRole('main').getByRole('heading').first(), look);
+  await beat(p, 'order2', dialog(p).getByText(/^Sales order SO/), look);
 
   await p.go('/dashboard/orders');
   await beat(p, 'direct', p.getByRole('main').getByRole('link', { name: 'Direct order' }), null, { wait: 900 });

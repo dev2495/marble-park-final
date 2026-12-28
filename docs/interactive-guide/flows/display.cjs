@@ -9,7 +9,6 @@ record('display', async ({ as, beat, type, pick, look, button, dialog, paper }) 
   await beat(p, 'item', p.getByLabel(/^Product or tile/).or(p.getByPlaceholder(/^Product or tile/)), { ...type('statuario'), do: async (spot) => { await spot.fill('statuario'); await p.waitForTimeout(1200); } });
   await beat(p, 'item_pick', button(p, /^Statuario Gold/), null, { wait: 900 });
   await beat(p, 'code', p.getByLabel(/^Unique display code/), type('WALL-01'));
-  await beat(p, 'where', p.getByLabel(/^Showroom \/ branch/), pick('SHOW · Showroom store'));
   await beat(p, 'zone', p.getByLabel(/^Zone/), type('Tile wall'));
   await beat(p, 'lot', button(p, /^OS\/2026\/0001-001/), null, { wait: 500 });
   await beat(p, 'make', button(p, /^Create asset/), null, { wait: 2000 });

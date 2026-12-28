@@ -16,7 +16,7 @@ record('start', async ({ as, beat, type, look, button }) => {
   await beat(p, 'password', p.locator('input[type=password]'), { ...type('••••••••'), do: (spot) => spot.fill('password123') });
   await beat(p, 'sign_in', p.locator('button[type=submit]'), null, { wait: 2500 });
   await beat(p, 'home', null);
-  await beat(p, 'menu', button(p, 'Expand menu'), null, { wait: 500 });
+  await beat(p, 'menu', button(p, 'Expand menu').locator('svg'), null, { wait: 500 });
   await beat(p, 'menu_open', p.getByRole('link', { name: 'Customers' }).first(), look);
   await p.getByRole('button', { name: /^Collapse menu/ }).first().click().catch(() => {});
   const search = p.getByPlaceholder(/^Search customer/).or(p.getByRole('button', { name: /^Search customer/ })).first();
@@ -28,7 +28,8 @@ record('start', async ({ as, beat, type, look, button }) => {
   for (let n = 0; n < 40 && !(await gql('dispatch', '{ notificationInbox(view: "team") }')).items.length; n += 1) await new Promise((next) => setTimeout(next, 2500));
   const d = await as('dispatch');
   await d.go('/dashboard');
-  await beat(d, 'bell', d.getByRole('button', { name: /notification|inbox/i }).or(d.getByRole('link', { name: /notification|inbox/i })).first(), null, { wait: 900 });
+  await beat(d, 'bell', d.locator('header').getByRole('button', { name: /notification|inbox/i }).or(d.locator('header').getByRole('link', { name: /notification|inbox/i })).first(), null, { wait: 900 });
+  await beat(d, 'inbox', d.getByRole('link', { name: /Open full inbox/ }).or(d.getByText('Open full inbox')), null, { wait: 1500 });
   await beat(d, 'team', button(d, /^Team queue/), null, { wait: 900 });
   await beat(d, 'claim', button(d, 'Claim task'), null, { wait: 1200 });
   await button(d, /^My work/).click();
@@ -40,6 +41,6 @@ record('start', async ({ as, beat, type, look, button }) => {
   await d.go('/dashboard/profile');
   const h = await as('sales');
   await h.go('/dashboard/quotes');
-  await beat(h, 'page_help', h.getByRole('link', { name: /help/i }).first(), look);
+  await beat(h, 'page_help', h.locator('header').getByRole('link', { name: /help/i }).first(), look);
 
 });
