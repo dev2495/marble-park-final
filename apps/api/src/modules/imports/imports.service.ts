@@ -98,12 +98,12 @@ type ProductImportReviewRow = {
 
 const PRODUCT_IMPORT_HEADERS = [
   'SKU', 'Internal Code', 'Product Name', 'Category', 'Brand', 'Finish', 'Material', 'Tile Size / Dimensions',
-  'Base UOM', 'Purchase UOM', 'Sales UOM', 'Pieces Per Pack', 'Coverage Per Pack', 'Default MRP Incl GST', 'Default NRP Incl GST', 'Floor Price Incl GST',
+  'Base UOM', 'Purchase UOM', 'Sales UOM', 'Pieces Per Pack', 'Coverage Per Pack', 'Default MRP Before GST', 'Default NRP Before GST', 'Floor Price Before GST',
   'Price Basis', 'Price UOM', 'MRP Source', 'Pricing Effective From', 'Tax Code', 'HSN Code', 'Allow Loose', 'Range / Series', 'Image URL', 'Product Image', 'Description',
   'Tile Design Code', 'Tile Design Name',
 ];
 const PRODUCT_IMPORT_DISPLAY_HEADERS = PRODUCT_IMPORT_HEADERS.map((header) =>
-  ['SKU', 'Internal Code', 'Product Name', 'Category', 'Brand', 'Finish', 'Default MRP Incl GST', 'Price Basis', 'Price UOM', 'MRP Source', 'Pricing Effective From', 'Tax Code'].includes(header)
+  ['SKU', 'Internal Code', 'Product Name', 'Category', 'Brand', 'Finish', 'Default MRP Before GST', 'Price Basis', 'Price UOM', 'MRP Source', 'Pricing Effective From', 'Tax Code'].includes(header)
     ? `${header} *`
     : `${header} (Optional)`,
 );
@@ -191,7 +191,7 @@ export class ImportsService {
     instructions.getCell('A1').alignment = { vertical: 'middle', horizontal: 'left' };
     const instructionRows = [
       ['1', 'Use the Product Master tab', 'Enter one new saleable design/SKU per row. Do not rename the sheet or headers.'],
-      ['2', 'Read the column labels', 'A red header with * is required. Every SKU needs a positive MRP and price basis/UOM/source/effective date. NRP and floor price are optional.'],
+      ['2', 'Read the column labels', 'A red header with * is required. Every SKU needs a positive MRP and price basis/UOM/source/effective date. NRP and floor price are optional. Type every price before GST: the quote adds GST on top.'],
       ['3', 'Choose values', 'Dropdowns come from live master data at download time. Category, brand, finish and tax are required. Tile rows also require Tile Design Code. Set price as PIECE / PC, AREA / SQM, or AREA / SQFT. Coverage Per Pack is always SQFT per stock pack.'],
       ['4', 'Add a product image', 'Optional: paste a public HTTPS image URL or use Excel Insert > Pictures > Place over cells. Keep one JPG/PNG/WebP picture inside the Product Image cell on that row. Do not use Place in Cell.'],
       ['5', 'Preview before creation', 'Upload the workbook in Excel Import Center. Nothing is written until every row passes and you explicitly confirm.'],
@@ -446,14 +446,18 @@ export class ImportsService {
     const headerByField: Record<string, string> = {
       sku: 'SKU', internalCode: 'Internal Code', name: 'Product Name', category: 'Category', brand: 'Brand', finish: 'Finish',
       material: 'Material', dimensions: 'Tile Size / Dimensions', baseUom: 'Base UOM', purchaseUom: 'Purchase UOM', salesUom: 'Sales UOM',
-      piecesPerPack: 'Pieces Per Pack', coveragePerPack: 'Coverage Per Pack', defaultMrpInclusive: 'Default MRP Incl GST', defaultNrpInclusive: 'Default NRP Incl GST', floorPriceInclusive: 'Floor Price Incl GST', priceRateBasis: 'Price Basis', priceUom: 'Price UOM', mrpSource: 'MRP Source', pricingEffectiveFrom: 'Pricing Effective From',
+      piecesPerPack: 'Pieces Per Pack', coveragePerPack: 'Coverage Per Pack', defaultMrpInclusive: 'Default MRP Before GST', defaultNrpInclusive: 'Default NRP Before GST', floorPriceInclusive: 'Floor Price Before GST', priceRateBasis: 'Price Basis', priceUom: 'Price UOM', mrpSource: 'MRP Source', pricingEffectiveFrom: 'Pricing Effective From',
       taxClass: 'Tax Code', hsnCode: 'HSN Code', allowLoose: 'Allow Loose', range: 'Range / Series', imageUrl: 'Image URL', description: 'Description', designCode: 'Tile Design Code', designName: 'Tile Design Name',
     };
     for (const review of reviewed) {
       const row = rawByIdentity.get(`${review.sheet}\0${review.rowNumber}`);
       if (!row) throw new BadRequestException(`Reviewed row ${review.sheet} #${review.rowNumber} is not present in the uploaded Product Master sheet.`);
       for (const [field, header] of Object.entries(headerByField)) {
-        if (Object.prototype.hasOwnProperty.call(review, field)) row[header] = (review as any)[field];
+        if (!Object.prototype.hasOwnProperty.call(review, field)) continue;
+        // An older workbook holds the price under "Incl GST": the reviewed value replaces it, also when it was cleared.
+        const oldHeader = this.normalizeHeader(header.replace('Before GST', 'Incl GST'));
+        for (const typed of Object.keys(row)) if (typed !== header && header.endsWith('Before GST') && this.normalizeHeader(typed) === oldHeader) delete row[typed];
+        row[header] = (review as any)[field];
       }
       row.__reviewed = true;
     }
@@ -745,9 +749,9 @@ export class ImportsService {
     if (!row.hasTaxClass) errors.push('Tax Code is required');
     if (this.key(row.category) === 'tiles' && (!row.hasDesignCode || !row.designCode)) errors.push('Tile Design Code is required for Tiles so all size and finish variants share one design');
     if (this.key(row.category) === 'tiles' && (!row.hasDesignName || !row.designName)) errors.push('Tile Design Name is required for Tiles and remains independent of the size/finish variant name');
-    if (canPrice && (!row.hasDefaultMrpInclusive || !Number.isFinite(row.defaultMrpInclusive) || row.defaultMrpInclusive <= 0)) errors.push('Default MRP incl GST is required and must be greater than zero for every new SKU');
-    if (row.hasDefaultNrpInclusive && (!Number.isFinite(row.defaultNrpInclusive) || row.defaultNrpInclusive <= 0)) errors.push('Default NRP incl GST must be greater than zero');
-    if (row.hasFloorPriceInclusive && (!Number.isFinite(row.floorPriceInclusive) || row.floorPriceInclusive < 0)) errors.push('Floor price incl GST must be zero or greater');
+    if (canPrice && (!row.hasDefaultMrpInclusive || !Number.isFinite(row.defaultMrpInclusive) || row.defaultMrpInclusive <= 0)) errors.push('Default MRP before GST is required and must be greater than zero for every new SKU');
+    if (row.hasDefaultNrpInclusive && (!Number.isFinite(row.defaultNrpInclusive) || row.defaultNrpInclusive <= 0)) errors.push('Default NRP before GST must be greater than zero');
+    if (row.hasFloorPriceInclusive && (!Number.isFinite(row.floorPriceInclusive) || row.floorPriceInclusive < 0)) errors.push('Floor price before GST must be zero or greater');
     if ((row.hasDefaultMrpInclusive || row.hasDefaultNrpInclusive) && !['BOX', 'PIECE', 'AREA'].includes(row.priceRateBasis)) errors.push('Price Basis must be BOX, PIECE, or AREA when defaults are supplied');
     if ((row.hasDefaultMrpInclusive || row.hasDefaultNrpInclusive) && !row.priceUom) errors.push('Price UOM is required when defaults are supplied');
     if (canPrice && this.key(row.category) === 'tiles') {
@@ -779,7 +783,7 @@ export class ImportsService {
       .map((header) => deprecated.get(this.normalizeHeader(header)))
       .filter((header): header is string => Boolean(header));
     return found.length
-      ? [`Deprecated pricing header(s): ${Array.from(new Set(found)).join(', ')}. Use Default MRP Incl GST, Default NRP Incl GST, Price Basis, Price UOM, MRP Source and Pricing Effective From.`]
+      ? [`Deprecated pricing header(s): ${Array.from(new Set(found)).join(', ')}. Use Default MRP Before GST, Default NRP Before GST, Price Basis, Price UOM, MRP Source and Pricing Effective From.`]
       : [];
   }
 
@@ -834,9 +838,10 @@ export class ImportsService {
       }
       return undefined;
     };
-    const defaultMrpInclusive = pick('Default MRP Incl GST');
-    const defaultNrpInclusive = pick('Default NRP Incl GST');
-    const floorPriceInclusive = pick('Floor Price Incl GST');
+    // Workbooks downloaded before 28 Dec 2026 say "Incl GST" on the same columns; the price was always read as before GST.
+    const defaultMrpInclusive = pick('Default MRP Before GST', 'Default MRP Incl GST');
+    const defaultNrpInclusive = pick('Default NRP Before GST', 'Default NRP Incl GST');
+    const floorPriceInclusive = pick('Floor Price Before GST', 'Floor Price Incl GST');
     const priceRateBasis = pick('Price Basis');
     const priceUom = pick('Price UOM');
     const mrpSource = pick('MRP Source');

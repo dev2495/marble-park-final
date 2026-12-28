@@ -1256,8 +1256,10 @@ export class ProductsService {
         const lot = await tx.inventoryLot.findUnique({ where: { id: input.sourceLotId } });
         if (!lot || lot.productId !== product.id) throw new BadRequestException('Display source lot must belong to the selected product or tile variant');
         const balances = await tx.inventoryLotBalance.findMany({ where: { lotId: lot.id, available: { gt: 0 } }, orderBy: { available: 'desc' } });
-        const balance = balances.find((row: any) => row.locationId === locationId);
-        if (!balance) throw new BadRequestException('The selected lot has no available stock at the chosen display location');
+        // The piece may stand in the showroom and come out of the godown: the stock leaves the place it was taken from.
+        const takenFrom = String(input.sourceLocationId || '').trim() || locationId;
+        const balance = balances.find((row: any) => row.locationId === takenFrom);
+        if (!balance) throw new BadRequestException('The selected lot has no available stock at the place it is taken from');
         if (!balance || Number(balance.available || 0) < issuedQuantity) throw new BadRequestException('Selected lot does not have enough available stock for this display');
         await applyLotStockPostingTx(tx, {
           productId: product.id, lotId: lot.id, locationId: balance.locationId,
@@ -1273,7 +1275,7 @@ export class ProductsService {
         create: { id: ulid(), productId: product.id, type: 'showroom_code', value: internalCode, normalizedValue: internalCode, status: 'active', isPrimary: false, metadata: { displaySampleId: sample.id }, updatedAt: new Date() },
       });
       await tx.auditEvent.create({ data: { id: ulid(), actorUserId, action: 'display_sample.create', entityType: 'DisplaySample', entityId: sample.id,
-        summary: `Registered display ${internalCode}`, metadata: { productId: product.id, sampleNumber, sourceLotId: input.sourceLotId || null, issuedQuantity: readQty(product, issuedQuantity) } } });
+        summary: `Registered display ${internalCode}`, metadata: { productId: product.id, sampleNumber, sourceLotId: input.sourceLotId || null, sourceLocationId: input.sourceLotId ? String(input.sourceLocationId || '').trim() || locationId : null, issuedQuantity: readQty(product, issuedQuantity) } } });
       await tx.displaySampleEvent.create({ data: { id: ulid(), displaySampleId: sample.id, action: issuedQuantity > 0 ? 'issue_to_display' : 'register', toStatus: 'active', quantity: issuedQuantity, reason: issuedQuantity > 0 ? 'Stock issued to showroom display' : 'Non-stock display asset registered', createdBy: actorUserId, metadata: { sourceLotId: input.sourceLotId || null } } });
       return tx.displaySample.findUnique({ where: { id: sample.id }, include: { product: true } });
       // Strict mode like every other stock posting (stock lane, B3).
@@ -1351,7 +1353,9 @@ export class ProductsService {
       const loss = action === 'remove' ? await this.stoneDisplayLossTx(tx, existing, actorRole) : null;
       if (action === 'return_to_stock') {
         const balances = await tx.inventoryLotBalance.findMany({ where: { lotId: existing.sourceLotId }, orderBy: { updatedAt: 'desc' } });
-        const balance = (existing.locationId && balances.find((row: any) => row.locationId === existing.locationId)) || balances[0];
+        // Back to the place it was taken from; the display itself may have stood somewhere else.
+        const issue = await tx.inventoryLotLedgerEntry.findUnique({ where: { idempotencyKey: `display-issue:${existing.id}` }, select: { locationId: true } });
+        const balance = balances.find((row: any) => row.locationId === issue?.locationId) || balances.find((row: any) => row.locationId === existing.locationId) || balances[0];
         if (!balance) throw new BadRequestException('The original lot no longer has a valid stock location');
         await applyLotStockPostingTx(tx, {
           productId: existing.productId, lotId: String(existing.sourceLotId), locationId: balance.locationId,

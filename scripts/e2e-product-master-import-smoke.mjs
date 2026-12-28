@@ -49,7 +49,7 @@ async function main() {
     const readiness = (await gql(`query { productImportReadiness }`, {}, token)).productImportReadiness;
     assert(readiness.ready && readiness.blockers.length === 0, `Import preflight must be ready before template download: ${JSON.stringify(readiness.blockers)}`);
     const template = (await gql(`query { productImportTemplate }`, {}, token)).productImportTemplate;
-    assert(template.contentBase64 && template.headers.includes('Internal Code') && template.headers.includes('Coverage Per Pack') && template.headers.includes('Default MRP Incl GST') && !template.headers.includes('Default Purchase Cost') && template.headers.includes('Product Image'), 'Template must expose governed MRP, packing and embedded-image fields without a Product Master cost column');
+    assert(template.contentBase64 && template.headers.includes('Internal Code') && template.headers.includes('Coverage Per Pack') && template.headers.includes('Default MRP Before GST') && !template.headers.includes('Default Purchase Cost') && template.headers.includes('Product Image'), 'Template must expose governed MRP, packing and embedded-image fields without a Product Master cost column');
 
     const downloaded = new ExcelJS.Workbook();
     await downloaded.xlsx.load(Buffer.from(template.contentBase64, 'base64'));
@@ -84,7 +84,7 @@ async function main() {
     cleanSheet.addRow(rowFromHeaders(template.headers, {
       SKU: cleanSku, 'Internal Code': `BC-${cleanSuffix}`, 'Product Name': 'Clean browser confirmation row',
       Category: categories.find((value) => value !== tileCategory) || categories[0], Brand: brands[0], Finish: finishes[0],
-      'Default MRP Incl GST': 1180, 'Default NRP Incl GST': 1062, 'Floor Price Incl GST': 950,
+      'Default MRP Before GST': 1180, 'Default NRP Before GST': 1062, 'Floor Price Before GST': 950,
       'Price Basis': 'PIECE', 'Price UOM': 'PC', 'MRP Source': 'MANUAL', 'Pricing Effective From': '2026-08-25', 'Tax Code': taxCodes[0],
     }));
     const cleanFilename = `clean-browser-review-${cleanSuffix}.xlsx`;
@@ -113,8 +113,8 @@ async function main() {
     sheet.addRow(rowFromHeaders(template.headers, {
       SKU: sku, 'Internal Code': `BT-${suffix}`, 'Product Name': 'Bulk imported porcelain tile', Category: tileCategory,
       'Tile Design Code': `DES-${suffix}`, 'Tile Design Name': 'Bulk imported porcelain tile', 'Tile Size / Dimensions': tileSizes[0],
-      Brand: '', Finish: finishes[0] || '', Material: materials[0] || '', 'Default MRP Incl GST': 115,
-      'Default NRP Incl GST': 100, 'Floor Price Incl GST': 90, 'Price Basis': 'AREA', 'Price UOM': 'SQFT',
+      Brand: '', Finish: finishes[0] || '', Material: materials[0] || '', 'Default MRP Before GST': 115,
+      'Default NRP Before GST': 100, 'Floor Price Before GST': 90, 'Price Basis': 'AREA', 'Price UOM': 'SQFT',
       'MRP Source': 'MANUAL', 'Pricing Effective From': '2026-08-25', 'Tax Code': taxCodes[0], 'Range / Series': 'Smoke series', Description: 'Exact tile design row',
     }));
     sheet.getRow(2).height = 48;
@@ -187,7 +187,7 @@ async function main() {
     invalidSheet.addRow(template.headers);
     invalidSheet.addRow(rowFromHeaders(template.headers, {
       SKU: `BAD-${suffix}`, 'Internal Code': `BAD-${suffix}`, 'Product Name': 'Unknown master row', Category: 'Not A Real Category',
-      Brand: brands[0], Finish: finishes[0], 'Default MRP Incl GST': 100, 'Default NRP Incl GST': 90,
+      Brand: brands[0], Finish: finishes[0], 'Default MRP Before GST': 100, 'Default NRP Before GST': 90,
       'Price Basis': 'PIECE', 'Price UOM': 'PC', 'MRP Source': 'MANUAL', 'Pricing Effective From': '2026-08-25', 'Tax Code': taxCodes[0],
     }));
     const invalidFilename = `invalid-product-master-${suffix}.xlsx`;

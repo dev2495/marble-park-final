@@ -1,4 +1,5 @@
 import type { Metadata } from 'next';
+import { headers } from 'next/headers';
 import Link from 'next/link';
 import { ArrowLeft, MessageCircle, Phone } from 'lucide-react';
 import { PublicGallery, RememberViewed, ShareLinkButton } from '@/components/public/public-client';
@@ -9,15 +10,25 @@ export const dynamic = 'force-dynamic';
 
 type Props = { params: Promise<{ token: string }>; searchParams: Promise<Record<string, string | string[] | undefined>> };
 
+/** This page's own full address: the one in Settings, else the one the customer opened. A wrong setting never breaks the page. */
+async function pageAddress(url: string | undefined, token: string): Promise<URL | null> {
+  try { return new URL(String(url || '')); } catch { /* a bare path when Settings has no address */ }
+  const sent = await headers();
+  const host = (sent.get('x-forwarded-host') || sent.get('host') || '').split(',')[0].trim();
+  const local = /^(localhost|127\.|\[::1\])/.test(host);
+  const scheme = (sent.get('x-forwarded-proto') || '').split(',')[0].trim() || (local ? 'http' : 'https');
+  try { return new URL(`/p/${encodeURIComponent(token)}`, `${scheme}://${host}`); } catch { return null; }
+}
+
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { token } = await params;
   const data = await getPublicProduct(token);
   const product = data?.product;
   const company = data?.showroom?.companyName || 'Marble Park';
   if (!product) return { title: company, robots: { index: false, follow: false } };
-  const origin = data?.url ? new URL(data.url).origin : '';
+  const origin = (await pageAddress(data?.url, product.token))?.origin || '';
   const image = product.photos[0] ? publicImage(product.photos[0]) : '';
-  const description = [product.brand, product.size, product.finish].filter(Boolean).join(' · ') || `${product.category} at ${company}`;
+  const description = [product.brand, product.size].filter(Boolean).join(' · ') || `${product.category} at ${company}`;
   return {
     title: `${product.name} | ${company}`,
     description,
@@ -54,13 +65,13 @@ export default async function PublicProductPage({ params, searchParams }: Props)
 
   const shareToken = typeof query.s === 'string' && SHARE_TOKEN.test(query.s) ? query.s : '';
   const phone = firstPhone(showroom.phone);
-  const link = data.url || '';
+  const link = (await pageAddress(data.url, product.token))?.href || '';
   const ask = whatsappLink(showroom.whatsapp, `Hello ${showroom.companyName}, I'd like to know more about ${product.name}${product.code ? ` (code ${product.code})` : ''}.${link ? `\n${link}` : ''}`);
   const sameDesign = data.similar.filter((item) => item.relation === 'design');
   const others = data.similar.filter((item) => item.relation !== 'design');
   const design = product.design;
   const designFacts = design ? [
-    ['Collection', design.collection], ['Material', design.material], ['Surface', design.surface],
+    ['Collection', design.collection], ['Material', design.material],
     ['Colour', design.colour], ['Pattern', design.pattern], ['Origin', design.origin],
   ].filter(([, value]) => Boolean(String(value || '').trim())) : [];
 
@@ -82,7 +93,6 @@ export default async function PublicProductPage({ params, searchParams }: Props)
               <h1 className="mt-2 font-display text-3xl font-semibold leading-tight text-[var(--ink)] sm:text-4xl">{product.name}</h1>
               <div className="mt-3 flex flex-wrap gap-2 text-sm">
                 {product.size ? <span className="rounded-full border border-[var(--line)] bg-[var(--surface)] px-3 py-1 text-[var(--ink-2)]">{product.size}</span> : null}
-                {product.finish ? <span className="rounded-full border border-[var(--line)] bg-[var(--surface)] px-3 py-1 text-[var(--ink-2)]">{product.finish}</span> : null}
                 {product.code ? <span className="rounded-full border border-[var(--line)] bg-[var(--surface)] px-3 py-1 font-mono text-xs leading-6 text-[var(--ink-3)]">Code {product.code}</span> : null}
               </div>
             </div>
@@ -124,7 +134,7 @@ export default async function PublicProductPage({ params, searchParams }: Props)
           </div>
         </article>
 
-        <SimilarSection id="same-design" title="Other sizes and finishes in this design" items={sameDesign} shareToken={shareToken} />
+        <SimilarSection id="same-design" title="More in this design" items={sameDesign} shareToken={shareToken} />
         <SimilarSection id="similar" title={sameDesign.length ? 'You may also like' : 'Similar products'} items={others} shareToken={shareToken} />
       </div>
       <PublicFooter showroom={showroom} />

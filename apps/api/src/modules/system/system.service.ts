@@ -1,6 +1,7 @@
 import { readTermSets } from '@marble-park/pricing-contract/quote-terms';
 import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import { appAddress } from '../common/app-address';
 import { ulid } from 'ulid';
 import * as bcrypt from 'bcrypt';
 import * as fs from 'fs';
@@ -100,10 +101,14 @@ export class SystemService {
     if (!['hidden', 'mrp', 'nrp'].includes(publicPriceMode)) throw new BadRequestException('Customer page price must be hidden, mrp or nrp');
     const documentNumberingPeriod = input.documentNumberingPeriod === undefined || input.documentNumberingPeriod === null ? (current as any).documentNumberingPeriod || 'calendar' : String(input.documentNumberingPeriod).trim().toLowerCase();
     if (!['calendar', 'financial'].includes(documentNumberingPeriod)) throw new BadRequestException('Numbering must restart each calendar year or each financial year');
+    // Stickers and customer pages are built on this address, so it is kept whole and never emptied.
+    const typedAddress = String(input.canonicalAppUrl ?? '').trim();
+    const canonicalAppUrl = typedAddress ? appAddress(typedAddress) : current.canonicalAppUrl;
+    if (typedAddress && !canonicalAppUrl) throw new BadRequestException('Enter the app address as a web address, for example https://erp.example.in');
     const settings = await this.prisma.appSetting.update({
       where: { id: current.id },
       data: {
-        canonicalAppUrl: input.canonicalAppUrl ?? current.canonicalAppUrl,
+        canonicalAppUrl,
         quotePrefix: input.quotePrefix ?? current.quotePrefix,
         challanPrefix: input.challanPrefix ?? current.challanPrefix,
         approvalDiscountThreshold: input.approvalDiscountThreshold ?? current.approvalDiscountThreshold,

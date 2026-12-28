@@ -211,6 +211,7 @@ class DisplaySampleInput {
   @Field({ nullable: true }) imageUrl?: string;
   @Field({ nullable: true }) installedAt?: string;
   @Field({ nullable: true }) sourceLotId?: string;
+  @Field({ nullable: true, description: 'Where the lot is taken from. Left out = the place the display stands in.' }) sourceLocationId?: string;
   @Field(() => Number, { nullable: true }) issuedQuantity?: number;
   @Field({ nullable: true }) condition?: string;
   @Field({ nullable: true }) nextInspectionAt?: string;

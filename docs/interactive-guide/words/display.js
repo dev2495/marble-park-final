@@ -6,7 +6,7 @@ const META = {
   help_topics: ["display-assets","customer-product-pages","labels-lots"],
 }
 const CHAPTERS = [
-  { who: "Vikram", role: "Inventory", en: "A piece from stock", hi: "स्टॉक से एक पीस", gu: "સ્ટોકમાંથી એક પીસ", says: ["from_stock","item","item_pick","code","zone","lot","make"] },
+  { who: "Vikram", role: "Inventory", en: "A piece from stock", hi: "स्टॉक से एक पीस", gu: "સ્ટોકમાંથી એક પીસ", says: ["from_stock","item","item_pick","code","place","zone","lot","taken","make"] },
   { who: "Vikram", role: "Inventory", en: "Its sticker", hi: "उसका स्टिकर", gu: "તેનું સ્ટીકર", says: ["made","add","size","prepare","label_sheet"] },
   { who: "Vikram", role: "Inventory", en: "A free sample", hi: "मुफ़्त सैंपल", gu: "મફત સેમ્પલ", says: ["free","free_item","free_code","free_make","both"] },
 ]
@@ -15,8 +15,10 @@ const WORDS = {
   item: { en: ["Type the tile's name","Here Statuario Gold."], hi: ["टाइल का नाम लिखें","यहाँ Statuario Gold।"], gu: ["ટાઇલનું નામ લખો","અહીં Statuario Gold."] },
   item_pick: { en: ["Choose it from the list","Look at the size and the finish."], hi: ["लिस्ट में से चुनें","साइज़ और फ़िनिश देख लें।"], gu: ["લિસ્ટમાંથી પસંદ કરો","સાઇઝ અને ફિનિશ જોઈ લો."] },
   code: { en: ["Give this piece its own code","Here WALL-01. A code is used only once in the showroom."], hi: ["इस पीस को उसका अपना कोड दें","यहाँ WALL-01। एक कोड शोरूम में एक ही बार चलता है।"], gu: ["આ પીસને તેનો પોતાનો કોડ આપો","અહીં WALL-01. એક કોડ શોરૂમમાં એક જ વાર ચાલે છે."] },
+  place: { en: ["Choose where the piece stands","Here Showroom store. It can be another place than the one the tile comes from."], hi: ["चुनें कि पीस कहाँ लगेगा","यहाँ Showroom store। टाइल किसी और जगह से आए, तब भी चलता है।"], gu: ["પીસ ક્યાં લાગશે તે પસંદ કરો","અહીં Showroom store. ટાઇલ બીજી જગ્યાએથી આવે તો પણ ચાલે."] },
   zone: { en: ["Write where it hangs","Tile wall. Staff find the piece by this."], hi: ["लिखें कि वह कहाँ लगा है","Tile wall। इसी से लोग पीस ढूँढते हैं।"], gu: ["લખો કે તે ક્યાં લગાવ્યો છે","Tile wall. આનાથી લોકો પીસ શોધે છે."] },
-  lot: { en: ["Choose the batch it is taken from","The showroom location is filled in from the batch. The batch keeps the shade right."], hi: ["जिस बैच से लिया है उसे चुनें","शोरूम की जगह बैच से अपने आप भरती है। बैच से शेड भी सही रहता है।"], gu: ["જે બેચમાંથી લીધો છે તે પસંદ કરો","શોરૂમની જગ્યા બેચમાંથી આપમેળે ભરાય છે. બેચથી શેડ પણ સાચો રહે છે."] },
+  lot: { en: ["Choose the batch it is taken from","Each batch shows how much is free and where it lies. The batch keeps the shade right."], hi: ["जिस बैच से लिया है उसे चुनें","हर बैच पर लिखा है कि कितना माल ख़ाली है और कहाँ रखा है। बैच से शेड भी सही रहता है।"], gu: ["જે બેચમાંથી લીધો છે તે પસંદ કરો","દરેક બેચ પર લખ્યું છે કે કેટલો માલ બાકી છે અને ક્યાં મૂક્યો છે. બેચથી શેડ પણ સાચો રહે છે."] },
+  taken: { en: ["Check where it is taken from","Here Main godown. The piece leaves the stock of this place, and comes back to it later."], hi: ["देखें कि पीस कहाँ से निकलेगा","यहाँ Main godown। पीस इसी जगह के स्टॉक से निकलता है, और बाद में यहीं वापस आता है।"], gu: ["જુઓ કે પીસ ક્યાંથી નીકળશે","અહીં Main godown. પીસ આ જ જગ્યાના સ્ટોકમાંથી નીકળે છે, અને પછી અહીં જ પાછો આવે છે."] },
   make: { en: ["Press Create asset + QR label","One piece moves out of the stock you can sell."], hi: ["Create asset + QR label दबाएँ","बेचने वाले स्टॉक से एक पीस निकल जाता है।"], gu: ["Create asset + QR label દબાવો","વેચવાના સ્ટોકમાંથી એક પીસ નીકળી જાય છે."] },
   made: { en: ["Press Print label","The piece is on the list, and its sticker is ready to print."], hi: ["Print label दबाएँ","पीस लिस्ट में आ गया, और उसका स्टिकर छपने के लिए तैयार है।"], gu: ["Print label દબાવો","પીસ લિસ્ટમાં આવી ગયો, અને તેનું સ્ટીકર છાપવા માટે તૈયાર છે."] },
   add: { en: ["Press Add 1 matching","It goes into the print tray on the right. Add more stickers to print them together."], hi: ["Add 1 matching दबाएँ","यह दाईं तरफ़ की प्रिंट ट्रे में जाता है। और स्टिकर भी जोड़कर एक साथ छाप सकते हैं।"], gu: ["Add 1 matching દબાવો","તે જમણી બાજુની પ્રિન્ટ ટ્રેમાં જાય છે. બીજાં સ્ટીકર પણ ઉમેરીને એક સાથે છાપી શકાય."] },

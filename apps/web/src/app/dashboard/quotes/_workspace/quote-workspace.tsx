@@ -734,9 +734,11 @@ export function QuoteWorkspace({ quoteId }: { quoteId?: string }) {
       else notify(asDraft ? 'Draft saved.' : `${saved?.quoteNumber || quote.quoteNumber} confirmed.`);
     });
   };
-  const saveSettings = () => {
-    if (!quote) return;
-    void run('UpdateQuote', async () => {
+  // True once the changes are on the quote, so what follows (PDF, share link, order) can rely on them.
+  const saveSettings = async () => {
+    if (!quote) return false;
+    let done = false;
+    await run('UpdateQuote', async () => {
       await updateQuote({ variables: { id: quote.id, input: {
         expectedUpdatedAt: quote.updatedAt || undefined,
         ...(billToDirty ? { billTo: billToInput(billTo) } : {}),
@@ -749,9 +751,11 @@ export function QuoteWorkspace({ quoteId }: { quoteId?: string }) {
       } } });
       reloadFromServer();
       draft.clear();
+      done = true;
       await quoteQuery.refetch();
       notify('Changes saved.');
     });
+    return done;
   };
   const saveOrderedRevision = () => {
     if (!quote || !validateBeforeSave(false)) return;
@@ -795,6 +799,9 @@ export function QuoteWorkspace({ quoteId }: { quoteId?: string }) {
     const url = `${window.location.origin}/share/quotes/${token}`;
     try { await navigator.clipboard.writeText(url); notify('Share link copied. The same link shows every later revision.'); } catch { notify(`Share link: ${url}`); }
   });
+  // The PDF, the share link and the order are built from the saved quote, so changed terms, names or dates are saved first.
+  const [saveFirst, setSaveFirst] = useState<{ what: string; then: () => void } | null>(null);
+  const withSavedSettings = (what: string, then: () => void) => { if (settingsDirty) setSaveFirst({ what, then }); else then(); };
   const markSent = () => void run('SendQuote', async () => { await sendQuote({ variables: { id: quote.id } }); await quoteQuery.refetch(); notify(`${quote.quoteNumber} marked as sent.`); });
   const onCoverFile = async (file: File | null) => {
     if (!file) return;
@@ -871,11 +878,11 @@ export function QuoteWorkspace({ quoteId }: { quoteId?: string }) {
       buttons.push(<button key="confirm" type="button" disabled={busy || !customer || !activeLines.length} onClick={() => { if (!pricingReady) { firstBlockingFocus(); setError(blocking.length ? `${blocking.length} thing${blocking.length === 1 ? '' : 's'} to fix before confirming. They are listed on the right.` : discountIssue || 'Add items first.'); return; } return isNew ? saveNew(false) : saveExisting(false); }} className={primaryButton}>{busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}{blocking.length ? `Fix ${blocking.length} to confirm` : 'Confirm quote'}</button>);
     }
     if (mode === 'confirmed' || mode === 'locked') {
-      if (settingsDirty) buttons.push(<button key="save-settings" type="button" disabled={busy} onClick={saveSettings} className={primaryButton}>{busy ? <Loader2 className="h-4 w-4 animate-spin" /> : null}Save changes</button>);
-      buttons.push(<button key="docs" type="button" onClick={() => setDialog('documents')} className={secondaryButton}><Download className="h-4 w-4" /><span className="mp-bar-label">PDF</span></button>);
-      buttons.push(<button key="share" type="button" disabled={busy || approvalPending} onClick={share} className={secondaryButton}><Share2 className="h-4 w-4" /><span className="mp-bar-label">Share</span></button>);
+      if (settingsDirty) buttons.push(<button key="save-settings" type="button" disabled={busy} onClick={() => void saveSettings()} className={primaryButton}>{busy ? <Loader2 className="h-4 w-4 animate-spin" /> : null}Save changes</button>);
+      buttons.push(<button key="docs" type="button" disabled={busy} onClick={() => withSavedSettings('the PDF', () => setDialog('documents'))} className={secondaryButton}><Download className="h-4 w-4" /><span className="mp-bar-label">PDF</span></button>);
+      buttons.push(<button key="share" type="button" disabled={busy || approvalPending} onClick={() => withSavedSettings('the shared quote', share)} className={secondaryButton}><Share2 className="h-4 w-4" /><span className="mp-bar-label">Share</span></button>);
       if (mode === 'locked') buttons.push(<button key="rev" type="button" onClick={() => setReviseOrdered(true)} className={secondaryButton}>Revise</button>);
-      if (canOrder) buttons.push(<button key="order" type="button" disabled={approvalPending || busy} onClick={() => setDialog('order')} className={primaryButton}><ShoppingCart className="h-4 w-4" />{mode === 'locked' ? 'Order remaining' : 'Convert to order'}</button>);
+      if (canOrder) buttons.push(<button key="order" type="button" disabled={approvalPending || busy} onClick={() => withSavedSettings('the order', () => setDialog('order'))} className={primaryButton}><ShoppingCart className="h-4 w-4" />{mode === 'locked' ? 'Order remaining' : 'Convert to order'}</button>);
     }
     if (mode === 'revising') {
       buttons.push(<button key="discard" type="button" disabled={busy} onClick={() => setConfirmDiscard(true)} className={secondaryButton}><Undo2 className="h-4 w-4" />Discard</button>);
@@ -1250,7 +1257,7 @@ export function QuoteWorkspace({ quoteId }: { quoteId?: string }) {
 
           {!isNew && mode !== 'closed' ? (
             <div className="flex flex-wrap gap-2 px-1 pb-2 text-xs">
-              {pdfReady && quote.status !== 'sent' && !approvalPending ? <button type="button" disabled={busy} onClick={markSent} className="inline-flex min-h-11 items-center gap-1 px-2 font-semibold text-[var(--ink-3)] hover:text-[var(--ink)] disabled:opacity-50 xl:min-h-0 xl:px-0">{busyAction.isBusy('SendQuote') ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />}{busyAction.isBusy('SendQuote') ? 'Marking as sent…' : 'Mark as sent'}</button> : null}
+              {pdfReady && quote.status !== 'sent' && !approvalPending ? <button type="button" disabled={busy} onClick={() => withSavedSettings('the quote you mark as sent', markSent)} className="inline-flex min-h-11 items-center gap-1 px-2 font-semibold text-[var(--ink-3)] hover:text-[var(--ink)] disabled:opacity-50 xl:min-h-0 xl:px-0">{busyAction.isBusy('SendQuote') ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />}{busyAction.isBusy('SendQuote') ? 'Marking as sent…' : 'Mark as sent'}</button> : null}
               {!commercialLocked ? <button type="button" disabled={busy} onClick={() => setDialog('lost')} className="min-h-11 px-2 font-semibold text-[var(--ink-3)] hover:underline disabled:opacity-50 xl:min-h-0 xl:px-0">Customer said no</button> : null}
               {canCancel ? <button type="button" disabled={busy} onClick={() => setDialog('cancel')} className="min-h-11 px-2 font-semibold text-[var(--danger)] hover:underline disabled:opacity-50 xl:min-h-0 xl:px-0">Cancel quote</button> : null}
             </div>
@@ -1286,6 +1293,9 @@ export function QuoteWorkspace({ quoteId }: { quoteId?: string }) {
       {quote ? <ReasonDialog open={dialog === 'lost'} onClose={() => setDialog('')} busy={busyAction.isBusy('MarkQuoteLost')} title="Customer did not go ahead" subtitle="The quote is kept as lost with your reason. Any stock it still held is freed." use="quote_lost" label="Why did the customer not go ahead?" keepLabel="Keep quote open" confirmLabel="Mark as lost"
         onConfirm={(reason) => run('MarkQuoteLost', async () => { await markLost({ variables: { id: quote.id, reason } }); setDialog(''); reloadFromServer(); draft.clear(); await quoteQuery.refetch(); notify(`${quote.quoteNumber} marked as lost.`); })} /> : null}
       <ConfirmDialog open={confirmDiscard} onOpenChange={setConfirmDiscard} title="Throw away your changes?" description={`Everything you changed on this screen since it was last saved will be lost. ${quote?.quoteNumber || 'The saved quote'} stays as it is.`} confirmLabel="Throw away changes" cancelLabel="Keep editing" tone="danger" onConfirm={() => { setConfirmDiscard(false); discard(); }} />
+
+      <ConfirmDialog open={Boolean(saveFirst)} onOpenChange={(open) => { if (!open) setSaveFirst(null); }} title="Save your changes first?" description={`You changed the terms or other details of ${quote?.quoteNumber || 'this quote'} and have not saved them. Save them so that ${saveFirst?.what || 'the PDF'} has the new ones.`} confirmLabel="Save and continue" cancelLabel="Not now" busy={busyAction.isBusy('UpdateQuote')}
+        onConfirm={async () => { const next = saveFirst?.then; const saved = await saveSettings(); setSaveFirst(null); if (saved) next?.(); }} />
 
       {toast ? <div role="status" className="fixed bottom-20 left-1/2 z-[80] max-w-[calc(100%-2rem)] -translate-x-1/2 rounded-xl bg-[var(--ink)] px-4 py-2.5 text-sm font-medium text-[var(--surface)] shadow-lg-soft xl:bottom-6">{toast}</div> : null}
     </div>

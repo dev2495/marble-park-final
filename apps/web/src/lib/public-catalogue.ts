@@ -21,7 +21,6 @@ export type PublicProductCard = {
   name: string;
   brand: string;
   category: string;
-  finish: string;
   size: string;
   code: string;
   thumbnail: string;
@@ -33,7 +32,7 @@ export type PublicProductCard = {
 export type PublicProductDetail = PublicProductCard & {
   photos: string[];
   description: string;
-  design: { name: string; collection: string; material: string; surface: string; colour: string; pattern: string; usage: string[]; origin: string } | null;
+  design: { name: string; collection: string; material: string; colour: string; pattern: string; usage: string[]; origin: string } | null;
   specs: Array<[string, string]>;
 };
 

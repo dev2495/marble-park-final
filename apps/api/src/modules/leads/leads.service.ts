@@ -2,6 +2,7 @@ import { BadRequestException, ForbiddenException, Injectable, NotFoundException 
 import { PrismaService } from '../prisma/prisma.service';
 import { isAreaStock } from '../common/stock-units';
 import { sellingQuantityOf } from '../common/whole-quantity';
+import { assertIntentQuantities } from '../common/intent-rows';
 import { QuotesService } from '../quotes/quotes.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { ulid } from 'ulid';
@@ -572,9 +573,9 @@ export class LeadsService {
   }
 
   private async validateIntentRows(rows: any[]) {
+    assertIntentQuantities(rows);
     const activeRows = rows
-      .map((row) => ({ ...row, productId: String(row.productId || '').trim(), qty: Number(row.qty || row.quantity || 0) }))
-      .filter((row) => row.qty > 0);
+      .map((row) => ({ ...row, productId: String(row.productId || '').trim(), qty: Number(row.qty || row.quantity || 0) }));
 
     if (!activeRows.length) return [];
 

@@ -133,6 +133,8 @@ const blank = {
   displayZone: "",
   imageUrl: "",
   sourceLotId: "",
+  // Where the stock comes from. locationId is where the piece stands, which may be another place.
+  sourceLocationId: "",
   issuedQuantity: "1",
   condition: "good",
   nextInspectionAt: "",
@@ -160,6 +162,17 @@ function available(lot: any) {
     (sum: number, row: any) => sum + Number(row.available || 0),
     0,
   );
+}
+/** The places that hold free stock of this lot, fullest first. */
+function placesOf(lot: any): any[] {
+  return (lot?.balances || [])
+    .filter((row: any) => Number(row.available || 0) > 0)
+    .sort((a: any, b: any) => Number(b.available) - Number(a.available));
+}
+/** Take it from the place asked for when the lot is there, else from where the piece will stand, else from the fullest place. */
+function takeFrom(lot: any, ...wanted: string[]) {
+  const places = placesOf(lot);
+  return (wanted.map((id) => places.find((row) => id && row.locationId === id)).find(Boolean) || places[0])?.locationId || "";
 }
 function receiptOf(lot: any) {
   return lot?.goodsReceiptLines?.[0]?.goodsReceiptNote || null;
@@ -227,16 +240,11 @@ export default function DisplayAssetsPage() {
     products.find((row: any) => row.id === form.productId);
   const selectedProduct = productCandidate?.id === form.productId ? productCandidate : null;
   const selectedLot = lots.find((row: any) => row.id === form.sourceLotId);
-  const locationOptions =
-    sourceMode === "inventory" && selectedLot
-      ? locations.filter((location: any) =>
-          (selectedLot.balances || []).some(
-            (balance: any) =>
-              balance.locationId === location.id &&
-              Number(balance.available || 0) > 0,
-          ),
-        )
-      : locations;
+  const sourcePlaces = placesOf(selectedLot);
+  const sourceAvailable = Number(sourcePlaces.find((row) => row.locationId === form.sourceLocationId)?.available || 0);
+  // Filled in only when there is no doubt: the one showroom, or the one place there is.
+  const showrooms = locations.filter((row: any) => row.type === "showroom");
+  const usualPlace = (showrooms.length === 1 ? showrooms[0] : locations.length === 1 ? locations[0] : null)?.id || "";
   const errors = [
     error,
     directProductError,
@@ -256,7 +264,7 @@ export default function DisplayAssetsPage() {
         ...current,
         productId: productId || current.productId,
         sourceLotId: lotId || current.sourceLotId,
-        locationId: query.get("location") || current.locationId,
+        sourceLocationId: query.get("location") || current.sourceLocationId,
       }));
     }
   }, []);
@@ -264,19 +272,19 @@ export default function DisplayAssetsPage() {
     if (!form.sourceLotId || !lots.length) return;
     const lot = lots.find((row: any) => row.id === form.sourceLotId);
     if (!lot) return;
-    const balance =
-      (lot.balances || []).find(
-        (row: any) => row.locationId === form.locationId,
-      ) || (lot.balances || []).find((row: any) => Number(row.available) > 0);
     setForm((current: any) => {
       const productId = current.productId || lot.productId;
-      const locationId = current.locationId || balance?.locationId || "";
+      const sourceLocationId = takeFrom(lot, current.sourceLocationId, current.locationId);
       return productId === current.productId &&
-        locationId === current.locationId
+        sourceLocationId === current.sourceLocationId
         ? current
-        : { ...current, productId, locationId };
+        : { ...current, productId, sourceLocationId };
     });
-  }, [form.locationId, form.sourceLotId, lots]);
+  }, [form.sourceLocationId, form.sourceLotId, lots]);
+  // A new display from a receipt link opens with the lot chosen and only the place still to say.
+  useEffect(() => {
+    if (usualPlace) setForm((current: any) => (current.id || current.locationId || !current.productId ? current : { ...current, locationId: usualPlace }));
+  }, [usualPlace, form.productId]);
 
   function chooseProduct(product: any) {
     setFormError("");
@@ -285,7 +293,7 @@ export default function DisplayAssetsPage() {
       productId: product.id,
       internalCode: `${product.internalCode || product.sku}-D`,
       imageUrl: imageOf(product),
-      locationId: current.locationId || locations[0]?.id || "",
+      locationId: current.locationId || usualPlace,
     }));
     setProductSearch("");
     setLotSearch("");
@@ -329,6 +337,7 @@ export default function DisplayAssetsPage() {
       };
       if (sourceMode === "inventory") {
         input.sourceLotId = form.sourceLotId;
+        input.sourceLocationId = form.sourceLocationId;
         input.issuedQuantity = Number(form.issuedQuantity || 0);
       }
       const saved = (await create({ variables: { input } })).data
@@ -418,7 +427,7 @@ export default function DisplayAssetsPage() {
     maintenance: "Move to maintenance",
     reactivate: "Reactivate this asset",
     remove: "Remove this display asset",
-    return_to_stock: "Return to the stock lot",
+    return_to_stock: "Return to the stock lot, where it was taken from",
   };
   useUnsavedChanges(!form.id && Boolean(form.productId || form.internalCode), "A display asset is half filled in. Leave without saving?");
   const busy =
@@ -606,7 +615,7 @@ export default function DisplayAssetsPage() {
               />
             </label>
             <label className="block text-xs font-semibold text-[var(--ink-4)]">
-              Showroom / branch location
+              Where the piece stands
               <select
                 required
                 value={form.locationId}
@@ -616,7 +625,7 @@ export default function DisplayAssetsPage() {
                 className="mt-1 h-10 w-full rounded-md border border-[var(--line)] bg-[var(--surface)] px-3"
               >
                 <option value="">Select location</option>
-                {locationOptions.map((location: any) => (
+                {locations.map((location: any) => (
                   <option key={location.id} value={location.id}>
                     {location.code} · {location.name}
                   </option>
@@ -659,14 +668,11 @@ export default function DisplayAssetsPage() {
                           key={lot.id}
                           aria-pressed={selected}
                           onClick={() => {
-                            const balance = (lot.balances || []).find(
-                              (row: any) => Number(row.available) > 0,
-                            );
+                            // Only where it comes from is filled in; where it stands stays as chosen.
                             setForm({
                               ...form,
                               sourceLotId: lot.id,
-                              locationId:
-                                balance?.locationId || form.locationId,
+                              sourceLocationId: takeFrom(lot, form.locationId),
                             });
                           }}
                           className={`w-full rounded-lg border p-3 text-left transition ${
@@ -741,6 +747,23 @@ export default function DisplayAssetsPage() {
                       .join(" · ")}
                   </div>
                 ) : null}
+                {selectedLot ? (
+                  <label className="block text-xs font-semibold text-[var(--ink-4)]">
+                    Taken from
+                    <select
+                      required
+                      value={form.sourceLocationId}
+                      onChange={(e) => setForm({ ...form, sourceLocationId: e.target.value })}
+                      className="mt-1 h-10 w-full rounded-md border border-[var(--line)] bg-[var(--surface)] px-3"
+                    >
+                      {sourcePlaces.map((row: any) => (
+                        <option key={row.locationId} value={row.locationId}>
+                          {row.location?.name || locations.find((location: any) => location.id === row.locationId)?.name || row.locationId} · {amount(selectedLot, row.available)} available
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                ) : null}
                 <label className="block text-xs font-semibold text-[var(--ink-4)]">
                   {isStone(selectedLot?.product) ? "Sq ft" : "Quantity"} removed from saleable stock
                   <Input
@@ -748,7 +771,7 @@ export default function DisplayAssetsPage() {
                     type="number"
                     min={isStone(selectedLot?.product) ? 0.01 : 1}
                     step={isStone(selectedLot?.product) ? 0.01 : 1}
-                    max={Math.max(isStone(selectedLot?.product) ? 0.01 : 1, available(selectedLot))}
+                    max={Math.max(isStone(selectedLot?.product) ? 0.01 : 1, sourceAvailable)}
                     required
                     value={form.issuedQuantity}
                     placeholder="Enter qty"
@@ -805,7 +828,7 @@ export default function DisplayAssetsPage() {
                 !form.internalCode ||
                 !form.locationId ||
                 !String(form.displayZone || "").trim() ||
-                (!form.id && sourceMode === "inventory" && !form.sourceLotId)
+                (!form.id && sourceMode === "inventory" && (!form.sourceLotId || !form.sourceLocationId))
               }
             >
               {busy

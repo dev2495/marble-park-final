@@ -128,7 +128,7 @@ test('Excel import accepts PC and SQM tiles while keeping coverage stored in SQF
     'SKU': 'TILE-IMPORT-1', 'Internal Code': 'TI-1', 'Product Name': 'Imported tile',
     'Category': 'Tiles', 'Brand': 'Regression', 'Finish': 'Matt',
     'Tile Design Code': 'DESIGN-1', 'Tile Design Name': 'Design one',
-    'Pieces Per Pack': 2, 'Default MRP Incl GST': 100, 'Default NRP Incl GST': 80,
+    'Pieces Per Pack': 2, 'Default MRP Before GST': 100, 'Default NRP Before GST': 80,
     'MRP Source': 'MANUAL', 'Pricing Effective From': '2026-09-28', 'Tax Code': 'GST_18',
   };
   const sqm = imports.normalizeProductRow({ ...row, 'Price Basis': 'AREA', 'Price UOM': 'SQM', 'SQM/BOX': 2 });

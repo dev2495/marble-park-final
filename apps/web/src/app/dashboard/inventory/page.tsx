@@ -204,7 +204,7 @@ export default function InventoryPage() {
   const missingCost = Number(summary.missingCostUnits || 0) > 0 || Number(stone.missingCost || 0) > 0;
   const stats = [
     [CircleDollarSign, 'Stock at cost', canViewCost ? money(summary.onHandValue) : 'Owner only', missingCost ? `${qty(summary.costedUnits)} costed units · ${splitText(summary.missingCostUnits, stone.missingCost)} in ${qty(summary.zeroCostOnHand)} items have no cost` : 'every on-hand unit is costed', missingCost ? 'text-amber-700' : 'text-emerald-700', missingCost ? 'missing_cost' : ''],
-    [PackageCheck, 'Stock at MRP', money(summary.mrpValue), Number(summary.mrpMissingUnits || 0) || Number(stone.mrpMissing || 0) ? `GST included · ${splitText(summary.mrpMissingUnits, stone.mrpMissing)} in ${qty(summary.mrpMissingProducts)} items have no MRP` : 'GST included · all stocked items priced', 'text-indigo-700', ''],
+    [PackageCheck, 'Stock at MRP', money(summary.mrpValue), Number(summary.mrpMissingUnits || 0) || Number(stone.mrpMissing || 0) ? `before GST · ${splitText(summary.mrpMissingUnits, stone.mrpMissing)} in ${qty(summary.mrpMissingProducts)} items have no MRP` : 'before GST · all stocked items priced', 'text-indigo-700', ''],
     [Boxes, 'Available units', qty(summary.available), `ready to reserve or sell${andStone(stone.available)}`, 'text-emerald-700', 'available'],
     [Warehouse, 'Reserved units', qty(summary.reserved), `held for open orders${andStone(stone.reserved)}`, 'text-blue-700', 'reserved'],
     [PackagePlus, 'Inbound units', qty(summary.inbound), `ordered and not received${andStone(stone.inbound)}`, 'text-cyan-700', ''],
