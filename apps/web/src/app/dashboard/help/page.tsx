@@ -14,7 +14,7 @@ const plain = `${button} border border-[var(--line)] bg-[var(--surface)] text-[v
 
 function Topic({ topic, open, onToggle }: { topic: HelpTopic; open: boolean; onToggle: (open: boolean) => void }) {
   return (
-    <details id={topic.id} open={open} onToggle={(event) => onToggle(event.currentTarget.open)} className="group scroll-mt-24 rounded-md border border-[var(--line)] bg-[var(--surface)] open:border-[var(--brand-300)]">
+    <details id={topic.id} open={open} onToggle={(event) => onToggle(event.currentTarget.open)} className="group scroll-mt-36 sm:scroll-mt-24 rounded-md border border-[var(--line)] bg-[var(--surface)] open:border-[var(--brand-300)]">
       <summary className="flex cursor-pointer list-none items-start gap-3 p-4">
         <span className="min-w-0 flex-1">
           <span className="block text-base font-semibold text-[var(--ink)]">{topic.title}</span>
