@@ -485,7 +485,7 @@ describe('dispatch desk', () => {
     expect((await desk({ salesOrderId: order.id }, stock)).counts.ready).toBe(1);
   });
 
-  it('the slip carries the shade and what is still to pay, unless the owner switched that off', async () => {
+  it('the slip carries the shade and never an amount', async () => {
     const w = await h.world(admin, { stock: 0 });
     const tile = await createBoxedTile(w, 2);
     await receiveTiles(w, tile, 1, '12');
@@ -494,9 +494,7 @@ describe('dispatch desk', () => {
     const read = async () => (await admin.gql(`query($id: ID!) { dispatchChallan(id: $id) }`, { id: made.slips[0].id })).dispatchChallan;
     const slip = await read();
     expect(slip.lines[0].shadeText).toBe('Shade 12');
-    expect(slip.stillToPay).toBe((await money(order.id)).balance);
-    await setRule({ showBalanceOnSlip: false });
-    expect((await read()).stillToPay).toBeNull();
     await setRule({ showBalanceOnSlip: true });
+    expect(await read()).not.toHaveProperty('stillToPay');
   });
 });

@@ -393,7 +393,8 @@ export class DispatchResolver {
     @Args('money', { type: () => DoorMoneyInput, nullable: true, description: 'Money collected with this slip.' }) money?: DoorMoneyInput,
   ) {
     const user = await requirePermission(this.prisma, ctx, 'dispatch.manage');
-    return inventoryCostView(await this.dispatch.confirmPartDelivery(id, lines, reason, proof, user.id, slipMoney(money ? [money] : [], user)), user);
+    // A money argument that was not sent arrives here as an empty one.
+    return inventoryCostView(await this.dispatch.confirmPartDelivery(id, lines, reason, proof, user.id, slipMoney(money?.forId ? [money] : [], user)), user);
   }
 
   @Mutation(() => GraphQLJSON, { description: 'Hold another batch of the same item for an order.' })

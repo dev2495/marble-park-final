@@ -61,8 +61,12 @@ describe('transport: masters and loads', () => {
     const exact = await t.save('FreightRate', { transporterId: transporter.id, area: city, basis: 'kg', amount: 2.5, minimum: 200 });
     const a = await t.ready(4, { city, weightKg: 30.5 }); // 122 kg
     const input = { orders: [a.entry], transportMode: 'transporter', transporterName: transporter.name, vehicleNumber: plate(), leavesNow: false };
-    const preview = ok(await dispatch.gqlRaw(`query($input: LoadPreviewInput!) { dispatchLoadPreview(input: $input) }`, { input: { transportMode: 'transporter', transporterName: transporter.name, orders: [a.entry] } }), 'dispatchLoadPreview');
-    expect(preview).toMatchObject({ weightKg: 122, about: false, boxes: 4, stops: 1, notWeighed: [], rate: { rateId: exact.id, suggested: 305 } });
+    const look = async (s: Session) => ok(await s.gqlRaw(`query($input: LoadPreviewInput!) { dispatchLoadPreview(input: $input) }`, { input: { transportMode: 'transporter', transporterName: transporter.name, orders: [a.entry] } }), 'dispatchLoadPreview');
+    expect(await look(admin)).toMatchObject({ weightKg: 122, about: false, boxes: 4, stops: 1, notWeighed: [], rate: { rateId: exact.id, suggested: 305 } });
+    // Dispatch plans by weight and boxes; the rate is not sent.
+    const plain = await look(dispatch);
+    expect(plain).toMatchObject({ weightKg: 122, boxes: 4, stops: 1 });
+    expect(JSON.stringify(plain)).not.toMatch(/305|suggested/);
 
     expect(message(await t.loadRaw({ ...input, freightCost: 400 }))).toMatch(/saved rate comes to ₹305.*choose why/);
     expect(await h.prisma.dispatchChallan.count({ where: { salesOrderId: a.order.id } })).toBe(0); // refused whole
@@ -130,7 +134,7 @@ describe('transport: masters and loads', () => {
     await t.save('Vehicle', { number, own: true, capacityKg: 50, permitTill: today(-3) });
     const a = await t.ready(2, { weightKg: 40, charges: [{ kind: 'freight', label: 'Freight', amount: 300 }] }); const b = await t.ready(1, { weightKg: 1 });
     const input = { transportMode: 'own_vehicle', vehicleNumber: number.toLowerCase(), orders: [a.entry, b.entry] };
-    const preview = ok(await dispatch.gqlRaw(`query($input: LoadPreviewInput!) { dispatchLoadPreview(input: $input) }`, { input }), 'dispatchLoadPreview');
+    const preview = ok(await admin.gqlRaw(`query($input: LoadPreviewInput!) { dispatchLoadPreview(input: $input) }`, { input }), 'dispatchLoadPreview');
     expect(preview).toMatchObject({ weightKg: 81, overKg: 31, noFreightCharge: [b.order.orderNumber], vehicle: { saved: true, capacityKg: 50, papers: ['Permit ran out 3 days ago'] } });
     const load = await t.load({ ...input, freightTerms: 'charged', leavesNow: false });
     expect(await t.trip(load.id)).toMatchObject({ overKg: 31, weightText: '81 kg', papers: [{ expired: true }] });
@@ -149,11 +153,11 @@ describe('transport: masters and loads', () => {
     ok(await t.left(load.slips.map((slip: any) => slip.id)), 'markSlipsLeft');
     expect(message(await stops([A, B, C]))).toMatch(/final/);
 
-    // The driver's page follows the stops and carries no price and no freight.
+    // The driver's page follows the stops and carries no money at all.
     const sheet = ok(await dispatch.gqlRaw(`query($id: ID!) { tripSheet(id: $id) }`, { id: load.id }), 'tripSheet');
     expect(sheet.stops.map((stop: any) => [stop.number, stop.customerId])).toEqual([[1, C], [2, B], [3, A]]);
-    expect(sheet.stops[0]).toMatchObject({ customerName: c.w.customer.name, collect: 1180, slips: [{ items: [{ name: c.w.product.name }] }] });
-    expect(JSON.stringify(sheet)).not.toMatch(/freight|cost|price|rate/i);
+    expect(sheet.stops[0]).toMatchObject({ customerName: c.w.customer.name, slips: [{ items: [{ name: c.w.product.name }] }] });
+    expect(JSON.stringify(sheet)).not.toMatch(/freight|cost|price|rate|1180|"collect"/i);
   });
 
   it('LR and e-way bill: the same for all when the load is made, then by slip; the reminder follows the setting', async () => {
@@ -210,14 +214,15 @@ describe('transport: masters and loads', () => {
     expect(await flags()).toEqual(['late', 'unsigned', 'road']);
   });
 
-  it('rights: sales see nothing of it; costs need the Transport right even for dispatch', async () => {
+  it('rights: sales see nothing of it; dispatch sees and enters no cost; others need the Transport right', async () => {
     const sales = await h.as('sales');
     for (const query of ['{ transportTrips }', '{ transportFleet }', '{ freightRates }', '{ freightDues }', '{ freightPayments }', '{ transportChoices }', '{ ownerReport(kind: "transport") }']) expect((await sales.gqlRaw(query)).errors?.length).toBe(1);
     expect((await sales.gqlRaw(`mutation { saveTransporter(input: { name: "Nope" }) }`)).errors?.length).toBe(1);
     const a = await t.ready(1);
     const load = await t.load({ orders: [a.entry], leavesNow: false, freightCost: 77 });
     const deskTrip = async (s: Session) => ok(await s.gqlRaw(`query($search: String) { dispatchDesk(stage: "loading", search: $search) }`, { search: load.loadNumber }), 'dispatchDesk').rows[0];
-    expect((await deskTrip(dispatch)).freightCost).toBe(77);
+    expect((await deskTrip(admin)).freightCost).toBe(77);
+    expect(await deskTrip(dispatch)).not.toHaveProperty('freightCost');
     expect(await deskTrip(await h.as('sales_manager'))).not.toHaveProperty('freightCost');
     // The rows sales and stock staff do read never carry it either.
     const quoted = await h.world(admin, { stock: 1 });
@@ -232,7 +237,7 @@ describe('transport: masters and loads', () => {
       const mine = t.as(dispatch);
       expect(await deskTrip(dispatch)).not.toHaveProperty('freightCost');
       const b = await t.ready(1);
-      expect(message(await mine.loadRaw({ orders: [b.entry], freightCost: 10 }))).toMatch(/may not enter freight/);
+      expect(message(await mine.loadRaw({ orders: [b.entry], freightCost: 10 }))).toMatch(/Dispatch does not enter amounts/);
       expect((await mine.load({ orders: [b.entry], leavesNow: false })).slips).toHaveLength(1);
       expect((await mine.costs(load.id, { freightCost: 1 })).errors?.length).toBe(1);
       expect((await dispatch.gqlRaw(`query($id: ID!) { transportTrip(id: $id) }`, { id: load.id })).errors?.length).toBe(1);

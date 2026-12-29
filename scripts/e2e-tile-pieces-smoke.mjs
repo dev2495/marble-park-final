@@ -74,7 +74,7 @@ const challan = (await gql('mutation($input: CreateChallanInput!) { createChalla
 await gql('mutation($id: ID!, $status: String!) { updateChallanStatus(id: $id, status: $status) { id } }', { id: challan.id, status: 'dispatched' });
 let sent = await prisma.salesOrderLine.findUnique({ where: { id: orderLine.id } });
 assert.equal(sent.dispatchedQuantity, boxes, 'dispatched counts boxes');
-await gql('mutation($id: ID!, $input: ConfirmDeliveryInput!) { confirmDelivery(id: $id, input: $input) }', { id: challan.id, input: { receivedByName: 'Site', proofType: 'manual' } });
+await gql('mutation($id: ID!, $input: ConfirmDeliveryInput!) { confirmDelivery(id: $id, input: $input) }', { id: challan.id, input: { receivedByName: 'Site', proofType: 'manual', partyChallanSigned: true, driverChallanSigned: true } });
 sent = await prisma.salesOrderLine.findUnique({ where: { id: orderLine.id } });
 assert.equal(sent.deliveredQuantity, boxes, 'delivered counts boxes');
 assert.equal(await lotAvailable(), availableBefore - heldPcs, 'stock went out in pieces');

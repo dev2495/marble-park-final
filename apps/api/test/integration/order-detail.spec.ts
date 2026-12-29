@@ -1,4 +1,5 @@
 import { Harness, Session } from '../harness';
+import { createUser } from '../money-support';
 import { createBoxedTile, tileLine } from '../stock-helpers';
 
 /**
@@ -118,7 +119,7 @@ describe('order page: detail, next steps, units and part ready', () => {
     const managerStep = await step(manager, order.id);
     expect(['raise_po', 'waiting']).toContain(managerStep.action);
     const dispatchOps = await h.as('dispatch_ops');
-    expect(await step(dispatchOps, order.id)).toMatchObject({ action: 'waiting', label: null, href: null, waitingText: 'Waiting: no purchase order yet' });
+    expect((await dispatchOps.gqlRaw(STEPS, { ids: [order.id] })).errors?.length).toBe(1);
   });
 
   it('a waiting line names its purchase order and ETA, and the next step is only the wait', async () => {
@@ -257,8 +258,7 @@ describe('order page: detail, next steps, units and part ready', () => {
 
   it('a sales user sees their own order and not another owner\'s; unknown orders are not found', async () => {
     const sales = await h.as('sales');
-    const other = await h.prisma.user.findFirst({ where: { role: 'sales', active: true, id: { not: sales.userId } } });
-    expect(other).toBeTruthy();
+    const other = await createUser(h, admin, 'sales');
     const w = await h.world(admin, { stock: 4 });
     w.ownerId = sales.userId;
     const own = await w.directOrder({ qty: 1 });

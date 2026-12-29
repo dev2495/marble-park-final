@@ -33,10 +33,9 @@ const DASHBOARD_BY_ROLE: Record<string, string> = {
 const SHOWN_WITH_RIGHT: Record<string, string> = { TransportChoices: 'dispatch.manage', DispatchLoadPreview: 'dispatch.manage', DispatchBatchChoices: 'dispatch.manage' };
 
 const KNOWN_MISMATCHES_WAITING_FOR_OWNER = [
-  // customerDuplicateCandidates is a side check (lazy, its error is ignored, no banner): on Customers it
-  // only powers the "possible duplicate" hint in the add form; on Follow-ups it sits in the customer
+  // customerDuplicateCandidates is a side check (lazy, its error is ignored, no banner): on
+  // Follow-ups it sits in the customer
   // picker of quick-add, which that page does not even show. The screens work without it.
-  'Customers | dispatch_ops | CustomerDuplicateCandidates',
   'Follow-ups | inventory_manager | QuickCustomerCheck',
 ];
 
@@ -52,7 +51,13 @@ function menu(): MenuItem[] {
   return items;
 }
 
+/** The pages the layout lets the Dispatch role open, whatever rights it has. */
+const DISPATCH_PAGES = Array.from(/const DISPATCH_PAGES = \[([^\]]*)\]/.exec(fs.readFileSync(path.join(WEB, 'app/dashboard/layout.tsx'), 'utf8'))![1].matchAll(/'([^']+)'/g)).map((m) => m[1]);
+// Tabs of the Transport page that dispatch is not shown (transport-view.tsx): what a trip costs.
+const NOT_SHOWN_TO_DISPATCH = ['FreightDues', 'FreightPayments', 'FreightRates'];
+
 function sees(item: MenuItem, role: string) {
+  if (role === 'dispatch_ops' && !DISPATCH_PAGES.includes(item.href)) return false;
   const perms = effectivePermissionsForUser({ role, permissionOverrides: {} }) as string[];
   return item.roles.includes(role) || (!!item.permission && perms.includes(item.permission)) || !!item.permissions?.some((p) => perms.includes(p));
 }
@@ -156,6 +161,7 @@ describe('access: every screen query works for the roles that see the screen', (
           : routeFiles(item.href);
         const queries = queriesIn(screenFiles(entry));
         for (const [name, q] of queries) {
+          if (role === 'dispatch_ops' && NOT_SHOWN_TO_DISPATCH.includes(name)) continue;
           if (SHOWN_WITH_RIGHT[name] && !rights[role].includes(SHOWN_WITH_RIGHT[name])) continue;
           const r = await sessions[role].gqlRaw(q.doc, variablesFor(q.doc));
           checked += 1;

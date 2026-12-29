@@ -53,17 +53,21 @@ it('a day with a quote, short stock, a purchase, two customers on one vehicle, b
 
   // Dispatch puts both customers on one vehicle.
   const b = await other.directOrder({ qty: 3 }); const bLine = (await orderLines(h, b.id))[0]; const aLine = (await orderLines(h, a.id))[0];
-  const load = await t.load({ freightCost: 1000, freightTerms: 'we_pay', transporterName: `Harness tempo ${w.stamp}`, transportMode: 'transporter', orders: [
+  const load = await t.load({ transporterName: `Harness tempo ${w.stamp}`, transportMode: 'transporter', orders: [
     { salesOrderId: a.id, lines: [{ salesOrderLineId: aLine.id, quantity: 10 }] }, { salesOrderId: b.id, lines: [{ salesOrderLineId: bLine.id, quantity: 3 }] }] });
+  // Dispatch enters no amounts; the office puts the freight on the trip.
+  expect(said(await t.costs(load.id, { freightCost: 1000 }))).not.toBe('');
+  ok(await new Transport(h, owner).costs(load.id, { freightCost: 1000, freightTerms: 'we_pay' }), 'saveTripCosts');
   const slip = (id: string) => load.slips.find((s: any) => s.salesOrderId === id || s.order?.id === id) || {};
   const slips = await h.prisma.dispatchChallan.findMany({ where: { loadId: load.id } }); const of = (id: string) => slips.find((s) => s.salesOrderId === id)!;
   expect(slip).toBeDefined(); expect((await t.shares(load.id)).reduce((x, y) => x + y, 0)).toBe(100000);
   expect((await expectStockBooksAgree(h, w.product.id)).onHand).toBe(0);
 
-  // First door: all taken, and the rest of the bill in cash. It waits, then the office confirms.
-  ok(await t.deliver([of(a.id).id], [{ forId: of(a.id).id, amount: 7550.5, paymentMode: 'cash' }]), 'confirmDeliveries');
+  // First door: all taken, and the rest of the bill in cash. Dispatch closes the slip; the office enters the cash.
+  ok(await t.deliver([of(a.id).id]), 'confirmDeliveries');
   expect(paise((await money(a.id)).balance)).toBe(755050);
-  ok(await confirm(office, (await waiting(a.id))[0].id), 'confirmCash');
+  ok(await pay(office, a.id, 7550.5), 'recordOrderPayment');
+  for (const row of await waiting(a.id)) ok(await confirm(office, row.id), 'confirmCash');
   expect(await money(a.id)).toMatchObject({ balance: 0, paymentStatus: 'paid' });
 
   // Second door: one of three is broken. The customer is still owed one, and it goes the same day.
@@ -140,7 +144,7 @@ it('a day when things go wrong: a payment typed wrong, a vehicle that did not co
   expect(said(fixed)).toBe(''); expect(await money(order.id)).toMatchObject({ received: 5900, balance: 0 });
 
   // The first vehicle does not come, the second finds the site shut, the third delivers. Stock is right each time.
-  const first = await t.load({ ...entry(5), leavesNow: false, freightCost: 400 }); ok(await t.cancel(first.slips[0].id), 'cancelChallan');
+  const first = await t.load({ ...entry(5), leavesNow: false }); ok(await new Transport(h, owner).costs(first.id, { freightCost: 400 }), 'saveTripCosts'); ok(await t.cancel(first.slips[0].id), 'cancelChallan');
   expect(await expectStockBooksAgree(h, w.product.id)).toMatchObject({ onHand: 12, reserved: 5 });
   const second = await t.load(entry(5)); expect(await expectStockBooksAgree(h, w.product.id)).toMatchObject({ onHand: 7 });
   ok(await t.fail(second.slips[0].id), 'reportFailedDelivery'); expect(await expectStockBooksAgree(h, w.product.id)).toMatchObject({ onHand: 7 }); // still on the vehicle

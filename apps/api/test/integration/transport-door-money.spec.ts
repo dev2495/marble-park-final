@@ -4,11 +4,15 @@ import { Transport, message, ok, withRight } from '../transport-helpers';
 
 /** Money the driver brings back with a signed slip: the same rules as all money, saved with the delivery. */
 describe('transport: money at the door', () => {
-  let h: Harness; let admin: Session; let office: Session; let dispatch: Session; let t: Transport;
+  let h: Harness; let admin: Session; let office: Session; let dispatch: Session; let godown: Session; let t: Transport;
   beforeAll(async () => {
     h = await Harness.boot(); admin = await h.as('admin'); t = new Transport(h, admin);
     const hand = await createUser(h, admin, 'dispatch_ops');
     dispatch = await loginAs(h, hand.email, hand.password);
+    // Someone who is not dispatch staff, closes slips, and may not record payments.
+    const keeper = await createUser(h, admin, 'inventory_manager');
+    await h.prisma.user.update({ where: { id: keeper.id }, data: { permissionOverrides: { 'dispatch.manage': true } } });
+    godown = await loginAs(h, keeper.email, keeper.password);
     const user = await createUser(h, admin, 'office_staff');
     // Someone in the office who also closes slips: may record payments and confirm cash.
     await h.prisma.user.update({ where: { id: user.id }, data: { permissionOverrides: { 'dispatch.manage': true } } });
@@ -44,11 +48,19 @@ describe('transport: money at the door', () => {
     expect(message(await mine.deliver([c.slip], [{ forId: c.slip, amount: 10, paymentMode: 'upi', reference: 'LATE' }]))).toMatch(/already closed/);
   });
 
-  it('dispatch staff may hand it in without the right to record payments, and then it always waits', async () => {
+  it('dispatch staff enter no money: the delivery is refused with it, and saved without it', async () => {
+    const [a] = await sent(1);
+    expect(message(await t.as(dispatch).deliver([a.slip], [{ forId: a.slip, amount: 1000, paymentMode: 'cash' }]))).toMatch(/Dispatch does not enter amounts/);
+    expect([await status(a.slip), (await requests(a.order.id)).length]).toEqual(['dispatched', 0]);
+    ok(await t.as(dispatch).deliver([a.slip]), 'confirmDeliveries');
+    expect([await status(a.slip), await balance(a.order.id)]).toEqual(['delivered', 1180]);
+  });
+
+  it('others who close slips may hand it in without the right to record payments, and then it always waits', async () => {
     const [a, b] = await sent(2);
-    const mine = t.as(dispatch);
+    const mine = t.as(godown);
     ok(await mine.deliver([a.slip, b.slip], [{ forId: a.slip, amount: 1000, paymentMode: 'cash' }, { forId: b.slip, amount: 1180, paymentMode: 'upi', reference: 'UTR-9' }]), 'confirmDeliveries');
-    expect((await requests(a.order.id)).map((row) => [Number(row.amount), row.paymentMode, row.status, row.requestedBy])).toEqual([[1000, 'cash', 'waiting', dispatch.userId]]);
+    expect((await requests(a.order.id)).map((row) => [Number(row.amount), row.paymentMode, row.status, row.requestedBy])).toEqual([[1000, 'cash', 'waiting', godown.userId]]);
     expect((await requests(b.order.id)).map((row) => [row.paymentMode, row.status])).toEqual([['upi', 'waiting']]); // UPI waits too
     expect(await payments(a.order.id)).toHaveLength(0);
     expect(await balance(a.order.id)).toBe(1180); // nothing counts before the office has it
@@ -57,9 +69,9 @@ describe('transport: money at the door', () => {
     await assertLedger(h, admin, a.w.customer.id);
 
     // It is only for a slip they are closing: no other way in, and none at all when an owner switched the right off.
-    expect((await dispatch.gqlRaw(`mutation($input: OrderPaymentInput!) { recordOrderPayment(input: $input) }`, { input: { salesOrderId: b.order.id, amount: 1, paymentMode: 'cash', idempotencyKey: 'door-test-key' } })).errors?.length).toBe(1);
+    expect((await godown.gqlRaw(`mutation($input: OrderPaymentInput!) { recordOrderPayment(input: $input) }`, { input: { salesOrderId: b.order.id, amount: 1, paymentMode: 'cash', idempotencyKey: 'door-test-key' } })).errors?.length).toBe(1);
     const [c] = await sent(1);
-    await withRight(h, dispatch, 'payments.record', false, async () => {
+    await withRight(h, godown, 'payments.record', false, async () => {
       expect(message(await mine.deliver([c.slip], [{ forId: c.slip, amount: 5, paymentMode: 'cash' }]))).toMatch(/may not enter money/);
     });
     expect(await status(c.slip)).toBe('dispatched'); // money refused: the delivery is not saved either
@@ -80,7 +92,7 @@ describe('transport: money at the door', () => {
 
     // Money already waiting counts: the same cash is not entered twice.
     const [b] = await sent(1);
-    const salesperson = t.as(dispatch);
+    const salesperson = t.as(godown);
     await h.prisma.paymentRequest.create({ data: { id: `ht-wait-${b.slip}`, idempotencyKey: `ht-wait-${b.slip}`, customerId: b.w.customer.id, salesOrderId: b.order.id, amount: 1000, requestedBy: office.userId, updatedAt: new Date() } });
     expect(message(await salesperson.deliver([b.slip], [{ forId: b.slip, amount: 1180, paymentMode: 'cash' }]))).toMatch(/needs only ₹180 more \(₹1,000 is already waiting/);
     ok(await salesperson.deliver([b.slip], [{ forId: b.slip, amount: 180, paymentMode: 'cash' }]), 'confirmDeliveries');
@@ -97,7 +109,7 @@ describe('transport: money at the door', () => {
   it('a part delivery takes money in the same save', async () => {
     const [a] = await sent(1, 4); // 4,720
     const [line] = await h.prisma.dispatchLine.findMany({ where: { challanId: a.slip } });
-    const work = () => t.as(dispatch).part(a.slip, [{ dispatchLineId: line.id, cameBackGood: 1 }], { forId: a.slip, amount: 3540, paymentMode: 'cash' });
+    const work = () => t.as(godown).part(a.slip, [{ dispatchLineId: line.id, cameBackGood: 1 }], { forId: a.slip, amount: 3540, paymentMode: 'cash' });
     ok(await work(), 'confirmPartDelivery'); ok(await work(), 'confirmPartDelivery');
     expect((await requests(a.order.id)).map((row) => Number(row.amount))).toEqual([3540]);
     expect((await t.trip(a.load.id)).collected).toEqual({ received: 0, waiting: 3540, notReceived: 0 });
