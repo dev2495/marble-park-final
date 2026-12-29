@@ -18,7 +18,7 @@ const s = StyleSheet.create({
   row: { flexDirection: 'row', paddingHorizontal: 7, paddingVertical: 2.5, borderTopWidth: 0.5, borderTopColor: '#cccccc' }, item: { flex: 1, paddingRight: 8 }, shade: { width: 92, paddingRight: 8 }, qty: { width: 92, fontFamily: 'Helvetica-Bold', textAlign: 'right' }, weight: { width: 82, textAlign: 'right', color: '#555555' },
   sign: { flexDirection: 'row', borderTopWidth: 0.5, borderTopColor: '#202020', marginTop: 5 }, signBox: { flex: 1, height: 40, padding: 4, borderRightWidth: 0.5, borderRightColor: '#202020' }, signLast: { flex: 1, height: 40, padding: 4 },
   end: { marginTop: 22, flexDirection: 'row', justifyContent: 'space-between' }, endSign: { width: '30%', borderTopWidth: 1, borderTopColor: '#777777', paddingTop: 4, color: '#555555' },
-  footer: { position: 'absolute', left: 28, right: 28, bottom: 16, flexDirection: 'row', justifyContent: 'space-between', fontSize: 8, color: '#666666' },
+  footer: { position: 'absolute', left: 28, right: 28, top: 815, flexDirection: 'row', justifyContent: 'space-between', fontSize: 8, color: '#666666' },
 });
 const day = (value) => (value ? new Date(/^\d{4}-\d{2}-\d{2}$/.test(value) ? `${value}T12:00:00+05:30` : value).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' }) : '');
 // The built-in font has no glyph for some signs people type.

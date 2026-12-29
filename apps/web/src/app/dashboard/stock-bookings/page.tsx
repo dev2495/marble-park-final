@@ -156,7 +156,7 @@ function Stock({ search }: { search: string }) {
           : (
             <div className={cn(PANEL, "overflow-x-auto")} tabIndex={0} role="region" aria-label="Free and reserved stock">
               <table className="w-full min-w-[42rem] text-sm">
-                <thead className="text-left text-[13px] text-[var(--ink-3)]"><tr>{["Item", "In the godown", "Free", "Reserved", "Damaged or on hold"].map((name, index) => <th key={name} scope="col" className={cn("px-4 py-3 font-semibold", index && "text-right")}>{name}</th>)}</tr></thead>
+                <thead className="text-left text-[13px] text-[var(--ink-3)]"><tr>{["Item", "In the godown", "Free", "Reserved", "Damaged or on hold"].map((name, index) => <th key={name} scope="col" className={cn("px-4 py-3 font-semibold", index && "!text-right")}>{name}</th>)}</tr></thead>
                 <tbody>{list.rows.map((row: any) => (
                   <tr key={row.productId} className="border-t border-[var(--line)]">
                     <th scope="row" className="px-4 py-3 text-left font-semibold text-[var(--ink)]">{row.name}<span className="block text-[13px] font-normal text-[var(--ink-3)]">{row.detail}</span></th>

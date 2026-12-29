@@ -12,7 +12,7 @@ export const isDispatchUser = (user: { role?: string | null } | null | undefined
 const DISPATCH_FIELDS = new Set([
   '__typename', '__schema', '__type',
   // Their own session, profile and shared small things.
-  'login', 'logout', 'me', 'keepSessionAlive', 'changeMyPassword', 'updateMyProfile', 'uploadStoredAsset', 'requestPasswordReset', 'resetPassword',
+  'login', 'logout', 'me', 'sessionStatus', 'keepSessionAlive', 'changeMyPassword', 'updateMyProfile', 'uploadStoredAsset', 'requestPasswordReset', 'resetPassword',
   'documentSettings', 'reasonChoices', 'listViews', 'saveListView', 'deleteListView', 'searchEverything',
   'notifications', 'notificationInbox', 'unreadNotificationCount', 'updateNotifications', 'updateNotificationPreferences', 'markNotificationRead',
   // Dispatch desk and slips.

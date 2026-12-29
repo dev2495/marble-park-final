@@ -122,7 +122,7 @@ export async function loadOrderStates(db: any, orderIds: string[]): Promise<Map<
       where: { id: { in: ids } },
       select: {
         id: true, orderNumber: true, quoteId: true, leadId: true, customerId: true, ownerId: true, status: true, paymentMode: true, paymentStatus: true,
-        paymentTerms: true, promisedDate: true, advanceAmount: true, totalAmount: true, charges: true, chargesTotal: true, channel: true, billTo: true, deliverComplete: true, notes: true, documents: true,
+        paymentTerms: true, promisedDate: true, advanceAmount: true, totalAmount: true, charges: true, chargesTotal: true, channel: true, billTo: true, deliverComplete: true, notes: true, documents: true, architectName: true,
         createdAt: true, updatedAt: true,
       },
     }),

@@ -28,6 +28,13 @@ describe('dispatch never gets money or purchase orders', () => {
   beforeAll(async () => { h = await Harness.boot(); admin = await h.as('admin'); dispatch = await h.as('dispatch_ops'); t = new Transport(h, admin); });
   afterAll(async () => { await h.close(); });
 
+  it('what every page sends (menu, sign-in timer) is open to dispatch', () => {
+    const closed = ['app/dashboard/layout.tsx', 'components/session-timeout-guard.tsx', 'components/dashboard/dispatch-ops-dashboard.tsx', 'app/dashboard/inward/page.tsx', 'app/dashboard/stock-bookings/page.tsx', 'app/dashboard/dispatch/desk-parts.tsx']
+      .flatMap((file) => Array.from(fs.readFileSync(path.join(WEB, file), 'utf8').matchAll(/gql`([^`]*?)`/g)).flatMap((m) => parse(m[1]).definitions as OperationDefinitionNode[]))
+      .flatMap((def) => def.selectionSet.selections.map((s: any) => s.name.value as string)).filter((field) => !dispatchMayRun(field));
+    expect(closed).toEqual([]);
+  });
+
   it('all queries of the web app, sent by dispatch', async () => {
     // Amounts nobody else uses: 7,133.37 for a piece, 641.19 for the vehicle, 53.71 paid, 4,217.83 bought at.
     const a = await t.ready(3, { rate: 7133.37, unitCost: 4217.83, weightKg: 7 }); const b = await t.ready(2, { rate: 7133.37, unitCost: 4217.83 });

@@ -11,8 +11,8 @@ const s = StyleSheet.create({
   heading: { fontSize: 12, fontFamily: 'Helvetica-Bold', marginTop: 12, marginBottom: 4 },
   head: { flexDirection: 'row', backgroundColor: '#7f2925', color: '#ffffff', fontFamily: 'Helvetica-Bold', alignItems: 'center' },
   row: { flexDirection: 'row', borderBottomWidth: 0.5, borderBottomColor: '#cccccc' }, total: { flexDirection: 'row', backgroundColor: '#f3ece6', fontFamily: 'Helvetica-Bold' },
-  cell: { paddingVertical: 3, paddingHorizontal: 3 }, right: { textAlign: 'right' }, minus: { color: '#a01818' },
-  footer: { position: 'absolute', left: 24, right: 24, bottom: 14, flexDirection: 'row', justifyContent: 'space-between', fontSize: 7.5, color: '#666666' },
+  cell: { paddingVertical: 3, paddingHorizontal: 4 }, right: { textAlign: 'right' }, minus: { color: '#a01818' },
+  footer: { position: 'absolute', left: 24, right: 24, top: 571, flexDirection: 'row', justifyContent: 'space-between', fontSize: 7.5, color: '#666666' },
 });
 const text = (value) => String(value ?? '').replace(/₹/g, 'Rs ').replace(/[–—]/g, '-').replace(/×/g, 'x').replace(/·/g, '-');
 const RIGHT = new Set(['inr', 'num', 'pct']);
@@ -36,13 +36,15 @@ async function fetchReport(kind, filters, apiUrl) {
 
 function build(report) {
   const e = React.createElement;
-  const table = (data) => {
+  const table = (data, at) => {
+    const last = at === report.tables.length - 1; // its headings are printed again on every page
     const flex = (column) => WEIGHT[column.kind] || (column.width ? Math.max(1, column.width / 18) : 1.4);
     const line = (style, values, key, fixed) => e(View, { style, key, wrap: false, fixed }, ...data.columns.map((column, index) => e(Text, { key: column.key, style: [s.cell, { flex: flex(column) }, RIGHT.has(column.kind) ? s.right : {}, column.kind === 'inr' && Number(values[index]?.raw) < 0 ? s.minus : {}] }, values[index]?.text ?? '')));
     const cells = (row) => data.columns.map((column) => ({ text: show(column, row[column.key]), raw: row[column.key] }));
-    return e(View, { key: data.title },
+    // Rows stand directly on the page: one tall box around hundreds of rows breaks the page maths of the library.
+    return e(React.Fragment, { key: data.title },
       e(Text, { style: s.heading, minPresenceAhead: 50 }, data.title),
-      line(s.head, data.columns.map((column) => ({ text: text(column.label) })), 'head'),
+      line(s.head, data.columns.map((column) => ({ text: text(column.label) })), 'head', last),
       ...data.rows.map((row, index) => line(s.row, cells(row), `r${index}`)),
       data.rows.length ? null : e(Text, { style: { padding: 6 }, key: 'none' }, 'Nothing in this period.'),
       data.totals ? line(s.total, cells(data.totals).map((cell, index) => (index === 0 ? { text: 'Total' } : cell)), 'total') : null);

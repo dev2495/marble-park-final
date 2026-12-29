@@ -95,7 +95,7 @@ export default function CommissionPage() {
                 </section>
                 <section aria-label="Orders" className={PANEL}>
                   <h2 className="px-4 pt-4 text-lg font-semibold text-[var(--ink)]">Orders<span className="block text-[13px] font-normal text-[var(--ink-3)]">Tick the orders of one architect to pay them together.</span></h2>
-                  <FigureTable label="Commission by order" minWidth="86rem" rows={rows} rowKey={(row) => row.id} highlight={(row) => ticked.includes(row.id)}
+                  <FigureTable label="Commission by order" minWidth="66rem" tight rows={rows} rowKey={(row) => row.id} highlight={(row) => ticked.includes(row.id)}
                     columns={[
                       { key: "tick", label: "", render: (row) => <div className="-m-2.5"><Tick label={`Tick ${row.orderNumber}`} checked={ticked.includes(row.id)} disabled={!ticked.includes(row.id) && !canTick(row)} onChange={(on) => setTicked((now) => (on ? [...now, row.id] : now.filter((id) => id !== row.id)))} /></div> },
                       { key: "orderNumber", label: "Order", render: (row) => <><Button variant="link" className="h-auto min-h-6 px-0 py-0 font-semibold" onClick={() => setOrder(row)}>{row.orderNumber}</Button><span className="block whitespace-nowrap text-[13px] text-[var(--ink-3)]">{date(row.orderDate)}{row.orderCancelled ? ", cancelled" : ""}</span></> },

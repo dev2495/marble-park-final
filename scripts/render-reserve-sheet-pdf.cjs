@@ -11,13 +11,13 @@ const s = StyleSheet.create({
   title: { fontSize: 17, fontFamily: 'Helvetica-Bold', lineHeight: 1.2 }, muted: { color: '#555555' }, right: { textAlign: 'right' }, bold: { fontFamily: 'Helvetica-Bold' },
   group: { marginTop: 9, padding: 4, backgroundColor: '#ededed', fontFamily: 'Helvetica-Bold', fontSize: 11 },
   row: { flexDirection: 'row', borderBottomWidth: 0.5, borderBottomColor: '#aaaaaa', paddingVertical: 4 },
-  tick: { width: 20 }, box: { width: 11, height: 11, borderWidth: 1, borderColor: '#202020' },
+  tick: { width: 26 }, box: { width: 11, height: 11, borderWidth: 1, borderColor: '#202020' },
   item: { flex: 1, paddingRight: 8 }, name: { fontSize: 11, fontFamily: 'Helvetica-Bold', lineHeight: 1.2 },
   qty: { width: 96, paddingRight: 8, fontSize: 12, fontFamily: 'Helvetica-Bold' }, order: { width: 142, paddingRight: 8 }, when: { width: 72 },
   change: { fontFamily: 'Helvetica-Bold', color: '#a01818' }, late: { color: '#a01818', fontFamily: 'Helvetica-Bold' },
   colHead: { flexDirection: 'row', paddingTop: 5, color: '#555555', fontSize: 8 },
   end: { marginTop: 24, flexDirection: 'row', justifyContent: 'space-between' }, endSign: { width: '40%', borderTopWidth: 1, borderTopColor: '#777777', paddingTop: 4, color: '#555555' },
-  footer: { position: 'absolute', left: 22, right: 22, bottom: 14, flexDirection: 'row', justifyContent: 'space-between', fontSize: 8, color: '#666666' },
+  footer: { position: 'absolute', left: 22, right: 22, top: 817, flexDirection: 'row', justifyContent: 'space-between', fontSize: 8, color: '#666666' },
 });
 const text = (value) => String(value ?? '').replace(/₹/g, 'Rs ').replace(/[–—]/g, '-').replace(/×/g, 'x');
 const when = (value) => new Date(value).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
