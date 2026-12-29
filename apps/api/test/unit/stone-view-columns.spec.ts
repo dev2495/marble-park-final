@@ -17,6 +17,7 @@ const NOT_STOCK_UNITS: Record<string, string> = {
   'ReorderPolicy.maxQuantity': 'not shown anywhere',
   'DispatchLine.cameBackGood': 'the dispatch desk works in stock units and carries the text beside them',
   'DispatchLine.cameBackDamaged': 'the dispatch desk works in stock units and carries the text beside them',
+  'StockBooking.oldQuantity': 'kept in stock units and never sent; screens and the sheet get oldQuantityText',
 };
 
 describe('every stock and cost column is known to stoneView', () => {
