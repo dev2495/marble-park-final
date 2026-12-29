@@ -206,6 +206,33 @@ describe('sales quotes: revisions, endings, approvals, saves', () => {
       expect(await w.balance()).toMatchObject({ reserved: 0, available: 4 });
     });
 
+    it('Send never brings back a lost, cancelled, replaced or ordered quote', async () => {
+      const w = await h.world(admin, { stock: 10 });
+      const lost = await w.createQuote([w.line({ qty: 1 })]);
+      await admin.gql(LOST, { id: lost.id, reason: 'Too costly' });
+      const cancelled = await w.createQuote([w.line({ qty: 1 })]);
+      await w.cancelQuote(cancelled.id, 'Entered twice');
+      const replaced = await w.createQuote([w.line({ qty: 1 })]);
+      const current = await w.createQuote([w.line({ qty: 2 })], { supersedes: replaced.id, leadId: replaced.leadId });
+      const ordered = await w.createQuote([w.line({ qty: 1 })]);
+      await w.convertQuote(ordered.id);
+      const part = await w.createQuote([w.line({ qty: 4 })]);
+      await w.convertQuote(part.id, { picks: { 0: 1 } });
+      for (const [id, status, why] of [[lost.id, 'lost', /is lost/], [cancelled.id, 'cancelled', /is cancelled/], [replaced.id, 'superseded', /newer version/],
+        [ordered.id, 'confirmed', /has an order/], [part.id, 'partially_ordered', /has an order/]] as const) {
+        const before: any = await w.quoteRow(id);
+        expect(refusal(await admin.gqlRaw(SEND, { id }))).toMatch(why);
+        expect(refusal(await admin.gqlRaw(STATUS, { id, status: 'sent' }))).toMatch(why);
+        const after: any = await w.quoteRow(id);
+        expect(after.status).toBe(status);
+        expect(after.sentAt).toEqual(before.sentAt);
+      }
+      expect((await admin.gql(SEND, { id: current.id })).sendQuote.status).toBe('sent');
+      // Marked lost after it was sent: found under Lost, out of the live value.
+      await admin.gql(LOST, { id: current.id, reason: 'Chose another shop' });
+      expect((await w.quoteRow(current.id))!.status).toBe('lost');
+    });
+
     it('marking lost needs a reason', async () => {
       const w = await h.world(admin, { stock: 1 });
       const quote = await w.createQuote([w.line({ qty: 1 })]);
