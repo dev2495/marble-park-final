@@ -47,6 +47,19 @@ describe('audit stage one', () => {
       expect((await edit({ hsnCode: '6907' })).errors).toBeUndefined();
     });
 
+    it('orders a quoted tile whose stock is kept in boxes too, counting boxes', async () => {
+      const w = await h.world(admin, { stock: 0 });
+      const { tile } = await makeTile('BOX');
+      await h.prisma.product.update({ where: { id: tile.id }, data: { baseUom: 'BOX' } }); // as an Excel import with a Base UOM of BOX left it
+      const quote = await w.createQuote([{ ...tileLine(w, { ...tile, name: 'Tile' }, 2), unit: 'BOX', inventoryUom: 'BOX' } as any]);
+      const sales = await w.convertQuote(quote.id);
+      expect(await h.prisma.salesOrderLine.findMany({ where: { salesOrderId: sales.id }, select: { unit: true, orderedQuantity: true } })).toEqual([{ unit: 'BOX', orderedQuantity: 2 }]);
+      expect((await w.reservations(sales.id)).reduce((sum, row) => sum + Number(row.quantity), 0)).toBe(2);
+      expect((await order(w, tile, 2, 'BOX')).errors).toBeUndefined();
+      await h.prisma.product.update({ where: { id: tile.id }, data: { purchaseUom: 'PC' } });
+      expect((await order(w, tile, 2, 'PC')).errors?.[0].message).toMatch(/counted by the box in Product Master/);
+    });
+
     it('refuses an order line counted another way than the stock', async () => {
       const w = await h.world(admin, { stock: 0 });
       const { tile } = await makeTile('BOX');

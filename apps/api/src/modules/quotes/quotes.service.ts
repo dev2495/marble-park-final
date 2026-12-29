@@ -3297,8 +3297,10 @@ export class QuotesService {
     for (const line of lines) {
       const tile = byId.get(line.productId); const unit = String(line.inventoryUom || line.unit || '').trim().toUpperCase();
       const byBox = ['BOX', 'PACK', 'CARTON'].includes(unit);
-      if (!tile || !unit || (!byBox && !['PC', 'PCS', 'PIECE', 'NOS'].includes(unit)) || byBox === stockFactor(tile) > 1) continue;
-      throw new BadRequestException(`${tile.sku} is counted by the ${stockFactor(tile) > 1 ? 'box' : 'piece'} in Product Master, but this line is by the ${byBox ? 'box' : 'piece'}. Check the tile's unit, then add the line again. Nothing was saved.`);
+      // The selling unit decides, not stockFactor: a tile whose stock is kept in boxes too (base unit BOX) has factor 1 and is still counted by the box.
+      const tileByBox = ['BOX', 'PACK', 'CARTON'].includes(String(tile?.unit || '').trim().toUpperCase());
+      if (!tile || !unit || (!byBox && !['PC', 'PCS', 'PIECE', 'NOS'].includes(unit)) || byBox === tileByBox) continue;
+      throw new BadRequestException(`${tile.sku} is counted by the ${tileByBox ? 'box' : 'piece'} in Product Master, but this line is by the ${byBox ? 'box' : 'piece'}. Check the tile's unit, then add the line again. Nothing was saved.`);
     }
   }
 
