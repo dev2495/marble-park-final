@@ -71,7 +71,8 @@ describe('dispatch never gets money or purchase orders', () => {
       for (const id of takesId ? every : [null]) {
         const r = await dispatch.gqlRaw(print(def), build(id));
         if (!allowed) { if (!isRefused(r.errors) && Object.values(r.data || {}).some((value) => value !== null)) leaks.push(`${fields.join('+')}: not refused`); refused += 1; break; }
-        const reply = JSON.stringify([r.data, r.errors?.map((e: any) => e.message)]);
+        // Times are taken out first: 10:47:53.715Z would read as the ₹53.71 above.
+        const reply = JSON.stringify([r.data, r.errors?.map((e: any) => e.message)]).replace(/\d{4}-\d\d-\d\dT[\d:.]+Z/g, '');
         const found = words.filter((word) => reply.includes(word));
         if (found.length) leaks.push(`${fields.join('+')} (${id}): ${found.join(', ')}`);
         if (r.errors?.length) said = r.errors[0].message; else worked = true;
