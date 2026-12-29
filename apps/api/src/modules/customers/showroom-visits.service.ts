@@ -36,16 +36,16 @@ export class ShowroomVisitsService {
     const city = clean(input.city, 80);
     const note = clean(input.note, 300);
     const now = new Date();
-    const existing: any = await (this.prisma as any).showroomVisit.findFirst({
+    const recent: any[] = await (this.prisma as any).showroomVisit.findMany({
       where: { mobile, createdAt: { gt: new Date(now.getTime() - SAME_VISIT_MS) } },
-      orderBy: { createdAt: 'desc' },
+      select: { id: true, token: true, city: true, note: true },
     });
-    if (existing) {
-      // Only the phone that made this visit may correct its name; anyone else typing the number leaves it as it is.
-      const sameVisitor = Boolean(input.visitToken) && input.visitToken === existing.token;
+    // Only the phone that made a visit may correct it. Anyone else typing the same number gets a visit of
+    // their own: the first visitor's name, note and key are never shown or changed.
+    const own = input.visitToken ? recent.find((row) => row.token === input.visitToken) : null;
+    if (own) {
       const updated = await (this.prisma as any).showroomVisit.update({
-        where: { id: existing.id },
-        data: { ...(sameVisitor ? { name, city: city || existing.city } : {}), note: note || existing.note, lastSeenAt: now, updatedAt: now },
+        where: { id: own.id }, data: { name, city: city || own.city, note: note || own.note, lastSeenAt: now, updatedAt: now },
       });
       return { visitToken: updated.token, name: updated.name };
     }
@@ -53,6 +53,8 @@ export class ShowroomVisitsService {
     const visit = await (this.prisma as any).showroomVisit.create({
       data: { id: ulid(), token: publicToken(VISIT_TOKEN_LENGTH), name, mobile, city, note, customerId: customer?.id || null, updatedAt: now },
     });
+    // The team has already been told about this number today; the new row still shows in Walk-ins.
+    if (recent.length) return { visitToken: visit.token, name: visit.name };
     const message = `${name}${city ? ` from ${city}` : ''} checked in at the showroom${customer ? ' (existing customer)' : ''}.`;
     await this.notifications.createMany(['sales', 'sales_manager', 'owner_admin'].map((targetRole) => ({
       title: 'New showroom walk-in', message, type: 'walk_in', entityType: 'ShowroomVisit', entityId: visit.id,

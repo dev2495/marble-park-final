@@ -1243,10 +1243,21 @@ export class QuotesService {
     return updated;
   }
 
+  /** Send is for an open offer only. It used to turn lost, cancelled, replaced and ordered quotes back into sent ones (Dec 2026). */
+  private assertCanBeSent(quote: any) {
+    if (quote.supersededByQuoteId || quote.status === 'superseded') throw new BadRequestException('A newer version replaced this quote. Open the current version and send that one.');
+    if (['lost', 'cancelled', 'closed', 'won'].includes(quote.status)) throw new BadRequestException(`This quote is ${quote.status}, so it cannot be sent. Start a new quote if the customer comes back.`);
+    if (['confirmed', 'partially_ordered'].includes(quote.status)) throw new BadRequestException('This quote already has an order, so it cannot be marked as sent.');
+  }
+
   async sendQuote(id: string, actorUserId?: string): Promise<any> {
     const quote = await this.findById(id);
+    this.assertCanBeSent(quote);
     this.ensureCommercialReady(quote, 'sending this quote');
     await this.assertWithinValidity(quote, 'send this quote');
+    // Claims the quote as it was read: marked lost, cancelled or ordered in between, it stays that way.
+    const claimed = await this.prisma.quote.updateMany({ where: { id, status: quote.status, supersededByQuoteId: null }, data: { updatedAt: new Date() } });
+    if (claimed.count !== 1) throw new BadRequestException('This quote was changed at the same moment. Reload the page to see its status.');
     const sent = await this.prisma.quote.update({
       where: { id },
       data: { status: 'sent', approvalStatus: quote.approvalStatus === 'pending' ? 'approved' : quote.approvalStatus, sentAt: new Date() },
@@ -3297,8 +3308,10 @@ export class QuotesService {
     for (const line of lines) {
       const tile = byId.get(line.productId); const unit = String(line.inventoryUom || line.unit || '').trim().toUpperCase();
       const byBox = ['BOX', 'PACK', 'CARTON'].includes(unit);
-      if (!tile || !unit || (!byBox && !['PC', 'PCS', 'PIECE', 'NOS'].includes(unit)) || byBox === stockFactor(tile) > 1) continue;
-      throw new BadRequestException(`${tile.sku} is counted by the ${stockFactor(tile) > 1 ? 'box' : 'piece'} in Product Master, but this line is by the ${byBox ? 'box' : 'piece'}. Check the tile's unit, then add the line again. Nothing was saved.`);
+      // The selling unit decides, not stockFactor: a tile whose stock is kept in boxes too (base unit BOX) has factor 1 and is still counted by the box.
+      const tileByBox = ['BOX', 'PACK', 'CARTON'].includes(String(tile?.unit || '').trim().toUpperCase());
+      if (!tile || !unit || (!byBox && !['PC', 'PCS', 'PIECE', 'NOS'].includes(unit)) || byBox === tileByBox) continue;
+      throw new BadRequestException(`${tile.sku} is counted by the ${tileByBox ? 'box' : 'piece'} in Product Master, but this line is by the ${byBox ? 'box' : 'piece'}. Check the tile's unit, then add the line again. Nothing was saved.`);
     }
   }
 

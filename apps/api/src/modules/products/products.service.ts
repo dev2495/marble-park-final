@@ -223,7 +223,8 @@ export class ProductsService {
           brand,
           finish,
           dimensions: String(data.dimensions || '').trim(),
-          unit: chemicalDefaults ? chemUnit : String(data.unit || uoms[1]).trim().toUpperCase() || uoms[1],
+          // Stock reads `unit`, prices read `purchaseUom`: for a tile the two are one choice, here as in update().
+          unit: chemicalDefaults ? chemUnit : tileDefaults ? uoms[1] : String(data.unit || uoms[1]).trim().toUpperCase() || uoms[1],
           tags: [],
           sellPrice: 0,
           floorPrice: 0,
@@ -353,7 +354,7 @@ export class ProductsService {
     if (!wasStone && [data.unit, data.baseUom].some((unit) => String(unit || '').trim().toUpperCase() === 'SQFT100')) throw new BadRequestException('Add granite and other stone on the Stone page under Master Data.');
     if (!wasStone && input.stoneType) throw new BadRequestException('This item is stocked in another unit. Add the stone as a new item.');
     // Its units never change; a price is always per sq ft.
-    if (wasStone) data = { ...input, unit: undefined, baseUom: undefined, purchaseUom: undefined, salesUom: undefined, piecesPerPack: undefined, coveragePerPack: undefined, allowLoose: undefined, priceRateBasis: undefined, priceUom: undefined } as UpdateProductInput;
+    if (wasStone) data = { ...data, unit: undefined, baseUom: undefined, purchaseUom: undefined, salesUom: undefined, piecesPerPack: undefined, coveragePerPack: undefined, allowLoose: undefined, priceRateBasis: undefined, priceUom: undefined } as UpdateProductInput;
     const expectedUpdatedAt = data.expectedUpdatedAt ? new Date(data.expectedUpdatedAt) : null;
     if (data.expectedUpdatedAt && (!expectedUpdatedAt || !Number.isFinite(expectedUpdatedAt.getTime()) || current.updatedAt.getTime() !== expectedUpdatedAt.getTime())) {
       throw new BadRequestException('This product was changed by another user. Refresh it before saving your changes.');

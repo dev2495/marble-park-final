@@ -19,6 +19,7 @@ import { useBusyAction } from '@/hooks/use-busy-action';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Skeleton } from '@/components/ui/skeleton';
 import { StatusPill, type StatusTone } from '@/components/ui/status-pill';
+import { canSendQuote } from './_workspace/can-send';
 
 const QUOTE_REGISTER = gql`
   query QuoteRegister(
@@ -51,7 +52,7 @@ function dateValue(value?: string) {
 
 const QUOTE_FILTER_DEFAULTS: FilterValues = { search: '', status: 'all', type: 'all', architect: 'all', customer: '', owner: '', from: '', to: '', sort: 'newest' };
 
-// Every status a quote can have, each a tab (a tab with nothing in it stays hidden unless chosen).
+// Every status a quote can have, each a tab (an empty tab stays hidden unless chosen; Draft, Sent, Confirmed and Lost always show).
 const QUOTE_TABS: Array<[string, string]> = [
   ['all', 'All'], ['incomplete_pricing', 'Incomplete pricing'], ['draft', 'Draft'], ['pending_approval', 'Pending approval'],
   ['approved', 'Approved'], ['sent', 'Sent'], ['customer_followup', 'Follow-up'], ['partially_ordered', 'Part ordered'],
@@ -150,7 +151,7 @@ export default function QuotesRegisterPage() {
           </div>
         </div>
         <div className="mt-3 flex gap-2 overflow-x-auto pb-1 custom-scrollbar">
-          {QUOTE_TABS.filter(([item]) => item === 'all' || status === item || Number(summary[item]?.count || 0) > 0 || ['draft', 'sent', 'confirmed'].includes(item)).map(([item, label]) => { const count = item === 'all' ? Object.values(summary).reduce((sum: number, row: any) => sum + Number(row?.count || 0), 0) : Number(summary[item]?.count || 0); return <button key={item} type="button" aria-pressed={status === item} onClick={() => { setStatus(item); setPage(0); }} className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-4 py-3 sm:py-2 text-[11px] font-black uppercase tracking-wider transition ${status === item ? 'bg-[#18181b] text-white' : 'bg-[#f4f4f5] text-[#52525b] hover:bg-[#e4e4e7]'}`}>{label}{data ? <span className={`rounded-full px-1.5 text-[10px] ${status === item ? 'bg-white/20' : 'bg-white text-[var(--ink-4)]'}`}>{count.toLocaleString('en-IN')}</span> : null}</button>; })}
+          {QUOTE_TABS.filter(([item]) => item === 'all' || status === item || Number(summary[item]?.count || 0) > 0 || ['draft', 'sent', 'confirmed', 'lost'].includes(item)).map(([item, label]) => { const count = item === 'all' ? Object.values(summary).reduce((sum: number, row: any) => sum + Number(row?.count || 0), 0) : Number(summary[item]?.count || 0); return <button key={item} type="button" aria-pressed={status === item} onClick={() => { setStatus(item); setPage(0); }} className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-4 py-3 sm:py-2 text-[11px] font-black uppercase tracking-wider transition ${status === item ? 'bg-[#18181b] text-white' : 'bg-[#f4f4f5] text-[#52525b] hover:bg-[#e4e4e7]'}`}>{label}{data ? <span className={`rounded-full px-1.5 text-[10px] ${status === item ? 'bg-white/20' : 'bg-white text-[var(--ink-4)]'}`}>{count.toLocaleString('en-IN')}</span> : null}</button>; })}
         </div>
         {filtersOpen ? <div className="mt-4 grid gap-3 rounded-xl border border-[#e4e4e7] bg-[#fafafa] p-4 md:grid-cols-2 xl:grid-cols-6">
           <label className="stack-1"><span className="text-xs font-bold uppercase tracking-wider text-[var(--ink-4)]">Customer contains</span><Input value={customerSearch} onChange={(event) => { setCustomerSearch(event.target.value); setPage(0); }} placeholder="Customer name or mobile"/></label>
@@ -184,7 +185,7 @@ export default function QuotesRegisterPage() {
               <div><StatusPill tone={statusTone(quote.status)} className="capitalize">{String(quote.status || '').replaceAll('_', ' ')}</StatusPill></div>
               <div><p className={`flex items-center gap-1 text-sm font-bold ${expired ? 'text-red-700' : 'text-[#18181b]'}`}><CalendarClock className="h-4 w-4"/>{dateValue(quote.validUntil)}</p><p className="mt-1 text-xs font-bold uppercase tracking-wider text-[var(--ink-4)]">{expired ? 'Expired, review before use' : quote.sentAt ? `Sent ${dateValue(quote.sentAt)}` : 'Not sent'}</p></div>
               <div className="lg:text-right"><p className="text-xl font-black text-[#18181b]">{money(commercial.grandTotal ?? quote.commercialTotal)}</p><p className="mt-1 text-xs font-bold uppercase tracking-wider text-[var(--ink-4)]">incl. {money(commercial.taxAmount || 0)} tax</p></div>
-              <div className="flex flex-wrap gap-2 lg:justify-end"><Button asChild variant="outline" size="sm"><Link href={`/dashboard/quotes/${quote.id}`}><Eye className="mr-1 h-4 w-4"/>View</Link></Button>{commercial.pricingReady ? <Button asChild variant="outline" size="sm"><a href={`/api/pdf/quote/${quote.id}`} target="_blank" rel="noreferrer"><Download className="mr-1 h-4 w-4"/>PDF</a></Button> : <Button asChild variant="outline" size="sm" className="border-amber-300 bg-amber-50 text-amber-900"><Link href={`/dashboard/quotes/${quote.id}?pdfError=commercial-pricing`}><ShieldCheck className="mr-1 h-4 w-4"/>Fix pricing</Link></Button>}{!['sent', 'confirmed', 'won', 'closed'].includes(quote.status) ? <Button disabled={(busyAction.isBusy() && !busyAction.isBusy(`send-${quote.id}`)) || !commercial.pricingReady} loading={busyAction.isBusy(`send-${quote.id}`)} onClick={() => { void busyAction.run(`send-${quote.id}`, async () => { await sendQuote({ variables: { id: quote.id } }); }).catch(() => undefined); }} variant="warning" size="sm"><Send className="mr-1 h-4 w-4"/>Send</Button> : null}</div>
+              <div className="flex flex-wrap gap-2 lg:justify-end"><Button asChild variant="outline" size="sm"><Link href={`/dashboard/quotes/${quote.id}`}><Eye className="mr-1 h-4 w-4"/>View</Link></Button>{commercial.pricingReady ? <Button asChild variant="outline" size="sm"><a href={`/api/pdf/quote/${quote.id}`} target="_blank" rel="noreferrer"><Download className="mr-1 h-4 w-4"/>PDF</a></Button> : <Button asChild variant="outline" size="sm" className="border-amber-300 bg-amber-50 text-amber-900"><Link href={`/dashboard/quotes/${quote.id}?pdfError=commercial-pricing`}><ShieldCheck className="mr-1 h-4 w-4"/>Fix pricing</Link></Button>}{canSendQuote(quote) ? <Button disabled={(busyAction.isBusy() && !busyAction.isBusy(`send-${quote.id}`)) || !commercial.pricingReady} loading={busyAction.isBusy(`send-${quote.id}`)} onClick={() => { void busyAction.run(`send-${quote.id}`, async () => { await sendQuote({ variables: { id: quote.id } }); }).catch(() => undefined); }} variant="warning" size="sm"><Send className="mr-1 h-4 w-4"/>Send</Button> : null}</div>
             </article>;
           })}
         </div>

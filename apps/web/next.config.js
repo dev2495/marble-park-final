@@ -32,6 +32,9 @@ const nextConfig = {
   async rewrites() {
     return [{ source: '/api/document-vault/delivery/:name', destination: `${managedImageOrigin.origin}/api/document-vault/delivery/:name` }, { source: '/catalogue-images/manual/:path*', destination: `${managedImageOrigin.origin}/catalogue-images/manual/:path*` }];
   },
+  async redirects() {
+    return [{ source: '/guide', destination: '/guide/index.html', permanent: false }];
+  },
   async headers() {
     return [
       {
