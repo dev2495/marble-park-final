@@ -1,3 +1,4 @@
+import { BadRequestException } from '@nestjs/common';
 import { Args, Context, Field, ID, InputType, Int, Mutation, Query, Resolver } from '@nestjs/graphql';
 import { GraphQLJSON } from 'graphql-scalars';
 import { GraphqlRequestContext, requireSession } from '../auth/session-context';
@@ -23,15 +24,30 @@ export function clientIp(ctx: GraphqlRequestContext) {
 }
 
 export function allowLookup(ip: string) {
+  return withinLimit(lookupHits, ip, LOOKUP_LIMIT);
+}
+
+function withinLimit(hits: Map<string, { count: number; resetAt: number }>, ip: string, limit: number) {
   const now = Date.now();
-  if (lookupHits.size > 5000) for (const [key, hit] of lookupHits) if (hit.resetAt <= now) lookupHits.delete(key);
-  const hit = lookupHits.get(ip);
+  if (hits.size > 5000) for (const [key, hit] of hits) if (hit.resetAt <= now) hits.delete(key);
+  const hit = hits.get(ip);
   if (!hit || hit.resetAt <= now) {
-    lookupHits.set(ip, { count: 1, resetAt: now + LOOKUP_WINDOW_MS });
+    hits.set(ip, { count: 1, resetAt: now + LOOKUP_WINDOW_MS });
     return true;
   }
   hit.count += 1;
-  return hit.count <= LOOKUP_LIMIT;
+  return hit.count <= limit;
+}
+
+// Shared links are opened from a customer's browser, or by our own web server for them. The web server's
+// inner address stands for many customers, so it is not limited.
+const VIEW_LIMIT = 120;
+const viewHits = new Map<string, { count: number; resetAt: number }>();
+const INNER_ADDRESS = /^(::ffff:)?(127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)|^::1$|^f[cd]/i;
+
+export function limitPublicViews(ctx: GraphqlRequestContext) {
+  const ip = clientIp(ctx);
+  if (!INNER_ADDRESS.test(ip) && !withinLimit(viewHits, ip, VIEW_LIMIT)) throw new BadRequestException('Too many requests in a minute. Please wait a moment and try again.');
 }
 
 /**
@@ -43,12 +59,14 @@ export class PublicCatalogueResolver {
   constructor(private catalogue: PublicCatalogueService, private prisma: PrismaService) {}
 
   @Query(() => GraphQLJSON)
-  publicCatalogueProduct(@Args('token') token: string) {
+  publicCatalogueProduct(@Args('token') token: string, @Context() ctx: GraphqlRequestContext) {
+    limitPublicViews(ctx);
     return this.catalogue.publicProduct(token);
   }
 
   @Query(() => GraphQLJSON)
-  publicCatalogueShare(@Args('token') token: string) {
+  publicCatalogueShare(@Args('token') token: string, @Context() ctx: GraphqlRequestContext) {
+    limitPublicViews(ctx);
     return this.catalogue.publicShare(token);
   }
 

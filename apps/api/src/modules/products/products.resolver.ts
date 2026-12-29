@@ -1,4 +1,5 @@
 import { Resolver, Query, Mutation, Args, ID, InputType, Field, ObjectType, Int, Context, GraphQLISODateTime } from '@nestjs/graphql';
+import { canViewCommercialCost } from '../common/cost-visibility';
 import { stoneView } from '../common/stone-view';
 import { ProductsService } from './products.service';
 import { GraphQLJSON } from 'graphql-scalars';
@@ -499,8 +500,10 @@ export class ProductsResolver {
     @Args('skip', { type: () => Int, nullable: true }) skip?: number,
     @Args('take', { type: () => Int, nullable: true }) take?: number,
   ) {
-    await requirePermission(this.prisma, ctx, 'pricing.manage');
-    return this.products.pricingReadinessPage({ search, status, sort, brand, category, includeCost, skip, take });
+    const user = await requirePermission(this.prisma, ctx, 'pricing.manage');
+    const page = await this.products.pricingReadinessPage({ search, status, sort, brand, category, includeCost, skip, take });
+    // The pricing right alone does not show buying cost.
+    return canViewCommercialCost(user) ? page : { ...page, rows: page.rows.map((row: any) => ({ ...row, cost: null })) };
   }
 
   @Query(() => GraphQLJSON)

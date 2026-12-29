@@ -147,11 +147,11 @@ function PricingRow({ row, onSaved }: { row:any; onSaved:() => Promise<any> }) {
       {mrpChanged?<ReasonPicker className="sm:col-span-2 lg:col-span-3" use="price_change" label="Why is the MRP changing?" onChange={setReason}/>:null}
       <div className="sm:col-span-2 lg:col-span-3"><Button onClick={submit} disabled={loading||invalid}>{loading?<Loader2 className="mr-2 h-4 w-4 animate-spin"/>:<Save className="mr-2 h-4 w-4"/>}Verify and continue</Button>{message?<span className={cn('ml-3 text-xs font-bold',message.startsWith('MRP verified')?'text-emerald-700':'text-red-700')}>{message}</span>:null}</div>
     </div>
-    <aside className="rounded-xl border border-[var(--line)] bg-[var(--bg-soft)] p-3">
+    {row.cost ? <aside className="rounded-xl border border-[var(--line)] bg-[var(--bg-soft)] p-3">
       <p className="flex items-center gap-2 text-xs font-black uppercase tracking-[.14em] text-[var(--ink-4)]"><Database className="h-3.5 w-3.5"/>Actual lot cost · owner/admin</p>
       <p className="mt-2 text-lg font-black text-[var(--ink)]">{cost.weightedUnitCost==null?'No costed stock':money(cost.weightedUnitCost)}</p>
       <p className="mt-1 text-xs font-semibold leading-4 text-[var(--ink-4)]">Read-only weighted cost from {cost.completeCostLots||0} received lot(s).</p>
-    </aside>
+    </aside> : null}
   </article>;
 }
 

@@ -1,6 +1,7 @@
 import { Args, Context, Field, ID, InputType, Mutation, Query, Resolver } from '@nestjs/graphql';
 import { GraphQLJSON } from 'graphql-scalars';
 import { GraphqlRequestContext, requirePermission, requireRoles } from '../auth/session-context';
+import { assertMayEditCustomer, customersThisPersonMayEdit } from '../customers/customer-access';
 import { PrismaService } from '../prisma/prisma.service';
 import { BillingPartiesService } from './billing-parties.service';
 
@@ -29,19 +30,24 @@ export class BillingPartiesResolver {
     @Context() ctx: GraphqlRequestContext,
     @Args('includeArchived', { type: () => Boolean, nullable: true }) includeArchived?: boolean,
   ) {
-    await requireRoles(this.prisma, ctx, [...BILLING_NAME_ROLES, 'dispatch_ops']);
-    return this.billing.profiles(customerId, Boolean(includeArchived));
+    const user = await requireRoles(this.prisma, ctx, [...BILLING_NAME_ROLES, 'dispatch_ops']);
+    const [rows, editable] = await Promise.all([this.billing.profiles(customerId, Boolean(includeArchived)), customersThisPersonMayEdit(this.prisma, user, [customerId])]);
+    return rows.map((row) => ({ ...row, canEdit: editable.has(customerId) }));
   }
 
   @Mutation(() => GraphQLJSON)
   async saveCustomerBillingProfile(@Args('input') input: CustomerBillingProfileInput, @Context() ctx: GraphqlRequestContext) {
     const user = await requireRoles(this.prisma, ctx, BILLING_NAME_ROLES);
+    // Anyone quoting may add a name. Changing one, or making it the default, is for the customer's owner and managers.
+    if (input.id || input.isDefault) await assertMayEditCustomer(this.prisma, user, String(input.customerId || '').trim());
     return this.billing.saveProfile(input, user.id);
   }
 
   @Mutation(() => GraphQLJSON)
   async archiveCustomerBillingProfile(@Args('id', { type: () => ID }) id: string, @Context() ctx: GraphqlRequestContext) {
     const user = await requireRoles(this.prisma, ctx, BILLING_NAME_ROLES);
+    const profile = await this.prisma.customerBillingProfile.findUnique({ where: { id }, select: { customerId: true } });
+    if (profile) await assertMayEditCustomer(this.prisma, user, profile.customerId);
     return this.billing.archiveProfile(id, user.id);
   }
 

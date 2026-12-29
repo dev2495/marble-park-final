@@ -35,7 +35,9 @@ const CRITICAL_PATTERNS: RegExp[] = [
   /\.confirm$/i,
   /\.apply$/i,
   /role\.change/i,
-  /password\.change/i,
+  /permissions\.change/i,
+  /password\.(change|reset)$/i,
+  /settings\.update/i,
   /user\.disable/i,
   /user\.delete/i,
 ];

@@ -33,6 +33,8 @@ export function ShowroomCheckIn() {
   const [form, setForm] = useState({ name: '', mobile: '', city: '', note: '' });
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
+  // "Not you?" keeps this phone's last key, so the same visitor can put a wrong name right.
+  const [lastToken, setLastToken] = useState('');
 
   useEffect(() => {
     const stored = readVisit();
@@ -55,7 +57,7 @@ export function ShowroomCheckIn() {
     if (!/^[6-9]\d{9}$/.test(form.mobile.replace(/\D/g, '').slice(-10))) { setError('Please enter a 10-digit mobile number.'); return; }
     setSaving(true);
     try {
-      const body = await gql('mutation PublicShowroomCheckIn($i:ShowroomCheckInInput!){publicShowroomCheckIn(input:$i)}', { i: form });
+      const body = await gql('mutation PublicShowroomCheckIn($i:ShowroomCheckInInput!){publicShowroomCheckIn(input:$i)}', { i: { ...form, ...(lastToken ? { visitToken: lastToken } : {}) } });
       const result = body?.data?.publicShowroomCheckIn;
       if (!result?.visitToken) { setError(result?.error || body?.errors?.[0]?.message || 'We could not save your details. You can skip and keep browsing.'); return; }
       const next = { token: result.visitToken, name: result.name };
@@ -75,6 +77,7 @@ export function ShowroomCheckIn() {
 
   function switchVisitor() {
     try { localStorage.removeItem(VISIT_KEY); sessionStorage.removeItem(SKIP_KEY); } catch { /* ignore */ }
+    setLastToken(visit?.token || '');
     setVisit(null);
     setSkipped(false);
     setForm({ name: '', mobile: '', city: '', note: '' });

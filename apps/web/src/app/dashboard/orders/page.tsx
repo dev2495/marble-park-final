@@ -12,7 +12,7 @@ import { useBusyAction } from '@/hooks/use-busy-action';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { Button } from '@/components/ui/button';
 import { describeApolloError } from '@/lib/apollo-errors';
-import { AlertTriangle, ArrowUp, ChevronDown, Download, IndianRupee, PackageCheck, PackageOpen, Plus, Receipt, RefreshCw, Search, Truck, WalletCards, X } from 'lucide-react';
+import { AlertTriangle, ArrowUp, ChevronDown, Download, IndianRupee, PackageCheck, PackageOpen, Plus, Receipt, RefreshCw, Search, Truck, WalletCards } from 'lucide-react';
 import { QueryErrorBanner } from '@/components/query-state';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -343,8 +343,7 @@ export default function OrdersPage() {
         <div className="flex flex-col gap-3 lg:flex-row lg:items-center">
           <div className="relative min-w-[16rem] flex-1">
             <Search className="absolute left-4 top-1/2 h-5 w-5 -translate-y-1/2 text-[var(--ink-5)]" aria-hidden="true" />
-            <input type="search" value={search} onChange={(event) => pick({ search: event.target.value })} placeholder="Search order or quote no., customer, mobile, GSTIN, SKU or brand" aria-label="Search orders" className="h-12 w-full rounded-2xl border border-[var(--line)] bg-[var(--surface)] pl-12 pr-10 text-sm font-semibold text-[var(--ink)] outline-hidden focus:border-[var(--brand-500)] focus:ring-4 focus:ring-[var(--ring)]" />
-            {search ? <button type="button" onClick={() => pick({ search: '' })} aria-label="Clear search" className="absolute right-3 top-1/2 -translate-y-1/2 rounded-full p-1 text-[var(--ink-4)] hover:bg-[var(--muted)]"><X className="h-4 w-4" /></button> : null}
+            <input type="search" value={search} onChange={(event) => pick({ search: event.target.value })} placeholder="Search order or quote no., customer, mobile, GSTIN, SKU or brand" aria-label="Search orders" className="h-12 w-full rounded-2xl border border-[var(--line)] bg-[var(--surface)] pl-12 pr-4 text-sm font-semibold text-[var(--ink)] outline-hidden focus:border-[var(--brand-500)] focus:ring-4 focus:ring-[var(--ring)]" />
           </div>
           <div className="flex flex-wrap items-center gap-2">
             {Object.entries(RANGE_LABELS).map(([value, label]) => <button key={value} type="button" aria-pressed={range === value} onClick={() => pick({ range: value })} className={`rounded-xl px-3 py-2 text-xs font-black uppercase tracking-wider ${range === value ? 'bg-[var(--ink)] text-[var(--surface)]' : 'bg-[var(--muted)] text-[var(--ink-3)]'}`}>{label}</button>)}

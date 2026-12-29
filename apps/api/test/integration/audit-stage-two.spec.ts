@@ -119,14 +119,18 @@ describe('audit stage two', () => {
     await h.prisma.auditEvent.deleteMany({ where: { action: { in: ['auth.login.failed', 'auth.login.throttled'] }, metadata: { path: ['email'], equals: email } } });
   });
 
-  it('keeps a visitor name when another phone types the same number', async () => {
+  it('gives another phone typing the same number a visit of its own', async () => {
     const visit = `mutation($input: ShowroomCheckInInput!) { publicShowroomCheckIn(input: $input) }`;
     const mobile = uniquePhone();
     const first = await h.publicGql(visit, { input: { name: 'First Visitor', mobile } });
     expect(first.errors).toBeUndefined();
-    await h.publicGql(visit, { input: { name: 'Someone Else', mobile } });
-    const rows = await (h.prisma as any).showroomVisit.findMany({ where: { mobile: { endsWith: mobile.slice(-10) } } });
-    expect(rows.map((row: any) => row.name)).toEqual(['First Visitor']);
+    const mine = first.data.publicShowroomCheckIn;
+    const other = (await h.publicGql(visit, { input: { name: 'Someone Else', mobile, note: 'not yours' } })).data.publicShowroomCheckIn;
+    expect(other.name).toBe('Someone Else'); expect(other.visitToken).not.toBe(mine.visitToken);
+    // The first phone may still put its own name right.
+    expect((await h.publicGql(visit, { input: { name: 'First Visitor Shah', mobile, visitToken: mine.visitToken } })).data.publicShowroomCheckIn).toEqual({ visitToken: mine.visitToken, name: 'First Visitor Shah' });
+    const rows = await (h.prisma as any).showroomVisit.findMany({ where: { mobile: { endsWith: mobile.slice(-10) } }, orderBy: { createdAt: 'asc' } });
+    expect(rows.map((row: any) => [row.name, row.note])).toEqual([['First Visitor Shah', ''], ['Someone Else', 'not yours']]);
   });
 
   it('takes only our own uploads as a delivery photo', async () => {

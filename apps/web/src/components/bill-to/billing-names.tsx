@@ -92,9 +92,9 @@ export function BillingNames({ customer }: { customer: { id: string; name?: stri
               <p className="break-words text-xs text-[var(--ink-4)]">{[row.gstin ? `GSTIN ${row.gstin}` : 'No GSTIN', [row.address, row.city].filter(Boolean).join(', '), row.state].filter(Boolean).join(' · ')}</p>
             </div>
             <div className="flex gap-1">
-              {!row.isDefault ? <Button type="button" size="sm" variant="ghost" loading={busy.isBusy(`default:${row.id}`)} onClick={() => makeDefault(row)} title="Make default"><Star className="mr-1 h-3.5 w-3.5" />Default</Button> : null}
-              <Button type="button" size="icon" variant="ghost" aria-label={`Edit ${row.name}`} onClick={() => { setForm({ id: row.id, name: row.name, gstin: row.gstin || '', address: row.address || '', city: row.city || '', state: row.state || '', isDefault: row.isDefault }); setError(null); }}><Pencil className="h-3.5 w-3.5" /></Button>
-              <Button type="button" size="icon" variant="ghost" aria-label={`Archive ${row.name}`} onClick={() => setArchiving(row)}><Archive className="h-3.5 w-3.5" /></Button>
+              {row.canEdit && !row.isDefault ? <Button type="button" size="sm" variant="ghost" loading={busy.isBusy(`default:${row.id}`)} onClick={() => makeDefault(row)} title="Make default"><Star className="mr-1 h-3.5 w-3.5" />Default</Button> : null}
+              {row.canEdit ? <><Button type="button" size="icon" variant="ghost" aria-label={`Edit ${row.name}`} onClick={() => { setForm({ id: row.id, name: row.name, gstin: row.gstin || '', address: row.address || '', city: row.city || '', state: row.state || '', isDefault: row.isDefault }); setError(null); }}><Pencil className="h-3.5 w-3.5" /></Button>
+              <Button type="button" size="icon" variant="ghost" aria-label={`Archive ${row.name}`} onClick={() => setArchiving(row)}><Archive className="h-3.5 w-3.5" /></Button></> : null}
             </div>
           </li>
         ))}

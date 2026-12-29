@@ -3,6 +3,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import * as bcrypt from 'bcrypt';
 import { ulid } from 'ulid';
+import { storedToken } from '../auth/stored-token';
 import { ROLE_PERMISSIONS, PERMISSION_CATALOG, PERMISSION_KEYS, effectivePermissionsForUser, sanitizePermissionOverrides } from '../auth/rbac';
 
 export interface CreateUserInput {
@@ -342,7 +343,7 @@ export class UsersService {
     // the verified password-change request remains active and is still bound
     // by the 15-minute idle policy.
     await this.prisma.session.deleteMany({
-      where: { userId, ...(currentSessionToken ? { token: { not: currentSessionToken } } : {}) },
+      where: { userId, ...(currentSessionToken ? { token: { not: storedToken(currentSessionToken) } } : {}) },
     }).catch((error) => { this.logger.error(`Could not sign out other devices after password change for ${userId}: ${error?.message}`); return null; });
     return { ok: true, passwordChangedAt: new Date() };
   }

@@ -2,7 +2,7 @@ import { Args, Context, Field, ID, InputType, Mutation, Query, Resolver } from '
 import { GraphQLJSON } from 'graphql-scalars';
 import { GraphqlRequestContext, requireRolesOrPermission } from '../auth/session-context';
 import { PrismaService } from '../prisma/prisma.service';
-import { allowLookup, clientIp } from '../products/public-catalogue.resolver';
+import { allowLookup, clientIp, limitPublicViews } from '../products/public-catalogue.resolver';
 import { ShowroomVisitsService } from './showroom-visits.service';
 
 @InputType()
@@ -11,6 +11,7 @@ class ShowroomCheckInInput {
   @Field() mobile!: string;
   @Field({ nullable: true }) city?: string;
   @Field({ nullable: true }) note?: string;
+  @Field({ nullable: true, description: 'The key this phone got at its last check-in, to correct those details.' }) visitToken?: string;
 }
 
 /** Walk-ins: visitors check in from the showroom scan page; staff work them from a list. */
@@ -30,7 +31,8 @@ export class ShowroomVisitsResolver {
   }
 
   @Query(() => GraphQLJSON)
-  publicShowroomVisit(@Args('visitToken') visitToken: string) {
+  publicShowroomVisit(@Args('visitToken') visitToken: string, @Context() ctx: GraphqlRequestContext) {
+    limitPublicViews(ctx);
     return this.visits.visitSummary(visitToken);
   }
 

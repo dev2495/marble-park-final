@@ -2,6 +2,7 @@ import { ForbiddenException } from '@nestjs/common';
 import { Resolver, Query, Mutation, Args, ID, InputType, Field, ObjectType, Context, ResolveField, Parent } from '@nestjs/graphql';
 import { QuotesService } from './quotes.service';
 import { linesWithPhotosOfToday } from '../common/line-photos';
+import { limitPublicViews } from '../products/public-catalogue.resolver';
 import { PrismaService } from '../prisma/prisma.service';
 import { GraphqlRequestContext, isPrivileged, requirePermission, requireRoles, requireRolesOrExplicitPermission, requireRolesOrPermission, requireSession, rightIsOff, type SessionUser } from '../auth/session-context';
 import { GraphQLJSON } from 'graphql-scalars';
@@ -547,7 +548,8 @@ export class QuotesResolver {
   }
 
   @Query(() => GraphQLJSON)
-  async publicQuoteShareDocument(@Args('token') token: string) {
+  async publicQuoteShareDocument(@Args('token') token: string, @Context() ctx: GraphqlRequestContext) {
+    limitPublicViews(ctx);
     return this.quotes.publicQuoteShareDocument(token);
   }
 
@@ -632,7 +634,8 @@ export class QuotesResolver {
   }
 
   @Query(() => GraphQLJSON, { description: 'Public: is this share link usable, and may it be downloaded. Does not count as a view.' })
-  async publicQuoteShareStatus(@Args('token') token: string) {
+  async publicQuoteShareStatus(@Args('token') token: string, @Context() ctx: GraphqlRequestContext) {
+    limitPublicViews(ctx);
     return this.quotes.publicQuoteShareStatus(token);
   }
 

@@ -173,22 +173,22 @@ export async function releaseReservedLotsTx(tx: any, args: {
   for (const allocation of allocations) {
     if (remaining <= 0) break;
     const released = Math.min(remaining, Number(allocation.quantity || 0));
+    // Taking the hold first is what stops two people freeing it at the same moment.
+    const claimed = await tx.lotReservation.updateMany({
+      where: { id: allocation.id, status: 'reserved', quantity: allocation.quantity },
+      data: released === Number(allocation.quantity)
+        ? { status: 'released', releasedAt: new Date(), updatedAt: new Date() }
+        : { quantity: Number(allocation.quantity) - released, updatedAt: new Date() },
+    });
+    if (claimed.count !== 1) throw new BadRequestException('This held stock was just changed by someone else. Refresh and try again.');
     await applyLotStockPostingTx(tx, {
       productId: args.reservation.productId, lotId: allocation.lotId, locationId: allocation.locationId,
-      idempotencyKey: `reservation:${args.reservation.id}:${allocation.id}:release:${released}:of:${Number(allocation.quantity)}`,
+      // A hold can be freed, held again and freed once more, so each time has its own key.
+      idempotencyKey: `reservation:${args.reservation.id}:${allocation.id}:release:${ulid()}`,
       type: 'release', direction: 'release', quantity: released, reservedDelta: -released,
       reason: args.reason, createdBy: args.actorUserId, relatedQuoteId: args.reservation.quoteId,
       referenceType: 'Reservation', referenceId: args.reservation.id, requireReserved: true,
     });
-    if (released === Number(allocation.quantity)) {
-      await tx.lotReservation.update({
-        where: { id: allocation.id }, data: { status: 'released', releasedAt: new Date(), updatedAt: new Date() },
-      });
-    } else {
-      await tx.lotReservation.update({
-        where: { id: allocation.id }, data: { quantity: Number(allocation.quantity) - released, updatedAt: new Date() },
-      });
-    }
     remaining -= released;
   }
   if (remaining > 0) throw new BadRequestException('Reserved lot allocation is lower than the requested release quantity');

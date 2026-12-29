@@ -47,9 +47,11 @@ export function guardOldDeliveryPhotos(prisma: any) {
     return new Set(rows.map((row) => row.url.slice(OLD_PATH.length)));
   };
   return async (req: any, res: any, next: () => void) => {
+    let name: string;
+    try { name = path.basename(decodeURIComponent(req.path)); } catch { return res.status(404).end(); }
     known ??= load().catch(() => { known = null; return null as any; });
     const names = await known;
-    if (names && !names.has(path.basename(decodeURIComponent(req.path)))) return next();
+    if (names && !names.has(name)) return next();
     if (names && await signedIn(prisma, req)) { res.setHeader('Cache-Control', 'private, no-store'); return next(); }
     return res.status(names ? 401 : 503).end();
   };
