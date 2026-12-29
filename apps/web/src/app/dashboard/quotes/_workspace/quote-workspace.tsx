@@ -43,6 +43,7 @@ import { cn, statusLabel } from '@/lib/utils';
 import { ReasonPicker } from '@/components/reasons/reason-picker';
 import { isStone, sqftText, tooPrecise } from '@/lib/stone';
 import { QuoteTerms } from './quote-terms';
+import { canSendQuote } from './can-send';
 import { CutSizes, cutTexts } from '@/components/inventory/cut-sizes';
 import {
   AREA_SUGGESTIONS, DEFAULT_AREA, baseQuoteNumber, commercialFingerprint, draftNumber, isTileLine, lineChanges, lineFromProduct, lineIssues, lineKey, money, patchLine,
@@ -1258,7 +1259,7 @@ export function QuoteWorkspace({ quoteId }: { quoteId?: string }) {
 
           {!isNew && mode !== 'closed' ? (
             <div className="flex flex-wrap gap-2 px-1 pb-2 text-xs">
-              {pdfReady && quote.status !== 'sent' && !approvalPending ? <button type="button" disabled={busy} onClick={() => withSavedSettings('the quote you mark as sent', markSent)} className="inline-flex min-h-11 items-center gap-1 px-2 font-semibold text-[var(--ink-3)] hover:text-[var(--ink)] disabled:opacity-50 xl:min-h-0 xl:px-0">{busyAction.isBusy('SendQuote') ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />}{busyAction.isBusy('SendQuote') ? 'Marking as sent…' : 'Mark as sent'}</button> : null}
+              {pdfReady && canSendQuote(quote) && !approvalPending ? <button type="button" disabled={busy} onClick={() => withSavedSettings('the quote you mark as sent', markSent)} className="inline-flex min-h-11 items-center gap-1 px-2 font-semibold text-[var(--ink-3)] hover:text-[var(--ink)] disabled:opacity-50 xl:min-h-0 xl:px-0">{busyAction.isBusy('SendQuote') ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />}{busyAction.isBusy('SendQuote') ? 'Marking as sent…' : 'Mark as sent'}</button> : null}
               {!commercialLocked ? <button type="button" disabled={busy} onClick={() => setDialog('lost')} className="min-h-11 px-2 font-semibold text-[var(--ink-3)] hover:underline disabled:opacity-50 xl:min-h-0 xl:px-0">Customer said no</button> : null}
               {canCancel ? <button type="button" disabled={busy} onClick={() => setDialog('cancel')} className="min-h-11 px-2 font-semibold text-[var(--danger)] hover:underline disabled:opacity-50 xl:min-h-0 xl:px-0">Cancel quote</button> : null}
             </div>
