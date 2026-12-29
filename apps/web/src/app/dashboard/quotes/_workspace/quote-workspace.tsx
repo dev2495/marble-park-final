@@ -29,6 +29,7 @@ import { NrpInputs } from '@/components/pricing/nrp-inputs';
 import { QueryErrorBanner } from '@/components/query-state';
 import { PhysicalQrScanner } from '@/components/physical-qr-scanner';
 import { ScanProductSelector } from '@/components/scan-product-selector';
+import { CommissionChoice, NEW_COMMISSION, commissionInput, commissionIssue, type CommissionDraft } from '@/components/accounts/order-commission';
 import { ArchitectPicker, CustomerPicker, Field, Modal, QuickSkuDialog, inputClass, isFollowUp, primaryButton, secondaryButton } from '@/components/quick-add/quick-add';
 import { OneOffBadge, OneOffShortageNote, SupplierCanGetMore, oneOffShortages, useOneOffStock } from '@/components/quick-add/one-off';
 import { describeApolloError } from '@/lib/apollo-errors';
@@ -1683,6 +1684,8 @@ function OrderDrawer({ open, onClose, quote, fulfillment, onDone }: { open: bool
   const quoteBillTo = billToFromDocument(quote.billTo);
   const [orderBillTo, setOrderBillTo] = useState<BillToValue>(quoteBillTo);
   const [changingBillTo, setChangingBillTo] = useState(false);
+  // An order that came through an architect needs an answer about commission each time.
+  const [commission, setCommission] = useState<CommissionDraft>(NEW_COMMISSION);
   const orderParty = documentParty({ billTo: orderBillTo }, quote.customer || {});
   // Deliver complete only, and held stock taken from other orders when an item is short.
   const [deliverComplete, setDeliverComplete] = useState(false);
@@ -1690,7 +1693,7 @@ function OrderDrawer({ open, onClose, quote, fulfillment, onDone }: { open: bool
   const [takeReason, setTakeReason] = useState('');
   useEffect(() => {
     if (!open) return;
-    setDeliverComplete(false); setTakes([]); setTakeReason('');
+    setDeliverComplete(false); setTakes([]); setTakeReason(''); setCommission(NEW_COMMISSION);
   }, [open, quote.id]);
   useEffect(() => {
     if (!open) return;
@@ -1732,12 +1735,13 @@ function OrderDrawer({ open, onClose, quote, fulfillment, onDone }: { open: bool
     if (using.issue) { setError(`Advance with us: ${using.issue}`); return; }
     if (advanceProblem) { setError(`Advance: ${advanceProblem}`); return; }
     if (paymentMode === 'cash' && Number(advancePaid.amount || 0) > roomForNew + 0.001) { setError(`At most ${money(roomForNew)} can be taken now${using.amount > 0 ? `, because ${money(using.amount)} of the advance is used` : ''}.`); return; }
+    if (quote.architectId && commissionIssue(commission)) { setError(commissionIssue(commission)); return; }
     const idempotencyKey = key || (globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random()}`);
     setKey(idempotencyKey);
     try {
-      const order = (await createOrder({ variables: { input: { quoteId: quote.id, paymentMode, ...(paymentMode === 'cash' ? advanceInput(advancePaid) : { advanceAmount: 0 }), ...(using.amount > 0 ? { useAdvance: using.amount } : {}), paymentTerms: paymentTerms || undefined, promisedDate: promisedDate || undefined, idempotencyKey, lines: JSON.stringify(selected), notes: 'Created from quote workspace', ...(JSON.stringify(orderBillTo) !== JSON.stringify(quoteBillTo) ? { billTo: billToInput(orderBillTo) } : {}), deliverComplete, ...(takeFromInput(takes) ? { takeFrom: takeFromInput(takes), takeFromReason: takeReason } : {}) } } })).data?.createSalesOrderFromQuote;
+      const order = (await createOrder({ variables: { input: { quoteId: quote.id, paymentMode, ...(paymentMode === 'cash' ? advanceInput(advancePaid) : { advanceAmount: 0 }), ...(using.amount > 0 ? { useAdvance: using.amount } : {}), paymentTerms: paymentTerms || undefined, promisedDate: promisedDate || undefined, idempotencyKey, lines: JSON.stringify(selected), notes: 'Created from quote workspace', ...(quote.architectId ? commissionInput(commission) : {}), ...(JSON.stringify(orderBillTo) !== JSON.stringify(quoteBillTo) ? { billTo: billToInput(orderBillTo) } : {}), deliverComplete, ...(takeFromInput(takes) ? { takeFrom: takeFromInput(takes), takeFromReason: takeReason } : {}) } } })).data?.createSalesOrderFromQuote;
       setResult(order);
-      setKey('');
+      setKey(''); setCommission(NEW_COMMISSION);
       await onDone(`Sales order ${order?.orderNumber} created from ${quote.quoteNumber}.${Number(order?.advanceWaiting) > 0 ? ' The advance waits for the office to confirm.' : ''}${Number(order?.advanceUsed) > 0 ? ` ${money(Number(order.advanceUsed))} of their advance is counted for it.` : ''}`);
       void advanceHeld.refetch().catch(() => undefined);
     } catch (err) { setError(errorText(err, 'CreateSalesOrderFromQuote')); setOrderError(err); void advanceHeld.refetch().catch(() => undefined); }
@@ -1791,6 +1795,7 @@ function OrderDrawer({ open, onClose, quote, fulfillment, onDone }: { open: bool
           <Field label="Payment terms"><input value={paymentTerms} onChange={(event) => setPaymentTerms(event.target.value)} placeholder={paymentMode === 'credit' ? 'Net 30' : 'Cash on order'} className={inputClass} /></Field>
           <Field label="Promised dispatch"><input type="date" value={promisedDate} onChange={(event) => setPromisedDate(event.target.value)} className={inputClass} /></Field>
         </div>
+        {quote.architectId ? <CommissionChoice architectName={quote.architectName || quote.architect?.name || 'Architect'} value={commission} onChange={(next) => { setCommission(next); setError(''); }} disabled={orderState.loading} /> : null}
         <div className="rounded-lg bg-[var(--bg-soft)] px-3 py-2">
           <div className="flex justify-between gap-3 text-sm"><span className="text-[var(--ink-3)]">Goods chosen, with GST</span><span className="tabular-nums">{money(goodsTotal)}</span></div>
           {carriesCharges ? <ChargeLines charges={fulfillment.charges} /> : null}

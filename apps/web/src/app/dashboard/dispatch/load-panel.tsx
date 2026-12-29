@@ -227,7 +227,7 @@ export function LoadPanel({ picked, transport, leavesNow, busy, error, seesCost,
       </div>
     );
   }
-  const due = orders.reduce((sum, entry) => sum + entry.order.due, 0);
+  const due = orders.reduce((sum, entry) => sum + (entry.order.due || 0), 0);
   const blocker = loadBlocker(picked, transport);
   const errors = transportErrors(transport, seesCost ? preview?.rate : null);
   // One slip per order and godown, the same count the server will make.

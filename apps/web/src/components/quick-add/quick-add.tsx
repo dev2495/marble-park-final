@@ -204,7 +204,7 @@ export function ArchitectPicker({ open, onClose, architects, currentId, onPick, 
           {error ? <p role="alert" className="text-xs font-semibold text-[var(--danger)]">{error}</p> : null}
           <button className={cn(primaryButton, 'w-full')} disabled={state.loading}><Plus className="h-4 w-4" />Add and link</button>
         </form>
-        {currentId ? <button type="button" onClick={() => onPick(null)} className="text-xs font-semibold text-[var(--danger)] hover:underline">Remove architect from this quote</button> : null}
+        {currentId ? <button type="button" onClick={() => onPick(null)} className="text-xs font-semibold text-[var(--danger)] hover:underline">Remove this architect</button> : null}
       </div>
     </Modal>
   );

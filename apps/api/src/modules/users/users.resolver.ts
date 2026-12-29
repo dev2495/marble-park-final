@@ -4,7 +4,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { GraphqlRequestContext, requirePermission, requireSession, sessionToken } from '../auth/session-context';
 import { GraphQLJSON } from 'graphql-scalars';
 import { OptionalEmail, OptionalPhone, TextLimit } from '../common/input-rules';
-import { IMPLIED_PERMISSIONS, PERMISSION_CATALOG, PERMISSION_GROUPS, ROLE_PERMISSIONS, effectivePermissionsForUser, roleDefaultPermissions } from '../auth/rbac';
+import { DISPATCH_RIGHTS, DISPATCH_ROLE, IMPLIED_PERMISSIONS, PERMISSION_CATALOG, PERMISSION_GROUPS, ROLE_PERMISSIONS, effectivePermissionsForUser, roleDefaultPermissions } from '../auth/rbac';
 
 @ObjectType()
 export class UserOutput {
@@ -185,7 +185,7 @@ export class UsersResolver {
       groups: PERMISSION_GROUPS,
       permissions: PERMISSION_CATALOG,
       implied: IMPLIED_PERMISSIONS,
-      roles: Object.keys(ROLE_PERMISSIONS).map((role) => ({ role, defaults: roleDefaultPermissions(role) })),
+      roles: Object.keys(ROLE_PERMISSIONS).map((role) => ({ role, defaults: roleDefaultPermissions(role), ...(role === DISPATCH_ROLE ? { only: DISPATCH_RIGHTS } : {}) })),
     };
   }
 

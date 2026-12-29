@@ -81,7 +81,6 @@ const defaults = {
   quoteExpiryEnabled: false,
   confirmSalesNonCash: false,
   mixedShadeOwnerOnly: false,
-  showBalanceOnSlip: true,
   trackCreditMoney: false,
   ewayReminderValue: 50000,
   stoneWastageLimit: 5,
@@ -259,7 +258,6 @@ export default function SettingsPage() {
           quoteExpiryEnabled: form.quoteExpiryEnabled === true,
           confirmSalesNonCash: form.confirmSalesNonCash === true,
           mixedShadeOwnerOnly: form.mixedShadeOwnerOnly === true,
-          showBalanceOnSlip: form.showBalanceOnSlip !== false,
           trackCreditMoney: form.trackCreditMoney === true,
           ewayReminderValue: Number(form.ewayReminderValue ?? 50000),
           stoneWastageLimit: Number(form.stoneWastageLimit ?? 5),
@@ -537,10 +535,6 @@ export default function SettingsPage() {
             <label className="flex items-start gap-3 rounded-md border border-[var(--line)] p-4">
               <input type="checkbox" className="mt-1 h-5 w-5 accent-[#9d2a24]" checked={form.mixedShadeOwnerOnly === true} onChange={(e) => setForm({ ...form, mixedShadeOwnerOnly: e.target.checked })} />
               <span><span className="block font-semibold text-[var(--ink)]">Only an owner can send mixed shades</span><span className="block text-xs leading-5 text-[var(--ink-4)]">When two shades of one item go to a customer, staff must ask an owner or admin. Off means staff choose a reason and send.</span></span>
-            </label>
-            <label className="flex items-start gap-3 rounded-md border border-[var(--line)] p-4">
-              <input type="checkbox" className="mt-1 h-5 w-5 accent-[#9d2a24]" checked={form.showBalanceOnSlip !== false} onChange={(e) => setForm({ ...form, showBalanceOnSlip: e.target.checked })} />
-              <span><span className="block font-semibold text-[var(--ink)]">Print the money still to pay on the dispatch slip</span><span className="block text-xs leading-5 text-[var(--ink-4)]">Helps the driver collect it. Turn off if the amount should not be seen on the slip.</span></span>
             </label>
             <label className="flex items-start gap-3 rounded-md border border-[var(--line)] p-4">
               <input type="checkbox" className="mt-1 h-5 w-5 accent-[#9d2a24]" checked={form.trackCreditMoney === true} onChange={(e) => setForm({ ...form, trackCreditMoney: e.target.checked })} />

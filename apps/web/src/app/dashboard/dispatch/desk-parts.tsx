@@ -1,5 +1,6 @@
 "use client";
 
+import { useIsDispatch } from "@/hooks/use-view-role";
 import Link from "next/link";
 import { gql } from "@/lib/gql";
 import { cn } from "@/lib/utils";
@@ -60,7 +61,7 @@ export function dayText(value?: string | null, withTime = false): string {
   return date.toLocaleDateString("en-IN", { day: "numeric", month: "short", ...(date.getFullYear() !== today.getFullYear() ? { year: "numeric" } : {}) });
 }
 
-/** The driver's page: stops in order, goods and money to collect. */
+/** The driver's page: stops in order, with the goods for each. */
 export const tripSheetUrl = (loadId: string) => `/api/pdf/trip/${loadId}`;
 export const tripHref = (loadId: string) => `/dashboard/transport/trip/${loadId}`;
 
@@ -79,7 +80,10 @@ export function Tag({ tone = "plain", children }: { tone?: keyof typeof TAG; chi
 }
 
 export function OrderLink({ id, number }: { id?: string | null; number?: string | null }) {
+  const dispatch = useIsDispatch();
   if (!id || !number) return null;
+  // The order page is about money, so dispatch staff get the number only.
+  if (dispatch) return <span className="font-semibold text-[var(--ink-2)]">{number}</span>;
   return <Link href={`/dashboard/orders/${id}`} className="rounded-sm font-semibold text-[var(--brand-700)] underline-offset-4 hover:underline focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-[var(--focus)]">{number}</Link>;
 }
 

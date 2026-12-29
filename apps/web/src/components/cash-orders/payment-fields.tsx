@@ -17,8 +17,8 @@ export type PaymentDraft = { mode: string; amount: string; reference: string; re
 const PAYMENT_RULES = gql`query PaymentRules { paymentRules }`;
 
 /** What this person's payments do. The server decides again when it is saved. */
-export function usePaymentRules(): PaymentRules | null {
-  const { data } = useQuery(PAYMENT_RULES, { fetchPolicy: 'cache-and-network', errorPolicy: 'ignore' });
+export function usePaymentRules(skip = false): PaymentRules | null {
+  const { data } = useQuery(PAYMENT_RULES, { fetchPolicy: 'cache-and-network', errorPolicy: 'ignore', skip });
   return data?.paymentRules || null;
 }
 

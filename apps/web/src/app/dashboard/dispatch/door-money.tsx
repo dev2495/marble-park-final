@@ -44,9 +44,15 @@ export function moneySaid(drafts: DoorDraft[], rule: MoneyRule, rules: PaymentRu
   return [counted > 0 ? `${exactRupees(counted)} is recorded as paid.` : "", waits.length ? `${exactRupees(sum(waits))} waits for the office to confirm.` : ""].filter(Boolean).join(" ");
 }
 
-export function DoorMoney({ draft = NO_MONEY, due, waits = 0, who, rule, onChange }: { draft?: DoorDraft; /** Still to pay on the order. */ due: number; /** Already handed in, and waiting for the office. */ waits?: number; who: string; rule: MoneyRule; onChange: (draft: DoorDraft) => void }) {
+type DoorMoneyProps = { draft?: DoorDraft; /** Still to pay on the order. */ due: number; /** Already handed in, and waiting for the office. */ waits?: number; who: string; rule: MoneyRule; onChange: (draft: DoorDraft) => void };
+
+/** Nothing at all for those who may not enter money: they do not even ask for the payment rules. */
+export function DoorMoney(props: DoorMoneyProps) {
+  return props.rule === "no" ? null : <DoorMoneyFields {...props} />;
+}
+
+function DoorMoneyFields({ draft = NO_MONEY, due, waits = 0, who, rule, onChange }: DoorMoneyProps) {
   const rules = usePaymentRules();
-  if (rule === "no") return null;
   const mode = PAYMENT_MODES.find((row) => row.value === draft.mode);
   const amount = value(draft);
   const extra = over(draft, due);

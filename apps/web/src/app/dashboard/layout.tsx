@@ -12,7 +12,7 @@ import {
   Truck, Route, ShoppingBag, Undo2, UserCircle2, Users, UserCog, UserCheck, BadgeCheck, CreditCard, FileText, RotateCcw,
   Menu, X,
   ArrowLeftRight, QrCode, Scale, BarChart3, HelpCircle, BellRing, Store,
-  DoorOpen, Target, CalendarClock, Database, PanelLeftOpen, PanelLeftClose,
+  DoorOpen, Target, CalendarClock, BookmarkCheck, Coins, PackagePlus, Percent, Database, PanelLeftOpen, PanelLeftClose,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
@@ -25,6 +25,8 @@ import { ThemeToggle } from '@/components/theme-toggle';
 import { helpForPage } from '@/lib/help-content';
 import { CompanyLogo } from '@/components/company-logo';
 import { SessionTimeoutGuard } from '@/components/session-timeout-guard';
+import { NoAccessState } from '@/components/no-access-state';
+import { ViewRoleContext } from '@/hooks/use-view-role';
 import { GlobalSearch } from '@/components/global-search';
 import { useFocusTrap } from '@/hooks/use-focus-trap';
 import { useShellDocumentTitle } from '@/hooks/use-document-title';
@@ -61,6 +63,7 @@ const navSections: Array<{ title: string; items: Array<{ name: string; href: str
       { name: 'Approvals', href: '/dashboard/approvals', icon: ClipboardCheck, roles: ['admin', 'owner'], permissions: ['approvals.manage', 'payments.confirm_cash'] },
       { name: 'Sales Desk', href: '/dashboard/sales', icon: Briefcase, roles: ['admin', 'owner', 'sales_manager', 'sales'] },
       { name: 'Reports', href: '/dashboard/reports', icon: BarChart3, roles: [], permissions: ['reports.executive', 'reports.sales', 'reports.inventory', 'reports.procurement', 'reports.finance', 'reports.fulfilment', 'reports.audit'] },
+      { name: 'Sales audit', href: '/dashboard/sales-audit', icon: Coins, roles: [], permission: 'sales_audit.view' },
     ],
   },
   {
@@ -70,10 +73,11 @@ const navSections: Array<{ title: string; items: Array<{ name: string; href: str
       { name: 'Leads', href: '/dashboard/leads', icon: Target, roles: ['admin', 'owner', 'sales_manager', 'sales', 'office_staff'] },
       { name: 'Intents', href: '/dashboard/intents', icon: ListChecks, roles: ['admin', 'owner', 'sales_manager', 'office_staff'], permission: 'quotes.manage' },
       { name: 'Quotes', href: '/dashboard/quotes', icon: FileSpreadsheet, roles: ['admin', 'owner', 'sales_manager', 'sales', 'office_staff'], permission: 'quotes.manage' },
-      { name: 'Orders', href: '/dashboard/orders', icon: Receipt, roles: ['admin', 'owner', 'sales_manager', 'sales', 'office_staff', 'dispatch_ops'] },
+      { name: 'Orders', href: '/dashboard/orders', icon: Receipt, roles: ['admin', 'owner', 'sales_manager', 'sales', 'office_staff'] },
       { name: 'Counter sale', href: '/dashboard/counter', icon: ShoppingBag, roles: [], permission: 'counter_sale.manage' },
       { name: 'Customer Accounts', href: '/dashboard/payments', icon: CreditCard, roles: ['admin', 'owner', 'sales_manager'], permission: 'payments.manage' },
-      { name: 'Documents', href: '/dashboard/documents', icon: FileText, roles: ['admin', 'owner', 'sales_manager', 'sales', 'inventory_manager', 'dispatch_ops', 'office_staff'], permission: 'documents.view' },
+      { name: 'Architect commission', href: '/dashboard/commission', icon: Percent, roles: [], permission: 'commission.manage' },
+      { name: 'Documents', href: '/dashboard/documents', icon: FileText, roles: ['admin', 'owner', 'sales_manager', 'sales', 'inventory_manager', 'office_staff'], permission: 'documents.view' },
     ],
   },
   {
@@ -82,13 +86,15 @@ const navSections: Array<{ title: string; items: Array<{ name: string; href: str
       { name: 'Catalogue', href: '/dashboard/products', icon: Bath, roles: ['admin', 'owner', 'sales_manager', 'sales', 'inventory_manager', 'office_staff'], permission: 'products.manage', readable: true },
       { name: 'Inventory', href: '/dashboard/inventory', icon: Boxes, roles: ['admin', 'owner', 'inventory_manager', 'sales_manager', 'office_staff'], permission: 'inventory.manage' },
       { name: 'Stock Alert Policy', href: '/dashboard/inventory/stock-alerts', icon: BellRing, roles: ['admin', 'owner'], hideWithout: 'inventory.manage' },
-      { name: 'Pending Inward', href: '/dashboard/pending-inward', icon: PackageSearch, roles: ['admin', 'owner', 'dispatch_ops', 'inventory_manager', 'sales_manager', 'sales', 'office_staff'], permission: 'goods_receipts.manage', readable: true },
+      { name: 'Goods coming in', href: '/dashboard/inward', icon: PackagePlus, roles: ['admin', 'owner', 'dispatch_ops', 'inventory_manager', 'sales_manager', 'sales', 'office_staff'] },
+      { name: 'Stock bookings', href: '/dashboard/stock-bookings', icon: BookmarkCheck, roles: ['admin', 'owner', 'dispatch_ops', 'inventory_manager', 'sales_manager', 'sales', 'office_staff'] },
+      { name: 'Pending Inward', href: '/dashboard/pending-inward', icon: PackageSearch, roles: ['admin', 'owner', 'inventory_manager', 'sales_manager', 'sales', 'office_staff'], permission: 'goods_receipts.manage', readable: true },
       // Procurement (5 Dec 2026): the PO register (with each PO's page) and every goods receipt.
       { name: 'Purchase orders', href: '/dashboard/procurement?view=orders', icon: ClipboardList, roles: ['admin', 'owner', 'inventory_manager', 'office_staff'], permission: 'procurement.manage' },
       { name: 'Goods received', href: '/dashboard/procurement?view=history', icon: PackageCheck, roles: ['admin', 'owner', 'inventory_manager', 'office_staff'], permissions: ['procurement.manage', 'goods_receipts.manage'] },
       { name: 'Transfers', href: '/dashboard/inventory/transfers', icon: ArrowLeftRight, roles: ['admin', 'owner', 'inventory_manager'], permission: 'transfers.manage' },
       { name: 'Display Assets', href: '/dashboard/inventory/display-assets', icon: Store, roles: ['admin', 'owner', 'inventory_manager'], permission: 'inventory.manage' },
-      { name: 'Labels & Scan', href: '/dashboard/inventory/labels', icon: QrCode, roles: ['admin', 'owner', 'inventory_manager', 'dispatch_ops'], permission: 'labels.manage' },
+      { name: 'Labels & Scan', href: '/dashboard/inventory/labels', icon: QrCode, roles: ['admin', 'owner', 'inventory_manager'], permission: 'labels.manage' },
       { name: 'Stock Control', href: '/dashboard/inventory/control', icon: Scale, roles: ['admin', 'owner', 'inventory_manager'], permission: 'stock_counts.manage' },
       { name: 'Dispatch', href: '/dashboard/dispatch', icon: Truck, roles: ['admin', 'owner', 'dispatch_ops', 'sales_manager', 'office_staff'], permission: 'dispatch.manage' },
       { name: 'Transport', href: '/dashboard/transport', icon: Route, roles: [], permissions: ['transport.manage', 'transport.pay'] },
@@ -99,7 +105,7 @@ const navSections: Array<{ title: string; items: Array<{ name: string; href: str
   {
     title: 'People & Data',
     items: [
-      { name: 'Customers', href: '/dashboard/customers', icon: Users, roles: ['admin', 'owner', 'sales_manager', 'sales', 'dispatch_ops', 'office_staff'] },
+      { name: 'Customers', href: '/dashboard/customers', icon: Users, roles: ['admin', 'owner', 'sales_manager', 'sales', 'office_staff'] },
       { name: 'Follow-ups', href: '/dashboard/follow-ups', icon: CalendarClock, roles: [], permission: 'follow_ups.manage' },
       { name: 'Users', href: '/dashboard/users', icon: UserCog, roles: ['admin', 'owner'], permission: 'users.manage' },
       { name: 'System Audit', href: '/dashboard/audit', icon: BadgeCheck, roles: ['admin', 'owner'], permission: 'audit.view' },
@@ -115,6 +121,10 @@ const navSections: Array<{ title: string; items: Array<{ name: string; href: str
     ],
   },
 ];
+
+/** The whole of the app for the Dispatch role. The server refuses the rest as well. */
+const DISPATCH_PAGES = ['/dashboard', '/dashboard/notifications', '/dashboard/dispatch', '/dashboard/inward', '/dashboard/stock-bookings', '/dashboard/transport', '/dashboard/returns', '/dashboard/help', '/dashboard/profile'];
+const isDispatchPage = (pathname: string) => DISPATCH_PAGES.some((page) => pathname === page || (page !== '/dashboard' && pathname.startsWith(`${page}/`)));
 
 const ROLE_OPTIONS = [
   { value: 'admin', label: 'Admin' },
@@ -141,6 +151,10 @@ const pageTitles: Record<string, string> = {
   '/dashboard/inventory/adjustments': 'Stock Adjustments',
   '/dashboard/inventory/reconciliation': 'Stock Reconciliation',
   '/dashboard/pending-inward': 'Pending Inward',
+  '/dashboard/inward': 'Goods coming in',
+  '/dashboard/stock-bookings': 'Stock bookings',
+  '/dashboard/sales-audit': 'Sales audit',
+  '/dashboard/commission': 'Architect commission',
   '/dashboard/procurement': 'Procurement',
   '/dashboard/sales': 'Sales Desk',
   '/dashboard/approvals': 'Approvals',
@@ -261,8 +275,10 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     const rights = [item.hideWithout, item.permission, ...(item.permissions || [])].filter(Boolean) as string[];
     return !previewingRole && !item.readable && rights.length > 0 && rights.every((right) => me?.permissionOverrides?.[right] === false);
   };
+  const dispatchOnly = effectiveRole === 'dispatch_ops';
+  const shownRole = me?.role ? effectiveRole : '';
   const visibleSections = navSections
-    .map((section) => ({ ...section, items: section.items.filter((item) => (item.roles.includes(effectiveRole) && !switchedOff(item)) || (item.permission && can(item.permission)) || item.permissions?.some(can)) }))
+    .map((section) => ({ ...section, items: section.items.filter((item) => (!dispatchOnly || DISPATCH_PAGES.includes(item.href)) && ((item.roles.includes(effectiveRole) && !switchedOff(item)) || (item.permission && can(item.permission)) || item.permissions?.some(can))) }))
     .filter((section) => section.items.length > 0);
   // The query string matters for entries that open one tab of a page (Purchase orders / Goods received).
   const [navSearch, setNavSearch] = useState('');
@@ -684,7 +700,11 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
         ) : null}
 
         <main id="main-content" ref={mainRef} tabIndex={-1} className="mp-main min-w-0">
-          <div className="mp-page px-4 py-6 lg:px-8 lg:py-8">{children}</div>
+          <div className="mp-page px-4 py-6 lg:px-8 lg:py-8">
+            <ViewRoleContext.Provider value={shownRole}>
+              {dispatchOnly && !isDispatchPage(pathname) ? <NoAccessState area="this page" pageTitle={currentTitle === 'Workspace' ? 'Not for this role' : currentTitle} /> : children}
+            </ViewRoleContext.Provider>
+          </div>
         </main>
       </div>
     </div>

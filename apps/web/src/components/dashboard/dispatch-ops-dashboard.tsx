@@ -2,10 +2,10 @@
 
 import { useQuery } from '@/hooks/use-query';
 import Link from 'next/link';
-import { CheckCircle2, Clock, Package, PackageOpen, Truck } from 'lucide-react';
+import { CheckCircle2, ClipboardList, Clock, Package, PackageCheck, PackageOpen, Truck } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { QueryErrorBanner } from '@/components/query-state';
-import { DESK, dayText, plural, rupees } from '@/app/dashboard/dispatch/desk-parts';
+import { DESK, dayText, plural } from '@/app/dashboard/dispatch/desk-parts';
 import { EmptyState, GreetingStrip, KpiTile, MotionGrid, MotionItem, Panel, type Tone } from './primitives';
 
 const LIST = 'flex flex-wrap items-start justify-between gap-x-4 gap-y-1 py-3 text-sm focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-[var(--focus)]';
@@ -29,7 +29,7 @@ export function DispatchOpsDashboard({ effectiveRole, user }: { effectiveRole: s
       {error ? <QueryErrorBanner error={error} onRetry={() => refetch()} /> : null}
       <GreetingStrip
         role={effectiveRole} user={user} name={user?.name} subtitle="What is ready to go, and which signed slips are still to come back."
-        actions={<><Button asChild className="h-11"><Link href="/dashboard/dispatch"><Truck className="mr-2 h-4 w-4" aria-hidden="true" />Open Dispatch</Link></Button><Button asChild variant="outline" className="h-11"><Link href="/dashboard/orders">Sales orders</Link></Button></>}
+        actions={<><Button asChild className="h-11"><Link href="/dashboard/dispatch"><Truck className="mr-2 h-4 w-4" aria-hidden="true" />Open Dispatch</Link></Button><Button asChild variant="outline" className="h-11"><Link href="/dashboard/inward"><PackageCheck className="mr-2 h-4 w-4" aria-hidden="true" />Goods coming in</Link></Button><Button asChild variant="outline" className="h-11"><Link href="/dashboard/stock-bookings"><ClipboardList className="mr-2 h-4 w-4" aria-hidden="true" />Stock bookings</Link></Button></>}
       />
       <MotionGrid className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
         {tiles.map((item) => <MotionItem key={item.label}><KpiTile {...item} loading={loading && !counts} /></MotionItem>)}
@@ -41,7 +41,7 @@ export function DispatchOpsDashboard({ effectiveRole, user }: { effectiveRole: s
               {orders.map((order) => (
                 <li key={order.salesOrderId}><Link href={`/dashboard/dispatch?order=${encodeURIComponent(order.salesOrderId)}`} className={LIST}>
                   <span className="min-w-0"><b className="block font-semibold text-[var(--ink)] [overflow-wrap:anywhere]">{order.customer?.name || 'Customer'}</b><span className="text-[13px] text-[var(--ink-3)]">{[order.orderNumber, order.area, plural(order.lines.length, 'item')].filter(Boolean).join(', ')}</span></span>
-                  <span className="text-right text-[13px] text-[var(--ink-3)]">{order.daysHere > 0 ? plural(order.daysHere, 'day') : 'Came today'}{order.due > 0 ? <b className="block font-semibold text-[var(--warning-fg)]">{rupees(order.due)} to pay</b> : null}</span>
+                  <span className="text-right text-[13px] text-[var(--ink-3)]">{order.daysHere > 0 ? plural(order.daysHere, 'day') : 'Came today'}</span>
                 </Link></li>
               ))}
             </ul>
