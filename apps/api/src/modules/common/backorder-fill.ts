@@ -1,5 +1,6 @@
 import { readQty } from './stone-view';
 import { ulid } from 'ulid';
+import { noteBookingTx } from './stock-bookings';
 import { reservableLotQuantityTx, reserveAvailableLotsTx } from './lot-allocation';
 import { syncSalesOrderLinesForQuoteTx } from './stock-posting';
 import { isAreaStock, stockFactor, tidyQuantity, toSellingQtyCeil, toSellingQtyFloor } from './stock-units';
@@ -323,6 +324,11 @@ export async function fillBackordersTx(tx: any, productId: string, options: Fill
       await syncSalesOrderLinesForQuoteTx(tx, reservation.quoteId);
     } else {
       await refreshOrderLineStockTx(tx, reservation.salesOrderLineId, product);
+    }
+
+    // Goods bought for this very order come through the inward list, not the daily bookings.
+    if (!(options.source === 'goods_receipt' && preferred)) {
+      await noteBookingTx(tx, { salesOrderLineId: reservation.salesOrderLineId, delta: quantity, actorUserId, reason: `Held from ${sourceLabel}` });
     }
 
     const text = completed ? sellingText(product, quantity) : ofText(product, quantity, waitingQty);

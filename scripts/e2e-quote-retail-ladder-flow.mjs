@@ -175,7 +175,7 @@ async function main() {
   assert(invoicePdfResponse.ok && invoicePdf.subarray(0, 4).toString() === '%PDF' && invoicePdf.length > 5000, 'Invoice PDF must render from the same snapshots');
   const delivery = (await gql(
     'mutation($id:ID!,$input:ConfirmDeliveryInput!){confirmDelivery(id:$id,input:$input)}',
-    { id: challan.id, input: { receivedByName: 'Pricing Acceptance Customer', receivedByPhone: '9000000081', proofType: 'otp', notes: 'Isolated lifecycle acceptance' } }, token,
+    { id: challan.id, input: { receivedByName: 'Pricing Acceptance Customer', receivedByPhone: '9000000081', proofType: 'otp', partyChallanSigned: true, driverChallanSigned: true, notes: 'Isolated lifecycle acceptance' } }, token,
   )).confirmDelivery;
   assert(delivery.status === 'delivered', 'Return source must be a delivery with governed recipient proof');
   const returned = (await gql(

@@ -1,3 +1,4 @@
+import { noteBookingTx } from '../common/stock-bookings';
 import { readQty, readUnit } from '../common/stone-view';
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { ulid } from 'ulid';
@@ -498,6 +499,7 @@ export class DispatchLoadService {
         if (same) await tx.lotReservation.update({ where: unique, data: { quantity: (same.status === 'reserved' ? num(same.quantity) : 0) + take, status: 'reserved', releasedAt: null, updatedAt: now } });
         else await tx.lotReservation.create({ data: { id: ulid(), reservationId: hold.reservationId, salesOrderLineId: line.id, lotId: input.toLotId, locationId: toLocationId, quantity: take, status: 'reserved', metadata: { swapId, fromLotId: input.fromLotId }, updatedAt: now } });
       }
+      await noteBookingTx(tx, { salesOrderLineId: line.id, delta: 0, actorUserId: actor.id, reason: 'Another batch chosen' });
       const from = holds[0].lot;
       const text = `${this.words(product, line.unit, quantity)} of ${line.name} on ${order.orderNumber}: batch ${from.lotNumber} (${shadeText(from)}) changed to ${toBalance.lot.lotNumber} (${shadeText(toBalance.lot)}).`;
       await tx.auditEvent.create({ data: {

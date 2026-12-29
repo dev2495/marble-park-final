@@ -1,3 +1,5 @@
+import { readCommissionChoice, refreshCommissionTx, saveCommissionTx } from '../common/commission';
+import { noteBookingTx } from '../common/stock-bookings';
 import { readQty } from '../common/stone-view';
 import { chemicalUnit } from '../common/chemical-unit';
 import { Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
@@ -117,9 +119,16 @@ export interface CreateDirectSalesOrderInput {
   /** JSON [{ fromSalesOrderLineId, productId, quantity }]: held stock to move from other orders to this one (permission reservations.move). */
   takeFrom?: string;
   takeFromReason?: string;
+  /** The architect who brought the order, and whether they earn commission on it (needed with an architect). */
+  architectId?: string | null;
+  commissionApplicable?: boolean | null;
+  commissionPercent?: number | null;
 }
 
 export interface CreateSalesOrderInput {
+  /** Needed when the quote has an architect. */
+  commissionApplicable?: boolean | null;
+  commissionPercent?: number | null;
   quoteId: string;
   paymentMode: string;
   advanceAmount?: number;
@@ -1322,6 +1331,8 @@ export class QuotesService {
           // The order is made out to the quote's bill-to unless the person creating it changed it.
           const requestedBillTo = await resolveBillToTx(tx, latestQuote.customerId, (input as any).billTo);
           const orderBillTo: any = requestedBillTo !== undefined ? requestedBillTo : (latestQuote.billTo || null);
+          const architect = latestQuote.architectId ? { id: latestQuote.architectId, name: latestQuote.architectName || latestQuote.architect?.name || 'Architect' } : null;
+          const commission = architect ? readCommissionChoice(input, architect.name) : null;
 
           let quoteLines = await tx.quoteLine.findMany({ where: { quoteId: quote.id }, orderBy: { lineNo: 'asc' } });
           if (!quoteLines.length) {
@@ -1380,6 +1391,7 @@ export class QuotesService {
               customerId: latestQuote.customerId,
               ownerId: latestQuote.ownerId,
               billTo: orderBillTo || Prisma.DbNull,
+              architectId: architect?.id || null, architectName: architect?.name || null,
               deliverComplete: Boolean(input.deliverComplete),
               status: 'open',
               paymentMode,
@@ -1414,6 +1426,7 @@ export class QuotesService {
           // "Take N from SO/…": held stock moves from other orders to this one, in this same transaction.
           await takeStockForNewOrderTx(tx, { salesOrder, takeFrom: input.takeFrom, reason: input.takeFromReason, actorUserId, idempotencyKey });
           await this.syncSalesOrderLinesTx(tx, { quote: latestQuote, salesOrder, lines: commercial.lines });
+          if (architect && commission) await saveCommissionTx(tx, { salesOrderId, architect, choice: commission, kind: 'set', reason: 'Set when the order was confirmed', actorUserId });
           await tx.dispatchJob.create({
             data: {
               id: ulid(),
@@ -1563,6 +1576,9 @@ export class QuotesService {
     const useAdvance = readUseAdvance(input, advanceAmount, totalAmount);
     const advance = readAdvance(input, advanceAmount);
     const idempotencyKey = String(input.idempotencyKey || ulid()).trim();
+    const consulting = counter ? null : await this.resolveConsultingArchitect(input.architectId);
+    const architect = consulting ? { id: consulting.id, name: consulting.name } : null;
+    const commission = architect ? readCommissionChoice(input, architect.name) : null;
     // Who the order is made out to (null = the customer).
     const directBillTo: any = (await resolveBillToTx(db, customerId, (input as any).billTo)) || null;
     const saved = <T>(work: (tx: any) => Promise<T>): Promise<T> => (counter ? work(counter.tx) : this.prisma.$transaction(work, { isolationLevel: 'Serializable', timeout: 30000 }));
@@ -1595,6 +1611,7 @@ export class QuotesService {
             data: {
               id: salesOrderId, orderNumber, quoteId: null, idempotencyKey, leadId: lead.id, customerId, ownerId, channel: counter ? 'counter' : 'order',
               billTo: directBillTo || Prisma.DbNull,
+              architectId: architect?.id || null, architectName: architect?.name || null,
               deliverComplete: Boolean(input.deliverComplete),
               status: 'open', paymentMode, paymentStatus,
               paymentTerms: String(input.paymentTerms || (paymentMode === 'credit' ? 'Net 30' : 'Cash on order')).trim(),
@@ -1646,6 +1663,7 @@ export class QuotesService {
               },
             }));
           }
+          if (architect && commission) await saveCommissionTx(tx, { salesOrderId, architect, choice: commission, kind: 'set', reason: 'Set when the order was confirmed', actorUserId });
           const source = { id: null, ownerId, customerId, quoteNumber: 'Direct order' };
           await this.createReservationsForSalesOrder(tx, { quote: source, salesOrder, lines, salesOrderLines: orderLines, actorUserId, batches: counter?.batches });
           // "Take N from SO/…": held stock moves from other orders to this one, in this same transaction.
@@ -2835,9 +2853,11 @@ export class QuotesService {
   }
 
   private async releaseReservationRowTx(tx: any, reservation: any, reason: string, actorUserId: string) {
+    let released = 0;
     if (reservation.status === 'reserved') {
-      const allocated = await tx.lotReservation.count({ where: { reservationId: reservation.id, status: 'reserved' } });
-      if (allocated > 0) {
+      const allocated = await tx.lotReservation.aggregate({ where: { reservationId: reservation.id, status: 'reserved' }, _sum: { quantity: true } });
+      released = Number(allocated._sum?.quantity || 0);
+      if (released > 0) {
         await releaseReservedLotsTx(tx, { reservation, reason, actorUserId });
       } else {
         await applyStockPostingTx(tx, {
@@ -2851,6 +2871,7 @@ export class QuotesService {
     }
     // A backordered row holds no stock; marking it released stops the next goods receipt from filling it.
     await tx.reservation.update({ where: { id: reservation.id }, data: { status: 'released', updatedAt: new Date() } });
+    if (released > 0) await noteBookingTx(tx, { salesOrderLineId: reservation.salesOrderLineId, delta: -released, actorUserId, reason });
   }
 
   async cancelSalesOrderTx(tx: any, orderId: string, reason: string, actorUserId: string, options: { viaQuoteCancel: boolean; cancelPurchaseOrderIds?: string[] }) {
@@ -2952,6 +2973,7 @@ export class QuotesService {
       data: { status: 'cancelled', documents: { ...documents, cancellation: { reason, cancelledAt: now.toISOString(), cancelledBy: actorUserId } }, updatedAt: now },
     });
     await tx.dispatchJob.updateMany({ where: { salesOrderId: orderId }, data: { status: 'cancelled', updatedAt: now } });
+    await refreshCommissionTx(tx, { salesOrderId: orderId, kind: 'cancelled', reason: `Order cancelled: ${reason}`, actorUserId });
 
     // Stock this order held is free again: other orders waiting for the same items get it now (gaps lane).
     const freedProductIds = reservations.filter((row: any) => row.status === 'reserved' && row.productId).map((row: any) => String(row.productId));
@@ -3742,6 +3764,7 @@ export class QuotesService {
         await tx.reservation.update({
           where: { id: reservation.id }, data: { locationId: locations.length === 1 ? locations[0] : null, updatedAt: new Date() },
         });
+        await noteBookingTx(tx, { salesOrderLineId: salesOrderLine.id, delta: reserveQty, actorUserId: args.actorUserId || quote.ownerId || salesOrder.ownerId });
       }
 
       if (backorderQty > 0) {

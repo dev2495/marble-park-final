@@ -42,7 +42,10 @@ export type PermissionKey =
   | 'quick_add.masters'
   | 'pricing.manage'
   | 'reservations.move'
-  | 'orders.amend';
+  | 'orders.amend'
+  | 'stock_bookings.manage'
+  | 'sales_audit.view'
+  | 'commission.manage';
 
 export const PERMISSION_KEYS: PermissionKey[] = [
   'users.manage',
@@ -89,6 +92,9 @@ export const PERMISSION_KEYS: PermissionKey[] = [
   'pricing.manage',
   'reservations.move',
   'orders.amend',
+  'stock_bookings.manage',
+  'sales_audit.view',
+  'commission.manage',
 ];
 
 const ALL_PERMISSIONS = [...PERMISSION_KEYS];
@@ -127,13 +133,13 @@ export const ROLE_PERMISSIONS: Record<string, PermissionKey[]> = {
     'reports.procurement',
     'reports.export',
     'documents.view',
+    'stock_bookings.manage',
   ],
   dispatch_ops: [
     'dispatch.manage',
     'transport.manage',
     'returns.manage',
-    'reports.fulfilment',
-    'documents.view',
+    'stock_bookings.manage',
   ],
   office_staff: [
     'procurement.manage',
@@ -151,6 +157,15 @@ export const ROLE_PERMISSIONS: Record<string, PermissionKey[]> = {
     'supplier_returns.manage',
   ],
 };
+
+/**
+ * The Dispatch role works without money: no rates, prices, GST, invoice totals, purchase orders,
+ * commission or sales audit, anywhere (client requirement, 29 Dec 2026). These are the only rights it can
+ * hold; any other one switched on for such a person has no effect. See auth/dispatch-view.ts for the rest.
+ */
+export const DISPATCH_ROLE = 'dispatch_ops';
+export const DISPATCH_RIGHTS: PermissionKey[] = ['dispatch.manage', 'transport.manage', 'returns.manage', 'stock_bookings.manage'];
+const mayHold = (role: string | null | undefined, key: PermissionKey) => role !== DISPATCH_ROLE || DISPATCH_RIGHTS.includes(key);
 
 export function sanitizePermissionOverrides(value: unknown): Record<string, boolean> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
@@ -202,6 +217,8 @@ export const PERMISSION_CATALOG: PermissionInfo[] = [
   { key: 'reservations.move', group: 'Fulfilment & money', label: 'Move or release held stock', description: 'Release stock held for an order, or move it to another order. The first order is told and gets the next stock first.', risk: 'high' },
   { key: 'orders.amend', group: 'Fulfilment & money', label: 'Change an order after it is placed', description: 'Reduce or cancel one order line, change the bill-to name before invoicing, set deliver-complete-only.', risk: 'high' },
   { key: 'dispatch.manage', group: 'Fulfilment & money', label: 'Dispatch and challans', description: 'Pick, pack and dispatch orders.' },
+  { key: 'stock_bookings.manage', group: 'Fulfilment & money', label: 'Acknowledge stock bookings', description: 'Tick off the daily list of goods held for orders, once the boxes are set aside.' },
+  { key: 'commission.manage', group: 'Fulfilment & money', label: 'Architect commission', description: 'See the commission ledger, change a commission after the order is made, and record payouts.', risk: 'high' },
   { key: 'returns.manage', group: 'Fulfilment & money', label: 'Returns', description: 'Accept returns and issue credit notes.' },
   { key: 'payments.manage', group: 'Fulfilment & money', label: 'Payments and receivables', description: 'Correct payments and manage customer accounts.', risk: 'high' },
   { key: 'payments.record', group: 'Fulfilment & money', label: 'Record a payment', description: 'Enter money a customer paid. Sales see their own orders only. Cash waits until someone confirms it.' },
@@ -219,6 +236,7 @@ export const PERMISSION_CATALOG: PermissionInfo[] = [
   { key: 'reports.inventory', group: 'Reports', label: 'Inventory reports', description: 'Stock and lot reports.' },
   { key: 'reports.procurement', group: 'Reports', label: 'Procurement reports', description: 'Vendor and purchase reports.' },
   { key: 'reports.finance', group: 'Reports', label: 'Finance reports', description: 'Receivables and credit reports.' },
+  { key: 'sales_audit.view', group: 'Reports', label: 'Monthly sales audit', description: 'What each salesperson sold in a month, before GST.', risk: 'high' },
   { key: 'reports.fulfilment', group: 'Reports', label: 'Fulfilment reports', description: 'Quote-to-delivery reports.' },
   { key: 'reports.audit', group: 'Reports', label: 'Data quality reports', description: 'Audit and data-quality reports.' },
   { key: 'reports.export', group: 'Reports', label: 'Export reports', description: 'Download report data.' },
@@ -229,7 +247,7 @@ export function roleDefaultPermissions(role?: string | null): PermissionKey[] {
   for (const [key, sources] of Object.entries(IMPLIED_PERMISSIONS) as Array<[PermissionKey, PermissionKey[]]>) {
     if (sources.some((source) => base.has(source))) base.add(key);
   }
-  return Array.from(base).sort();
+  return Array.from(base).filter((key) => mayHold(role, key)).sort();
 }
 
 export function effectivePermissionsForUser(user: { role?: string | null; permissionOverrides?: unknown }): PermissionKey[] {
@@ -245,7 +263,7 @@ export function effectivePermissionsForUser(user: { role?: string | null; permis
     if (value) permissions.add(key as PermissionKey);
     else permissions.delete(key as PermissionKey);
   }
-  return Array.from(permissions).sort();
+  return Array.from(permissions).filter((key) => mayHold(user.role, key)).sort();
 }
 
 export function hasPermission(user: { role?: string | null; permissionOverrides?: unknown }, permission: PermissionKey): boolean {

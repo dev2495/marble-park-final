@@ -85,9 +85,9 @@ export class SearchService {
     const phoneCustomerIds = mobileKey(digits) ? (await customersByMobileKey(this.prisma, digits, { take: 20 })).map((row: any) => row.id) : [];
     const ctx = { query, tokens, numbers, digits, phoneCustomerIds, user };
     const groups: Array<[boolean, () => Promise<SearchGroup | null>]> = [
-      [can(user, ['admin', 'owner', 'sales_manager', 'sales', 'dispatch_ops', 'office_staff']), () => this.customers(ctx)],
+      [can(user, ['admin', 'owner', 'sales_manager', 'sales', 'office_staff']), () => this.customers(ctx)],
       [can(user, ['admin', 'owner', 'sales_manager', 'sales', 'office_staff'], ['quotes.manage']), () => this.quotes(ctx)],
-      [can(user, ['admin', 'owner', 'sales_manager', 'sales', 'office_staff', 'dispatch_ops']), () => this.orders(ctx)],
+      [can(user, ['admin', 'owner', 'sales_manager', 'sales', 'office_staff']), () => this.orders(ctx)],
       [can(user, ['admin', 'owner', 'sales_manager', 'sales', 'office_staff']), () => this.leads(ctx)],
       [canRead(user, ['admin', 'owner', 'sales_manager', 'sales', 'inventory_manager', 'office_staff'], ['products.manage']), () => this.catalogue(ctx)],
       [can(user, ['admin', 'owner', 'dispatch_ops', 'sales_manager', 'office_staff'], ['dispatch.manage']), () => this.dispatch(ctx)],

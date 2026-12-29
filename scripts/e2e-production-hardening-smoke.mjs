@@ -187,7 +187,7 @@ async function main() {
   await gql(`mutation($id: ID!, $status: String!) { updateChallanStatus(id: $id, status: $status) { id status } }`, { id: challan.id, status: 'dispatched' }, token);
   await gql(
     `mutation($id: ID!, $input: ConfirmDeliveryInput!) { confirmDelivery(id: $id, input: $input) }`,
-    { id: challan.id, input: { receivedByName: 'Production Smoke Customer', receivedByPhone: '9000000096', proofType: 'otp', notes: 'Production hardening delivery proof' } },
+    { id: challan.id, input: { receivedByName: 'Production Smoke Customer', receivedByPhone: '9000000096', proofType: 'otp', partyChallanSigned: true, driverChallanSigned: true, notes: 'Production hardening delivery proof' } },
     token,
   );
   const dispatchLine = (await gql(`query { returnableDispatchLines(take: 120) }`, {}, token)).returnableDispatchLines.find((line) => line.challanId === challan.id);

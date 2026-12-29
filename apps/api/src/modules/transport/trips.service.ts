@@ -59,7 +59,7 @@ export class TripsService {
     return withSerializableRetry(() => this.prisma.$transaction(work, { isolationLevel: 'Serializable', timeout: 30000 }), SAVE_TRIES, CONFLICT);
   }
 
-  private flags(load: any, eway: Map<string, ReturnType<typeof ewayReading>>, now = new Date()): Array<{ key: TripFlag; text: string }> {
+  private flags(load: any, eway: Map<string, ReturnType<typeof ewayReading>>, now = new Date(), seesMoney = true): Array<{ key: TripFlag; text: string }> {
     const state = tripState(load);
     const out: Array<{ key: TripFlag; text: string }> = [];
     if (state === 'cancelled') return out;
@@ -78,7 +78,7 @@ export class TripsService {
     if (missing.length) out.push({ key: 'eway', text: `E-way bill number missing (${names(missing.map((row: any) => row.slip))})` });
     const soon = readings.filter((row: any) => row.eway?.state === 'soon');
     if (soon.length) out.push({ key: 'eway', text: `${soon[0].eway.text} (${names(soon.map((row: any) => row.slip))})` });
-    if (freightMissing(load)) out.push({ key: 'no_freight', text: load.metadata?.askCost ? 'Cancelled after it left: enter what must still be paid, or zero' : 'Freight not entered' });
+    if (seesMoney && freightMissing(load)) out.push({ key: 'no_freight', text: load.metadata?.askCost ? 'Cancelled after it left: enter what must still be paid, or zero' : 'Freight not entered' });
     if (state === 'to_close') out.push({ key: 'to_close', text: 'Every slip is closed. Mark the vehicle as back' });
     if (state === 'road') out.push({ key: 'road', text: 'On the road' });
     return out;
@@ -91,7 +91,7 @@ export class TripsService {
     return new Map(open.map((slip) => [slip.id, ewayReading(slip, goods.get(slip.id)!.reduce((sum, row) => sum + row.value, 0), limit)]));
   }
 
-  private row(load: any, masters: Masters, eway: Map<string, any>, paid: Map<string, number>) {
+  private row(load: any, masters: Masters, eway: Map<string, any>, paid: Map<string, number>, seesMoney = true) {
     const vehicle = masters.vehicleOf(load);
     const transporter = load.transportMode === 'transporter' ? masters.transporterOf(load) : null;
     const live = load.challans.filter((slip: any) => slip.status !== 'cancelled');
@@ -100,7 +100,7 @@ export class TripsService {
     const capacityKg = vehicle?.capacityKg || null;
     const cost = tripCostPaise(load);
     return {
-      id: load.id, loadNumber: load.loadNumber, state: tripState(load), flags: this.flags(load, eway), mode: load.transportMode, vehicleId: vehicle?.id || null, vehicleNumber: vehicle?.displayNumber || load.vehicleNumber, vehicleSaved: Boolean(vehicle),
+      id: load.id, loadNumber: load.loadNumber, state: tripState(load), flags: this.flags(load, eway, undefined, seesMoney), mode: load.transportMode, vehicleId: vehicle?.id || null, vehicleNumber: vehicle?.displayNumber || load.vehicleNumber, vehicleSaved: Boolean(vehicle),
       vehicleType: vehicle?.vehicleType || load.metadata?.vehicleType || null, driverName: load.driverName, driverPhone: load.driverPhone, transporterId: transporter?.id || null, transporterName: load.transportMode === 'transporter' ? transporter?.name || load.transporterName : null,
       madeAt: load.createdAt, leftAt: load.leftAt, returnedAt: load.returnedAt, stops: new Set(slips.map((slip: any) => slip.customerId)).size, slipCount: live.length, delivered: live.filter((slip: any) => slip.status === 'delivered').length,
       customers: Array.from(new Set(slips.map((slip: any) => slip.customer?.name || 'Customer'))), areas: Array.from(new Set(slips.map((slip: any) => clean(slip.customer?.city)).filter(Boolean))),
@@ -120,7 +120,7 @@ export class TripsService {
   }
 
   /** The Trips tab. Counts are for every trip that matches the search and the master chosen; the list shows one view or one flag of them. */
-  async list(input: TripArgs = {}) {
+  async list(input: TripArgs = {}, seesMoney = true) {
     const view = (TRIP_VIEWS as readonly string[]).includes(String(input.view)) ? String(input.view) : 'action';
     const flag = (TRIP_FLAGS as readonly string[]).includes(String(input.flag)) ? String(input.flag) : '';
     const search = clean(input.search).slice(0, 80);
@@ -151,7 +151,7 @@ export class TripsService {
       this.prisma.dispatchLoad.count({ where: { AND: scope } as any }),
     ]);
     const eway = await this.ewayOf(open);
-    const read = open.map((load) => ({ load, state: tripState(load), flags: this.flags(load, eway) }));
+    const read = open.map((load) => ({ load, state: tripState(load), flags: this.flags(load, eway, undefined, seesMoney) }));
     const action = read.filter((row) => row.flags.length);
     const flagCounts = Object.fromEntries(TRIP_FLAGS.map((key) => [key, action.filter((row) => row.flags.some((item) => item.key === key)).length]));
     const counts = { action: action.length, loading: read.filter((row) => row.state === 'loading').length, road: read.filter((row) => row.state === 'road').length, back, all };
@@ -173,7 +173,7 @@ export class TripsService {
     }
     const [sliceEway, paid] = await Promise.all([view === 'back' || view === 'all' ? this.ewayOf(slice) : eway, paidFor(this.prisma, 'load', slice.map((load) => load.id))]);
     return {
-      view, flag, counts, flagCounts, total, page, pageSize, pageCount: Math.max(1, Math.ceil(total / pageSize)), rows: slice.map((load) => this.row(load, masters, sliceEway, paid)),
+      view, flag, counts, flagCounts, total, page, pageSize, pageCount: Math.max(1, Math.ceil(total / pageSize)), rows: slice.map((load) => this.row(load, masters, sliceEway, paid, seesMoney)),
       choices: { transporters: masters.transporters.map((row) => ({ id: row.id, name: row.name })), vehicles: masters.vehicles.map((row) => ({ id: row.id, name: row.displayNumber })) }, lateDays: LATE_DAYS,
     };
   }
@@ -184,18 +184,17 @@ export class TripsService {
     return load;
   }
 
-  /** Stops in order, each with its slips and their goods. Shared by the trip page and the trip sheet; holds no price of goods and no freight. */
-  private async stops(load: any, goods: Map<string, SlipGoods[]>, eway: Map<string, any>, withCancelled: boolean) {
+  /** Stops in order, each with its slips and their goods. Shared by the trip page and the trip sheet; `withMoney` adds what each customer still owes, for the trip page only. */
+  private async stops(load: any, goods: Map<string, SlipGoods[]>, eway: Map<string, any>, withCancelled: boolean, withMoney: boolean) {
     const slips = load.challans.filter((slip: any) => withCancelled || slip.status !== 'cancelled');
-    const [orders, lines, settings] = await Promise.all([
+    const [orders, lines] = await Promise.all([
       this.prisma.salesOrder.findMany({ where: { id: { in: slips.map((slip: any) => slip.salesOrderId).filter(Boolean) } }, select: { id: true, orderNumber: true } }),
       this.prisma.dispatchLine.findMany({ where: { challanId: { in: slips.map((slip: any) => slip.id) } }, select: { id: true, status: true, cameBackGood: true, cameBackDamaged: true, metadata: true, lot: { select: { shade: true, shadeNotMarked: true } } } }) as Promise<any[]>,
-      this.prisma.appSetting.findFirst({ orderBy: { updatedAt: 'desc' }, select: { showBalanceOnSlip: true } }),
     ]);
-    const [money, waiting] = await Promise.all([loadOrderMoney(this.prisma, orders.map((row) => row.id)), waitingByOrder(this.prisma, orders.map((row) => row.id))]);
+    const orderIds = withMoney ? orders.map((row) => row.id) : [];
+    const [money, waiting] = await Promise.all([loadOrderMoney(this.prisma, orderIds), waitingByOrder(this.prisma, orderIds)]);
     const orderById = new Map(orders.map((row) => [row.id, row]));
     const lineById = new Map(lines.map((row) => [row.id, row]));
-    const showDue = settings?.showBalanceOnSlip !== false;
     const stops = new Map<string, any>();
     // Two slips of one order (two godowns) are one amount to collect, said once.
     const dueSaid = new Set<string>();
@@ -216,7 +215,7 @@ export class TripsService {
       const words = (item: any, quantity: number) => (item.product ? sellingText(item.product, quantity) : `${quantity}`);
       const due = slip.salesOrderId ? num(money.get(slip.salesOrderId)?.balance) : 0;
       // Money already handed in and waiting for the office is not asked for again.
-      const says = showDue && OPEN_SLIP.includes(slip.status) && due > 0 && !dueSaid.has(slip.salesOrderId);
+      const says = withMoney && OPEN_SLIP.includes(slip.status) && due > 0 && !dueSaid.has(slip.salesOrderId);
       const waits = says ? Math.min(due, waiting.get(slip.salesOrderId) || 0) : 0;
       const collect = says ? (paise(due) - paise(waits)) / 100 : 0;
       if (says) { dueSaid.add(slip.salesOrderId); stop.collect = (paise(stop.collect) + paise(collect)) / 100; stop.waiting = (paise(stop.waiting) + paise(waits)) / 100; }
@@ -238,16 +237,16 @@ export class TripsService {
   }
 
   /** One trip with everything on it, for people with the Transport right. */
-  async trip(id: string) {
+  async trip(id: string, seesMoney = true) {
     const load = await this.find(id);
     const [masters, eway, paid, goods] = await Promise.all([
       loadMasters(this.prisma), this.ewayOf([load]), paidFor(this.prisma, 'load', [load.id]), loadSlipGoods(this.prisma, load.challans.map((slip: any) => slip.id)),
     ]);
-    const row = this.row(load, masters, eway, paid);
+    const row = this.row(load, masters, eway, paid, seesMoney);
     const vehicle = masters.vehicleOf(load);
     const doorKeys = load.challans.flatMap((slip: any) => [`door:${slip.id}`, `door:${slip.id}:account`]);
     const [stops, rate, payments, requests, received, audits] = await Promise.all([
-      this.stops(load, goods, eway, true),
+      this.stops(load, goods, eway, true, seesMoney),
       load.freightTerms === 'customer_pays' ? null : rateAboutLoad(this.prisma, load).then((about) => suggestFreight(this.prisma, about)),
       this.prisma.freightPaymentLine.findMany({ where: { forType: 'load', forId: load.id }, include: { payment: true }, orderBy: { payment: { createdAt: 'desc' } } }) as Promise<any[]>,
       this.prisma.paymentRequest.findMany({ where: { idempotencyKey: { in: doorKeys } }, select: { amount: true, status: true } }),
@@ -265,11 +264,11 @@ export class TripsService {
       papers: vehicle ? paperWarnings(vehicle).map((paper) => ({ text: paper.text, expired: paper.expired })) : [], canReorder: !load.leftAt && row.state === 'loading', canMarkBack: !problem, backProblem: problem,
       payments: payments.map((line) => ({ id: line.payment.id, paymentNumber: line.payment.paymentNumber, amount: num(line.amount), paidOn: line.payment.paidOn, status: line.payment.status, billNumber: line.payment.billNumber })),
       collected: { received: sum(received), waiting: sum(requests.filter((item) => item.status === 'waiting')), notReceived: sum(requests.filter((item) => item.status === 'not_received')) },
-      history: audits.map((event) => ({ id: event.id, at: event.createdAt, text: event.summary, who: nameOf.get(event.actorUserId) || 'System' })),
+      history: audits.filter((event) => seesMoney || !/cost|freight|payment/.test(event.action)).map((event) => ({ id: event.id, at: event.createdAt, text: event.summary, who: nameOf.get(event.actorUserId) || 'System' })),
     };
   }
 
-  /** What the driver carries: no price of goods, no freight. For whoever may dispatch or manage transport. */
+  /** What the driver carries: no price, no freight and no amount to collect. For whoever may dispatch or manage transport. */
   async sheet(id: string) {
     const load = await this.find(id);
     if (load.transportMode === 'self_pickup') throw new BadRequestException('A customer pickup has no trip sheet.');
@@ -279,7 +278,7 @@ export class TripsService {
     const row = this.row(load, masters, eway, new Map());
     return {
       id: load.id, loadNumber: load.loadNumber, vehicleNumber: row.vehicleNumber, vehicleType: row.vehicleType, driverName: load.driverName, driverPhone: load.driverPhone, transporterName: row.transporterName, notes: load.notes,
-      madeAt: load.createdAt, leftAt: load.leftAt, weightText: row.weightText, notWeighed: row.notWeighed, slipCount: row.slipCount, stops: await this.stops(load, goods, eway, false),
+      madeAt: load.createdAt, leftAt: load.leftAt, weightText: row.weightText, notWeighed: row.notWeighed, slipCount: row.slipCount, stops: await this.stops(load, goods, eway, false, false),
     };
   }
 

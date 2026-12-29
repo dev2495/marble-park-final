@@ -267,6 +267,12 @@ function hasTakeFrom(value: unknown) {
 
 @InputType()
 export class CreateSalesOrderInput {
+  @Field(() => Boolean, { nullable: true, description: 'Whether the architect of this order earns commission on it. Needed when it has an architect.' })
+  commissionApplicable?: boolean;
+
+  @Field(() => Number, { nullable: true, description: 'Commission % on the basic amount of the tiles. 5 when left out.' })
+  commissionPercent?: number;
+
   @Field(() => String)
   quoteId!: string;
 
@@ -318,6 +324,13 @@ export class CreateSalesOrderInput {
 
 @InputType()
 export class CreateDirectSalesOrderInput {
+  @Field(() => Boolean, { nullable: true, description: 'Whether the architect of this order earns commission on it. Needed when it has an architect.' })
+  commissionApplicable?: boolean;
+
+  @Field(() => Number, { nullable: true, description: 'Commission % on the basic amount of the tiles. 5 when left out.' })
+  commissionPercent?: number;
+
+  @Field({ nullable: true, description: 'The architect who brought this order.' }) architectId?: string;
   @Field(() => ID) customerId!: string;
   @Field(() => ID) ownerId!: string;
   @Field() paymentMode!: string;

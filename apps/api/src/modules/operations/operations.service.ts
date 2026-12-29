@@ -1,3 +1,4 @@
+import { refreshCommissionTx } from '../common/commission';
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { LineMoney } from '../common/money-parts';
 import { Prisma } from '@prisma/client';
@@ -1531,6 +1532,7 @@ export class OperationsService {
       // Goods back on a cash order change what is owed (returned before invoice, or credited):
       // its stored payment status follows in the same save.
       if (input.receive && returnSalesOrderId) await this.receivables.syncOrderPaymentStatusTx(tx, returnSalesOrderId);
+      if (input.receive) await refreshCommissionTx(tx, { salesOrderId: returnSalesOrderId, kind: 'returned', reason: `Goods came back on ${returnNumber}: ${reason.text}`, actorUserId });
       await tx.auditEvent.create({
         data: {
           id: ulid(),

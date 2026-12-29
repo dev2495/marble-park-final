@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { GraphQLError } from 'graphql';
 import { ConfigModule } from '@nestjs/config';
 import { GraphQLModule } from '@nestjs/graphql';
 import { ApolloDriver, ApolloDriverConfig } from '@nestjs/apollo';
@@ -26,7 +27,7 @@ import { AuditModule } from './modules/audit/audit.module';
 import { IntentsModule } from './modules/intents/intents.module';
 import { ReceivablesModule } from './modules/receivables/receivables.module';
 import { ReportingModule } from './modules/reporting/reporting.module';
-import { graphqlLimitRule, graphqlMaxTokens } from './modules/common/graphql-limits';
+import { graphqlLimitRule, graphqlMaxTokens, rootFields } from './modules/common/graphql-limits';
 import { HealthController } from './health.controller';
 
 import { SearchModule } from './modules/search/search.module';
@@ -37,8 +38,12 @@ import { BillingPartiesModule } from './modules/billing-parties/billing-parties.
 import { SupplierReturnsModule } from './modules/supplier-returns/supplier-returns.module';
 import { ReasonsModule } from './modules/reasons/reasons.module';
 import { CounterSaleModule } from './modules/counter-sale/counter-sale.module';
+import { WarehouseModule } from './modules/warehouse/warehouse.module';
+import { AccountsModule } from './modules/accounts/accounts.module';
 import { databaseErrorReply } from './modules/common/database-error';
 import { stripSecrets } from './modules/common/public-user';
+import { getSessionUser } from './modules/auth/session-context';
+import { dispatchMayRun, isDispatchUser, textWithoutMoney, withoutMoney } from './modules/auth/dispatch-view';
 
 /** A Prisma client error (unique key, foreign key, timeout ...) rather than a message meant for staff. */
 export function isDatabaseError(error: any) {
@@ -100,6 +105,14 @@ export function isDatabaseError(error: any) {
         plugins: [{
           async requestDidStart() {
             return {
+              // The Dispatch role runs only what it needs (auth/dispatch-view.ts).
+              async didResolveOperation({ document, operation, contextValue }: any) {
+                const user = await getSessionUser(prisma, contextValue).catch(() => null);
+                if (!isDispatchUser(user)) return;
+                contextValue.withoutMoney = true;
+                const refused = rootFields(document, operation).filter((field) => !dispatchMayRun(field));
+                if (refused.length) throw new GraphQLError('This action is restricted', { extensions: { code: 'FORBIDDEN', fields: refused, http: { status: 200 } } });
+              },
               async didEncounterErrors({ errors, contextValue }: any) {
                 const requestId = contextValue?.requestId;
                 if (!requestId) return;
@@ -110,6 +123,11 @@ export function isDatabaseError(error: any) {
               async willSendResponse({ response, operationName, contextValue }: any) {
                 if (response?.body?.kind !== 'single') return;
                 const removed = stripSecrets(response.body.singleResult?.data);
+                if (contextValue?.withoutMoney) {
+                  const single = response.body.singleResult;
+                  if (single?.data) single.data = withoutMoney(single.data);
+                  for (const error of single?.errors || []) error.message = textWithoutMoney(String(error.message || ''));
+                }
                 if (removed) console.error(`[graphql] removed ${removed} sign-in secret(s) from the reply to ${operationName || 'an unnamed request'} ${contextValue?.requestId || ''}`);
               },
             };
@@ -135,6 +153,8 @@ export function isDatabaseError(error: any) {
     SearchModule,
     SystemModule,
     ProcurementModule,
+    WarehouseModule,
+    AccountsModule,
     OperationsModule,
     NotificationsModule,
     AuditModule,

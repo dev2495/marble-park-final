@@ -14,6 +14,8 @@ export type GraphqlRequestContext = {
     clearCookie?: (name: string, options?: Record<string, unknown>) => void;
   };
   loaders?: AppDataLoaders;
+  /** Who is signed in, read once per request. */
+  signedIn?: { token: string; user: Promise<SessionUser | null> };
 };
 
 export type SessionUser = {
@@ -52,6 +54,14 @@ export function sessionToken(ctx: GraphqlRequestContext): string {
 export async function getSessionUser(prisma: PrismaService, ctx: GraphqlRequestContext): Promise<SessionUser | null> {
   const token = sessionToken(ctx);
   if (!token) return null;
+  if (ctx.signedIn?.token !== token) {
+    ctx.signedIn = { token, user: readSessionUser(prisma, token) };
+    ctx.signedIn.user.catch(() => {}); // each reader gets the refusal itself
+  }
+  return ctx.signedIn!.user;
+}
+
+async function readSessionUser(prisma: PrismaService, token: string): Promise<SessionUser | null> {
 
   const session = await prisma.session.findUnique({ where: { token: storedToken(token) } });
   if (!session || session.expiresAt < new Date()) {

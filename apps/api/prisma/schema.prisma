@@ -1187,6 +1187,9 @@ model SalesOrder {
   deliverComplete    Boolean          @default(false)
   /// 'order', or 'counter' for a sale paid and taken at the counter.
   channel            String           @default("order")
+  /// The architect who brought this order. Taken from the quote, or chosen on a direct order.
+  architectId        String?
+  architectName      String?
   createdAt          DateTime         @default(now())
   updatedAt          DateTime
   customer           Customer         @relation(fields: [customerId], references: [id])
@@ -1207,6 +1210,7 @@ model SalesOrder {
   @@index([status])
   @@index([ownerId, createdAt(sort: Desc)])
   @@index([paymentStatus])
+  @@index([architectId])
 }
 
 model QuoteLine {
@@ -2894,4 +2898,115 @@ model SupplierReturnLine {
   @@index([supplierReturnId])
   @@index([productId])
   @@index([lotId])
+}
+
+/// Daily stock bookings: one row each time stock already in the godown is held for an order line, or that
+/// hold changes. A row says the line's whole held quantity then, so the newest row of a line is the one to act on.
+model StockBooking {
+  id               String    @id
+  /// booked, changed or released
+  change           String
+  /// pending, acknowledged, superseded (a newer row says it) or closed (the goods left before anyone ticked it)
+  status           String    @default("pending")
+  salesOrderId     String
+  salesOrderLineId String
+  productId        String
+  orderNumber      String
+  customerName     String
+  salespersonId    String?
+  salespersonName  String
+  itemName         String
+  itemDetail       String    @default("")
+  batchText        String    @default("")
+  /// Base units (pieces for a boxed tile, hundredths of a sq ft for stone), with the staff wording beside.
+  quantity         Int
+  quantityText     String
+  oldQuantity      Int?
+  oldQuantityText  String?
+  reason           String    @default("")
+  createdBy        String
+  createdAt        DateTime  @default(now())
+  /// When the oldest change nobody has acknowledged was made. Red once that is an earlier day.
+  pendingSince     DateTime
+  acknowledgedBy   String?
+  acknowledgedName String?
+  acknowledgedAt   DateTime?
+
+  @@index([status, pendingSince])
+  @@index([salesOrderLineId, status])
+  @@index([createdAt(sort: Desc)])
+  @@index([salespersonId, status])
+}
+
+/// Architect commission on one order. Amounts are before GST: tiles only, less what came back.
+model ArchitectCommission {
+  id               String                          @id
+  salesOrderId     String                          @unique
+  architectId      String
+  architectName    String
+  applicable       Boolean
+  percent          Decimal                         @default(0) @db.Decimal(6, 3)
+  eligibleAmount   Decimal                         @default(0) @db.Decimal(18, 2)
+  excludedAmount   Decimal                         @default(0) @db.Decimal(18, 2)
+  commissionAmount Decimal                         @default(0) @db.Decimal(18, 2)
+  paidAmount       Decimal                         @default(0) @db.Decimal(18, 2)
+  createdBy        String
+  createdAt        DateTime                        @default(now())
+  updatedAt        DateTime
+  adjustments      ArchitectCommissionAdjustment[]
+  paymentLines     ArchitectCommissionPaymentLine[]
+
+  @@index([architectId])
+  @@index([createdAt(sort: Desc)])
+}
+
+model ArchitectCommissionAdjustment {
+  id           String              @id
+  commissionId String
+  commission   ArchitectCommission @relation(fields: [commissionId], references: [id], onDelete: Cascade)
+  /// set, edited, order_changed, returned or cancelled
+  kind         String
+  reason       String
+  before       Json                @default("{}")
+  after        Json                @default("{}")
+  userId       String
+  userName     String
+  createdAt    DateTime            @default(now())
+
+  @@index([commissionId, createdAt])
+}
+
+model ArchitectCommissionPayment {
+  id             String                           @id
+  paymentNumber  String                           @unique
+  idempotencyKey String?                          @unique
+  architectId    String
+  architectName  String
+  amount         Decimal                          @db.Decimal(18, 2)
+  paidOn         DateTime
+  mode           String
+  reference      String                           @default("")
+  note           String                           @default("")
+  /// posted or cancelled
+  status         String                           @default("posted")
+  cancelReason   String?
+  cancelledBy    String?
+  cancelledAt    DateTime?
+  createdBy      String
+  createdAt      DateTime                         @default(now())
+  lines          ArchitectCommissionPaymentLine[]
+
+  @@index([architectId, paidOn(sort: Desc)])
+}
+
+model ArchitectCommissionPaymentLine {
+  id           String                     @id
+  paymentId    String
+  payment      ArchitectCommissionPayment @relation(fields: [paymentId], references: [id], onDelete: Cascade)
+  commissionId String
+  commission   ArchitectCommission        @relation(fields: [commissionId], references: [id])
+  amount       Decimal                    @db.Decimal(18, 2)
+
+  @@index([paymentId])
+  @@index([commissionId])
 }

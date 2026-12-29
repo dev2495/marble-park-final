@@ -79,7 +79,7 @@ export class DispatchDeskService {
       this.openOrders(args),
       this.slipIds(args),
       this.choices(),
-      this.prisma.appSetting.findFirst({ orderBy: { updatedAt: 'desc' }, select: { mixedShadeOwnerOnly: true, showBalanceOnSlip: true } } as any) as Promise<any>,
+      this.prisma.appSetting.findFirst({ orderBy: { updatedAt: 'desc' }, select: { mixedShadeOwnerOnly: true } } as any) as Promise<any>,
     ]);
     let money = new Map<string, any>();
     if (args.moneyDue) {
@@ -124,13 +124,19 @@ export class DispatchDeskService {
     }
     return {
       stage: args.stage, counts, ...paged, pageSize: args.pageSize, rows, choices,
-      rules: { mixedShadeOwnerOnly: Boolean(settings?.mixedShadeOwnerOnly), showBalanceOnSlip: settings?.showBalanceOnSlip !== false },
+      rules: { mixedShadeOwnerOnly: Boolean(settings?.mixedShadeOwnerOnly) },
       checkedAt: new Date().toISOString(),
     };
   }
 
   /** Every row of a stage that matches the filters, as plain columns for a file. */
-  async list(input: DeskArgs = {}) {
+  async list(input: DeskArgs = {}, withMoney = true) {
+    const file = await this.fullList(input);
+    // Money is the last column of every stage.
+    return withMoney ? file : { columns: file.columns.slice(0, -1), rows: file.rows.map((row) => row.slice(0, -1)) };
+  }
+
+  private async fullList(input: DeskArgs): Promise<{ columns: string[]; rows: any[][] }> {
     const args = this.readArgs(input);
     if (args.stage === 'waiting' || args.stage === 'ready') {
       const open = await this.openOrders(args);

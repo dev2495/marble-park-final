@@ -1,3 +1,4 @@
+import { isDispatchUser } from '../auth/dispatch-view';
 import { ArgsType, Args, Context, Field, ID, InputType, Mutation, Query, Resolver } from '@nestjs/graphql';
 import { Type } from 'class-transformer';
 import { ArrayMaxSize, ValidateNested } from 'class-validator';
@@ -121,14 +122,14 @@ export class TransportResolver {
 
   @Query(() => GraphQLJSON, { description: 'Trips, first the ones that need someone.' })
   async transportTrips(@Args() args: TransportTripsArgs, @Context() ctx: GraphqlRequestContext) {
-    await requirePermission(this.prisma, ctx, 'transport.manage');
-    return this.trips.list(args);
+    const user = await requirePermission(this.prisma, ctx, 'transport.manage');
+    return this.trips.list(args, !isDispatchUser(user));
   }
 
   @Query(() => GraphQLJSON)
   async transportTrip(@Args('id', { type: () => ID, description: 'The trip, by id or load number.' }) id: string, @Context() ctx: GraphqlRequestContext) {
-    await requirePermission(this.prisma, ctx, 'transport.manage');
-    return this.trips.trip(id);
+    const user = await requirePermission(this.prisma, ctx, 'transport.manage');
+    return this.trips.trip(id, !isDispatchUser(user));
   }
 
   @Query(() => GraphQLJSON, { description: "The driver's page: stops and goods, no prices and no freight." })
