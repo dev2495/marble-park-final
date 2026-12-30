@@ -191,7 +191,7 @@ async function waitForPrintAssets() {
 // Fit real master values before printing rather than clipping text at fixed row edges.
 function fitStickerText() {
   let invalid = '';
-  const fit = (node: HTMLElement, width: number, height: number, minimum: number) => {
+  const fit = (node: HTMLElement, width: number, height: number, minimum: number, boxHeightOnly = false) => {
     const initial = Number(node.dataset.preferredSize || parseFloat(getComputedStyle(node).fontSize));
     node.dataset.preferredSize = String(initial);
     let size = initial;
@@ -203,7 +203,7 @@ function fitStickerText() {
       // geometry is fractional. Compare against the element's own visible box
       // so Safari cannot reject an otherwise fitting label at a rounding edge.
       return box.width > width + 1 || node.scrollWidth > node.clientWidth + 1
-        || box.height > maxHeight + 1 || node.scrollHeight > node.clientHeight + 1;
+        || box.height > maxHeight + 1 || (!boxHeightOnly && node.scrollHeight > node.clientHeight + 1);
     };
     while (exceeds() && size > minimum) { size = Math.max(minimum, size - .5); node.style.fontSize = `${size}px`; }
     return !exceeds();
@@ -242,8 +242,10 @@ function fitStickerText() {
     const amount = rate?.querySelector<HTMLElement>('strong');
     if (rate && amount) {
       const style = getComputedStyle(rate);
+      // Windows prints weight 900 Arial as Arial Black, whose built-in line space is taller than the digits.
+      // The rate is one unclipped line, so that empty space must not shrink it: only its width and row height count.
       const otherWidth = Array.from(rate.children).filter((node) => node !== amount).reduce((sum, node) => sum + node.getBoundingClientRect().width, 0);
-      if (!fit(amount, rate.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) - otherWidth - 2 * parseFloat(style.columnGap), rate.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom), compact ? 8 : 9.34)) {
+      if (!fit(amount, rate.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) - otherWidth - 2 * parseFloat(style.columnGap), rate.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom), compact ? 8 : 9.34, true)) {
         invalid ||= `${labelCode}: rate does not fit on this sticker. Use the checked PDF layout or correct its master rate.`;
       }
     }

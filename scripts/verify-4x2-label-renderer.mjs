@@ -35,5 +35,6 @@ assert(source.includes('.mp-v4-identity.has-tile-size') && source.includes('800 
 assert(source.includes('grid-template-columns: minmax(0, 1fr); grid-template-rows: 6mm'), 'The copy grid must not expand to its content minimum width');
 assert(source.includes('.mp-v4-label-page:not(:last-child)') && source.includes('main { min-height: 0 !important;'), 'V4 needs explicit page breaks without screen-height spill');
 assert(currentMigration.includes('101.6, 50.8, 101.6, 50.8') && currentMigration.includes('"orientation":"landscape"'), 'V4 defaults to one landscape 4x2 sticker');
+assert(source.includes('compact ? 8 : 9.34, true)') && source.includes('!boxHeightOnly && node.scrollHeight'), 'The rate must not shrink because a font (Arial Black on Windows) has tall built-in line space');
 for (const forbidden of ['lotNumber', 'sourceDocument', 'brandName', 'productName', 'MRP', 'GST', 'TAX']) assert(!v4Source.includes(forbidden), `V4 must not print ${forbidden}`);
 console.log(JSON.stringify({ ok: true, version: 4, defaultSizeMm: { width: 101.6, height: 50.8 }, portraitSupported: true, printedFields: ['qr', 'labelCode', 'brandCode', 'productOrTileDesign', 'tileSizeOnlyForTiles', 'finish', 'rate', 'rateUom'], removed: ['brandName', 'lot', 'grn', 'taxText'] }));
