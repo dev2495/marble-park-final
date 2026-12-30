@@ -205,13 +205,13 @@ describe('transport: review findings', () => {
     expect((await rows('areas')).find((row: any) => row.name === city)).toMatchObject({ cost: 1500, perKg: 2 });
   });
 
-  it('money already waiting for the office is not asked for again on the trip sheet, and is said', async () => {
+  it('money already waiting for the office is not asked for again on the desk; the trip sheet has no money', async () => {
     const a = await t.ready(1); const b = await t.ready(1); // 1,180 each
     const load = await t.load({ orders: [a.entry, b.entry] });
     const seller = await h.as('sales_manager');
     for (const [row, amount] of [[a, 500], [b, 1180]] as const) await seller.gql(`mutation($input: OrderPaymentInput!) { recordOrderPayment(input: $input) }`, { input: { salesOrderId: row.order.id, amount, paymentMode: 'cash', idempotencyKey: `HT-W-${stamp()}` } });
     const sheet = ok(await admin.gqlRaw(`query($id: ID!) { tripSheet(id: $id) }`, { id: load.id }), 'tripSheet');
-    expect(sheet.stops.map((stop: any) => [stop.collect, stop.waiting])).toEqual([[680, 500], [0, 1180]]);
+    expect(sheet.stops.map((stop: any) => [stop.collect, stop.waiting])).toEqual([[0, 0], [0, 0]]); // the driver's paper has no money
     const desk = ok(await admin.gqlRaw(`query($search: String) { dispatchDesk(stage: "road", search: $search) }`, { search: load.loadNumber }), 'dispatchDesk').rows[0].slips;
     expect(desk.map((slip: any) => [slip.due, slip.collect])).toEqual([[1180, 680], [1180, 0]]);
   });

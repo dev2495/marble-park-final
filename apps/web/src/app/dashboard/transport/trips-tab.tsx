@@ -13,6 +13,7 @@ import { Select } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { NoAccessState, isAccessRefused } from "@/components/no-access-state";
 import { QueryErrorBanner } from "@/components/query-state";
+import { useIsDispatch } from "@/hooks/use-view-role";
 import { useBusyAction } from "@/hooks/use-busy-action";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { exactRupees } from "@/lib/payment-reminder";
@@ -30,6 +31,7 @@ const REFRESH_MS = 60_000;
 export function TripsTab({ params, go }: Props) {
   const value = (key: string) => params.get(key) || "";
   const view = value("view") || "action";
+  const dispatch = useIsDispatch();
   const [text, setText] = useState(value("search"));
   const typed = useDebouncedValue(text.trim(), 300);
   useEffect(() => { if (typed !== value("search")) go({ search: typed, page: "" }); }, [typed]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -54,7 +56,7 @@ export function TripsTab({ params, go }: Props) {
       <option value="">{every}</option>{options.map((row) => <option key={row.id} value={row.id}>{row.name}</option>)}
     </Select>
   );
-  const flags = FLAGS.filter(([key]) => list?.flagCounts?.[key] || value("flag") === key);
+  const flags = FLAGS.filter(([key]) => !(dispatch && key === "no_freight")).filter(([key]) => list?.flagCounts?.[key] || value("flag") === key);
   return (
     <div className="stack-4">
       <Choices label="Which trips" value={view} options={VIEWS.map(([key, name]) => ({ key: key as string, text: name, count: list?.counts?.[key] }))} onChange={(key) => go({ view: key === "action" ? "" : key, flag: "", page: "" })} />
@@ -81,7 +83,7 @@ export function TripsTab({ params, go }: Props) {
         : !list.rows.length ? (
           <div className={PANEL}><EmptyState icon={view === "action" ? CheckCircle2 : Truck}
             title={filtered || value("flag") ? "No trip matches" : view === "action" ? "Nothing needs action" : view === "loading" ? "Nothing is loading" : view === "road" ? "No vehicle is out" : "No trips yet"}
-            description={filtered ? "Clear the search or a filter to see more." : view === "action" ? "Every vehicle is back, and every slip and freight is in order." : "Trips start on the dispatch desk, when a load is made."}
+            description={filtered ? "Clear the search or a filter to see more." : view === "action" ? "Every vehicle is back, and every slip is in order." : "Trips start on the dispatch desk, when a load is made."}
             action={filtered || value("flag") ? <Button variant="outline" className="h-11" onClick={clear}>Clear search and filters</Button> : <Button asChild variant="outline" className="h-11"><Link href="/dashboard/dispatch">Open the dispatch desk</Link></Button>} /></div>
         ) : (
           <>
@@ -95,7 +97,8 @@ export function TripsTab({ params, go }: Props) {
 
 function TripCard({ trip, busy, onBack }: { trip: any; busy: boolean; onBack: () => void }) {
   // "On the road" and "all slips closed" are said beside the vehicle already.
-  const flags = trip.flags.filter((flag: any) => flag.key !== "road" && flag.key !== "to_close");
+  const dispatch = useIsDispatch();
+  const flags = trip.flags.filter((flag: any) => !(dispatch && flag.key === "no_freight") && flag.key !== "road" && flag.key !== "to_close");
   const when = trip.returnedAt ? `back ${dayText(trip.returnedAt, true)}` : trip.leftAt ? `left ${dayText(trip.leftAt, true)}` : `made ${dayText(trip.madeAt, true)}`;
   return (
     <li className={PANEL}>
@@ -108,7 +111,7 @@ function TripCard({ trip, busy, onBack }: { trip: any; busy: boolean; onBack: ()
         </div>
         <dl className="grid shrink-0 grid-cols-2 gap-x-6 text-sm sm:text-right">
           <div><dt className="text-[13px] text-[var(--ink-3)]">Weight</dt><dd className="font-semibold tabular-nums text-[var(--ink)]">{trip.weightText || "Not known"}</dd></div>
-          <div><dt className="text-[13px] text-[var(--ink-3)]">Cost</dt><dd className="font-semibold tabular-nums text-[var(--ink)]">{trip.freightTerms === "customer_pays" ? "Customer pays" : trip.cost ? exactRupees(trip.cost) : "None"}</dd></div>
+          {dispatch ? null : <div><dt className="text-[13px] text-[var(--ink-3)]">Cost</dt><dd className="font-semibold tabular-nums text-[var(--ink)]">{trip.freightTerms === "customer_pays" ? "Customer pays" : trip.cost ? exactRupees(trip.cost) : "None"}</dd></div>}
         </dl>
       </div>
       <div className="flex flex-wrap gap-2 border-t border-[var(--line)] px-4 py-2.5">

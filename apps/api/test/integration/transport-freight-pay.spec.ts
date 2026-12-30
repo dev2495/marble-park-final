@@ -111,7 +111,7 @@ describe('transport: freight to pay', () => {
     expect(await count()).toEqual(before);
     expect(await h.prisma.salesOrder.findUnique({ where: { id: a.order.id } })).toEqual(order);
     const dispatch = await h.as('dispatch_ops');
-    expect((await dispatch.gqlRaw(`{ freightDues }`)).errors).toBeUndefined();
+    expect((await dispatch.gqlRaw(`{ freightDues }`)).errors?.length).toBe(1);
     expect((await t.as(dispatch).payRaw([line(a.load, 1)])).errors?.length).toBe(1);
     expect((await t.as(dispatch).cancelPayment(payment.id)).errors?.length).toBe(1);
     await withRight(h, office, 'transport.pay', false, async () => { expect((await t.as(office).payRaw([line(a.load, 1)])).errors?.length).toBe(1); });

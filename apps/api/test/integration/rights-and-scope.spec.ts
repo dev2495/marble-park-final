@@ -219,7 +219,8 @@ describe('each person is offered only what they can do', () => {
     const order = await w.directOrder({ qty: 2, paymentMode: 'credit' });
     const detail = async (s: Session) => (await s.gql(`query($id: ID!) { salesOrderDetail(id: $id) }`, { id: order.id })).salesOrderDetail;
     expect((await detail(me)).nextStep).toMatchObject({ action: 'pick', label: 'With the dispatch team', href: null });
-    expect((await detail(await h.as('dispatch_ops'))).nextStep.href).toContain('/dashboard/dispatch');
+    expect((await detail(admin)).nextStep.href).toContain('/dashboard/dispatch');
+    expect((await (await h.as('dispatch_ops')).gqlRaw(`query($id: ID!) { salesOrderDetail(id: $id) }`, { id: order.id })).errors?.length).toBe(1);
     const { challan } = await w.ship(order.id);
     expect((await detail(me)).nextStep).toMatchObject({ action: 'deliver', label: 'Out for delivery', href: null });
     await w.deliver(challan.id);

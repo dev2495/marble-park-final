@@ -17,6 +17,8 @@ import { useBusyAction } from '@/hooks/use-busy-action';
 import { describeApolloError } from '@/lib/apollo-errors';
 import { tabKeys } from '@/lib/tab-keys';
 import { useDocumentTitle } from '@/hooks/use-document-title';
+import { CommissionPanel } from '@/components/accounts/order-commission';
+import { Block } from '../_components/tab-parts';
 import { CANCEL_ROLES, CancelOrderDialog } from '../_components/cancel-order-dialog';
 import { DispatchTab } from '../_components/dispatch-tab';
 import { HistoryTab } from '../_components/history-tab';
@@ -148,6 +150,7 @@ export default function OrderPage() {
                 {customer.city ? <span>{customer.city}</span> : null}
                 {detail.quote ? <Link href={`/dashboard/quotes/${detail.quote.id}`} className="font-bold text-[var(--brand-700)] hover:underline">Quote {detail.quote.quoteNumber || detail.quote.id}</Link> : <span className="font-bold text-[var(--brand-700)]">Direct sales order</span>}
                 {detail.owner?.name ? <span>Sales: {detail.owner.name}</span> : null}
+                {order.architectName ? <span>Architect: {order.architectName}</span> : null}
               </p>
             </div>
           </div>
@@ -240,7 +243,7 @@ export default function OrderPage() {
         <div role="tabpanel" id={`order-panel-${tab}`} aria-labelledby={`order-tab-${tab}`}>
           {tab === 'dispatch' ? <DispatchTab detail={detail} /> : null}
           {tab === 'supply' ? <SupplyTab detail={detail} /> : null}
-          {tab === 'money' ? <MoneyTab detail={detail} onChanged={reload} /> : null}
+          {tab === 'money' ? <div className="stack-5"><MoneyTab detail={detail} onChanged={reload} />{(me?.effectivePermissions || []).includes('commission.manage') && order.status !== 'cancelled' ? <Block title="Architect commission" hint="Only management and people with the commission right see this."><div className="rounded-xl border border-[var(--line)] bg-[var(--surface)] p-4"><CommissionPanel salesOrderId={order.id} /></div></Block> : null}</div> : null}
           {tab === 'history' ? <HistoryTab detail={detail} /> : null}
         </div>
       </section>

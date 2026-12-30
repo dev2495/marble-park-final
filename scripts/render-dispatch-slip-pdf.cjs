@@ -47,25 +47,19 @@ function cameBackText(line) {
   return [Number(line.cameBackGood) ? `${text(line.cameBackGood)} came back` : '', Number(line.cameBackDamaged) ? `${text(line.cameBackDamaged)} broken` : ''].filter(Boolean).join(', ');
 }
 const STATUS = { pending: 'Loading', dispatched: 'On the road', delivered: 'Delivered', failed_delivery: 'Delivery failed', cancelled: 'Cancelled' };
-const rupees = (value) => `Rs ${Number(value || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
-// Long codes have no spaces; a hair-space break point after each separator
-// (and inside very long runs) lets them wrap inside their column.
-const CODE_GAP = '\u200A';
-function breakable(value) {
-  return String(value || '')
-    .replace(/([-\/_.,])(?=\S)/g, `$1${CODE_GAP}`)
-    .replace(/([^\s\u200A]{10})(?=[^\s\u200A])/g, `$1${CODE_GAP}`);
-}
-// Pass as hyphenationCallback: the hair spaces become plain break points, so a
-// code wraps without the extra hyphen the PDF would otherwise add.
-function codeBreaks(word) {
-  return word.split(/(\u200A)/).filter(Boolean);
+/** "Cementa Olive · 1200 x 600 mm (3 PC) · PRO MATT" already says its finish and size: say each thing once. */
+function itemText(line) {
+  const same = (value) => String(value || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+  const said = new Set();
+  const parts = String(line.name || '').split(' · ').map((part) => part.trim()).filter((part) => part && !said.has(same(part)) && said.add(same(part)));
+  const extra = [line.brand, line.finish].map((part) => String(part || '').trim()).filter((part) => part && !said.has(same(part)) && said.add(same(part)));
+  return { title: parts[0] || 'Item', about: [...parts.slice(1), ...extra].join(' · ') };
 }
 
 const s = StyleSheet.create({
-  page: { padding: 34, fontFamily: 'Helvetica', color: '#202020', backgroundColor: '#ffffff' },
-  rule: { height: 4, backgroundColor: '#9f2924', marginBottom: 18 },
+  page: { paddingHorizontal: 34, paddingTop: 26, paddingBottom: 44, fontFamily: 'Helvetica', color: '#202020', backgroundColor: '#ffffff' },
+  rule: { height: 4, backgroundColor: '#9f2924', marginBottom: 12 },
   header: { flexDirection: 'row', justifyContent: 'space-between' },
   identity: { flexDirection: 'row', gap: 12, maxWidth: 350 },
   logo: { width: 50, height: 50, objectFit: 'contain' },
@@ -73,15 +67,15 @@ const s = StyleSheet.create({
   company: { fontSize: 20, fontWeight: 900 }, small: { marginTop: 3, fontSize: 8, lineHeight: 1.35, color: '#626262' },
   title: { fontSize: 23, fontWeight: 900, textAlign: 'right' }, reference: { marginTop: 4, color: '#9f2924', fontSize: 10, fontWeight: 900, textAlign: 'right' },
   status: { marginTop: 8, paddingHorizontal: 8, paddingVertical: 4, backgroundColor: '#f7eee9', color: '#8a2622', fontSize: 7, fontWeight: 900, textTransform: 'uppercase', textAlign: 'center' },
-  panels: { flexDirection: 'row', gap: 12, marginTop: 22 }, panel: { flex: 1, minHeight: 88, borderWidth: 1, borderColor: '#dedede', padding: 12 },
+  panels: { flexDirection: 'row', gap: 12, marginTop: 12 }, panel: { flex: 1, minHeight: 58, borderWidth: 1, borderColor: '#dedede', paddingHorizontal: 12, paddingVertical: 9 },
   label: { fontSize: 7, fontWeight: 900, letterSpacing: 1.2, textTransform: 'uppercase', color: '#9f2924' }, value: { marginTop: 5, fontSize: 11, fontWeight: 900 },
-  metaGrid: { marginTop: 14, flexDirection: 'row', flexWrap: 'wrap', borderWidth: 1, borderColor: '#dedede' }, metaCell: { width: '50%', minHeight: 45, padding: 10, borderBottomWidth: 1, borderRightWidth: 1, borderColor: '#eeeeee' },
-  table: { marginTop: 18, borderWidth: 1, borderColor: '#dedede' }, tr: { flexDirection: 'row', minHeight: 34, paddingHorizontal: 8, paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: '#eeeeee' }, th: { backgroundColor: '#202020', color: '#ffffff' },
-  c1: { width: '8%', fontSize: 7 }, c2: { width: '20%', fontSize: 7, paddingRight: 8 }, c3: { width: '46%', fontSize: 7, paddingRight: 8 }, c4: { width: '12%', fontSize: 7, textAlign: 'right' }, c5: { width: '14%', fontSize: 7, textAlign: 'right' },
-  qtyMain: { fontSize: 8, fontWeight: 900, textAlign: 'right' }, qtySub: { marginTop: 2, fontSize: 6, color: '#777777', textAlign: 'right' }, totalRow: { backgroundColor: '#f6f6f6' }, totalText: { fontSize: 8, fontWeight: 900 },
-  remarks: { marginTop: 16, minHeight: 52, borderWidth: 1, borderColor: '#dedede', padding: 11 },
-  due: { marginTop: 14, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', borderWidth: 1, borderColor: '#202020', paddingHorizontal: 12, paddingVertical: 9 }, dueText: { fontSize: 10, fontWeight: 900 },
-  signatures: { marginTop: 48, flexDirection: 'row', justifyContent: 'space-between' }, sign: { width: '30%', borderTopWidth: 1, borderTopColor: '#777777', paddingTop: 7, fontSize: 8, color: '#666666' },
+  metaGrid: { marginTop: 10, flexDirection: 'row', flexWrap: 'wrap', borderWidth: 1, borderColor: '#dedede' }, metaCell: { width: '50%', minHeight: 34, paddingHorizontal: 12, paddingVertical: 7, borderBottomWidth: 1, borderRightWidth: 1, borderColor: '#eeeeee' },
+  table: { marginTop: 12, borderWidth: 1, borderColor: '#dedede' }, tr: { flexDirection: 'row', minHeight: 26, paddingHorizontal: 10, paddingVertical: 7, borderBottomWidth: 1, borderBottomColor: '#eeeeee' }, th: { backgroundColor: '#202020', color: '#ffffff' },
+  c1: { width: '6%', fontSize: 11 }, c3: { width: '68%', paddingRight: 10 }, c4: { width: '26%', textAlign: 'right' }, head: { fontSize: 9, fontWeight: 900 },
+  itemName: { fontSize: 13, fontWeight: 900 }, itemAbout: { marginTop: 3, fontSize: 10.5, color: '#333333' }, itemNote: { marginTop: 3, fontSize: 10.5 },
+  qtyMain: { fontSize: 14, fontWeight: 900, textAlign: 'right' }, qtySub: { marginTop: 3, fontSize: 9, color: '#555555', textAlign: 'right' }, totalRow: { backgroundColor: '#f6f6f6' }, totalText: { fontSize: 12, fontWeight: 900 },
+  remarks: { marginTop: 12, minHeight: 40, borderWidth: 1, borderColor: '#dedede', paddingHorizontal: 12, paddingVertical: 9 },
+  signatures: { marginTop: 40, flexDirection: 'row', justifyContent: 'space-between' }, sign: { width: '30%', borderTopWidth: 1, borderTopColor: '#777777', paddingTop: 7, fontSize: 8, color: '#666666' },
   footer: { position: 'absolute', left: 34, right: 34, bottom: 20, borderTopWidth: 1, borderTopColor: '#dedede', paddingTop: 7, flexDirection: 'row', justifyContent: 'space-between', fontSize: 7, color: '#777777' },
 });
 // Challans made before the transport form carry stand-in values; print them as not entered.
@@ -139,10 +133,18 @@ function slipPage(challan, settings, requestUrl) {
     e(View, { style: s.panels }, e(View, { style: s.panel }, e(Text, { style: s.label }, 'Dispatch to'), e(Text, { style: s.value }, party.contact.name || 'Customer'), e(Text, { style: s.small }, challan.siteAddress || challan.customer?.siteAddress || ''), e(Text, { style: s.small }, challan.customer?.mobile || challan.customer?.phone || ''), party.isOtherName ? e(Text, { style: [s.small, { marginTop: 5 }] }, `Billed to: ${party.billTo.name}`) : null), e(View, { style: s.panel }, e(Text, { style: s.label }, 'References'), e(Text, { style: s.value }, challan.salesOrder?.orderNumber || challan.quote?.quoteNumber || '-'), e(Text, { style: s.small }, `Prepared: ${date(challan.createdAt)}`), challan.dispatchedAt ? e(Text, { style: s.small }, `Dispatched: ${date(challan.dispatchedAt)}`) : null)),
     e(View, { style: s.metaGrid }, e(View, { style: s.metaCell }, e(Text, { style: s.label }, 'Transporter'), e(Text, { style: s.value }, transportValue(challan, 'transporterName'))), e(View, { style: s.metaCell }, e(Text, { style: s.label }, 'Vehicle'), e(Text, { style: s.value }, transportValue(challan, 'vehicleNumber'))), e(View, { style: s.metaCell }, e(Text, { style: s.label }, challan.transportMode === 'self_pickup' ? 'Collected by' : 'Driver'), e(Text, { style: s.value }, transportValue(challan, 'driverName'))), e(View, { style: s.metaCell }, e(Text, { style: s.label }, 'Contact'), e(Text, { style: s.value }, transportValue(challan, 'contactPhone'))),
       ...(challan.lrNumber || challan.ewayBillNumber ? [['LR number', challan.lrNumber || '-'], ['E-way bill', challan.ewayBillNumber ? `${challan.ewayBillNumber}${challan.ewayValidTill ? `, valid till ${new Date(challan.ewayValidTill).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' })}` : ''}` : '-']] : []).map(([label, value]) => e(View, { key: label, style: s.metaCell }, e(Text, { style: s.label }, label), e(Text, { style: s.value }, value)))),
-    e(View, { style: s.table }, e(View, { style: [s.tr, s.th] }, e(Text, { style: s.c1 }, '#'), e(Text, { style: s.c2 }, 'SKU / CODE'), e(Text, { style: s.c3 }, 'ITEM'), e(Text, { style: s.c4 }, 'QTY'), e(Text, { style: s.c5 }, 'UNIT')), ...lines.map((line, index) => { const qty = quantities[index]; return e(View, { key: line.pickLineId || index, style: s.tr, wrap: false }, e(Text, { style: s.c1 }, String(index + 1)), e(Text, { style: s.c2, hyphenationCallback: codeBreaks }, breakable(line.sku || '')), e(View, { style: s.c3 }, e(Text, null, [line.name, line.brand, line.finish].filter(Boolean).join(' · ')), line.shadeText ? e(Text, { style: { marginTop: 2, fontWeight: 900 } }, line.shadeText) : null, ...(Array.isArray(line.cutLines) ? line.cutLines : []).map((text) => e(Text, { key: text, style: { marginTop: 2 } }, `Cut ${text}`)), cameBackText(line) ? e(Text, { style: { marginTop: 2 } }, cameBackText(line)) : null), e(View, { style: s.c4 }, e(Text, { style: s.qtyMain }, qtyText(qty)), qty.isBoxed ? e(Text, { style: s.qtySub }, `${qty.piecesLabel} · ${qty.piecesPerBox} pc/box`) : null), e(Text, { style: s.c5 }, qty.isArea ? 'Sq ft' : qty.isBoxed ? qty.unitLabel : (line.unit || 'PC'))); }),
-      lines.length ? e(View, { style: [s.tr, s.totalRow], wrap: false }, e(Text, { style: s.c1 }, ''), e(Text, { style: s.c2 }, ''), e(Text, { style: [s.c3, s.totalText] }, `Total (${lines.length} item${lines.length === 1 ? '' : 's'})`), e(Text, { style: [s.c4, s.totalText, { width: '26%' }] }, totalsText(quantities))) : null),
-    Number(challan.stillToPay) > 0 ? e(View, { style: s.due, wrap: false }, e(Text, { style: s.dueText }, `Still to pay on ${challan.salesOrder?.orderNumber || 'this order'}`), e(Text, { style: s.dueText }, rupees(challan.stillToPay))) : null,
-    e(View, { style: s.remarks }, e(Text, { style: s.label }, 'Remarks'), e(Text, { style: s.small }, challan.remarks || 'Goods dispatched in the quantities listed above.')), e(View, { style: s.signatures, wrap: false }, e(Text, { style: s.sign }, 'Godown signature'), pickup ? null : e(Text, { style: s.sign }, 'Driver signature'), e(Text, { style: s.sign }, 'Customer signature')), e(View, { style: s.footer }, e(Text, null, settings.supportPhone || settings.supportEmail || ''), e(Text, { render: ({ subPageNumber, subPageTotalPages }) => `${challan.challanNumber}   ${subPageNumber}/${subPageTotalPages}` })),
+    e(View, { style: s.table }, e(View, { style: [s.tr, s.th], fixed: true }, e(Text, { style: [s.c1, s.head] }, '#'), e(Text, { style: [s.c3, s.head] }, 'ITEM'), e(Text, { style: [s.c4, s.head] }, 'QUANTITY')),
+      ...lines.map((line, index) => {
+        const qty = quantities[index]; const item = itemText(line);
+        const notes = [...(Array.isArray(line.cutLines) ? line.cutLines : []).map((text) => `Cut ${text}`), cameBackText(line)].filter(Boolean);
+        const unit = qty.isArea ? 'Sq ft' : qty.isBoxed ? qty.unitLabel : (line.unit || 'PC');
+        return e(View, { key: line.pickLineId || index, style: s.tr, wrap: false },
+          e(Text, { style: s.c1 }, String(index + 1)),
+          e(View, { style: s.c3 }, e(Text, { style: s.itemName }, item.title), item.about || line.shadeText ? e(Text, { style: s.itemAbout }, item.about, line.shadeText ? e(Text, { style: { fontWeight: 900, color: '#202020' } }, `${item.about ? '  ·  ' : ''}${line.shadeText}`) : null) : null, ...notes.map((text) => e(Text, { key: text, style: s.itemNote }, text))),
+          e(View, { style: s.c4 }, e(Text, { style: s.qtyMain }, `${qtyText(qty)} ${/^box$/i.test(unit) ? 'Box' : unit}`), qty.isBoxed ? e(Text, { style: s.qtySub }, `${qty.piecesLabel} · ${qty.piecesPerBox} pc/box`) : null));
+      }),
+      lines.length ? e(View, { style: [s.tr, s.totalRow], wrap: false }, e(Text, { style: s.c1 }, ''), e(Text, { style: [s.c3, s.totalText] }, `Total (${lines.length} item${lines.length === 1 ? '' : 's'})`), e(Text, { style: [s.c4, s.totalText] }, totalsText(quantities))) : null),
+    challan.remarks ? e(View, { style: s.remarks, wrap: false }, e(Text, { style: s.label }, 'Remarks'), e(Text, { style: s.itemNote }, challan.remarks)) : null, e(View, { style: s.signatures, wrap: false }, e(Text, { style: s.sign }, 'Godown signature'), pickup ? null : e(Text, { style: s.sign }, 'Driver signature'), e(Text, { style: s.sign }, 'Customer signature')), e(View, { style: s.footer, fixed: true }, e(Text, null, settings.supportPhone || settings.supportEmail || ''), e(Text, { render: ({ subPageNumber, subPageTotalPages }) => `${challan.challanNumber}   ${subPageNumber}/${subPageTotalPages}` })),
   );
 }
 async function main() {

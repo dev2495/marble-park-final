@@ -74,3 +74,23 @@ export function graphqlLimitRule(context: ValidationContext) {
     },
   };
 }
+
+/** Names of the queries and mutations a request runs, fragments included. */
+export function rootFields(document: { definitions: readonly any[] }, operation: { selectionSet: SelectionSetNode }): string[] {
+  const fragments = new Map<string, FragmentDefinitionNode>(document.definitions.filter((def) => def.kind === Kind.FRAGMENT_DEFINITION).map((def) => [def.name.value, def]));
+  const names = new Set<string>();
+  const seen = new Set<string>();
+  const read = (set: SelectionSetNode) => {
+    for (const selection of set.selections) {
+      if (selection.kind === Kind.FIELD) names.add(selection.name.value);
+      else if (selection.kind === Kind.INLINE_FRAGMENT) read(selection.selectionSet);
+      else if (!seen.has(selection.name.value)) {
+        seen.add(selection.name.value);
+        const fragment = fragments.get(selection.name.value);
+        if (fragment) read(fragment.selectionSet);
+      }
+    }
+  };
+  read(operation.selectionSet);
+  return Array.from(names);
+}

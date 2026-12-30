@@ -83,7 +83,7 @@ describe('transport: incoming freight and margin', () => {
     const load = await t.load({ freightTerms: 'charged', freightCost: 300, orders: [{ salesOrderId: order.id, lines: [{ salesOrderLineId: line.id, quantity: 4 }] }, other.entry] });
     // Goods 4,000 + charges 250 - buying 2,800 - incoming 20 - 200 of the trip (40 of 60 kg) = 1,230
     expect(await margin(order.id)).toEqual({ goods: 4000, charges: 250, buying: 2800, incomingFreight: 20, outgoingFreight: 200, margin: 1230, percent: 28.9, missingCost: [], partSent: false });
-    const detail = (await (await h.as('dispatch_ops')).gql(`query($id: ID!) { salesOrderDetail(id: $id) }`, { id: order.id })).salesOrderDetail;
+    const detail = (await (await h.as('office_staff')).gql(`query($id: ID!) { salesOrderDetail(id: $id) }`, { id: order.id })).salesOrderDetail;
     expect([detail.money.margin, detail.money.seesMargin]).toEqual([null, false]);
 
     // One came back: the margin follows what the customer kept.

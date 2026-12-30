@@ -1,3 +1,4 @@
+import { closeSentBookingsTx } from '../common/stock-bookings';
 import { ownDeliveryPhoto } from './delivery-photos';
 import { readQty, readUnit } from '../common/stone-view';
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
@@ -21,7 +22,6 @@ import { withSerializableRetry } from '../common/serializable-retry';
 import { SAVE_TRIES } from './save-tries';
 import { CUSTOMER_MOBILE_KEY_SQL, mobileKey } from '../common/phone';
 import { cleanShade, compareShades, shadeText } from '../common/shade';
-import { loadOrderMoney } from '../receivables/order-money';
 import { readReason, saveReasonUse, type Reason } from '../reasons/reasons';
 import { PaymentRequestsService, type DoorMoney } from '../receivables/payment-requests.service';
 import { cancelSlipsTx } from './cancel-slips';
@@ -1214,19 +1214,19 @@ export class DispatchService {
 
   /** The proof saved with a delivery. A pickup has no driver, so the customer's signature is enough. */
   private readProof(input: any, pickup: boolean) {
-    const proofType = String(input?.proofType || 'manual').trim().toLowerCase();
+    const proofType = String(input?.proofType || 'signed_challan').trim().toLowerCase();
     if (!['manual', 'otp', 'photo', 'signature', 'signed_challan'].includes(proofType)) throw new BadRequestException('Delivery proof type must be manual, OTP, photo, signature or signed challan');
     // The dispatch team closes a delivery with the signed challan copies from the party and from the
-    // driver or transporter (client brief, 4 Dec 2026). A photo of the signed challan is optional.
+    // driver or transporter (client brief, 4 Dec 2026), whatever else is written about it (29 Dec 2026).
+    // A photo of the signed challan is optional.
     const partyChallanSigned = input?.partyChallanSigned === true;
     const driverChallanSigned = !pickup && input?.driverChallanSigned === true;
-    if (proofType === 'signed_challan' && (!partyChallanSigned || (!pickup && !driverChallanSigned))) {
+    if (!partyChallanSigned || (!pickup && !driverChallanSigned)) {
       throw new BadRequestException(pickup
         ? 'Collect the slip signed by the customer before marking it handed over'
         : 'Collect the signed challan from the party and from the driver or transporter before marking it delivered');
     }
-    const receivedByName = String(input?.receivedByName || '').trim().slice(0, 120) || (proofType === 'signed_challan' ? (pickup ? 'Customer' : 'Party') : '');
-    if (!receivedByName) throw new BadRequestException('Recipient name is required to confirm delivery');
+    const receivedByName = String(input?.receivedByName || '').trim().slice(0, 120) || (pickup ? 'Customer' : 'Party');
     const proofUrl = ownDeliveryPhoto(input?.proofUrl);
     if (['photo', 'signature'].includes(proofType) && !proofUrl) throw new BadRequestException(`${proofType} delivery proof requires an uploaded proof file`);
     return {
@@ -1832,17 +1832,7 @@ export class DispatchService {
     const salesOrder = challan.salesOrderId
       ? await this.prisma.salesOrder.findUnique({ where: { id: challan.salesOrderId } }).catch(() => null)
       : null;
-    return { ...challan, lines: await this.withShades(await this.withPiecesPerUnit(challan.lines)), salesOrder, stillToPay: await this.stillToPay(challan.salesOrderId) };
-  }
-
-  /** What the slip prints as "still to pay", read now: null when the owner switched it off in Settings. */
-  private async stillToPay(salesOrderId: string | null): Promise<number | null> {
-    if (!salesOrderId) return null;
-    const settings = await this.prisma.appSetting.findFirst({ orderBy: { updatedAt: 'desc' }, select: { showBalanceOnSlip: true } });
-    if (settings && !settings.showBalanceOnSlip) return null;
-    const money = (await loadOrderMoney(this.prisma, [salesOrderId])).get(salesOrderId);
-    // A credit order carries no money here, so the slip says nothing about it.
-    return money && !money.tracked ? null : Number(money?.balance || 0);
+    return { ...challan, lines: await this.withShades(await this.withPiecesPerUnit(challan.lines)), salesOrder };
   }
 
   /** The shade of each line's batch as it is written now (it may be filled in after the slip was made). */
@@ -2281,6 +2271,7 @@ export class DispatchService {
     // A direct order has no quote to sync: its lines' reserved / waiting counts are read again
     // from the reservations, so goods sent no longer show as held for it.
     else for (const orderLineId of sentOrderLines) await refreshOrderLineStockTx(tx, orderLineId);
+    await closeSentBookingsTx(tx, Array.from(sentOrderLines));
   }
 
   private async consumeSpecialOrderLineTx(tx: any, challan: any, line: any, quantity: number) {

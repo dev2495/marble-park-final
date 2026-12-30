@@ -1,3 +1,4 @@
+import { isDispatchUser } from '../auth/dispatch-view';
 import { BadRequestException } from '@nestjs/common';
 import { Args, Context, Field, ID, InputType, Int, Mutation, Query, Resolver } from '@nestjs/graphql';
 import { GraphQLJSON } from 'graphql-scalars';
@@ -474,6 +475,8 @@ export class OperationsResolver {
   @Mutation(() => GraphQLJSON)
   async createReturnOrder(@Args('input') input: ReturnOrderInput, @Context() ctx: GraphqlRequestContext) {
     const user = await requirePermission(this.prisma, ctx, 'returns.manage');
+    // The dispatch team takes the goods in; the office decides about the money (client requirement 29 Dec 2026).
+    if (isDispatchUser(user) && (Number(input.refundAmount || 0) > 0 || (input.refundMode && input.refundMode !== 'none'))) throw new BadRequestException('The office enters refunds and credit notes. Record the goods only.');
     return inventoryCostView(await this.operations.createReturnOrder(input as any, user.id), user);
   }
 

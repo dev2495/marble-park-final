@@ -58,7 +58,7 @@ async function main() {
 
   const delivered = (await gql(
     `mutation($id: ID!, $input: ConfirmDeliveryInput!) { confirmDelivery(id: $id, input: $input) }`,
-    { id: challan.id, input: { receivedByName: 'UAT Customer Representative', receivedByPhone: '9000000002', proofType: 'otp', notes: 'OTP checked at delivery' } }, token,
+    { id: challan.id, input: { receivedByName: 'UAT Customer Representative', receivedByPhone: '9000000002', proofType: 'otp', partyChallanSigned: true, driverChallanSigned: true, notes: 'OTP checked at delivery' } }, token,
   )).confirmDelivery;
   assert(delivered.status === 'delivered', 'Recipient proof must complete delivery');
   const proof = await prisma.deliveryProof.findFirst({ where: { challanId: challan.id } });

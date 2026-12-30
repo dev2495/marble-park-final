@@ -18,6 +18,7 @@ import { QueryErrorBanner } from "@/components/query-state";
 import { NoAccessState, isAccessRefused } from "@/components/no-access-state";
 import { useBusyAction } from "@/hooks/use-busy-action";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
+import { useIsDispatch } from "@/hooks/use-view-role";
 import { useDocumentTitle } from "@/hooks/use-document-title";
 import { useLocalDraft } from "@/hooks/use-local-draft";
 import { useMediaQuery } from "@/hooks/use-media-query";
@@ -131,8 +132,10 @@ export default function DispatchDesk() {
   const counts: Record<Stage, number> | undefined = desk?.counts;
   const choices = desk?.choices || { salespeople: [], areas: [], goods: [], godowns: [] };
   const rules = { canAct, isOwner, ownerOnlyMix: Boolean(desk?.rules?.mixedShadeOwnerOnly) };
-  const seesCost = Boolean(desk?.rules?.seesCost);
-  const moneyRule: MoneyRule = canAct ? desk?.rules?.money || "no" : "no";
+  const dispatch = useIsDispatch();
+  const seesCost = Boolean(desk?.rules?.seesCost) && !dispatch;
+  const seesTrips = Boolean(desk?.rules?.seesTrips);
+  const moneyRule: MoneyRule = canAct && !dispatch ? desk?.rules?.money || "no" : "no";
 
   // ---- what is ticked stays true: checked again every minute and after each save, whatever the filters show
   const orders = pickedOrders(picked);
@@ -305,7 +308,7 @@ export default function DispatchDesk() {
 
       <StageBar stage={stage} counts={counts} onSelect={showStage} />
 
-      {notice ? <NoticeBar notice={notice} seesTrips={seesCost} onClose={() => setNotice(null)} /> : null}
+      {notice ? <NoticeBar notice={notice} seesTrips={seesTrips} onClose={() => setNotice(null)} /> : null}
       {problem ? (
         <div role="alert" className="flex items-start gap-3 rounded-lg border border-[var(--danger-border)] bg-[var(--danger-bg)] py-1.5 pl-4 pr-1.5 text-sm font-medium text-[var(--danger-fg)]">
           <AlertTriangle className="mt-3 h-4 w-4 shrink-0" aria-hidden="true" /><p className="flex-1 py-2.5">{problem}</p><CloseButton onClick={() => setProblem("")} />
@@ -320,7 +323,7 @@ export default function DispatchDesk() {
           <Input type="search" className="h-11 pl-10" value={searchText} placeholder="Customer, order, item, slip or vehicle" onChange={(event) => setSearchText(event.target.value)} />
         </label>
         <Button variant="outline" className="h-11 lg:hidden" onClick={() => setSheet("filters")}><SlidersHorizontal className="mr-2 h-4 w-4" aria-hidden="true" />Filter{activeCount ? ` (${activeCount})` : ""}</Button>
-        <div className="hidden lg:contents"><FilterControls filters={filters} choices={choices} stage={stage} onChange={setFilter} /></div>
+        <div className="hidden lg:contents"><FilterControls filters={filters} choices={choices} stage={stage} seesMoney={!dispatch} onChange={setFilter} /></div>
         {anyFilter ? <Button variant="link" className="hidden h-11 px-2 lg:inline-flex" onClick={clearAll}>Clear all</Button> : null}
       </div>
       {filters.order ? (
@@ -344,7 +347,7 @@ export default function DispatchDesk() {
                 <ReadyOrder key={order.salesOrderId} order={order} picked={picked} rules={rules} onChange={(change) => { setLoadError(""); setPicked(change); }} onSwap={(owner, line) => setDialog({ kind: "swap", order: owner, line })} />
               )) : stage === "waiting" ? <WaitingList rows={rows} />
                 : stage === "delivered" ? <DeliveredList rows={rows} ticked={ticked} onTick={tick} />
-                  : <TripsList stage={stage} trips={rows} ticked={ticked} onTick={tick} onAction={onSlip} canAct={canAct} seesTrips={seesCost} busyKey={busy.busyKey} />}
+                  : <TripsList stage={stage} trips={rows} ticked={ticked} onTick={tick} onAction={onSlip} canAct={canAct} seesTrips={seesTrips} busyKey={busy.busyKey} />}
               {desk.total > desk.pageSize ? (
                 <Pager page={desk.page} pageSize={desk.pageSize} total={desk.total} itemLabel={stage === "ready" ? "orders" : stage === "waiting" ? "items" : stage === "delivered" ? "slips" : "vehicles"}
                   onPageChange={(next) => { go({ page: next > 1 ? String(next) : "" }); window.scrollTo({ top: 0, behavior: "smooth" }); }} />
@@ -379,7 +382,7 @@ export default function DispatchDesk() {
       <Dialog open={sheet === "filters"} onOpenChange={(open) => { if (!open) setSheet(null); }}>
         <DialogContent showClose className="h-fit max-w-lg self-end sm:self-center">
           <DialogHeader><DialogTitle>Filter</DialogTitle></DialogHeader>
-          <div className="grid gap-3"><FilterControls filters={filters} choices={choices} stage={stage} onChange={setFilter} stacked /></div>
+          <div className="grid gap-3"><FilterControls filters={filters} choices={choices} stage={stage} seesMoney={!dispatch} onChange={setFilter} stacked /></div>
           <DialogFooter>{activeCount ? <Button variant="outline" className="h-11" onClick={clearAll}>Clear all</Button> : null}<Button className="h-11" onClick={() => setSheet(null)}>Show {counts ? plural(counts[stage], stage === "ready" ? "order" : stage === "waiting" ? "item" : "slip") : "list"}</Button></DialogFooter>
         </DialogContent>
       </Dialog>
@@ -457,7 +460,7 @@ function StageBar({ stage, counts, onSelect }: { stage: Stage; counts?: Record<S
   );
 }
 
-function FilterControls({ filters, choices, stage, onChange, stacked }: { filters: Filters; choices: any; stage: Stage; onChange: (patch: Partial<Filters>) => void; stacked?: boolean }) {
+function FilterControls({ filters, choices, stage, seesMoney, onChange, stacked }: { filters: Filters; choices: any; stage: Stage; seesMoney: boolean; onChange: (patch: Partial<Filters>) => void; stacked?: boolean }) {
   const pick = (name: keyof Filters, label: string, every: string, options: Array<[string, string]>) => {
     const select = (
       <Select aria-label={stacked ? undefined : label} id={stacked ? `filter-${name}` : undefined} className={cn("h-11", !stacked && "w-auto max-w-[9.75rem]", filters[name] && "border-[var(--brand-600)] font-semibold")} value={filters[name]} onChange={(event) => onChange({ [name]: event.target.value })}>
@@ -481,7 +484,7 @@ function FilterControls({ filters, choices, stage, onChange, stacked }: { filter
       {stage === "ready" && choices.godowns.length > 1 ? pick("godown", "Godown", "All godowns", choices.godowns.map((row: any) => [row.id, row.name])) : null}
       {stage !== "delivered" ? pick("days", "How long", "Any time", DAYS.map((days) => [days, `${since} ${days}+ days`])) : null}
       <div className="flex flex-wrap gap-2">
-        {chip("due", "Money due")}
+        {seesMoney ? chip("due", "Money due") : null}
         {stage === "ready" ? chip("complete", "Complete orders") : null}
       </div>
     </>

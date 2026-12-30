@@ -4,7 +4,7 @@
  * that was already recorded never drops out, and Settings can turn the tracking on.
  */
 import { Harness, Session, World, stamp } from '../harness';
-import { paise, returnOk } from '../money-support';
+import { createUser, loginAs, paise, returnOk } from '../money-support';
 
 const DIRECT = `mutation($input: CreateDirectSalesOrderInput!) { createDirectSalesOrder(input: $input) }`;
 const LEDGER = `query($id: ID!) { customerLedger(customerId: $id) }`;
@@ -44,7 +44,7 @@ describe('credit orders carry no money', () => {
     const { challan, dispatchLine } = await sent(w, credit.id);
     await same();
     expect((await account(w))?.sentDue || 0).toBe(0);
-    expect((await admin.gql(`query($id: ID!) { dispatchChallan(id: $id) }`, { id: challan.id })).dispatchChallan.stillToPay).toBeNull();
+    expect((await admin.gql(`query($id: ID!) { dispatchChallan(id: $id) }`, { id: challan.id })).dispatchChallan.stillToPay).toBeUndefined();
     // Nothing left to send and nothing to collect: the order is done.
     expect((await admin.gql(`query($ids: [ID!]!) { orderNextSteps(orderIds: $ids) }`, { ids: [credit.id] })).orderNextSteps[0]).toMatchObject({ action: 'done' });
     // Goods coming back are followed as stock, and do not lower what the customer owes on the cash order.
@@ -155,10 +155,12 @@ describe('credit orders carry no money', () => {
 
   it('money a driver still brings for one is kept as an advance once they agree, and waits for the office', async () => {
     const w = await h.world(admin, { stock: 20 });
-    const dispatch = await h.as('dispatch_ops');
+    const keeper = await createUser(h, admin, 'inventory_manager');
+    await h.prisma.user.update({ where: { id: keeper.id }, data: { permissionOverrides: { 'dispatch.manage': true } } });
+    const godown = await loginAs(h, keeper.email, keeper.password);
     const credit = await order(w, 1, 'credit');
     const { challan } = await w.ship(credit.id) as any;
-    const close = (keepOnAccount: boolean) => dispatch.gqlRaw(`mutation($ids: [ID!]!, $proof: ConfirmDeliveryInput!, $money: [DoorMoneyInput!]) { confirmDeliveries(ids: $ids, proof: $proof, money: $money) }`, { ids: [challan.id], proof: { proofType: 'signed_challan', partyChallanSigned: true, driverChallanSigned: true }, money: [{ forId: challan.id, amount: 500, paymentMode: 'cash', keepOnAccount }] });
+    const close = (keepOnAccount: boolean) => godown.gqlRaw(`mutation($ids: [ID!]!, $proof: ConfirmDeliveryInput!, $money: [DoorMoneyInput!]) { confirmDeliveries(ids: $ids, proof: $proof, money: $money) }`, { ids: [challan.id], proof: { proofType: 'signed_challan', partyChallanSigned: true, driverChallanSigned: true }, money: [{ forId: challan.id, amount: 500, paymentMode: 'cash', keepOnAccount }] });
     expect(said(await close(false))).toMatch(/is a credit order, so no money is asked for on it/);
     expect(said(await close(true))).toBe('');
     expect((await h.prisma.dispatchChallan.findUniqueOrThrow({ where: { id: challan.id } })).status).toBe('delivered');

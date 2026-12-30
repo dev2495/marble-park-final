@@ -173,6 +173,7 @@ export class OrderDetailService {
         paymentMode: order.paymentMode, paymentStatus: order.paymentStatus, paymentTerms: order.paymentTerms,
         promisedDate: iso(order.promisedDate), advanceAmount: n(order.advanceAmount), totalAmount: n(order.totalAmount), charges: order.charges || [], chargesTotal: n(order.chargesTotal),
         due: state.due, billTo: order.billTo || null, deliverComplete: Boolean(order.deliverComplete), notes: order.notes,
+        architectName: order.architectName || null,
         createdAt: iso(order.createdAt), updatedAt: iso(order.updatedAt), cancellation: order.documents?.cancellation || null,
         pdfUrl: `/api/pdf/order/${order.id}`,
       },

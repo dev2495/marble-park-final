@@ -1,3 +1,5 @@
+import { refreshCommissionTx } from '../common/commission';
+import { noteBookingTx } from '../common/stock-bookings';
 import { readQty } from '../common/stone-view';
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { ulid } from 'ulid';
@@ -411,7 +413,7 @@ async function notifyTx(tx: any, rows: Array<{ title: string; message: string; o
     seen.add(key);
     data.push({
       id: ulid(), title: row.title, message: row.message.slice(0, 1000), type: 'order_changed', entityType: 'SalesOrder', entityId: row.order.id,
-      href: `/dashboard/orders/${row.order.id}`, ...(row.targetUserId ? { targetUserId: row.targetUserId } : { targetRole: row.targetRole }),
+      href: row.targetRole === 'dispatch_ops' ? `/dashboard/dispatch?order=${row.order.id}` : `/dashboard/orders/${row.order.id}`, ...(row.targetUserId ? { targetUserId: row.targetUserId } : { targetRole: row.targetRole }),
       metadata: row.metadata,
     });
   }
@@ -500,6 +502,8 @@ export async function moveOrderStockTx(tx: any, args: MoveOrderStockArgs) {
     reservationId: targetReservationId, salesOrderLineId: to.line.id, product, actorUserId: args.actorUserId, quoteId: to.order.quoteId || null,
     orderNumber: to.order.orderNumber, type: 'reserve_move_in', reason: `Moved from ${from.order.orderNumber}: ${reason}`, ledgerMeta: { movedFrom: from.order.orderNumber, moveId: opId },
   });
+  await noteBookingTx(tx, { salesOrderLineId: from.line.id, delta: -base, actorUserId: args.actorUserId, reason: `Moved to ${to.order.orderNumber}: ${reason}` });
+  await noteBookingTx(tx, { salesOrderLineId: to.line.id, delta: base, actorUserId: args.actorUserId, reason: `Moved from ${from.order.orderNumber}: ${reason}` });
   const waiting = await shrinkWaitingTx(tx, { salesOrderLineId: to.line.id, base, product, order: to.order, reason, actorUserId: args.actorUserId, note: `stock moved in from ${from.order.orderNumber}` });
 
   // The first order waits for the moved quantity again, owed: the next stock that comes in goes to it first.
@@ -547,6 +551,7 @@ export async function moveOrderStockTx(tx: any, args: MoveOrderStockArgs) {
     { title: 'Held stock moved to another order', message, order: from.order, targetUserId: from.order.ownerId, metadata: { ...common, toOrderNumber: to.order.orderNumber, salesOrderId: from.order.id } },
     ...(to.order.ownerId !== from.order.ownerId ? [{ title: 'Stock moved to your order', message: `${text} of ${sku} moved to ${to.order.orderNumber} from ${from.order.orderNumber} by ${actorName}. Reason: ${reason}.`, order: to.order, targetUserId: to.order.ownerId, metadata: { ...common, fromOrderNumber: from.order.orderNumber, salesOrderId: to.order.id } }] : []),
     { title: 'Held stock moved to another order', message, order: from.order, targetRole: 'owner', metadata: { ...common, toOrderNumber: to.order.orderNumber, salesOrderId: from.order.id } },
+    { title: 'Held stock moved to another order', message, order: from.order, targetRole: 'dispatch_ops', metadata: { ...common, toOrderNumber: to.order.orderNumber, salesOrderId: from.order.id } },
   ]);
   return result;
 }
@@ -694,6 +699,7 @@ export class OrderChangesService {
         opId, type: 'release', product, reason: `Released from ${order.orderNumber} by ${actorName}: ${reason}`, actorUserId,
         orderNumber: order.orderNumber, reservationMeta: { kind: 'released', reason, by: actorUserId }, ledgerMeta: { releaseId: opId },
       });
+      await noteBookingTx(tx, { salesOrderLineId: line.id, delta: -base, actorUserId, reason });
       const fills = await fillOthersTx(tx, product.id, line.id, { actorUserId, sourceDocumentNo: `(stock released from ${order.orderNumber})` });
       const waitingRow = await tx.reservation.create({
         data: {
@@ -725,6 +731,7 @@ export class OrderChangesService {
       await notifyTx(tx, [
         { title: 'Held stock released', message, order, targetUserId: order.ownerId, metadata: { salesOrderId: order.id, sku: product.sku, quantity: result.quantity, unit: result.unit, reason } },
         { title: 'Held stock released', message, order, targetRole: 'owner', metadata: { salesOrderId: order.id, sku: product.sku, quantity: result.quantity, unit: result.unit, reason } },
+        { title: 'Held stock released', message, order, targetRole: 'dispatch_ops', metadata: { salesOrderId: order.id, sku: product.sku, quantity: result.quantity, unit: result.unit, reason } },
       ]);
       return result;
     });
@@ -793,6 +800,7 @@ export class OrderChangesService {
             opId, type: 'release', product, reason: `${order.orderNumber} line reduced by ${actorName}: ${reason}`, actorUserId,
             orderNumber: order.orderNumber, reservationMeta: { kind: 'line_reduced', reason, by: actorUserId }, ledgerMeta: { lineReduceId: opId },
           });
+          await noteBookingTx(tx, { salesOrderLineId: line.id, delta: -releasedHeld, actorUserId, reason });
           fills = await fillOthersTx(tx, product.id, line.id, { actorUserId, sourceDocumentNo: `(freed by a reduced line on ${order.orderNumber})` });
         }
       }
@@ -846,9 +854,11 @@ export class OrderChangesService {
       });
       await saveReasonUse(tx, why, { entityType: 'SalesOrder', entityId: order.id, actorUserId, quantity: oldQty - newQty, unit: unitWord.toUpperCase(), amount: round2(oldOrderTotal - newOrderTotal) });
       const message = `${line.sku} on ${order.orderNumber} ${newQty === 0 ? 'cancelled' : `reduced from ${fromText} to ${toText}`} by ${actorName}. Reason: ${reason}. Order value is now ${money(newOrderTotal)}.`;
+      const goodsMessage = `${line.name} on ${order.orderNumber} ${newQty === 0 ? 'cancelled' : `reduced from ${fromText} to ${toText}`} by ${actorName}. Reason: ${reason}.`;
       await notifyTx(tx, [
         { title: newQty === 0 ? 'Order line cancelled' : 'Order line reduced', message, order, targetUserId: order.ownerId, metadata: { salesOrderId: order.id, sku: line.sku, fromQuantity: oldQty, toQuantity: newQty, reason } },
         { title: newQty === 0 ? 'Order line cancelled' : 'Order line reduced', message, order, targetRole: 'owner', metadata: { salesOrderId: order.id, sku: line.sku, fromQuantity: oldQty, toQuantity: newQty, reason } },
+        { title: newQty === 0 ? 'Order line cancelled: do not send it' : 'Order line reduced', message: goodsMessage, order, targetRole: 'dispatch_ops', metadata: { salesOrderId: order.id, sku: line.sku, fromQuantity: oldQty, toQuantity: newQty, reason } },
       ]);
       return result;
     });
@@ -924,7 +934,7 @@ export class OrderChangesService {
       await notifyTx(tx, [
         { title: 'Order line increased', message, order, targetUserId: order.ownerId, metadata },
         { title: 'Order line increased', message, order, targetRole: 'owner', metadata },
-        { title: 'Order line increased', message, order, targetRole: 'dispatch_ops', metadata },
+        { title: 'Order line increased', message: message.replace(/ Order value is now .*$/, ''), order, targetRole: 'dispatch_ops', metadata },
       ]);
       return result;
     });
@@ -943,6 +953,7 @@ export class OrderChangesService {
     const allocations = await reserveAvailableLotsTx(tx, { reservationId: reservation.id, salesOrderLineId: line.id, productId: product.id, quantity, actorUserId, quoteId: order.quoteId || null, orderNumber: order.orderNumber });
     const locations = Array.from(new Set(allocations.map((row: any) => row.locationId)));
     await tx.reservation.update({ where: { id: reservation.id }, data: { locationId: locations.length === 1 ? locations[0] : null, updatedAt: new Date() } });
+    await noteBookingTx(tx, { salesOrderLineId: line.id, delta: quantity, actorUserId, reason: 'Order increased' });
     return quantity;
   }
 
@@ -1235,6 +1246,7 @@ export class OrderChangesService {
         updatedAt: new Date(),
       },
     });
+    await refreshCommissionTx(tx, { salesOrderId: order.id, kind: 'order_changed', reason: `${line.name}: ${oldQty} to ${newQty} ${String(line.unit || '').toLowerCase()}. ${reason}`, actorUserId });
     return { oldLineTotal, lineMoney, oldOrderTotal, newOrderTotal };
   }
 

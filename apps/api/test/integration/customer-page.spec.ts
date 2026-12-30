@@ -6,10 +6,10 @@ import { createUser, delivered, isRefused, loginAs, returnOk } from '../money-su
 const PAGE = `query($id: ID!) { customerPage(id: $id) }`;
 const TIMELINE = `query($id: ID!, $kinds: [String!], $before: String, $take: Int) { customerTimeline(id: $id, kinds: $kinds, before: $before, take: $take) }`;
 
-let h: Harness; let admin: Session; let sales: Session; let office: Session; let dispatch: Session; let manager: Session;
+let h: Harness; let admin: Session; let sales: Session; let office: Session; let manager: Session;
 beforeAll(async () => {
   h = await Harness.boot();
-  admin = await h.as('admin'); sales = await h.as('sales'); office = await h.as('office_staff'); dispatch = await h.as('dispatch_ops'); manager = await h.as('sales_manager');
+  admin = await h.as('admin'); sales = await h.as('sales'); office = await h.as('office_staff'); manager = await h.as('sales_manager');
 });
 afterAll(async () => { await h.close(); });
 
@@ -86,19 +86,13 @@ describe('customer page', () => {
     expect(await page(manager, d.w.customer.id)).toMatchObject({ money: { toPay: 3720, onAccount: 700 }, can: { payOnAccount: true, statement: true } });
   });
 
-  it('dispatch sees orders and goods, no quotes and no money without an order; stock staff do not open it', async () => {
-    const got = await page(dispatch, d.w.customer.id);
-    expect(got).toMatchObject({ sees: { quotes: false }, quotes: { count: 0, rows: [] }, can: { quote: false, payOnOrder: false, payOnAccount: false, edit: false } });
-    const list = await timeline(dispatch, d.w.customer.id, { take: 100 });
-    expect(list.rows.some((row: any) => row.kind === 'quotes')).toBe(false);
-    expect(list.rows.filter((row: any) => row.kind === 'payments').map((row: any) => row.amount)).toEqual([1000]);
-    const stock = await h.as('inventory_manager');
-    expect(isRefused((await stock.gqlRaw(PAGE, { id: d.w.customer.id })).errors)).toBe(true);
+  it('dispatch and stock staff do not open it', async () => {
+    for (const role of ['dispatch_ops', 'inventory_manager']) expect(isRefused((await (await h.as(role)).gqlRaw(PAGE, { id: d.w.customer.id })).errors)).toBe(true);
     expect(isRefused((await h.publicGql(PAGE, { id: d.w.customer.id })).errors)).toBe(true);
   });
 
   it('nobody is sent a cost', async () => {
-    for (const s of [admin, manager, office, sales, dispatch]) {
+    for (const s of [admin, manager, office, sales]) {
       const text = JSON.stringify([await page(s, d.w.customer.id), await timeline(s, d.w.customer.id, { take: 100 })]);
       expect(text).not.toMatch(/cost|margin/i);
       expect(text).not.toMatch(/\b700\.0/);

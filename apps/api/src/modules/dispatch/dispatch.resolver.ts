@@ -7,6 +7,7 @@ import { DispatchDeskService } from './dispatch-desk.service';
 import { DispatchLoadService } from './dispatch-load.service';
 import { GraphQLJSON } from 'graphql-scalars';
 import { ForbiddenException } from '@nestjs/common';
+import { isDispatchUser } from '../auth/dispatch-view';
 import { hasPermission } from '../auth/rbac';
 import { hasCostInput } from '../transport/trip-cost-entry';
 import { GraphqlRequestContext, ownOrdersOnly, requirePermission, requireSession, type SessionUser } from '../auth/session-context';
@@ -296,11 +297,21 @@ export class DispatchDeskArgs {
 
 /** What a trip costs is entered, and seen, with the Transport right only. */
 function transportInput<T extends LoadTransportInput>(input: T, user: SessionUser): T {
+  if (isDispatchUser(user)) {
+    if (hasCostInput(input)) throw new ForbiddenException(NO_MONEY);
+    return Object.assign(input, { freightTerms: undefined, freightCost: undefined, loadingCost: undefined, otherCost: undefined });
+  }
   if (hasPermission(user, 'transport.manage')) return input;
   if (hasCostInput(input) || input.saveVehicle) throw new ForbiddenException('You may not enter freight or save vehicles. Leave them empty, or ask the owner for the right "Transport".');
   return Object.assign(input, { freightTerms: undefined, freightCost: undefined, loadingCost: undefined, otherCost: undefined });
 }
-const slipMoney = (money?: DoorMoneyInput[] | null) => (money || []).map((row) => ({ ...row, slipId: row.forId }));
+/** The office writes down what a driver brought back, on the order. Dispatch sees and enters no amounts. */
+const NO_MONEY = 'Dispatch does not enter amounts. The office records money and freight.';
+function doorMoney(money: DoorMoneyInput[] | null | undefined, user: SessionUser) {
+  if (money?.length && isDispatchUser(user)) throw new ForbiddenException(NO_MONEY);
+  return money || [];
+}
+const slipMoney = (money: DoorMoneyInput[] | null | undefined, user: SessionUser) => doorMoney(money, user).map((row) => ({ ...row, slipId: row.forId }));
 
 const DISPATCH_TEAM_ROLES = ['admin', 'owner', 'sales_manager', 'dispatch_ops', 'inventory_manager', 'office_staff'];
 
@@ -318,18 +329,19 @@ export class DispatchResolver {
   @Query(() => GraphQLJSON)
   async dispatchDesk(@Args() args: DispatchDeskArgs, @Context() ctx: GraphqlRequestContext) {
     const user = await requirePermission(this.prisma, ctx, 'dispatch.manage', DISPATCH_TEAM_ROLES);
-    const seesCost = hasPermission(user, 'transport.manage');
-    const desk = await this.desk.desk(args, seesCost);
+    const seesMoney = !isDispatchUser(user);
+    const seesCost = seesMoney && hasPermission(user, 'transport.manage');
+    const desk = await this.desk.desk(seesMoney ? args : { ...args, moneyDue: undefined }, seesCost);
     // Dispatch staff may hand in money with a slip they close, unless an owner switched the right off for them.
-    const money = hasPermission(user, 'payments.record') ? 'yes' : user.permissionOverrides?.['payments.record'] === false ? 'no' : 'waits';
-    return { ...desk, rules: { ...desk.rules, seesCost, money } };
+    const money = !seesMoney ? 'no' : hasPermission(user, 'payments.record') ? 'yes' : user.permissionOverrides?.['payments.record'] === false ? 'no' : 'waits';
+    return { ...desk, rules: { ...desk.rules, seesCost, money, seesTrips: hasPermission(user, 'transport.manage') } };
   }
 
   /** Every row of a stage that matches the filters, for the download. */
   @Query(() => GraphQLJSON)
   async dispatchDeskList(@Args() args: DispatchDeskArgs, @Context() ctx: GraphqlRequestContext) {
-    await requirePermission(this.prisma, ctx, 'dispatch.manage', DISPATCH_TEAM_ROLES);
-    return this.desk.list(args);
+    const user = await requirePermission(this.prisma, ctx, 'dispatch.manage', DISPATCH_TEAM_ROLES);
+    return isDispatchUser(user) ? this.desk.list({ ...args, moneyDue: undefined }, false) : this.desk.list(args);
   }
 
   @Query(() => [GraphQLJSON], { description: 'Free batches of the same item an order line could hold instead.' })
@@ -341,13 +353,13 @@ export class DispatchResolver {
   @Mutation(() => GraphQLJSON, { description: 'Every slip of one vehicle (or one pickup) made together, or none.' })
   async makeDispatchLoad(@Args('input') input: MakeDispatchLoadInput, @Context() ctx: GraphqlRequestContext) {
     const user = await requirePermission(this.prisma, ctx, 'dispatch.manage');
-    return this.loads.makeDispatchLoad({ ...transportInput(input, user), money: (input.money || []).map((row) => ({ ...row, salesOrderId: row.forId })) }, user);
+    return this.loads.makeDispatchLoad({ ...transportInput(input, user), money: doorMoney(input.money, user).map((row) => ({ ...row, salesOrderId: row.forId })) }, user);
   }
 
   @Query(() => GraphQLJSON, { description: 'Weight, saved rate and reminders for a load that is not made yet.' })
   async dispatchLoadPreview(@Args('input') input: LoadPreviewInput, @Context() ctx: GraphqlRequestContext) {
     const user = await requirePermission(this.prisma, ctx, 'dispatch.manage');
-    return this.loads.previewLoad(input, hasPermission(user, 'transport.manage'));
+    return this.loads.previewLoad(input, !isDispatchUser(user) && hasPermission(user, 'transport.manage'));
   }
 
   @Mutation(() => GraphQLJSON, { description: 'Another vehicle, driver or cost for every slip of a load that has not left.' })
@@ -368,7 +380,7 @@ export class DispatchResolver {
     @Args('money', { type: () => [DoorMoneyInput], nullable: true, description: 'Money collected, by slip.' }) money?: DoorMoneyInput[],
   ) {
     const user = await requirePermission(this.prisma, ctx, 'dispatch.manage');
-    return this.dispatch.confirmDeliveries(ids, proof, user.id, slipMoney(money));
+    return this.dispatch.confirmDeliveries(ids, proof, user.id, slipMoney(money, user));
   }
 
   @Mutation(() => GraphQLJSON, { description: 'Not all delivered: what came back, item by item. The rest closes as delivered.' })
@@ -381,7 +393,8 @@ export class DispatchResolver {
     @Args('money', { type: () => DoorMoneyInput, nullable: true, description: 'Money collected with this slip.' }) money?: DoorMoneyInput,
   ) {
     const user = await requirePermission(this.prisma, ctx, 'dispatch.manage');
-    return inventoryCostView(await this.dispatch.confirmPartDelivery(id, lines, reason, proof, user.id, slipMoney(money ? [money] : [])), user);
+    // A money argument that was not sent arrives here as an empty one.
+    return inventoryCostView(await this.dispatch.confirmPartDelivery(id, lines, reason, proof, user.id, slipMoney(money?.forId ? [money] : [], user)), user);
   }
 
   @Mutation(() => GraphQLJSON, { description: 'Hold another batch of the same item for an order.' })

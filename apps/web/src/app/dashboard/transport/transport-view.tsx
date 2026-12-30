@@ -10,6 +10,7 @@ import { PageHeader } from "@/components/ui/page-header";
 import { Skeleton } from "@/components/ui/skeleton";
 import { NoAccessState } from "@/components/no-access-state";
 import { QueryErrorBanner } from "@/components/query-state";
+import { useIsDispatch } from "@/hooks/use-view-role";
 import { useDocumentTitle } from "@/hooks/use-document-title";
 import { cn } from "@/lib/utils";
 import { tabKeys } from '@/lib/tab-keys';
@@ -24,6 +25,8 @@ const TABS = [
   { id: "fleet", label: "Transporters and vehicles", rights: ["transport.manage"] }, { id: "rates", label: "Rates", rights: ["transport.manage"] },
 ];
 
+const MONEY_TABS = ["pay", "rates"];
+
 /** Transport: what is out, what is owed for it, and the vehicles. Loads are made on the dispatch desk, not here. */
 export default function TransportView() {
   useDocumentTitle("Transport");
@@ -34,7 +37,9 @@ export default function TransportView() {
   const [mounted, setMounted] = useState(false);
   useEffect(() => { setMounted(true); }, []);
   const rights: string[] | undefined = mounted ? data?.me?.effectivePermissions : undefined;
-  const tabs = TABS.filter((tab) => tab.rights.some((right) => rights?.includes(right)));
+  const dispatch = useIsDispatch();
+  // Freight and rates are money, which dispatch staff do not see.
+  const tabs = TABS.filter((tab) => (!dispatch || !MONEY_TABS.includes(tab.id)) && tab.rights.some((right) => rights?.includes(right)));
   const tab = tabs.find((row) => row.id === params.get("tab")) || tabs[0];
   const go = useCallback((patch: Record<string, string>, fresh = false) => {
     const next = new URLSearchParams(fresh ? "" : window.location.search);
@@ -57,7 +62,7 @@ export default function TransportView() {
     <div className="stack-4 pb-10">
       <PageHeader
         title="Transport"
-        description={<span className="hidden sm:inline">Vehicles that are out, what they cost, and what is still to pay for them.</span>}
+        description={<span className="hidden sm:inline">{dispatch ? "Vehicles that are out, and the transporters and vehicles we use." : "Vehicles that are out, what they cost, and what is still to pay for them."}</span>}
         actions={rights?.includes("dispatch.manage") ? <Button asChild variant="outline" className="h-11"><Link href="/dashboard/dispatch"><Truck className="mr-2 h-4 w-4" aria-hidden="true" />Make a load</Link></Button> : null}
       />
       {!tab ? <div role="status" aria-label="Loading" className="stack-3"><Skeleton className="h-11 w-full" /><Skeleton className="h-40 w-full rounded-xl" /></div> : (

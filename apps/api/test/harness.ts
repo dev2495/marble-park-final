@@ -285,7 +285,7 @@ export class World {
 
   async deliver(challanId: string) {
     return (await this.s.gql(`mutation($id: ID!, $input: ConfirmDeliveryInput!) { confirmDelivery(id: $id, input: $input) }`, {
-      id: challanId, input: { receivedByName: 'Harness recipient', receivedByPhone: '9000000002', proofType: 'otp', notes: 'harness' },
+      id: challanId, input: { receivedByName: 'Harness recipient', receivedByPhone: '9000000002', proofType: 'otp', partyChallanSigned: true, driverChallanSigned: true, notes: 'harness' },
     })).confirmDelivery;
   }
 

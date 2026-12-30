@@ -11,6 +11,7 @@ import { PageHeader } from "@/components/ui/page-header";
 import { Skeleton } from "@/components/ui/skeleton";
 import { NoAccessState, isAccessRefused } from "@/components/no-access-state";
 import { QueryErrorBanner } from "@/components/query-state";
+import { useIsDispatch } from "@/hooks/use-view-role";
 import { useBusyAction } from "@/hooks/use-busy-action";
 import { useDocumentTitle } from "@/hooks/use-document-title";
 import { exactRupees, momentLabel } from "@/lib/payment-reminder";
@@ -28,6 +29,8 @@ export default function TripView({ id }: { id: string }) {
   const { data, error, refetch } = useQuery(TRIP, { variables: { id }, fetchPolicy: "cache-and-network" });
   const { data: me } = useQuery(ME, { fetchPolicy: "cache-first", errorPolicy: "ignore" });
   const trip = data?.transportTrip;
+  /** Freight and money to collect are not for dispatch staff. */
+  const seesMoney = !useIsDispatch();
   useDocumentTitle(trip ? `${trip.vehicleNumber || ""} ${trip.loadNumber}`.trim() : "Trip");
   const [dialog, setDialog] = useState<"costs" | "papers" | null>(null);
   const [saved, setSaved] = useState(""); const [problem, setProblem] = useState("");
@@ -55,10 +58,10 @@ export default function TripView({ id }: { id: string }) {
   });
   const slips = trip.stopsList.flatMap((stop: any) => stop.slips.filter((slip: any) => slip.status !== "cancelled").map((slip: any) => ({ ...slip, customerName: stop.customerName })));
   const desk = `/dashboard/dispatch?stage=${trip.state === "loading" ? "loading" : "road"}&search=${encodeURIComponent(trip.loadNumber)}`;
-  const flags = trip.flags.filter((flag: any) => flag.key !== "road" && flag.key !== "to_close");
+  const flags = trip.flags.filter((flag: any) => flag.key !== "road" && flag.key !== "to_close" && (seesMoney || flag.key !== "no_freight"));
   const done = (message: string) => { setDialog(null); setSaved(message); setProblem(""); void refetch(); };
-  const toCollect = live.reduce((sum: number, stop: any) => sum + stop.collect, 0);
-  const due = Math.max(0, Math.round((trip.cost - trip.paid) * 100) / 100);
+  const toCollect = live.reduce((sum: number, stop: any) => sum + (stop.collect || 0), 0);
+  const due = seesMoney ? Math.max(0, Math.round((trip.cost - trip.paid) * 100) / 100) : 0;
   const share = tripMessage({ ...trip, stops: live });
   const facts: Array<[string, React.ReactNode]> = [
     ["Driver", [trip.driverName, trip.driverPhone].filter(Boolean).join(", ") || "Not written"], [trip.mode === "transporter" ? "Transporter" : "Vehicle is", trip.mode === "transporter" ? trip.transporterName : "Ours"],
@@ -101,7 +104,7 @@ export default function TripView({ id }: { id: string }) {
       <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_22rem] xl:items-start">
         <section aria-label="Stops" className={PANEL}>
           <header className="flex flex-wrap items-center justify-between gap-2 px-4 py-3">
-            <h2 className="text-lg font-semibold text-[var(--ink)]">Stops{toCollect > 0 ? <span className="block text-[13px] font-normal text-[var(--ink-3)]">{exactRupees(toCollect)} to collect in all</span> : null}</h2>
+            <h2 className="text-lg font-semibold text-[var(--ink)]">Stops{seesMoney && toCollect > 0 ? <span className="block text-[13px] font-normal text-[var(--ink-3)]">{exactRupees(toCollect)} to collect in all</span> : null}</h2>
             {slips.length ? <Button variant="outline" className="h-11" onClick={() => { setSaved(""); setDialog("papers"); }}>LR and e-way bill</Button> : null}
           </header>
           <ol>
@@ -135,7 +138,7 @@ export default function TripView({ id }: { id: string }) {
         </section>
 
         <div className="stack-4">
-          <section aria-label="Freight and costs" className={cn(PANEL, "p-4")}>
+          {seesMoney ? <section aria-label="Freight and costs" className={cn(PANEL, "p-4")}>
             <div className="flex items-center justify-between gap-2"><h2 className="text-lg font-semibold text-[var(--ink)]">Freight and costs</h2><Button variant="outline" className="h-11" onClick={() => { setSaved(""); setDialog("costs"); }}>{trip.cost ? "Change" : "Enter"}</Button></div>
             <p className="mt-1 text-[13px] leading-5 text-[var(--ink-3)]">{TERMS_TEXT[trip.freightTerms]}{trip.rateUsed?.text ? `. Rate when made: ${trip.rateUsed.text}${trip.rateUsed.reason ? `. Changed: ${trip.rateUsed.reason}` : ""}` : ""}</p>
             {trip.freightTerms === "customer_pays" ? null : (
@@ -149,8 +152,8 @@ export default function TripView({ id }: { id: string }) {
             {trip.cost > 0 ? <p className="mt-2 text-[13px] leading-5 text-[var(--ink-3)]">Shared over the slips by {trip.sharedBy === "weight" ? "weight" : "the value of their goods"}.</p> : null}
             {due > 0 && trip.leftAt ? <Button asChild variant="link" className="mt-1 h-11 px-0"><Link href={`/dashboard/transport?tab=pay&search=${encodeURIComponent(trip.loadNumber)}`}>Open in Freight to pay</Link></Button> : null}
             {trip.payments.length ? <ul className="mt-2 stack-1 border-t border-[var(--line)] pt-2 text-[13px] leading-5 text-[var(--ink-3)]">{trip.payments.map((row: any) => <li key={row.id} className={row.status === "cancelled" ? "line-through" : ""}>{exactRupees(row.amount)} on {dateText(row.paidOn)}, {row.paymentNumber}{row.billNumber ? `, bill ${row.billNumber}` : ""}</li>)}</ul> : null}
-          </section>
-          {trip.collected.received || trip.collected.waiting || trip.collected.notReceived ? (
+          </section> : null}
+          {seesMoney && trip.collected && (trip.collected.received || trip.collected.waiting || trip.collected.notReceived) ? (
             <section aria-label="Money collected" className={cn(PANEL, "stack-1 p-4 text-sm")}>
               <h2 className="text-lg font-semibold text-[var(--ink)]">Money collected</h2>
               {trip.collected.received ? <p className="text-[var(--ink-2)]">{exactRupees(trip.collected.received)} recorded as paid</p> : null}

@@ -297,15 +297,17 @@ describe('cash order money', () => {
     expect((await w.order(order.id))!.paymentStatus).toBe('paid');
   });
 
-  it('dispatch staff read cash balances for the cards on screen', async () => {
+  it('managers read cash balances for the cards on screen, dispatch and stock staff do not', async () => {
     const w = await h.world(admin, { stock: 5 });
     const order = await w.directOrder({ qty: 1, advance: 100 });
-    const dispatcher = await createUser(h, admin, 'dispatch_ops');
-    const s = await loginAs(h, dispatcher.email, dispatcher.password);
+    const seller = await createUser(h, admin, 'sales_manager');
+    const s = await loginAs(h, seller.email, seller.password);
     const rows = (await s.gql(`query($ids: [ID!]!) { cashOrderBalances(salesOrderIds: $ids) }`, { ids: [order.id] })).cashOrderBalances;
     expect(rows).toHaveLength(1);
     expect(rows[0].balance).toBeGreaterThan(0);
-    const other = await createUser(h, admin, 'inventory_manager');
-    expect((await (await loginAs(h, other.email, other.password)).gqlRaw(`query($ids: [ID!]!) { cashOrderBalances(salesOrderIds: $ids) }`, { ids: [order.id] })).errors?.length).toBeGreaterThan(0);
+    for (const role of ['dispatch_ops', 'inventory_manager']) {
+      const other = await createUser(h, admin, role);
+      expect((await (await loginAs(h, other.email, other.password)).gqlRaw(`query($ids: [ID!]!) { cashOrderBalances(salesOrderIds: $ids) }`, { ids: [order.id] })).errors?.length).toBeGreaterThan(0);
+    }
   });
 });

@@ -17,7 +17,8 @@ import { AlertTriangle, ArrowLeft, CheckCircle2, IndianRupee, PackagePlus, Searc
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { QueryErrorBanner } from '@/components/query-state';
-import { CustomerPicker } from '@/components/quick-add/quick-add';
+import { ArchitectPicker, CustomerPicker } from '@/components/quick-add/quick-add';
+import { CommissionChoice, NEW_COMMISSION, commissionInput, commissionIssue, type CommissionDraft } from '@/components/accounts/order-commission';
 import { OneOffBadge, OneOffShortageNote, SupplierCanGetMore, oneOffShortages, useOneOffStock } from '@/components/quick-add/one-off';
 import { maskedMobile } from '@/lib/customer-display';
 import { describeApolloError } from '@/lib/apollo-errors';
@@ -38,7 +39,7 @@ import {
   quoteTypeForProduct, serializeLines, tilePriceUom, type Line,
 } from '../../quotes/_workspace/model';
 
-const SETUP = gql`query DirectOrderSetup { me { id role } salesAssignees }`;
+const SETUP = gql`query DirectOrderSetup { me { id role } salesAssignees architects(status: "active", take: 300) }`;
 const SEARCH_PRODUCTS = gql`query DirectOrderProducts($query: String!) { globalSearch(query: $query) { products } }`;
 const PRODUCTS_BY_IDS = gql`query DirectOrderProductsByIds($ids: [ID!]!) { productsByIds(ids: $ids) { id sku internalCode name category brand finish dimensions unit baseUom purchaseUom salesUom piecesPerPack coveragePerPack defaultMrpInclusive defaultNrpInclusive floorPriceInclusive priceRateBasis priceUom mrpSource media status } }`;
 const STOCK = gql`query DirectOrderStock($productId: String) { inventoryBalances(productId: $productId, take: 1) { id available onHand reserved } }`;
@@ -80,6 +81,10 @@ export default function DirectSalesOrderPage() {
   const [paymentTerms, setPaymentTerms] = useState('Cash on order');
   const [promisedDate, setPromisedDate] = useState(() => localDate(1));
   const [notes, setNotes] = useState('');
+  // An order through an architect needs an answer about commission.
+  const [architect, setArchitect] = useState<{ id: string; name: string } | null>(null);
+  const [architectOpen, setArchitectOpen] = useState(false);
+  const [commission, setCommission] = useState<CommissionDraft>(NEW_COMMISSION);
   const [created, setCreated] = useState<any>(null);
   // Who the order is made out to, for the customer it was chosen for (null = the customer's own name).
   const [billToChoice, setBillToChoice] = useState<{ customerId: string; value: BillToValue }>({ customerId: '', value: null });
@@ -136,7 +141,7 @@ export default function DirectSalesOrderPage() {
   // Unsaved work: warn before leaving, and keep a copy on this device in case the page is lost.
   const hasWork = lines.length > 0 || Boolean(customer) || notes.trim() !== '' || advanceAmount !== '' || chargeList.length > 0;
   useUnsavedChanges(hasWork, 'This order has not been created yet. Leave and lose what you entered?');
-  const draftValue = useMemo(() => ({ customer, ownerId, lines, taxMode, paymentMode, advancePaid, chargeList, paymentTerms, promisedDate, notes, billTo }), [advancePaid, billTo, chargeList, customer, lines, notes, ownerId, paymentMode, paymentTerms, promisedDate, taxMode]);
+  const draftValue = useMemo(() => ({ customer, ownerId, lines, taxMode, paymentMode, advancePaid, chargeList, paymentTerms, promisedDate, notes, billTo, architect, commission }), [advancePaid, architect, billTo, commission, chargeList, customer, lines, notes, ownerId, paymentMode, paymentTerms, promisedDate, taxMode]);
   const draft = useLocalDraft('direct-order:new', draftValue, { enabled: hasWork });
   const applyDraft = () => {
     const saved = draft.restored;
@@ -146,6 +151,7 @@ export default function DirectSalesOrderPage() {
     setLines(Array.isArray(saved.lines) ? saved.lines : []);
     setTaxMode(saved.taxMode === 'non_gst' ? 'non_gst' : 'gst'); setPaymentMode(saved.paymentMode === 'credit' ? 'credit' : 'cash');
     setAdvancePaid(saved.advancePaid || emptyPayment()); setChargeList(Array.isArray(saved.chargeList) ? saved.chargeList : []); setPaymentTerms(saved.paymentTerms || 'Cash on order'); if (saved.promisedDate) setPromisedDate(saved.promisedDate); setNotes(saved.notes || '');
+    setArchitect(saved.architect || null); setCommission(saved.commission || NEW_COMMISSION);
     draft.dismissRestored();
   };
 
@@ -171,6 +177,7 @@ export default function DirectSalesOrderPage() {
     if (blocking.length) return setValidation(`${blocking[0].line.sku}: ${blocking[0].issue.message}.`);
     if (belowFloor.length && !canPassFloor) return setValidation(`${belowFloor[0].sku} is below the owner floor rate. Raise the rate, or make a quote so the owner can approve it.`);
     if (creditShort) return setValidation(creditPosition.creditHold ? (creditPosition.holdReason || 'This customer is on credit hold.') : `This order is more than the customer's credit room of ${money(creditPosition.available)}.`);
+    if (architect && commissionIssue(commission)) return setValidation(commissionIssue(commission));
     if (charges.issue) return setValidation(charges.issue);
     if (using.issue) return setValidation(`Advance with us: ${using.issue}`);
     if (advanceInvalid) return setValidation(using.amount > 0 ? `${money(using.amount)} of the advance is used, so at most ${money(roomForNew)} can be taken now.` : 'Advance must be between zero and the order total.');
@@ -188,6 +195,7 @@ export default function DirectSalesOrderPage() {
         billTo: billToInput(billTo),
         lines: serializeLines(lines, rowByKey, taxMode, 'PERCENT', 0, 'EXCLUSIVE'),
         deliverComplete,
+        ...(architect ? { architectId: architect.id, ...commissionInput(commission) } : {}),
         ...(takeFromInput(takes.filter((take) => lines.some((line) => line.productId === take.productId))) ? { takeFrom: takeFromInput(takes.filter((take) => lines.some((line) => line.productId === take.productId))), takeFromReason: takeReason } : {}),
       };
       // One safety key per filled-in form: pressing Create again after a slow or lost reply
@@ -199,7 +207,7 @@ export default function DirectSalesOrderPage() {
       draft.clear();
       setCreated(result.data?.createDirectSalesOrder); setAdvanceChoice(noAdvanceChoice);
       setDeliverComplete(false); setTakes([]); setTakeReason('');
-      setCustomer(null); setBillToChoice({ customerId: '', value: null }); setLines([]); setAdvancePaid(emptyPayment()); setChargeList([]); setNotes(''); setPaymentMode('cash'); setTaxMode('gst'); setPaymentTerms('Cash on order'); setPromisedDate(localDate(1));
+      setCustomer(null); setBillToChoice({ customerId: '', value: null }); setLines([]); setAdvancePaid(emptyPayment()); setChargeList([]); setNotes(''); setArchitect(null); setCommission(NEW_COMMISSION); setPaymentMode('cash'); setTaxMode('gst'); setPaymentTerms('Cash on order'); setPromisedDate(localDate(1));
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (error) {
       setValidation(describeApolloError(error, 'CreateDirectSalesOrder').message);
@@ -265,6 +273,11 @@ export default function DirectSalesOrderPage() {
               {salesUsers.map((row) => <option key={row.id} value={row.id}>{row.name} · {String(row.role).replace('_', ' ')}</option>)}
             </select>
           </label>
+          <div>
+            <span className={label}>Architect, if any</span>
+            <button type="button" onClick={() => setArchitectOpen(true)} className="mt-1.5 flex min-h-11 w-full items-center justify-between gap-2 rounded-lg border border-[var(--line)] px-3 text-left text-sm font-semibold text-[var(--ink)] hover:bg-[var(--surface-2)]"><span className="min-w-0 truncate">{architect?.name || 'No architect'}</span><span className="shrink-0 text-xs text-[var(--brand-700)]">{architect ? 'Change' : 'Choose'}</span></button>
+          </div>
+          {architect ? <CommissionChoice architectName={architect.name} value={commission} onChange={(next) => { setCommission(next); setValidation(''); }} disabled={busyAction.isBusy()} /> : null}
         </div>
 
         <div className="mp-panel stack-4 p-5">
@@ -333,6 +346,7 @@ export default function DirectSalesOrderPage() {
         <Button className="w-full" size="lg" disabled={!mayMake || state.loading || busyAction.isBusy() || !lines.length} loading={busyAction.isBusy('create-order')} onClick={submit}><IndianRupee className="mr-2 h-5 w-5"/>{state.loading ? 'Creating order…' : `Create order · ${money(totals.total)}`}</Button>
       </div>
     </section>
+    <ArchitectPicker open={architectOpen} onClose={() => setArchitectOpen(false)} architects={setup.data?.architects || []} currentId={architect?.id} onAdded={() => setup.refetch()} onPick={(picked) => { setArchitect(picked ? { id: picked.id, name: picked.name } : null); setCommission(NEW_COMMISSION); setArchitectOpen(false); setValidation(''); }} />
     <CustomerPicker open={pickerOpen} onClose={() => setPickerOpen(false)} onPick={(picked) => { setCustomer(picked); setPickerOpen(false); setValidation(''); }} />
   </div>;
 }

@@ -76,18 +76,18 @@ const toCollect = (slip: any) => num(slip.collect ?? slip.due);
  * customer gave. A pickup is handed over, so only the customer signs.
  */
 export function CloseSlipsDialog({ slips, handover, moneyRule, onClose, onDone }: { slips: any[]; handover: boolean; moneyRule: MoneyRule; onClose: () => void; onDone: (message: string) => void }) {
-  const [signed, setSigned] = useState(false);
+  const [signed, setSigned] = useState<Signed>(NOT_SIGNED);
   const [name, setName] = useState(handover ? slips[0]?.driverName || "" : "");
   const [photo, setPhoto] = useState("");
   const [money, setMoney] = useState<Record<string, DoorDraft>>({});
   const [error, setError] = useState("");
-  const rules = usePaymentRules();
+  const rules = usePaymentRules(moneyRule === "no");
   const [confirm, state] = useMutation(CONFIRM_DELIVERIES);
   const who = (slip: any) => slip.customer?.name || slip.challanNumber;
   // What an order still needs is asked once, on the first of its slips here.
   const first = new Set(slips.filter((slip, index) => slips.findIndex((other) => other.salesOrderId === slip.salesOrderId) === index).map((slip) => slip.id));
   const issue = slips.map((slip) => moneyIssue(money[slip.id], toCollect(slip), who(slip))).find(Boolean) || "";
-  const missing = issue || (signed ? "" : handover ? "Tick that the customer signed." : "Tick that the signed slips are back.");
+  const missing = issue || signedIssue(signed, handover);
   const numbers = slips.map((slip) => slip.challanNumber).join(", ");
   return (
     <Dialog open onOpenChange={(open) => { if (!open && !state.loading) onClose(); }} dismissOnOverlay={false}>
@@ -102,7 +102,7 @@ export function CloseSlipsDialog({ slips, handover, moneyRule, onClose, onDone }
             try {
               await confirm({ variables: {
                 ids: slips.map((slip) => slip.id), money: taken.length ? taken : undefined,
-                proof: { proofType: "signed_challan", partyChallanSigned: true, driverChallanSigned: !handover, receivedByName: name.trim() || undefined, proofUrl: photo || undefined },
+                proof: { proofType: "signed_challan", partyChallanSigned: signed.party, driverChallanSigned: !handover && signed.driver, receivedByName: name.trim() || undefined, proofUrl: photo || undefined },
               } });
               onDone(`${slips.length > 3 ? plural(slips.length, "slip") : numbers} ${handover ? "handed over" : "marked delivered"}. ${moneySaid(Object.values(money), moneyRule, rules)}`.trim());
             } catch (caught) { setError(errorText(caught)); }
@@ -117,14 +117,14 @@ export function CloseSlipsDialog({ slips, handover, moneyRule, onClose, onDone }
               <li key={slip.id} className="stack-3 py-3.5">
                 <p className="text-sm font-semibold leading-5 text-[var(--ink)] [overflow-wrap:anywhere]">{who(slip)}<span className="block text-[13px] font-normal text-[var(--ink-3)]">{[slip.challanNumber, slip.orderNumber].filter(Boolean).join(", ")}</span></p>
                 {slip.ewayText ? <Tag tone={slip.ewayUrgent ? "danger" : "warning"}>{slip.ewayText}</Tag> : null}
-                {slip.creditOnly ? <p className="text-[13px] leading-5 text-[var(--ink-3)]">On credit. No money to collect.</p> : first.has(slip.id) ? <DoorMoney draft={money[slip.id]} due={toCollect(slip)} waits={num(slip.due) - toCollect(slip)} who={who(slip)} rule={moneyRule} onChange={(draft) => setMoney((now) => ({ ...now, [slip.id]: draft }))} />
-                  : moneyRule === "no" ? null : <p className="text-[13px] leading-5 text-[var(--ink-3)]">Same order as above. Enter its money there.</p>}
+                {moneyRule === "no" ? null : slip.creditOnly ? <p className="text-[13px] leading-5 text-[var(--ink-3)]">On credit. No money to collect.</p> : first.has(slip.id) ? <DoorMoney draft={money[slip.id]} due={toCollect(slip)} waits={num(slip.due) - toCollect(slip)} who={who(slip)} rule={moneyRule} onChange={(draft) => setMoney((now) => ({ ...now, [slip.id]: draft }))} />
+                  : <p className="text-[13px] leading-5 text-[var(--ink-3)]">Same order as above. Enter its money there.</p>}
               </li>
             ))}
           </ul>
           <div className="mt-4 stack-3">
             {handover ? <Field label="Collected by" hint="Name of the person, if known"><Input className="h-11" maxLength={80} value={name} onChange={(event) => setName(event.target.value)} /></Field> : null}
-            <CheckRow checked={signed} onChange={setSigned}>{handover ? "The customer has signed the slip" : "Signed slips are back from the party and the driver"}</CheckRow>
+            <SignedCopies value={signed} pickup={handover} onChange={setSigned} />
             <PhotoButton url={photo} onChange={setPhoto} />
             <Problem text={error} />
           </div>
@@ -171,14 +171,28 @@ export function TransportDialog({ trip, seesCost, onClose, onDone }: { trip: any
   );
 }
 
+/** The two signed copies that close a delivery. A pickup has no driver, so only the customer signs. */
+function SignedCopies({ value, pickup, onChange }: { value: Signed; pickup?: boolean; onChange: (value: Signed) => void }) {
+  return (
+    <fieldset className="stack-2">
+      <legend className="mp-field-label">Signed copies</legend>
+      <CheckRow checked={value.party} onChange={(party) => onChange({ ...value, party })}>{pickup ? "The customer has signed the slip" : "Goods delivered, and the slip signed by the customer is here"}</CheckRow>
+      {pickup ? null : <CheckRow checked={value.driver} onChange={(driver) => onChange({ ...value, driver })}>The slip signed by the driver or transporter is here</CheckRow>}
+    </fieldset>
+  );
+}
+type Signed = { party: boolean; driver: boolean };
+const NOT_SIGNED: Signed = { party: false, driver: false };
+const signedIssue = (value: Signed, pickup = false) => !value.party ? (pickup ? "Tick that the customer signed." : "Tick that the customer's signed copy is here.") : !pickup && !value.driver ? "Tick that the driver's signed copy is here." : "";
+
 /** What came back, item by item. The rest of the slip closes as delivered. */
 export function PartDeliveryDialog({ slip, moneyRule, onClose, onDone }: { slip: any; moneyRule: MoneyRule; onClose: () => void; onDone: (message: string) => void }) {
   const [back, setBack] = useState<Record<string, { good: string; broken: string }>>({});
   const [reason, setReason] = useState("");
-  const [signed, setSigned] = useState(false);
+  const [signed, setSigned] = useState<Signed>(NOT_SIGNED);
   const [photo, setPhoto] = useState("");
   const [money, setMoney] = useState<DoorDraft>();
-  const rules = usePaymentRules();
+  const rules = usePaymentRules(moneyRule === "no");
   const [error, setError] = useState("");
   const [confirm, state] = useMutation(CONFIRM_PART);
   const read = (item: any) => { const row = back[item.dispatchLineId]; const good = typedQuantity(item.isStone, row?.good || ""); const broken = typedQuantity(item.isStone, row?.broken || ""); const total = good + broken;
@@ -188,7 +202,7 @@ export function PartDeliveryDialog({ slip, moneyRule, onClose, onDone }: { slip:
   const problem = rows.find((row: any) => row.bad);
   const any = rows.some((row: any) => row.total > 0);
   const all = rows.every((row: any) => row.total === row.item.quantity);
-  const missing = problem ? `Check ${problem.item.name}. ${problem.bad}` : !any ? "Enter what came back." : all ? "Everything came back. Close this and use Delivery failed." : !reason ? "Choose why." : !signed ? "Tick that the signed slips are back." : moneyIssue(money, toCollect(slip), "Money");
+  const missing = problem ? `Check ${problem.item.name}. ${problem.bad}` : !any ? "Enter what came back." : all ? "Everything came back. Close this and use Delivery failed." : !reason ? "Choose why." : signedIssue(signed) ? signedIssue(signed) : moneyIssue(money, toCollect(slip), "Money");
   return (
     <Dialog open onOpenChange={(open) => { if (!open && !state.loading) onClose(); }} dismissOnOverlay={false}>
       <DialogContent className="h-fit max-w-2xl">
@@ -201,7 +215,7 @@ export function PartDeliveryDialog({ slip, moneyRule, onClose, onDone }: { slip:
             try {
               await confirm({ variables: {
                 id: slip.id, reason, lines: rows.filter((row: any) => row.total > 0).map((row: any) => ({ dispatchLineId: row.item.dispatchLineId, cameBackGood: row.good, cameBackDamaged: row.broken })),
-                proof: { proofType: "signed_challan", partyChallanSigned: true, driverChallanSigned: true, proofUrl: photo || undefined }, money: moneyInput(slip.id, money),
+                proof: { proofType: "signed_challan", partyChallanSigned: signed.party, driverChallanSigned: signed.driver, proofUrl: photo || undefined }, money: moneyInput(slip.id, money),
               } });
               onDone(`${slip.challanNumber} is closed. What came back is recorded, and the rest is still owed on ${slip.orderNumber || "the order"}. ${money ? moneySaid([money], moneyRule, rules) : ""}`.trim());
             } catch (caught) { setError(errorText(caught)); }
@@ -233,7 +247,7 @@ export function PartDeliveryDialog({ slip, moneyRule, onClose, onDone }: { slip:
           </ul>
           <div className="mt-4 stack-3">
             <ReasonPicker use="delivery_short" label="Why was it not all delivered?" onChange={setReason} />
-            <CheckRow checked={signed} onChange={setSigned}>Signed slips are back from the party and the driver</CheckRow>
+            <SignedCopies value={signed} onChange={setSigned} />
             {slip.creditOnly ? null : <DoorMoney draft={money} due={toCollect(slip)} waits={num(slip.due) - toCollect(slip)} who={slip.customer?.name || slip.challanNumber} rule={moneyRule} onChange={setMoney} />}
             <PhotoButton url={photo} onChange={setPhoto} />
             <Problem text={error} />

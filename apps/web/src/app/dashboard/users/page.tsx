@@ -35,7 +35,7 @@ const ROLES: Array<[string, string, string]> = [
   ['inventory_manager', 'Inventory Manager', 'Catalogue, masters, stock, labels and buying.'],
   ['dispatch_ops', 'Dispatch Ops', 'Dispatch, returns and fulfilment reports.'],
 ];
-type Catalog = { groups: string[]; permissions: Array<{ key: string; label: string; description: string; group: string; risk?: 'high' }>; implied: Record<string, string[]>; roles: Array<{ role: string; defaults: string[] }> };
+type Catalog = { groups: string[]; permissions: Array<{ key: string; label: string; description: string; group: string; risk?: 'high' }>; implied: Record<string, string[]>; roles: Array<{ role: string; defaults: string[]; only?: string[] }> };
 type Overrides = Record<string, boolean>;
 
 const emptyCreate = { name: '', email: '', phone: '', role: 'sales', password: '', avatarUrl: '', bio: '', permissionOverrides: {} as Overrides };
@@ -81,8 +81,11 @@ function RightsEditor({ catalog, role, value, onChange }: { catalog?: Catalog; r
     onChange(next);
   };
   if (!catalog) return <p className="text-sm text-[var(--ink-4)]">Loading rights…</p>;
+  // Dispatch staff never see money or purchase orders, so those rights cannot be switched on for them.
+  const only = catalog.roles.find((row) => row.role === role)?.only;
   return (
     <div className="rounded-r4 border border-[var(--line)]">
+      {only ? <p className="border-b border-[var(--line)] px-3 py-2.5 text-[13px] text-[var(--ink-3)]">Dispatch works without money or purchase orders, so only these rights can be changed.</p> : null}
       <div className="flex flex-wrap items-center gap-2 border-b border-[var(--line)] bg-[var(--surface-2)] px-3 py-2.5">
         <div>
           <h4 className="text-sm font-semibold text-[var(--ink)]">Rights</h4>
@@ -97,7 +100,7 @@ function RightsEditor({ catalog, role, value, onChange }: { catalog?: Catalog; r
       </div>
       <div className="max-h-[32rem] overflow-y-auto">
         {catalog.groups.map((group) => {
-          const rows = catalog.permissions.filter((permission) => permission.group === group)
+          const rows = catalog.permissions.filter((permission) => permission.group === group && (!only || only.includes(permission.key)))
             .filter((permission) => !term || `${permission.label} ${permission.description} ${permission.key}`.toLowerCase().includes(term))
             .filter((permission) => !onlyChanged || value[permission.key] !== undefined);
           if (!rows.length) return null;

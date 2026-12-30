@@ -222,7 +222,7 @@ describe('cash waits for the office', () => {
     expect(await count(sales)).toBe(0);
     expect(await count(office)).toBeGreaterThanOrEqual(2);
     const dispatch = await h.as('dispatch_ops');
-    expect((await dispatch.gql(WAITING)).cashWaiting.rows).toEqual([]);
+    expect(isRefused((await dispatch.gqlRaw(WAITING)).errors)).toBe(true);
     expect(isRefused((await pay(dispatch, order.id, 5)).errors)).toBe(true);
   });
 

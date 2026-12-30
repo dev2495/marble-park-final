@@ -41,7 +41,7 @@ describe('transport: report, reminders and search', () => {
     expect(cents(list.groups, 'total')).toBe(Math.round(list.total * 100));
     const file = ok(await admin.gqlRaw(`mutation { exportOwnerReport(kind: "transport", filters: { preset: "today", tab: "trips" }) }`), 'exportOwnerReport');
     expect(file).toMatchObject({ rows: trips.table.rows.length, filename: expect.stringMatching(/transport-trips/) });
-    expect((await (await h.as('dispatch_ops')).gqlRaw(`{ ownerReport(kind: "transport") }`)).errors).toBeUndefined();
+    expect((await (await h.as('dispatch_ops')).gqlRaw(`{ ownerReport(kind: "transport") }`)).errors?.length).toBe(1);
     expect((await (await h.as('sales_manager')).gqlRaw(`{ ownerReport(kind: "transport") }`)).errors?.length).toBe(1);
   });
 
