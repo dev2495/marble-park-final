@@ -144,6 +144,21 @@ export function lineFromProduct(product: any, area: string): Line {
   };
 }
 
+/** Lines without a price take the item's price now. A line that has a price is returned untouched. */
+export function fillMissingPrices(lines: Line[], products: Map<string, any>): Line[] {
+  let changed = false;
+  const next = lines.map((line) => {
+    const product = products.get(String(line.productId || ''));
+    if (!product || draftNumber(line.mrpInclusive ?? line.mrp) > 0) return line;
+    const now = lineFromProduct(product, line.area);
+    // Priced in another unit than the quantity was typed in: the item has to be added again.
+    if (String(now.pricingUom).toUpperCase() !== String(line.pricingUom || now.pricingUom).toUpperCase() || now.rateBasis !== pricingBasis(line)) return line;
+    changed = true;
+    return { ...line, mrpInclusive: now.mrpInclusive, floorPriceInclusive: now.floorPriceInclusive, ...(draftNumber(line.nrpInput) > 0 ? {} : { nrpMode: now.nrpMode, nrpInput: now.nrpInput }) };
+  });
+  return changed ? next : lines;
+}
+
 // Applies an edit and keeps boxes in step with a requested area or piece count.
 export function patchLine(line: Line, patch: Record<string, any>): Line {
   const updated: Line = { ...line, ...patch };

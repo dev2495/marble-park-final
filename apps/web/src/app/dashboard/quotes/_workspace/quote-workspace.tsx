@@ -47,7 +47,7 @@ import { canSendQuote } from './can-send';
 import { CutSizes, cutTexts } from '@/components/inventory/cut-sizes';
 import {
   AREA_SUGGESTIONS, DEFAULT_AREA, baseQuoteNumber, commercialFingerprint, draftNumber, isTileLine, lineChanges, lineFromProduct, lineIssues, lineKey, money, patchLine,
-  prepareLegacyLine, priceLines, pricingBasis, restoreGstRates, productImage, quoteFamilyBrandIds, quoteTypeForProduct, revisionLetter, serializeLines, tilePriceUom, tilePricingCoverage, wholeUnitWord,
+  fillMissingPrices, prepareLegacyLine, priceLines, pricingBasis, restoreGstRates, productImage, quoteFamilyBrandIds, quoteTypeForProduct, revisionLetter, serializeLines, tilePriceUom, tilePricingCoverage, wholeUnitWord,
   type DiscountMode, type Line, type QuoteType, type TaxMode, noPhotoArt } from './model';
 
 // A tile quote line counts boxes. For a boxed tile (N pieces a box) it reads
@@ -374,6 +374,24 @@ export function QuoteWorkspace({ quoteId }: { quoteId?: string }) {
   const rowByKey = useMemo(() => new Map(pricing.rows.map((row: any) => [row._k, row])), [pricing.rows]);
   const issuesByKey = useMemo(() => new Map(activeLines.map((line) => [line._k, lineIssues(line, rowByKey.get(line._k), quoteType)])), [activeLines, quoteType, rowByKey]);
   const blocking = useMemo(() => activeLines.flatMap((line) => (issuesByKey.get(line._k) || []).filter((issue) => issue.blocking).map((issue) => ({ line, issue }))), [activeLines, issuesByKey]);
+  // Items without a price: once it is set in the MRP Control Desk, it shows here without adding the item again.
+  // The saved quote is filled by the server; lines that are not saved yet are filled on screen.
+  const unpricedIds = Array.from(new Set(activeLines.filter((line) => rowByKey.get(line._k)?.mrpMissing && line.productId).map((line) => String(line.productId)))).sort().join(',');
+  const refetchQuote = quoteQuery.refetch;
+  const newPrices = useQuery(PRODUCTS_BY_IDS, { variables: { ids: unpricedIds.split(',') }, skip: !unpricedIds, fetchPolicy: 'network-only' });
+  const refetchPrices = newPrices.refetch;
+  useEffect(() => {
+    if (!unpricedIds) return;
+    const check = () => { if (!isNew) void refetchQuote().catch(() => undefined); void refetchPrices().catch(() => undefined); };
+    if (!isNew) void refetchQuote().catch(() => undefined);
+    window.addEventListener('focus', check);
+    return () => window.removeEventListener('focus', check);
+  }, [isNew, refetchPrices, refetchQuote, unpricedIds]);
+  useEffect(() => {
+    if (!isNew && !dirtyRef.current) return;
+    const priced = new Map<string, any>((newPrices.data?.productsByIds || []).filter((product: any) => Number(product.defaultMrpInclusive || 0) > 0).map((product: any) => [String(product.id), product]));
+    if (priced.size) setLines((current) => fillMissingPrices(current, priced));
+  }, [isNew, newPrices.data?.productsByIds, unpricedIds]);
   const floorWarnings = useMemo(() => activeLines.filter((line) => (issuesByKey.get(line._k) || []).some((issue) => issue.key === 'floor')), [activeLines, issuesByKey]);
   const subtotalBeforeQuoteDiscount = pricing.rows.reduce((sum: number, row: any) => sum + Number(row.grossBeforeQuoteDiscount || 0), 0);
   const quoteDiscountNumber = Number(discountValue || 0);

@@ -261,6 +261,11 @@ export class NotificationsWorker implements OnModuleInit, OnModuleDestroy {
           const sweep = quotes && (quotes.expireOverdueQuotes || quotes.sweepExpiredQuotes);
           if (typeof sweep === 'function') await sweep.call(quotes);
         } });
+        // An item quoted without a price takes it once it is set. The price desk does this at once; this catches what it missed.
+        defs.push({ name: 'quote_missing_prices', run: async () => {
+          const { QuotesService } = await import('../quotes/quotes.service');
+          await this.moduleRef.get(QuotesService, { strict: false }).fillMissingPrices();
+        } });
         // Sold-out one-off items are archived here, once a minute under the worker lease (one
         // replica at a time). Each item is re-checked in its own Serializable transaction, so a
         // GRN, quote or order that touches it at the same moment wins and the item stays.

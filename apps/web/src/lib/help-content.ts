@@ -1252,6 +1252,8 @@ export const HELP_TOPICS: HelpTopic[] = [
       'If the customer does not go ahead, press Customer said no and pick why.',
     ],
     checks: [
+      'A price on a quote stays when the MRP changes later. For the price of today, remove the line and add the item again.',
+      'An item without a price takes it as soon as it is set in the MRP Control Desk. Check the total and press Confirm quote.',
       'A price below the floor price, or a total discount above the limit in Settings, waits for approval.',
       'After an order is made, press Revise to change the quote. Order remaining then orders only the difference.',
       'A quote with a running order cannot be marked lost until that order is cancelled.',
@@ -1612,6 +1614,7 @@ export const CHANGES: Array<{ date: string; text: string; items: Array<{ text: s
   {
     date: '31 December 2026', text: 'One signed copy closes a delivery, and website enquiries come straight into the ERP.',
     items: [
+      { text: 'A quote with an item without a price takes the price when it is set. Items that have a price on a quote keep it, also when the quote is changed later.', topic: 'crm-quote' },
       { text: 'Mark delivered needs one signed copy, the customer’s or the driver’s. It no longer needs both.', topic: 'dispatch-return' },
       { text: 'People who leave their number on marblepark.in show in Website leads, with what they need. Call, WhatsApp or make a lead in one press.', topic: 'website-leads' },
     ],

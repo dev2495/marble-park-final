@@ -1,7 +1,9 @@
 import { openWorkbook } from '../imports/open-workbook';
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { createHash, createHmac, timingSafeEqual } from 'crypto';
+import { ModuleRef } from '@nestjs/core';
 import { PrismaService } from '../prisma/prisma.service';
+import { fillQuotesAfterPricing } from './fill-quotes';
 import { ulid } from 'ulid';
 import { readReason, saveReasonUse } from '../reasons/reasons';
 
@@ -36,7 +38,7 @@ type ParsedRow = {
 
 @Injectable()
 export class ProductMrpBulkService {
-  constructor(private prisma: PrismaService) {}
+  constructor(private prisma: PrismaService, private moduleRef?: ModuleRef) {}
 
   private secret() {
     const secret = String(process.env.JWT_SECRET || '');
@@ -405,6 +407,7 @@ export class ProductMrpBulkService {
       ] });
       await saveReasonUse(tx, given, { entityType: 'ProductMrpBulkUpdate', entityId: batchId, actorUserId: actor.id, quantity: updates.length, unit: 'ITEM' });
     }, { timeout: 120000 });
+    await fillQuotesAfterPricing(this.moduleRef, updates.filter((row) => row.currentMrp == null).map((row) => row.id), actor.id);
     return { status: 'applied', batchId, applied: updates.length, unchanged: rows.length - updates.length, reason: cleanReason, effectiveFrom: effectiveDate.toISOString(), appliedAt: changedAt.toISOString(), message: `${updates.length.toLocaleString('en-IN')} Product Master MRP${updates.length === 1 ? '' : 's'} updated with history and audit records.` };
   }
 }

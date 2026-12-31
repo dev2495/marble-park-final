@@ -3,7 +3,9 @@ import { boxFactor } from '@marble-park/pricing-contract/box-quantity';
 import { chemicalUnit } from '../common/chemical-unit';
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { findProducts, productWordsWhere } from '../common/product-search';
+import { ModuleRef } from '@nestjs/core';
 import { PrismaService } from '../prisma/prisma.service';
+import { fillQuotesAfterPricing } from './fill-quotes';
 import { ulid } from 'ulid';
 import { highestNumber, nextDocumentNumber } from '../common/sequence';
 import { StoredImageService } from '../assets/stored-image.service';
@@ -91,7 +93,7 @@ export interface UpdateProductInput {
 
 @Injectable()
 export class ProductsService {
-  constructor(private prisma: PrismaService, private storedImages: StoredImageService) {}
+  constructor(private prisma: PrismaService, private storedImages: StoredImageService, private moduleRef?: ModuleRef) {}
 
   async findAll(args?: { search?: string; category?: string; take?: number; skip?: number; includeInactive?: boolean }) {
     const base: any = args?.includeInactive ? {} : { status: 'active' };
@@ -487,7 +489,7 @@ export class ProductsService {
     }
     const updatedAt = new Date();
     update.updatedAt = updatedAt;
-    return this.prisma.$transaction(async (tx) => {
+    const saved = await this.prisma.$transaction(async (tx) => {
       const result = await tx.product.updateMany({
         where: expectedUpdatedAt ? { id, updatedAt: expectedUpdatedAt } : { id },
         data: update,
@@ -550,6 +552,9 @@ export class ProductsService {
       });
       return product;
     });
+    // Its first price: quotes that hold this item without a price take it now. Quotes that have one keep theirs.
+    if (nextMrp !== null && nextMrp > 0 && !(Number(currentMrp) > 0)) await fillQuotesAfterPricing(this.moduleRef, [id], actorUserId);
+    return saved;
   }
 
   async delete(id: string, actorUserId?: string) {
