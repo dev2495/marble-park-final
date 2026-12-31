@@ -231,7 +231,7 @@ body.is-loading .card > * { opacity: 0; transform: translateY(26px); }
 /* ------------------------------------------------------------- after */
 
 #after { position: relative; z-index: 7; background: var(--ink); color: var(--ivory); --fg: var(--ivory); --fg-soft: rgba(239, 233, 223, 0.66); --line: rgba(239, 233, 223, 0.18); --accent: #d0584a; }
-#after::before { content: ''; position: absolute; left: 0; right: 0; top: -22vh; height: 22vh; background: linear-gradient(transparent, var(--ink)); pointer-events: none; }
+#after::before { content: ''; position: absolute; left: 0; right: 0; top: -3vh; height: 3vh; background: linear-gradient(transparent, var(--ink)); pointer-events: none; }
 
 .block { padding: clamp(84px, 13vh, 150px) var(--gutter); }
 
