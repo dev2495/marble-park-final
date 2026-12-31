@@ -201,7 +201,7 @@ export function revisionLetter(versionNumber: number) {
 const SERVER_META_KEYS = ['preparedById', 'preparedByName', 'preparedAt', 'confirmedById', 'confirmedByName', 'confirmedAt', 'confirmedTerms', 'baseQuoteNumber', 'revisedById', 'revisedByName', 'revisedAt', 'ownerHistory', 'priceFill'];
 // Fields that decide price or quantity. A change to any of them on a confirmed
 // quote is a new revision; presentation edits (images, room labels) are not.
-const COMMERCIAL_LINE_KEYS = ['productId', 'area', 'qty', 'quantity', 'requestedArea', 'requestedPieces', 'nrpMode', 'nrpInput', 'specialMode', 'specialInput', 'taxRate', 'cuts'];
+const COMMERCIAL_LINE_KEYS = ['productId', 'mrpInclusive', 'area', 'qty', 'quantity', 'requestedArea', 'requestedPieces', 'nrpMode', 'nrpInput', 'specialMode', 'specialInput', 'taxRate', 'cuts'];
 
 const QUOTE_STATUSES = ['incomplete_pricing', 'draft', 'pending_approval', 'approved', 'sent', 'customer_followup', 'partially_ordered', 'confirmed', 'won', 'closed', 'lost', 'expired', 'superseded', 'cancelled'];
 /** GST % of a line. An empty box means the standard 18%, never 0%; a typed 0 stays 0. */
@@ -515,7 +515,7 @@ export class QuotesService {
     const rawQuoteMeta = this.parseQuoteMeta(data.quoteMeta);
     // A revision keeps the prices of the quote it replaces. An old GST-inclusive price cannot be kept: a revision adds GST on top.
     const revised = data.supersedesQuoteId ? await this.prisma.quote.findUnique({ where: { id: data.supersedesQuoteId }, select: { lines: true, quoteMeta: true } }) : null;
-    const kept = revised && this.quoteTaxTreatment(revised) === 'EXCLUSIVE' ? this.keepQuotedPrices(data.lines, revised.lines, false) : { lines: data.lines, prices: undefined };
+    const kept = revised && this.quoteTaxTreatment(revised) === 'EXCLUSIVE' ? this.keepQuotedPrices(data.lines, revised.lines, false) : this.keepQuotedPrices(data.lines, []);
     // New quotes add GST on top of MRP -> NRP -> special -> quote discount.
     const assertedLines = this.withTaxTreatment(
       await this.persistQuoteLineImages(await this.assertQuoteLines(kept.lines, 'creating a quote', true, saveAsDraft, kept.prices)),
@@ -3356,12 +3356,13 @@ export class QuotesService {
   /**
    * A quote is a snapshot. For each line being saved this finds the price it already has on the quote, so a later
    * price change in Product Master stays out. The price is always read from the saved quote, never from the screen.
-   * An item removed and added again is a new line and takes the price of today.
+   * A line the person moved to today's price (takeCurrentPrice), or removed and added again, is priced from Product Master.
    */
   private keepQuotedPrices(linesInput: any, savedInput: any, matchByRoom = true): { lines: any[]; prices: Map<number, any> } {
     const saved = this.normalizeLines(savedInput).filter((line: any) => line.productId && String(line.pricingVersion || '') === RETAIL_LADDER_VERSION);
     const prices = new Map<number, any>();
-    const lines = this.normalizeLines(linesInput).map((line: any, index: number) => {
+    const lines = this.normalizeLines(linesInput).map(({ takeCurrentPrice, ...line }: any, index: number) => {
+      if (takeCurrentPrice === true) return line;
       const same = saved.filter((row: any) => row.productId === line.productId);
       const before = same.find((row: any) => row.lineKey && row.lineKey === line.lineKey)
         || (matchByRoom ? same.find((row: any) => !(row.lineKey && line.lineKey) && row.area === line.area) : undefined)

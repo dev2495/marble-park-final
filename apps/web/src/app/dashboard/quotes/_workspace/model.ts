@@ -159,6 +159,38 @@ export function fillMissingPrices(lines: Line[], products: Map<string, any>): Li
   return changed ? next : lines;
 }
 
+/**
+ * What today's Product Master price would change on a line that already has a price, or null when nothing would.
+ * A discount in % stays; a price typed in rupees gives way to the item's own selling price. Saving is what applies it.
+ */
+export function todaysPrice(line: Line, product: any): { mrp: number; nrp: number; mrpChanged: boolean; patch: Record<string, any> } | null {
+  const mrp = draftNumber(line.mrpInclusive ?? line.mrp);
+  if (!product || mrp <= 0 || Number(product.defaultMrpInclusive || 0) <= 0) return null;
+  // Prices are before GST, and per the unit the quote was made in.
+  if (String(line.taxTreatment || '').toUpperCase() !== 'EXCLUSIVE' || String(line.pricingVersion || '') !== 'unified_retail_v1') return null;
+  const now = lineFromProduct(product, line.area);
+  if (now.rateBasis !== pricingBasis(line) || String(now.pricingUom).toUpperCase() !== String(line.pricingUom || now.pricingUom).toUpperCase()
+    || (now.rateBasis === 'BOX' && String(now.inventoryUom).toUpperCase() !== String(line.inventoryUom || now.inventoryUom).toUpperCase())) return null;
+  const nextMrp = Number(now.mrpInclusive);
+  const nextNrp = now.nrpMode === 'FIXED_NRP' ? Number(now.nrpInput) : nextMrp;
+  const typedRupees = line.nrpMode === 'FIXED_NRP';
+  const mrpChanged = Math.abs(nextMrp - mrp) >= 0.005;
+  if (!mrpChanged && !(typedRupees && Math.abs(nextNrp - draftNumber(line.nrpInput)) >= 0.005)) return null;
+  const keepPercent = !typedRupees && draftNumber(line.nrpInput) > 0;
+  return {
+    mrp: nextMrp, nrp: nextNrp, mrpChanged,
+    patch: {
+      takeCurrentPrice: true, mrpInclusive: nextMrp, floorPriceInclusive: now.floorPriceInclusive,
+      ...(keepPercent ? {} : { nrpMode: now.nrpMode, nrpInput: now.nrpInput }),
+      ...(line.specialMode === 'FIXED_SPECIAL_RATE' ? { specialMode: 'NONE', specialInput: '' } : {}),
+    },
+  };
+}
+/** Puts the quoted price back on a line that was moved to today's price and is not saved yet. */
+export function quotedPrice(saved: Line): Record<string, any> {
+  return { takeCurrentPrice: undefined, mrpInclusive: saved.mrpInclusive, floorPriceInclusive: saved.floorPriceInclusive ?? null, nrpMode: saved.nrpMode, nrpInput: saved.nrpInput, specialMode: saved.specialMode, specialInput: saved.specialInput };
+}
+
 // Applies an edit and keeps boxes in step with a requested area or piece count.
 export function patchLine(line: Line, patch: Record<string, any>): Line {
   const updated: Line = { ...line, ...patch };
@@ -333,7 +365,7 @@ export function commercialFingerprint(lines: Line[], taxMode: TaxMode, discountT
     taxMode,
     discount: [discountType, draftNumber(discountValue)],
     lines: lines.filter((line) => !line._removed).map((line) => [
-      line.productId, String(line.area || DEFAULT_AREA).trim(), draftNumber(line.qty ?? line.quantity), draftNumber(line.requestedArea), draftNumber(line.requestedPieces),
+      line.productId, draftNumber(line.mrpInclusive ?? line.mrp), String(line.area || DEFAULT_AREA).trim(), draftNumber(line.qty ?? line.quantity), draftNumber(line.requestedArea), draftNumber(line.requestedPieces),
       line.nrpMode || 'PERCENT_OFF_MRP', draftNumber(line.nrpInput), line.specialMode || 'NONE', draftNumber(line.specialInput), taxMode === 'non_gst' ? 0 : gstRateOf(line), ...(Array.isArray(line.cuts) && line.cuts.length ? [JSON.stringify(line.cuts)] : []),
     ]),
   });
@@ -345,6 +377,7 @@ export function lineChanges(line: Line, base: Line | undefined) {
   const tile = isTileLine(line);
   if (tile && draftNumber(base.requestedArea) !== draftNumber(line.requestedArea)) out.push(`area ${draftNumber(base.requestedArea)} → ${draftNumber(line.requestedArea)}`);
   if (draftNumber(base.qty ?? base.quantity) !== draftNumber(line.qty ?? line.quantity)) out.push(`qty ${draftNumber(base.qty ?? base.quantity)} → ${draftNumber(line.qty ?? line.quantity)}`);
+  if (draftNumber(base.mrpInclusive ?? base.mrp) !== draftNumber(line.mrpInclusive ?? line.mrp)) out.push(`MRP ${money(draftNumber(base.mrpInclusive ?? base.mrp))} → ${money(draftNumber(line.mrpInclusive ?? line.mrp))}`);
   if ((base.nrpMode || 'PERCENT_OFF_MRP') !== (line.nrpMode || 'PERCENT_OFF_MRP') || draftNumber(base.nrpInput) !== draftNumber(line.nrpInput)) out.push('NRP changed');
   if ((base.specialMode || 'NONE') !== (line.specialMode || 'NONE') || draftNumber(base.specialInput) !== draftNumber(line.specialInput)) out.push('special changed');
   if (draftNumber(base.taxRate ?? 18) !== draftNumber(line.taxRate ?? 18)) out.push('GST changed');

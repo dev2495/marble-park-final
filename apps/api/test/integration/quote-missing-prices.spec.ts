@@ -67,6 +67,21 @@ describe('prices on a quote that is already made', () => {
     expect((await linesOf(revision.id)).map((line) => line.mrpInclusive)).toEqual([before.mrpInclusive, before.mrpInclusive, 5000]);
   });
 
+  it('a line moved to today’s price takes it from Product Master, as a new revision of a confirmed quote', async () => {
+    const [one, two] = [await w.createProduct(), await w.createProduct()];
+    const quote = await make([one, two].map((product) => typed(product, { nrpMode: 'PERCENT_OFF_MRP', nrpInput: 10 })), { saveAsDraft: false });
+    const before = await linesOf(quote.id);
+    await setPrice(one.id, 5000, 4000); await setPrice(two.id, 6000, 5000);
+    await save(quote.id, [{ ...before[0], takeCurrentPrice: true, mrpInclusive: 1 }, before[1]]);
+    const row = (await w.quoteRow(quote.id))!; const after = row.lines as any[];
+    expect(after[0]).toMatchObject({ mrpInclusive: 5000, nrpInclusive: 4500 });
+    expect(after[0].takeCurrentPrice).toBeUndefined();
+    expect(pricesOf(after[1])).toEqual(pricesOf(before[1]));
+    expect(row).toMatchObject({ versionNumber: 2, quoteNumber: `${quote.quoteNumber}a` });
+    await setPrice(one.id, 7000, 6500); await save(quote.id, after);
+    expect((await linesOf(quote.id))[0].mrpInclusive).toBe(5000);
+  });
+
   it('a save from a screen opened before the price came is accepted and keeps the filled price', async () => {
     const none = await unpriced();
     const quote = await make([typed(none)]);

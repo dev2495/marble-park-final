@@ -47,7 +47,7 @@ import { canSendQuote } from './can-send';
 import { CutSizes, cutTexts } from '@/components/inventory/cut-sizes';
 import {
   AREA_SUGGESTIONS, DEFAULT_AREA, baseQuoteNumber, commercialFingerprint, draftNumber, isTileLine, lineChanges, lineFromProduct, lineIssues, lineKey, money, patchLine,
-  fillMissingPrices, prepareLegacyLine, priceLines, pricingBasis, restoreGstRates, productImage, quoteFamilyBrandIds, quoteTypeForProduct, revisionLetter, serializeLines, tilePriceUom, tilePricingCoverage, wholeUnitWord,
+  fillMissingPrices, quotedPrice, todaysPrice, prepareLegacyLine, priceLines, pricingBasis, restoreGstRates, productImage, quoteFamilyBrandIds, quoteTypeForProduct, revisionLetter, serializeLines, tilePriceUom, tilePricingCoverage, wholeUnitWord,
   type DiscountMode, type Line, type QuoteType, type TaxMode, noPhotoArt } from './model';
 
 // A tile quote line counts boxes. For a boxed tile (N pieces a box) it reads
@@ -378,15 +378,18 @@ export function QuoteWorkspace({ quoteId }: { quoteId?: string }) {
   // The saved quote is filled by the server; lines that are not saved yet are filled on screen.
   const unpricedIds = Array.from(new Set(activeLines.filter((line) => rowByKey.get(line._k)?.mrpMissing && line.productId).map((line) => String(line.productId)))).sort().join(',');
   const refetchQuote = quoteQuery.refetch;
-  const newPrices = useQuery(PRODUCTS_BY_IDS, { variables: { ids: unpricedIds.split(',') }, skip: !unpricedIds, fetchPolicy: 'network-only' });
+  // On a saved quote the prices of today are read for every line, to offer them; the quoted price stays until someone takes it.
+  const pricedIds = isNew ? '' : Array.from(new Set(activeLines.map((line) => String(line.productId || '')).filter(Boolean))).sort().join(',');
+  const priceIds = Array.from(new Set(`${unpricedIds},${pricedIds}`.split(',').filter(Boolean))).slice(0, 250);
+  const newPrices = useQuery(PRODUCTS_BY_IDS, { variables: { ids: priceIds }, skip: !priceIds.length, fetchPolicy: 'network-only' });
   const refetchPrices = newPrices.refetch;
   useEffect(() => {
-    if (!unpricedIds) return;
-    const check = () => { if (!isNew) void refetchQuote().catch(() => undefined); void refetchPrices().catch(() => undefined); };
-    if (!isNew) void refetchQuote().catch(() => undefined);
+    if (!unpricedIds && !pricedIds) return;
+    const check = () => { if (!isNew && unpricedIds) void refetchQuote().catch(() => undefined); void refetchPrices().catch(() => undefined); };
+    if (!isNew && unpricedIds) void refetchQuote().catch(() => undefined);
     window.addEventListener('focus', check);
     return () => window.removeEventListener('focus', check);
-  }, [isNew, refetchPrices, refetchQuote, unpricedIds]);
+  }, [isNew, pricedIds, refetchPrices, refetchQuote, unpricedIds]);
   useEffect(() => {
     if (!isNew && !dirtyRef.current) return;
     const priced = new Map<string, any>((newPrices.data?.productsByIds || []).filter((product: any) => Number(product.defaultMrpInclusive || 0) > 0).map((product: any) => [String(product.id), product]));
@@ -479,6 +482,21 @@ export function QuoteWorkspace({ quoteId }: { quoteId?: string }) {
   // Same key the server gives the line (product + room), taken from the line as it was saved,
   // so moving a line to another room while revising keeps its ordered quantity.
   const orderedFor = (line: Line) => orderedQtyByKey.get(sharedQuoteLineKey({ ...(baseline?.get(line._k) || line), area: (baseline?.get(line._k) || line).area || DEFAULT_AREA }, 0)) || 0;
+
+  // One press moves a line to today's price; until the quote is saved, one press puts the quoted price back.
+  const todayByKey = new Map<string, Today>();
+  if (!isNew && canEditLines) {
+    const products = new Map<string, any>((newPrices.data?.productsByIds || []).map((product: any) => [String(product.id), product]));
+    for (const line of activeLines) {
+      const saved = baseline?.get(line._k);
+      if (line.takeCurrentPrice) { if (saved) todayByKey.set(line._k, { taken: true, onUndo: () => updateLine(line._k, quotedPrice(saved)) }); continue; }
+      const now = saved ? todaysPrice(line, products.get(String(line.productId || ''))) : null;
+      if (now) todayByKey.set(line._k, { ...now, onTake: () => updateLine(line._k, now.patch) });
+    }
+  }
+  // The button for the whole quote takes only changed MRPs, so a price agreed in rupees is not lost for nothing.
+  const outdated = Array.from(todayByKey.values()).filter((today) => today.mrpChanged && today.onTake);
+  const takeAllPrices = () => { outdated.forEach((today) => today.onTake?.()); notify(`${outdated.length} item${outdated.length === 1 ? '' : 's'} moved to today’s price. Check the total, then save.`); };
 
   const areas = useMemo(() => {
     const seen: string[] = [];
@@ -981,6 +999,10 @@ export function QuoteWorkspace({ quoteId }: { quoteId?: string }) {
       {mode === 'locked' ? <Banner tone="violet" title="This quote has a sales order.">Prices and quantities are locked. Press Revise to prepare {nextRevisionName}; the ordered quote keeps its order history.</Banner> : null}
       {canOrder === false && quote?.id && mode === 'confirmed' && !quote?.supersededByQuoteId ? <Banner tone="info" title="Ready to order.">When the customer agrees, ask the office or your sales manager to place the order from this quote.</Banner> : null}
       {mode === 'reviseOrdered' ? <Banner tone="info" title={`Preparing ${nextRevisionName}.`}>Saving creates {nextRevisionName} with these items and marks {quote.quoteNumber} as replaced. Its sales orders stay unchanged.</Banner> : null}
+      {outdated.length ? (
+        <Banner tone="info" title={`${outdated.length} item${outdated.length === 1 ? ' has' : 's have'} a new MRP since this quote was made.`}>The quote keeps its old prices unless you update them.{' '}
+          <button type="button" onClick={takeAllPrices} className="font-semibold underline max-sm:min-h-11">Update {outdated.length === 1 ? 'it' : `all ${outdated.length}`} to today’s price</button></Banner>
+      ) : null}
       {mode === 'draft' && activeLines.some((line) => String(line.pricingVersion) === 'legacy_unverified') ? <Banner tone="info" title="Older quote loaded with current Product Master MRP.">The customer rate is kept as a fixed NRP. Check each line, then press Confirm quote.</Banner> : null}
       {quote?.supersededByQuoteId ? <Banner tone="warning" title="A newer version replaced this quote."><Link className="font-semibold underline" href={`/dashboard/quotes/${quote.supersededByQuoteId}`}>Open the current version</Link></Banner> : null}
       {quote?.status === 'cancelled' ? <Banner tone="danger" title="This quote is cancelled.">Its history is kept; changes and orders are turned off.</Banner> : null}
@@ -1083,7 +1105,7 @@ export function QuoteWorkspace({ quoteId }: { quoteId?: string }) {
                           otherAreas={areas.filter((value) => value !== line.area)} alsoIn={activeLines.filter((row) => row.productId === line.productId && row._k !== line._k).map((row) => row.area)}
                           expanded={expanded === line._k} onToggle={() => setExpanded((current) => (current === line._k ? null : line._k))}
                           onChange={(patch) => updateLine(line._k, patch)} onRemove={() => removeLine(line)} onUndo={() => undoRemove(line)}
-                          onCopy={(target) => copyToArea(line, target)} taxMode={taxMode} />
+                          onCopy={(target) => copyToArea(line, target)} taxMode={taxMode} today={todayByKey.get(line._k)} />
                       ))}
                       {!areaLines.length ? <p className="px-2 text-xs text-[var(--ink-4)]">Nothing here yet.</p> : null}
                       {canEditLines ? <button type="button" onClick={() => { setTargetArea(area); searchRef.current?.focus(); }} className="min-h-11 self-start px-2 text-sm font-semibold text-[var(--brand-700)]">+ Add item to {area}</button> : null}
@@ -1128,7 +1150,7 @@ export function QuoteWorkspace({ quoteId }: { quoteId?: string }) {
                             otherAreas={areas.filter((value) => value !== line.area)} alsoIn={activeLines.filter((row) => row.productId === line.productId && row._k !== line._k).map((row) => row.area)}
                             expanded={expanded === line._k} onToggle={() => setExpanded((current) => (current === line._k ? null : line._k))}
                             onChange={(patch) => updateLine(line._k, patch)} onRemove={() => removeLine(line)} onUndo={() => undoRemove(line)}
-                            onCopy={(target) => copyToArea(line, target)} taxMode={taxMode} />
+                            onCopy={(target) => copyToArea(line, target)} taxMode={taxMode} today={todayByKey.get(line._k)} />
                         ))}
                         {!areaLines.length ? <tr><td colSpan={7} className="px-14 py-3 text-xs text-[var(--ink-4)]">Nothing here yet.</td></tr> : null}
                         {canEditLines ? <tr><td colSpan={7} className="px-14 pb-3 pt-1"><button type="button" onClick={() => { setTargetArea(area); searchRef.current?.focus(); }} className="text-xs font-semibold text-[var(--ink-4)] hover:text-[var(--brand-700)]">+ Add item to {area}</button></td></tr> : null}
@@ -1371,7 +1393,17 @@ function Row({ label, value }: { label: string; value: ReactNode }) {
 
 const numberCell = 'h-8 w-full rounded-md border border-[var(--line)] bg-[var(--surface)] px-2 text-right text-[13px] tabular-nums outline-hidden hover:border-[var(--line-strong)] focus:border-[var(--brand-500)] focus:ring-2 focus:ring-[var(--ring)] disabled:bg-[var(--bg-soft)] disabled:text-[var(--ink-4)]';
 
-function LineRow({ line, row, issues, editable, quoteType, change, ordered, brands, otherAreas, alsoIn, expanded, onToggle, onChange, onRemove, onUndo, onCopy, taxMode, onFocusRoom, total }: {
+type Today = { taken?: boolean; mrp?: number; nrp?: number; mrpChanged?: boolean; onTake?: () => void; onUndo?: () => void };
+function TodayPrice({ today, name }: { today?: Today; name: string }) {
+  if (!today) return null;
+  const style = 'mt-1 block w-full rounded-md px-1.5 py-1 text-right text-[11px] font-semibold leading-tight tabular-nums max-sm:min-h-11';
+  if (today.taken) return <button type="button" onClick={today.onUndo} aria-label={`Put the quoted price back on ${name}`} className={cn(style, 'text-[var(--ink-3)] hover:bg-[var(--bg-soft)]')}>Today’s price · Undo</button>;
+  return <button type="button" onClick={today.onTake} aria-label={`Update ${name} to today’s price`} title="The quote keeps its own price until you press this and save" className={cn(style, 'bg-[var(--info-bg)] text-[var(--info)] hover:underline')}>
+    {today.mrpChanged ? `Update to today’s MRP ${money(today.mrp || 0)}` : `Update to today’s NRP ${money(today.nrp || 0)}`}</button>;
+}
+
+function LineRow({ line, row, issues, editable, quoteType, change, ordered, brands, otherAreas, alsoIn, expanded, onToggle, onChange, onRemove, onUndo, onCopy, taxMode, onFocusRoom, total, today }: {
+  today?: Today;
   onFocusRoom: () => void; total?: { qty: number; unit: string; rooms: Array<{ area: string; qty: number }> };
   line: Line; row: any; issues: Array<{ key: string; message: string; blocking: boolean }>; editable: boolean; quoteType: QuoteType;
   change?: { kind: 'added' | 'changed' | 'removed'; detail: string[] }; ordered: number; brands: any[]; otherAreas: string[]; alsoIn: string[];
@@ -1430,6 +1462,7 @@ function LineRow({ line, row, issues, editable, quoteType, change, ordered, bran
               <p className="mb-0.5 text-right text-[11px] tabular-nums text-[var(--ink-4)]">MRP <b className="font-semibold text-[var(--ink-2)]">{money(Number(row?.mrpInclusive || line.mrpInclusive || 0))}</b> / {mrpUnit.toLowerCase()}</p>
               <NrpInputs line={line} row={row} disabled={!canEdit} inputClassName={numberCell} invalid={blockingKeys.has('nrp') || blockingKeys.has('nrpInput')} describedBy={blockingKeys.has('nrpInput') ? `nrp-reason-${line._k}` : undefined}
                 onChange={(patch) => onChange({ ...patch, pricingVersion: 'unified_retail_v1' })} />
+              <TodayPrice today={today} name={line.name} />
               {blockingKeys.has('nrpInput') ? <p id={`nrp-reason-${line._k}`} role="alert" className="mt-0.5 text-right text-[11px] font-semibold leading-tight text-[var(--warning)]">{issues.find((issue) => issue.key === 'nrpInput')?.message}</p> : null}
             </>
           )}
@@ -1487,7 +1520,8 @@ function LineRow({ line, row, issues, editable, quoteType, change, ordered, bran
 const cardInput = 'h-11 w-full rounded-lg border border-[var(--line)] bg-[var(--surface)] px-3 text-right text-base tabular-nums outline-hidden focus:border-[var(--brand-500)] focus:ring-2 focus:ring-[var(--ring)] disabled:bg-[var(--bg-soft)] disabled:text-[var(--ink-4)] sm:text-sm';
 const cardLabel = 'mb-1 block text-xs font-semibold text-[var(--ink-3)]';
 
-function LineCard({ line, row, issues, editable, quoteType, change, ordered, otherAreas, alsoIn, expanded, onToggle, onChange, onRemove, onUndo, onCopy, taxMode, onFocusRoom, total }: {
+function LineCard({ line, row, issues, editable, quoteType, change, ordered, otherAreas, alsoIn, expanded, onToggle, onChange, onRemove, onUndo, onCopy, taxMode, onFocusRoom, total, today }: {
+  today?: Today;
   onFocusRoom: () => void; total?: { qty: number; unit: string; rooms: Array<{ area: string; qty: number }> };
   line: Line; row: any; issues: Array<{ key: string; message: string; blocking: boolean }>; editable: boolean; quoteType: QuoteType;
   change?: { kind: 'added' | 'changed' | 'removed'; detail: string[] }; ordered: number; otherAreas: string[]; alsoIn: string[];
@@ -1559,6 +1593,7 @@ function LineCard({ line, row, issues, editable, quoteType, change, ordered, oth
                 <label htmlFor={`nrp-${k}`} className={cardLabel}>NRP (₹) <span className="font-normal text-[var(--ink-4)]">· MRP {money(Number(row?.mrpInclusive || line.mrpInclusive || 0))}</span></label>
                 <NrpInputs id={`nrp-${k}`} line={line} row={row} disabled={!canEdit} inputClassName={cardInput} percentClassName="w-[4.6rem]" invalid={blockingKeys.has('nrp') || blockingKeys.has('nrpInput')} describedBy={`nrp-reason-${k}`}
                   onChange={(patch) => onChange({ ...patch, pricingVersion: 'unified_retail_v1' })} />
+                <TodayPrice today={today} name={line.name} />
                 <p id={`nrp-reason-${k}`} role={blockingKeys.has('nrpInput') ? 'alert' : undefined} className="mt-1 text-right text-[11px] font-semibold leading-tight text-[var(--warning)]">{message('nrpInput') || (blockingKeys.has('nrp') ? message('nrp') : '')}</p>
               </>
             )}
