@@ -55,8 +55,9 @@ leads). In development the same path goes to `MP_API`, by default
 `http://localhost:4170`. If sending fails the visitor can send the same words by
 WhatsApp.
 
-Release order: the ERP first (it adds the table, the address and the Caddy
-rule), then the website.
+Release order: whenever `deploy/aws/Caddyfile` or the ERP side of enquiries
+changed, release the ERP first (`deploy/aws/deploy.sh` also reloads Caddy), then
+the website.
 
 ## Going live at www.marblepark.in
 

@@ -42,8 +42,11 @@ material('iron', '#17171a', 0.65)
 material('quartz-black', '#2a2a2c', 0.55, image=M('tex-quartz.webp'))
 material('quartz-grey', '#8a8783', 0.5, image=M('tex-quartz.webp'))
 material('quartz-white', '#ffffff', 0.5, image=M('tex-quartz.webp'))
-material('quartz-sand', '#b9a78f', 0.5, image=M('tex-quartz.webp'))
-material('quartz-brown', '#5a4538', 0.5, image=M('tex-quartz.webp'))
+# The island's four, in the colours of the makers' own photographs (public/media/sink-01, 02, 03 and 05).
+material('quartz-crater', '#d5dcd8', 0.5, image=M('tex-quartz.webp'))
+material('quartz-concrete', '#77776a', 0.5, image=M('tex-quartz.webp'))
+material('quartz-espresso', '#2e2927', 0.5, image=M('tex-quartz.webp'))
+material('quartz-croma', '#a9acaa', 0.5, image=M('tex-quartz.webp'))
 material('ceramic', '#f1ece2', 0.35, clear=0.4)
 material('clay', '#b98a68', 0.8)
 material('sage', '#7d8570', 0.6)
@@ -512,7 +515,7 @@ for s in (-1, 1): box('walnut', s * W, s * (W - DEEP - 0.02), 13.55, 13.6, 0, SO
 i0, i1 = ISLAND
 HALF = 0.62
 cz = (i0 + i1) / 2
-quartz = [('quartz-sand', 0.76, 0.42), ('quartz-grey', 0.76, 0.42), ('quartz-brown', 0.76, 0.42), ('quartz-white', 0.7, 0.42)]
+quartz = [('quartz-crater', 0.76, 0.42), ('quartz-concrete', 0.76, 0.42), ('quartz-espresso', 0.76, 0.42), ('quartz-croma', 0.7, 0.42)]
 with at(move(0, cz, 0, 90)):
     # x now runs along the island, y across it.
     ln = (i1 - i0) / 2

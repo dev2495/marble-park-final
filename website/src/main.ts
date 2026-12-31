@@ -36,15 +36,20 @@ function layout() {
     card.to = to > 1 ? 3 : toScroll(to);
   }
   for (const stop of stops) stop.at = toScroll(stop.rail);
+  walkLength = Math.max(1, journey.offsetHeight - $('#stage').clientHeight);
 }
-layout();
 
-const span = () => journey.offsetHeight - window.innerHeight;
+// Read once per layout, not once per frame. The stage is as tall as the screen without the browser's
+// own bars, so a phone's address bar sliding away does not move the camera.
+let walkLength = 1;
+const span = () => walkLength;
 const progress = () => (frozen !== null ? toScroll(Number(frozen)) : Math.min(1, Math.max(0, window.scrollY / span())));
+
+layout();
 
 // ------------------------------------------------------------- scrolling
 
-const lenis = reducedMotion ? null : new Lenis({ lerp: 0.12, wheelMultiplier: 1 });
+const lenis = reducedMotion ? null : new Lenis({ lerp: 0.14, wheelMultiplier: 1 });
 lenis?.stop();
 if (import.meta.env.DEV) Object.assign(window, { __lenis: lenis });
 
@@ -172,12 +177,21 @@ const opened = performance.now();
 let width = window.innerWidth;
 let height = window.innerHeight;
 
+let lastProgress = performance.now();
+/** A download that hangs must not keep the site shut: after 20 seconds without progress, go on without the walk. */
+function noStall<T>(work: Promise<T>) {
+  return new Promise<T>((done, fail) => {
+    const watch = window.setInterval(() => { if (performance.now() - lastProgress > 20000) fail(new Error('No progress for 20 seconds')); }, 1000);
+    work.then(done, fail).finally(() => window.clearInterval(watch));
+  });
+}
+
 async function openShowroom() {
   try {
     // The 3D code arrives on its own, so the page itself is readable without waiting for it.
     const { World: Showroom } = await import('./world');
     const made = new Showroom($<HTMLCanvasElement>('#stage') as HTMLCanvasElement, reducedMotion);
-    await made.load((ratio) => { loaded = ratio; });
+    await noStall(made.load((ratio) => { if (ratio > loaded) { loaded = ratio; lastProgress = performance.now(); } }));
     made.onExhibit = showExhibit;
     made.onTone = (light) => { document.body.dataset.tone = light ? 'light' : 'dark'; };
     world = made;

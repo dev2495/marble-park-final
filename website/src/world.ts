@@ -8,12 +8,12 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import media from './media.json';
 import { lit, setLevel, type Lamp } from './lit';
 import { buildFacade, type Facade } from './facade';
-import { CEILING, CORRIDOR_STRIP, ENTRY, FEATURE, FINALE, FORM, HALF, KITCHEN, KITCHEN_END, mix, RAIN, smooth, VANITY, Walk, WING_END } from './walk';
+import { CEILING, CORRIDOR_STRIP, ENTRY, FEATURE, FINALE, FORM, HALF, KITCHEN, KITCHEN_END, mix, RAIN, smooth, TIMELINE, VANITY, Walk, WING_END } from './walk';
 import { bandTexture, canvasTexture, flat, glow, glowTexture, shade } from './kit';
 import { Reflector } from 'three/examples/jsm/objects/Reflector.js';
 import { flame } from './flame';
 import { buildSign, type Sign } from './logo';
-import { loadRoom, type Look, type Room as Built } from './room';
+import { dressRoom, fetchRoom, type Downloaded, type Look, type Room as Built } from './room';
 import { armShower, basin, ceilingPanel, closet, controlPlate, flushPlate, handShower, metal, mixer, pedestal, wallSpout, type BasinSpec, type ClosetSpec, type PedestalKind } from './models';
 import { FINE_RAIN, NEEDLE, SOFT_DROPS, handSpray, rainShower, stream, waterfall, type Water } from './water';
 
@@ -92,6 +92,14 @@ const find = (id: string) => items.find((item) => item.id === id)!;
 /** How brightly each modelled room is exposed. */
 const KITCHEN_LIGHT = 0.9;
 const FINALE_LIGHT = 0.8;
+/** Milliseconds one frame may cost at the sharpness chosen: half of what a 60 Hz screen allows. */
+const FRAME_BUDGET = 8;
+/** Seconds the camera takes to settle after the page does. Longer is silkier, shorter is more direct. */
+const GLIDE = 0.34;
+/** Longest the doors stay shut for the two large rooms, in milliseconds. */
+const DOORS_OPEN_BY = 7000;
+/** On the rail: in front of the last WC, just before the turn toward the kitchen. */
+const KITCHEN_DOOR = 0.872 / TIMELINE;
 
 const INK = new THREE.Color('#0b0a09');
 const IVORY = new THREE.Color('#e9e2d6');
@@ -149,9 +157,9 @@ export class World {
   private blob = glowTexture('rgba(0,0,0,0.85)', 'rgba(0,0,0,0)');
   /** One set of lights for the 3D models, moved to whichever bay the visitor is at. */
   private rig: { spots: THREE.SpotLight[]; fill: THREE.PointLight; bay: Bay | null } = { spots: [], fill: new THREE.PointLight('#fff1de', 0, 0, 2), bay: null };
-  private kitchen!: Built;
-  private finale!: Built;
-  private sign!: Sign;
+  private kitchen: Built | null = null;
+  private finale: Built | null = null;
+  private sign: Sign | null = null;
   private sky!: THREE.Mesh;
   private inRain = false;
   // Adaptive resolution: drop the pixel ratio on devices that cannot hold the frame rate.
@@ -164,9 +172,10 @@ export class World {
   private farEnd!: THREE.Mesh;
 
   private target = 0;
-  /** Where on the rail the visitor is now: it glides to the target on a spring, so every wheel, trackpad and thumb feels the same. */
-  private rail = 0;
-  private railSpeed = 0;
+  /** How far along the scroll the visitor is now: it glides to the target on a spring, so every wheel, trackpad and thumb feels the same. */
+  private place = 0;
+  private placeSpeed = 0;
+  private beat = 1 / 60;
   /** Eye x y z, heading, pitch, distance to what is looked at. */
   private state = [0, 1.7, 15, 0, 0, 7];
   private tanV = 0.5;
@@ -186,6 +195,8 @@ export class World {
   private still: boolean;
   private built = false;
   private warmed = false;
+  /** The kitchen and the last room are in place. */
+  private roomsOpen = false;
 
   constructor(canvas: HTMLCanvasElement, reducedMotion: boolean) {
     this.still = reducedMotion;
@@ -206,7 +217,15 @@ export class World {
 
   async load(onProgress: (ratio: number) => void) {
     const manager = new THREE.LoadingManager();
-    manager.onProgress = (_url, loaded, total) => onProgress(0.7 * (loaded / total));
+    const share = { pictures: 0, rooms: 0, ready: 0 };
+    const report = () => onProgress(0.45 * share.pictures + 0.35 * share.rooms + 0.2 * share.ready);
+    manager.onProgress = (_url, loaded, total) => { share.pictures = Math.max(share.pictures, loaded / total); report(); };
+    const started = performance.now();
+    // The two large rooms download alongside the pictures of the first ones.
+    const roomManager = new THREE.LoadingManager();
+    roomManager.onProgress = (_url, loaded, total) => { share.rooms = Math.max(share.rooms, loaded / Math.max(6, total)); report(); };
+    const downloads = Promise.all([fetchRoom('kitchen', roomManager), fetchRoom('finale', roomManager)]);
+    downloads.catch(() => undefined); // answered below
     const loader = new THREE.TextureLoader(manager);
     const anisotropy = Math.min(8, this.renderer.capabilities.getMaxAnisotropy());
     const fetch = async (key: string, file: string) => {
@@ -219,11 +238,21 @@ export class World {
     await Promise.all(['700 100px "Manrope Variable"', '600 100px "Manrope Variable"'].map((font) => document.fonts.load(font).catch(() => []))).catch(() => undefined);
     await Promise.all([
       ...items.filter((item) => item.role !== 'sink' && item.role !== 'door' && item.role !== 'feature').map((item) => fetch(item.id, item.file)),
-      ...['tex-walnut', 'tex-quartz', 'tex-cast', 'tex-nero', 'tex-screen'].map((name) => fetch(name, `/media/${name}.webp`)),
+      ...['tex-walnut', 'tex-quartz', 'tex-cast', 'tex-nero', 'tex-screen'].map((name) => fetch(name, `/media/${name}.webp?v=${__ROOMS__}`)),
     ]);
-    await this.loadRooms(manager);
     this.build();
-    await this.warm((ratio) => onProgress(0.7 + 0.3 * ratio));
+    // On a good line the whole building is ready before the doors open. On a slow one they open after a
+    // few seconds with the kitchen still on its way: the walk waits at the end of the bath wing until it
+    // is here, and if it never comes, that is where the walk ends.
+    const patience = Math.max(0, DOORS_OPEN_BY - (performance.now() - started));
+    const arrived = await Promise.race([downloads, new Promise<null>((done) => { window.setTimeout(() => done(null), patience); })]).catch(() => null);
+    if (arrived) this.openRooms(arrived);
+    await this.warm((ratio) => { share.ready = ratio; report(); });
+    if (!arrived) {
+      downloads.then((late) => { this.openRooms(late); return this.prepare(); }).then(() => { this.roomsOpen = true; })
+        .catch((problem) => { if (import.meta.env.DEV) console.error(problem); });
+    }
+    this.roomsOpen = Boolean(arrived);
     onProgress(1);
   }
 
@@ -237,7 +266,10 @@ export class World {
   setProgress(progress: number) { this.target = progress; }
 
   /** Be there at once, for jumps between rooms behind a dark screen. */
-  snap() { this.rail = this.walk.pace.toRail(this.target); this.railSpeed = 0; }
+  snap() { this.place = this.goal(); this.placeSpeed = 0; }
+
+  /** Where the visitor is heading, but no further than the part of the building that is open. */
+  private goal() { return Math.min(this.target, this.roomsOpen || !this.warmed ? 1 : this.toScroll(KITCHEN_DOOR)); }
 
   setPointer(x: number, y: number) { this.pointer.set(x, y); }
 
@@ -314,18 +346,20 @@ export class World {
     this.buildRainBay();
     this.buildVanityBay();
     this.buildFormBay();
-    this.buildKitchen();
-    this.buildFinale();
     // Objects are placed for a wide screen; pull them in if this one is narrow.
     const spread = this.spread;
     this.spread = 1;
     this.applySpread(spread);
-    // Note where everything stands, for `cull`.
+    this.note(this.scene.children);
+  }
+
+  /** Note where things stand, for `cull`. */
+  private note(objects: THREE.Object3D[]) {
     this.scene.updateMatrixWorld(true);
     const anchors = new Set<THREE.Object3D>(this.bays.slice(0, 3).map((bay) => bay.anchor));
     const pouring = new Set<THREE.Object3D>(this.bays.slice(0, 3).flatMap((bay) => [...bay.waters, ...bay.programme.flatMap((entry) => entry.waters)]).map((water) => water.object));
     const bounds = new THREE.Box3();
-    for (const object of this.scene.children) {
+    for (const object of objects) {
       if (object === this.sky || object === this.farEnd || (object as THREE.Light).isLight || this.rig.spots.some((spot) => spot.target === object)) continue;
       bounds.setFromObject(object);
       if (bounds.isEmpty()) continue;
@@ -372,6 +406,7 @@ export class World {
       onStep(0.8 + 0.2 * (i / spots.length));
       await breath();
     }
+    this.calibrate();
     this.target = target;
     this.still = settled;
     this.snap();
@@ -964,7 +999,7 @@ export class World {
   // ------------------------------------------------------ kitchen, finale
 
   /** The two rooms modelled in Blender: what each of their materials looks like here. */
-  private async loadRooms(manager: THREE.LoadingManager) {
+  private openRooms([kitchen, finale]: Downloaded[]) {
     const stone = (id: string) => {
       const texture = this.textures.get(id)!.clone();
       texture.wrapS = THREE.MirroredRepeatWrapping;
@@ -994,8 +1029,10 @@ export class World {
       'quartz-black': { map: quartz, colour: '#363638', rough: 0.5 },
       'quartz-grey': { map: quartz, colour: '#a5a19c', rough: 0.45 },
       'quartz-white': { map: quartz, colour: '#ffffff', rough: 0.45 },
-      'quartz-sand': { map: quartz, colour: '#d9c4a8', rough: 0.45 },
-      'quartz-brown': { map: quartz, colour: '#75594a', rough: 0.45 },
+      'quartz-crater': { map: quartz, colour: '#eef6f1', rough: 0.45 },
+      'quartz-concrete': { map: quartz, colour: '#8f8f7f', rough: 0.45 },
+      'quartz-espresso': { map: quartz, colour: '#443b38', rough: 0.45 },
+      'quartz-croma': { map: quartz, colour: '#c6cac8', rough: 0.45 },
       ceramic: { colour: '#f1ece2', rough: 0.3 },
       clay: { colour: '#ad8a72', rough: 0.85, shine: 0.4 },
       sage: { colour: '#7d8570', rough: 0.55 },
@@ -1015,9 +1052,10 @@ export class World {
       smoked: { colour: '#2a211a', rough: 0.05, glass: 0.26 },
     };
     const cast = stone('tex-cast');
-    [this.kitchen, this.finale] = await Promise.all([
-      loadRoom({ name: 'kitchen', origin: new THREE.Vector3(0, 0, KITCHEN.z), size: [KITCHEN.half, KITCHEN.height, KITCHEN.length], eye: [0.9, 1.5, 7.6], exposure: KITCHEN_LIGHT, looks }, this.renderer, manager),
-      loadRoom({
+    this.kitchen = dressRoom(kitchen, {
+      name: 'kitchen', origin: new THREE.Vector3(0, 0, KITCHEN.z), size: [KITCHEN.half, KITCHEN.height, KITCHEN.length], eye: [0.9, 1.5, 7.6], exposure: KITCHEN_LIGHT, looks,
+    }, this.renderer);
+    this.finale = dressRoom(finale, {
         name: 'finale', origin: new THREE.Vector3(0, 0, FINALE.z), size: [FINALE.half, FINALE.height, FINALE.length], eye: [0, 1.6, FINALE.length - 5], exposure: FINALE_LIGHT,
         looks: {
           cast: { map: cast, colour: '#bfab95', rough: 0.86, shine: 0.4 },
@@ -1026,8 +1064,18 @@ export class World {
           ember: { colour: '#ffa13c', glow: 2.6 }, lamp: looks.lamp, led: { colour: '#ffd39a', glow: 2 },
           'stone-nero': looks['stone-nero'], pot: { map: cast, colour: '#8b8378', rough: 0.8 }, soil: { colour: '#2b2119', rough: 1 }, stem: { colour: '#5b6b35', rough: 0.6 }, leaf: { colour: '#4b6140', rough: 0.55 },
         },
-      }, this.renderer, manager),
-    ]);
+    }, this.renderer);
+    const before = new Set(this.scene.children);
+    this.buildKitchen(this.kitchen);
+    this.buildFinale(this.finale);
+    this.note(this.scene.children.filter((object) => !before.has(object)));
+  }
+
+  /** For rooms that arrive after the doors are open: get them on to the graphics card in small steps, unseen. */
+  private async prepare() {
+    const breath = () => new Promise<void>((done) => { window.setTimeout(done, 30); });
+    for (const texture of [...(this.kitchen?.textures ?? []), ...(this.finale?.textures ?? [])]) { this.renderer.initTexture(texture); await breath(); }
+    await this.renderer.compileAsync(this.scene, this.camera).catch(() => undefined);
   }
 
   /** Reeded glass: upright ribs, each bright on one side and clear on the other. */
@@ -1048,8 +1096,7 @@ export class World {
   }
 
   /** The kitchen's running taps, flames and captions, on the points marked in the model. */
-  private buildKitchen() {
-    const { group, points } = this.kitchen;
+  private buildKitchen({ group, points }: Built) {
     this.scene.add(group);
     // Two bays without surfaces of their own, so the water runs only while the visitor is there.
     const near = (side: 1 | -1, x: number, z: number): Bay => {
@@ -1088,8 +1135,8 @@ export class World {
   }
 
   /** The last room: a wall of cast arches under the same sign that hangs on the building. */
-  private buildFinale() {
-    this.scene.add(this.finale.group);
+  private buildFinale({ group }: Built) {
+    this.scene.add(group);
     this.sign = buildSign(4.5, 0.3);
     this.sign.group.position.set(0, 2.95, FEATURE + 0.102);
     this.scene.add(this.sign.group);
@@ -1097,34 +1144,76 @@ export class World {
 
   // --------------------------------------------------------------- frame
 
-  /** Keeps motion smooth: lower the render resolution when frames run long, raise it again when there is headroom. */
-  private adapt(delta: number) {
-    if (delta >= 0.1) return; // a throttled or backgrounded tab, not a slow device
-    this.frameAverage += (delta - this.frameAverage) * 0.05;
-    this.frameClock += delta;
-    if (this.frameClock < 2) return;
-    this.frameClock = 0;
-    let next = this.ratio;
-    if (this.frameAverage > 1 / 46 && this.ratio > 1) next = Math.max(1, this.ratio - 0.25);
-    else if (this.frameAverage < 1 / 57 && this.ratio < this.ratioCap) next = Math.min(this.ratioCap, this.ratio + 0.25);
-    if (next !== this.ratio) {
-      this.ratio = next;
-      this.renderer.setPixelRatio(next);
-      this.renderer.setSize(window.innerWidth, window.innerHeight, false);
+  /**
+   * Before the doors open: draw the heaviest views and time them, then choose the sharpness this
+   * device can hold with room to spare. Finding out during the walk would mean stuttering first.
+   */
+  private calibrate() {
+    const context = this.renderer.getContext();
+    const pixel = new Uint8Array(4);
+    const settle = () => context.readPixels(0, 0, 1, 1, context.RGBA, context.UNSIGNED_BYTE, pixel); // waits for the card
+    const cost = () => {
+      let worst = 0;
+      for (const spot of [0, 0.42, 0.52, this.kitchen ? 0.72 : 0.25]) {
+        this.target = spot;
+        this.draw(0, 0.016);
+        settle();
+        const started = performance.now();
+        for (let i = 0; i < 3; i += 1) this.draw(0, 0.016);
+        settle();
+        worst = Math.max(worst, (performance.now() - started) / 3);
+      }
+      return worst;
+    };
+    const least = Math.min(this.ratioCap, window.devicePixelRatio > 1.5 ? 1 : 0.75);
+    for (let round = 0; round < 2; round += 1) {
+      const spent = cost();
+      if (spent <= FRAME_BUDGET || this.ratio <= least) break;
+      this.sharpen(Math.max(least, this.ratio * Math.sqrt(FRAME_BUDGET / spent)));
     }
+    this.ratioCap = this.ratio;
   }
 
-  /** A critically damped spring toward the target: starts and stops softly, never overshoots, never lags far behind. */
+  private sharpen(ratio: number) {
+    this.ratio = ratio;
+    this.renderer.setPixelRatio(ratio);
+    this.renderer.setSize(window.innerWidth, window.innerHeight, false);
+  }
+
+  /**
+   * If a device slows down later (heat, a low battery), give up some sharpness. Changing it costs a
+   * frame, so it waits until the visitor pauses, unless frames are already badly late.
+   */
+  private adapt(delta: number) {
+    if (delta >= 0.1) return; // a throttled or backgrounded tab, not a slow device
+    this.frameAverage += (delta - this.frameAverage) * 0.04;
+    this.frameClock += delta;
+    if (this.frameClock < 2.5) return;
+    const resting = Math.abs(this.placeSpeed) < 0.0004;
+    if (!resting && this.frameAverage < 1 / 34) return;
+    if (this.frameAverage > 1 / 50 && this.ratio > 0.75) this.sharpen(Math.max(0.75, this.ratio - 0.25));
+    else if (this.frameAverage < 1 / 57 && this.ratio < this.ratioCap) this.sharpen(Math.min(this.ratioCap, this.ratio + 0.25));
+    else return;
+    this.frameClock = 0;
+  }
+
+  /**
+   * A critically damped spring toward the target: starts and stops softly, never overshoots.
+   * Browsers report frame times that wobble by a millisecond or two around the screen's real
+   * beat; followed literally, that wobble shows as a tremble. So the spring keeps to the beat.
+   */
   private glide(delta: number) {
-    const goal = this.walk.pace.toRail(this.target);
-    if (this.still) { this.rail = goal; return; }
-    const omega = 2 / 0.2;
-    const x = omega * delta;
-    const decay = 1 / (1 + x + 0.48 * x * x + 0.235 * x * x * x);
-    const change = this.rail - goal;
-    const pull = (this.railSpeed + omega * change) * delta;
-    this.railSpeed = (this.railSpeed - omega * pull) * decay;
-    this.rail = goal + (change + pull) * decay;
+    const goal = this.goal();
+    if (this.still) { this.place = goal; return; }
+    const steady = Math.abs(delta - this.beat) < this.beat * 0.4;
+    if (steady) this.beat += (delta - this.beat) * 0.06; else if (delta < 0.05) this.beat += (delta - this.beat) * 0.2;
+    const step = steady ? this.beat : delta;
+    const omega = 2 / GLIDE;
+    const change = this.place - goal;
+    const pull = (this.placeSpeed + omega * change) * step;
+    const decay = Math.exp(-omega * step);
+    this.placeSpeed = (this.placeSpeed - omega * pull) * decay;
+    this.place = goal + (change + pull) * decay;
   }
 
   /** Draw only the part of the building that can be seen from here; the rest costs nothing. */
@@ -1149,7 +1238,7 @@ export class World {
     if (!this.built) return;
     this.frame += 1;
     this.glide(delta);
-    const state = this.walk.at(this.rail, this.state);
+    const state = this.walk.along(this.place, this.state);
     const z = state[2];
 
     this.pointerEase.lerp(this.pointer, this.still ? 0 : 1 - Math.exp(-delta * 3));
@@ -1220,8 +1309,8 @@ export class World {
     const finale = smooth(KITCHEN_END + 0.5, KITCHEN_END - 2.5, z);
     this.fog.near = mix(mix(mix(4, 9, tone), 62, outside), 22, finale);
     this.fog.far = mix(mix(mix(27, 48, tone), 150, outside), 90, finale);
-    this.farEnd.visible = z > -52;
-    (this.farEnd.material as THREE.MeshBasicMaterial).opacity = smooth(-52, -26, z);
+    this.farEnd.visible = z > -52 || !this.kitchen;
+    (this.farEnd.material as THREE.MeshBasicMaterial).opacity = this.kitchen ? smooth(-52, -26, z) : 1;
     // The page chrome turns dark-on-light in the bright gallery, and back for the night outside, the kitchen and the finale.
     // The rain room's dark stone takes light text, like the night outside.
     const rainLevel = this.bays.length > 0 ? smooth(13, 5.2, this.eye.distanceTo(this.bays[0].mouth)) : 0;
@@ -1233,8 +1322,8 @@ export class World {
     // Spotlights come up as the visitor approaches each slab, and the closing wall.
     for (const slab of this.slabs) this.lightSlab(slab, smooth(14, 5, z - slab.z));
     const arrival = smooth(FINALE.length + 6, 11, z - FEATURE);
-    this.finale.setLevel(0.8 + 0.2 * arrival);
-    this.sign.setLevel(0.4 + 0.6 * arrival);
+    this.finale?.setLevel(0.8 + 0.2 * arrival);
+    this.sign?.setLevel(0.4 + 0.6 * arrival);
 
     // Each bay lights up, and its water turns on, as the visitor arrives.
     const step = this.still ? 10 : delta;

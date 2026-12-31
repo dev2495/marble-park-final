@@ -23,6 +23,7 @@ export type Look = {
 export type Room = {
   group: THREE.Group;
   points: Record<string, THREE.Vector3>;
+  textures: THREE.Texture[];
   setLevel(level: number): void;
 };
 
@@ -99,24 +100,34 @@ const LIGHT_END = /* glsl */ `
   RE_IndirectSpecular( radiance, irradiance, clearcoatRadiance, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );
 `;
 
-export async function loadRoom(spec: RoomSpec, renderer: THREE.WebGLRenderer, manager: THREE.LoadingManager): Promise<Room> {
-  const base = `/rooms/${spec.name}`;
+export type Downloaded = { model: THREE.Group; light: THREE.Texture; around: HTMLImageElement; points: Record<string, [number, number, number]> };
+
+/** A dropped connection is given a second chance before the room is given up. */
+const twice = <T>(ask: () => Promise<T>) => ask().catch(() => new Promise<void>((done) => { window.setTimeout(done, 1200); }).then(ask));
+
+export async function fetchRoom(name: string, manager: THREE.LoadingManager): Promise<Downloaded> {
+  // Their names never change, so the build's fingerprint goes along: new code never meets an old room.
+  const file = (end: string) => `/rooms/${name}${end}?v=${__ROOMS__}`;
   const textures = new THREE.TextureLoader(manager);
+  const small = Math.min(window.screen.width, window.screen.height) < 700 || window.matchMedia('(hover: none)').matches;
   const [model, light, around, points] = await Promise.all([
-    new GLTFLoader(manager).loadAsync(`${base}.glb`),
-    textures.loadAsync(`${base}-light${Math.min(window.screen.width, window.screen.height) < 700 ? '-small' : ''}.webp`),
-    textures.loadAsync(`${base}-around.webp`),
-    fetch(`${base}-points.json`).then((reply) => reply.json() as Promise<Record<string, [number, number, number]>>),
+    twice(() => new GLTFLoader(manager).loadAsync(file('.glb'))),
+    twice(() => textures.loadAsync(file(`-light${small ? '-small' : ''}.webp`))),
+    twice(() => textures.loadAsync(file('-around.webp'))),
+    twice(() => fetch(file('-points.json')).then((reply) => { if (!reply.ok) throw new Error(reply.statusText); return reply.json() as Promise<Downloaded['points']>; })),
   ]);
+  return { model: model.scene, light, around: around.image as HTMLImageElement, points };
+}
+
+export function dressRoom({ model, light, around, points }: Downloaded, spec: RoomSpec, renderer: THREE.WebGLRenderer): Room {
   light.flipY = false;
   light.colorSpace = THREE.NoColorSpace;
   light.generateMipmaps = false;
   light.minFilter = THREE.LinearFilter;
   const pmrem = new THREE.PMREMGenerator(renderer);
-  const view = unpack(around.image as HTMLImageElement);
+  const view = unpack(around);
   const environment = pmrem.fromEquirectangular(view).texture;
   view.dispose();
-  around.dispose();
   pmrem.dispose();
 
   const [half, height, length] = spec.size;
@@ -162,8 +173,8 @@ export async function loadRoom(spec: RoomSpec, renderer: THREE.WebGLRenderer, ma
   const group = new THREE.Group();
   group.position.copy(origin);
   const materials = new Map<string, THREE.Material>();
-  model.scene.updateMatrixWorld(true);
-  model.scene.traverse((object) => {
+  model.updateMatrixWorld(true);
+  model.traverse((object) => {
     const mesh = object as THREE.Mesh;
     if (!mesh.isMesh) return;
     const name = (mesh.material as THREE.Material).name;
@@ -175,6 +186,7 @@ export async function loadRoom(spec: RoomSpec, renderer: THREE.WebGLRenderer, ma
   });
   return {
     group,
+    textures: [light, ...new Set(Object.values(spec.looks).flatMap((look) => (look.map ? [look.map] : [])))],
     // Blender's x, y (inward), z (up) to the page's x, up, z.
     points: Object.fromEntries(Object.entries(points).map(([name, [x, y, z]]) => [name, new THREE.Vector3(origin.x + x, origin.y + z, origin.z - y)])),
     setLevel(level) {

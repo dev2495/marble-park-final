@@ -1,10 +1,15 @@
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
 import { defineConfig } from 'vite';
 import { CATEGORIES } from './site/content.mjs';
 import { enquiry, footLinks, homeSchema, rangeList } from './site/fragments.mjs';
 
+const print = createHash('sha256');
+for (const folder of ['public/rooms', 'public/media']) for (const file of readdirSync(folder).sort()) if (folder.endsWith('rooms') || file.startsWith('tex-')) print.update(readFileSync(`${folder}/${file}`));
+
 export default defineConfig({
+  define: { __ROOMS__: JSON.stringify(print.digest('hex').slice(0, 10)) },
   plugins: [{
     name: 'marble-park-fragments',
     transformIndexHtml: { order: 'pre', handler: (html) => html.replace('<!--enquiry-->', enquiry()).replace('<!--schema-->', homeSchema()).replace('<!--range-->', rangeList()).replace('<!--footlinks-->', `<nav class="foot__links" aria-label="Range">${footLinks()}</nav>`) },

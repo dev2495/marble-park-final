@@ -142,12 +142,15 @@ export type Pace = {
 };
 
 const DEG = Math.PI / 180;
+const STEPS = 4000;
 const wrap = (angle: number) => Math.atan2(Math.sin(angle), Math.cos(angle));
 
 export class Walk {
   /** progress, x, y, z, heading, pitch, distance to what is being looked at */
   private keys: number[][];
   readonly pace: Pace;
+  /** The finished walk, step by step along the scroll, with every corner of it rounded off. */
+  private film!: Float64Array;
 
   constructor(tanH: number, tanV: number) {
     // The rail is written as look-at points; the camera follows headings instead. Easing between
@@ -163,6 +166,50 @@ export class Walk {
       return [at, x, y, z, heading, Math.atan2(dy, flat), Math.min(9, Math.max(2, Math.hypot(flat, dy)))];
     });
     this.pace = this.measure();
+    this.film = this.soften();
+  }
+
+  /**
+   * Where the camera is for a scroll position (0 to 1). Between keyframes the raw path changes
+   * speed abruptly, which the eye reads as a small tug at each one. Here every step is averaged
+   * with its neighbours over a third of a screen of scrolling, so speed only ever swells and fades.
+   */
+  along(scroll: number, out: number[]) {
+    const x = Math.min(1, Math.max(0, scroll)) * (STEPS - 1);
+    const i = Math.min(STEPS - 2, Math.floor(x));
+    const t = x - i;
+    for (let c = 0; c < 6; c += 1) {
+      const p1 = this.film[i * 6 + c];
+      const p2 = this.film[(i + 1) * 6 + c];
+      const p0 = i > 0 ? this.film[(i - 1) * 6 + c] : 2 * p1 - p2;
+      const p3 = i < STEPS - 2 ? this.film[(i + 2) * 6 + c] : 2 * p2 - p1;
+      out[c] = p1 + 0.5 * t * (p2 - p0 + t * (2 * p0 - 5 * p1 + 4 * p2 - p3 + t * (3 * (p1 - p2) + p3 - p0)));
+    }
+    return out;
+  }
+
+  private soften() {
+    const raw = new Float64Array(STEPS * 6);
+    const point: number[] = [];
+    for (let i = 0; i < STEPS; i += 1) raw.set(this.at(this.pace.toRail(i / (STEPS - 1)), point), i * 6);
+    const sigma = (0.17 / this.pace.screens) * STEPS;
+    const reach = Math.ceil(sigma * 3);
+    const weights = Array.from({ length: reach + 1 }, (_, k) => Math.exp(-0.5 * (k / sigma) ** 2));
+    const film = new Float64Array(STEPS * 6);
+    for (let i = 0; i < STEPS; i += 1) {
+      // Toward either end the window narrows, so the walk still begins and ends exactly where it should.
+      const near = Math.min(reach, i, STEPS - 1 - i);
+      for (let c = 0; c < 6; c += 1) {
+        let sum = raw[i * 6 + c];
+        let weight = 1;
+        for (let k = 1; k <= near; k += 1) {
+          sum += (raw[(i - k) * 6 + c] + raw[(i + k) * 6 + c]) * weights[k];
+          weight += 2 * weights[k];
+        }
+        film[i * 6 + c] = sum / weight;
+      }
+    }
+    return film;
   }
 
   /** Smooth path through the keyframes: monotone cubic, so the camera never overshoots a key and drifts back. */
