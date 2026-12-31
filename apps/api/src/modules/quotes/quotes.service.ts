@@ -2,7 +2,7 @@ import { readCommissionChoice, refreshCommissionTx, saveCommissionTx } from '../
 import { noteBookingTx } from '../common/stock-bookings';
 import { readQty } from '../common/stone-view';
 import { chemicalUnit } from '../common/chemical-unit';
-import { Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
+import { Injectable, Logger, NotFoundException, BadRequestException } from '@nestjs/common';
 import { linesWithPhotosOfToday } from '../common/line-photos';
 import { PrismaService } from '../prisma/prisma.service';
 import { inventoryTruthByProduct, zeroInventoryTruth } from '../common/inventory-truth';
@@ -198,10 +198,10 @@ export function revisionLetter(versionNumber: number) {
   return letters;
 }
 // Values the server owns inside quoteMeta. Client saves never overwrite them.
-const SERVER_META_KEYS = ['preparedById', 'preparedByName', 'preparedAt', 'confirmedById', 'confirmedByName', 'confirmedAt', 'confirmedTerms', 'baseQuoteNumber', 'revisedById', 'revisedByName', 'revisedAt', 'ownerHistory'];
+const SERVER_META_KEYS = ['preparedById', 'preparedByName', 'preparedAt', 'confirmedById', 'confirmedByName', 'confirmedAt', 'confirmedTerms', 'baseQuoteNumber', 'revisedById', 'revisedByName', 'revisedAt', 'ownerHistory', 'priceFill'];
 // Fields that decide price or quantity. A change to any of them on a confirmed
 // quote is a new revision; presentation edits (images, room labels) are not.
-const COMMERCIAL_LINE_KEYS = ['productId', 'area', 'qty', 'quantity', 'requestedArea', 'requestedPieces', 'nrpMode', 'nrpInput', 'specialMode', 'specialInput', 'taxRate', 'cuts'];
+const COMMERCIAL_LINE_KEYS = ['productId', 'mrpInclusive', 'area', 'qty', 'quantity', 'requestedArea', 'requestedPieces', 'nrpMode', 'nrpInput', 'specialMode', 'specialInput', 'taxRate', 'cuts'];
 
 const QUOTE_STATUSES = ['incomplete_pricing', 'draft', 'pending_approval', 'approved', 'sent', 'customer_followup', 'partially_ordered', 'confirmed', 'won', 'closed', 'lost', 'expired', 'superseded', 'cancelled'];
 /** GST % of a line. An empty box means the standard 18%, never 0%; a typed 0 stays 0. */
@@ -309,8 +309,16 @@ export function quoteOwnText(value: unknown): string {
 /** Tiles, chemicals and stone go together on a tile quote. */
 const inTileFamily = (line: any) => isAreaStock(line) || ['tiles', 'chemicals'].includes(String(line?.category || '').trim().toLowerCase());
 
+/** A line that has its price: from then on Product Master never changes it. */
+const hasOwnPrice = (line: any) => Number(line?.mrpInclusive || 0) > 0;
+/** What the price of a line is made of, on the Product Master side. The discounts belong to the salesperson. */
+const KEPT_PRICE_KEYS = ['mrpInclusive', 'floorPriceInclusive', 'mrpSource', 'rateBasis', 'priceRateBasis', 'mrpRateBasis', 'pricingUom'];
+const RATE_KEYS = ['nrpMode', 'nrpInput', 'specialMode', 'specialInput'];
+const sameInstant = (a: unknown, b: unknown) => Boolean(a && b) && Math.abs(new Date(a as any).getTime() - new Date(b as any).getTime()) <= 1;
+
 @Injectable()
 export class QuotesService {
+  private readonly logger = new Logger(QuotesService.name);
   constructor(
     private prisma: PrismaService,
     private notifications: NotificationsService,
@@ -505,9 +513,12 @@ export class QuotesService {
 
     const saveAsDraft = Boolean((data as any).saveAsDraft);
     const rawQuoteMeta = this.parseQuoteMeta(data.quoteMeta);
+    // A revision keeps the prices of the quote it replaces. An old GST-inclusive price cannot be kept: a revision adds GST on top.
+    const revised = data.supersedesQuoteId ? await this.prisma.quote.findUnique({ where: { id: data.supersedesQuoteId }, select: { lines: true, quoteMeta: true } }) : null;
+    const kept = revised && this.quoteTaxTreatment(revised) === 'EXCLUSIVE' ? this.keepQuotedPrices(data.lines, revised.lines, false) : this.keepQuotedPrices(data.lines, []);
     // New quotes add GST on top of MRP -> NRP -> special -> quote discount.
     const assertedLines = this.withTaxTreatment(
-      await this.persistQuoteLineImages(await this.assertQuoteLines(data.lines, 'creating a quote', true, saveAsDraft)),
+      await this.persistQuoteLineImages(await this.assertQuoteLines(kept.lines, 'creating a quote', true, saveAsDraft, kept.prices)),
       'EXCLUSIVE',
     );
     const quoteType = this.normalizeQuoteType(data.quoteType || rawQuoteMeta.quoteType, assertedLines);
@@ -729,7 +740,10 @@ export class QuotesService {
     }
     // Clash check: the screen sends the save time it loaded; someone else saving in between is refused, not overwritten.
     const expectedUpdatedAt = (data as any).expectedUpdatedAt ? new Date((data as any).expectedUpdatedAt) : null;
-    if (expectedUpdatedAt && !Number.isNaN(expectedUpdatedAt.getTime()) && Math.abs(new Date(current.updatedAt).getTime() - expectedUpdatedAt.getTime()) > 1) {
+    // A price filled in by the app meanwhile is not a clash: this save keeps that price.
+    const priceFill = this.parseQuoteMeta(current.quoteMeta).priceFill;
+    const onlyPricesFilled = sameInstant(priceFill?.at, current.updatedAt) && (priceFill.since || []).some((at: string) => sameInstant(at, expectedUpdatedAt));
+    if (expectedUpdatedAt && !Number.isNaN(expectedUpdatedAt.getTime()) && !sameInstant(current.updatedAt, expectedUpdatedAt) && !onlyPricesFilled) {
       throw new BadRequestException({ message: 'Someone else saved this quote after you opened it. Reload to see their changes, then make yours again.', code: 'QUOTE_EDIT_CLASH' });
     }
     const nextCharges = parseCharges(data.charges !== undefined ? data.charges : current.charges);
@@ -767,8 +781,10 @@ export class QuotesService {
     const actorId = actorUserId || current.ownerId;
     let revisionBump: { versionNumber: number; quoteNumber: string; previousNumber: string; previousTotal: number } | null = null;
     if (data.discountPercent !== undefined || data.lines !== undefined || data.quoteType !== undefined || chargesChanged) {
+      delete currentServerMeta.priceFill;
+      const kept = this.keepQuotedPrices(data.lines, current.lines);
       const assertedLines = await this.persistQuoteLineImages(data.lines !== undefined
-        ? this.withTaxTreatment(await this.assertQuoteLines(data.lines, 'updating a quote', true, saveAsDraft), this.quoteTaxTreatment(current))
+        ? this.withTaxTreatment(await this.assertQuoteLines(kept.lines, 'updating a quote', true, saveAsDraft, kept.prices), this.quoteTaxTreatment(current))
         : await this.assertQuoteLines(current.lines, 'updating a quote'));
       const nextMeta = this.parseQuoteMeta(data.quoteMeta ?? current.quoteMeta);
       const quoteType = this.normalizeQuoteType(data.quoteType || current.quoteType || nextMeta.quoteType, assertedLines);
@@ -1026,7 +1042,7 @@ export class QuotesService {
     const lines = this.normalizeLines(quote.lines).map((line: any) => Object.fromEntries(Object.entries(line || {}).filter(([key]) => !INTERNAL_LINE_KEY.test(key))));
     const meta = this.parseQuoteMeta(quote.quoteMeta);
     // confirmedByName / confirmedAt / preparedByName stay: the PDF prints them.
-    const INTERNAL_META_KEY = /^(ownerHistory|preparedById|confirmedById|revisedById|revisedByName|revisedAt|approval.*|internal.*)$/;
+    const INTERNAL_META_KEY = /^(ownerHistory|priceFill|preparedById|confirmedById|revisedById|revisedByName|revisedAt|approval.*|internal.*)$/;
     const quoteMeta = Object.fromEntries(Object.entries(meta).filter(([key]) => !INTERNAL_META_KEY.test(key)));
     const customer = quote.customer || {};
     const architect = quote.architect || null;
@@ -3337,7 +3353,129 @@ export class QuotesService {
     }
   }
 
-  private async assertQuoteLines(linesInput: any, action: string, useProductPricing = false, allowMissingMrp = false) {
+  /**
+   * A quote is a snapshot. For each line being saved this finds the price it already has on the quote, so a later
+   * price change in Product Master stays out. The price is always read from the saved quote, never from the screen.
+   * A line the person moved to today's price (takeCurrentPrice), or removed and added again, is priced from Product Master.
+   */
+  private keepQuotedPrices(linesInput: any, savedInput: any, matchByRoom = true): { lines: any[]; prices: Map<number, any> } {
+    const saved = this.normalizeLines(savedInput).filter((line: any) => line.productId && String(line.pricingVersion || '') === RETAIL_LADDER_VERSION);
+    const prices = new Map<number, any>();
+    const lines = this.normalizeLines(linesInput).map(({ takeCurrentPrice, ...line }: any, index: number) => {
+      if (takeCurrentPrice === true) return line;
+      const same = saved.filter((row: any) => row.productId === line.productId);
+      const before = same.find((row: any) => row.lineKey && row.lineKey === line.lineKey)
+        || (matchByRoom ? same.find((row: any) => !(row.lineKey && line.lineKey) && row.area === line.area) : undefined)
+        // Copied to another room, or a line without a key: the screen still shows the quoted price.
+        || same.find((row: any) => hasOwnPrice(row) && hasOwnPrice(line) && Math.abs(Number(row.mrpInclusive) - Number(line.mrpInclusive)) < 0.005);
+      if (!before) return line;
+      const typedRate = Number(line.nrpInput || 0) > 0;
+      if (hasOwnPrice(before)) {
+        prices.set(index, before);
+        // The price came in while the screen still showed none: take its selling rate too.
+        return hasOwnPrice(line) || line.mrpInclusive == null || typedRate ? line : { ...line, ...Object.fromEntries(RATE_KEYS.map((key) => [key, before[key]])) };
+      }
+      // Still without a price on the quote: if there is one now, start from the item's own selling rate.
+      return hasOwnPrice(line) || typedRate ? line : { ...line, nrpMode: undefined, nrpInput: undefined };
+    });
+    return { lines, prices };
+  }
+
+  /**
+   * Items quoted before they had a price take it once it is set in Product Master. Only lines without a price on
+   * quotes still marked "incomplete pricing" are touched; the quote stays a draft until someone presses Confirm.
+   * Runs right after a price is saved, and once a minute for anything missed.
+   */
+  async fillMissingPrices(productIds?: string[], actorUserId?: string): Promise<number> {
+    if (productIds && !productIds.length) return 0;
+    const rows = await this.prisma.$queryRaw<Array<{ id: string }>>(Prisma.sql`
+      SELECT DISTINCT q."id" FROM "Quote" q
+      JOIN "QuoteLine" l ON l."quoteId" = q."id"
+      JOIN "Product" p ON p."id" = l."productId"
+      WHERE q."status" = 'incomplete_pricing' AND q."supersededByQuoteId" IS NULL
+        AND COALESCE(l."mrpInclusive", 0) <= 0 AND p."defaultMrpInclusive" > 0 AND p."status" = 'active'
+        ${productIds ? Prisma.sql`AND p."id" = ANY(${productIds})` : Prisma.empty}`);
+    let filled = 0;
+    for (const { id } of rows) {
+      // One quote that cannot be filled (for example, someone is saving it) never stops the others.
+      try { if (await this.fillMissingPricesOf(id, actorUserId)) filled += 1; } catch (error) {
+        this.logger.warn(`Prices not filled on quote ${id}: ${(error as Error).message}`);
+      }
+    }
+    return filled;
+  }
+
+  private async fillMissingPricesOf(id: string, actorUserId?: string): Promise<boolean> {
+    const current = await this.findById(id);
+    // Prices are typed before GST, so they do not fit an old quote whose prices include it.
+    if (current.status !== 'incomplete_pricing' || current.supersededByQuoteId || this.quoteTaxTreatment(current) !== 'EXCLUSIVE') return false;
+    if (this.isPastValidity(current) && await this.quoteExpiryEnabled()) return false;
+    const [orders, carried] = await Promise.all([
+      this.prisma.salesOrder.count({ where: { quoteId: id, status: { not: 'cancelled' } } }),
+      this.prisma.quoteLine.count({ where: { quoteId: id, orderedQuantity: { gt: 0 } } }),
+    ]);
+    if (orders > 0 || carried > 0) return false;
+    const filled: any[] = [];
+    const lines: any[] = [];
+    for (const line of this.normalizeLines(current.lines)) {
+      let next = line;
+      if (!hasOwnPrice(line) && String(line.pricingVersion || '') === RETAIL_LADDER_VERSION) {
+        try {
+          const [priced] = await this.assertQuoteLines([{ ...line, nrpMode: undefined, nrpInput: undefined }], 'filling a missing price', true, true);
+          if (hasOwnPrice(priced)) { next = { ...priced, taxTreatment: 'EXCLUSIVE' }; filled.push(next); }
+        } catch (error) {
+          // For example the tile is now priced per piece and the quote asked for sq ft: a person has to look at it.
+          this.logger.warn(`${current.quoteNumber}: ${line.sku} keeps no price: ${(error as Error).message}`);
+        }
+      }
+      lines.push(next);
+    }
+    if (!filled.length) return false;
+    const pricing = priceQuoteLines(lines, this.quoteDiscountForQuote(current), { requireMrp: false });
+    const approvalReason = await this.applyDiscountLimit(pricing);
+    const incomplete = pricing.pricingErrors.length > 0;
+    const total = addMoney(pricing.totals.grandTotal, Number(current.chargesTotal || 0));
+    const now = new Date();
+    const meta = this.parseQuoteMeta(current.quoteMeta);
+    const since = [...(sameInstant(meta.priceFill?.at, current.updatedAt) ? meta.priceFill.since || [] : []), new Date(current.updatedAt).toISOString()].slice(-50);
+    const nextLines = this.withMrpConfirmation(pricing.lines, null);
+    const availabilityIssues = await this.getAvailabilityIssues(pricing.lines);
+    const items = filled.map((line) => `${line.sku} (MRP ₹${Number(line.mrpInclusive).toLocaleString('en-IN')})`).join(', ');
+    await this.prisma.$transaction(async (tx) => {
+      const claimed = await tx.quote.updateMany({ where: { id, updatedAt: current.updatedAt, status: 'incomplete_pricing' }, data: { updatedAt: now } });
+      if (claimed.count !== 1) throw new BadRequestException('the quote was saved at the same moment; the next pass tries again');
+      const saved = await tx.quote.update({ where: { id }, data: {
+        lines: nextLines,
+        commercialTotal: total,
+        pricingStatus: incomplete ? 'incomplete' : 'complete',
+        status: incomplete ? 'incomplete_pricing' : pricing.requiresApproval ? 'pending_approval' : 'draft',
+        approvalStatus: incomplete ? 'incomplete' : pricing.requiresApproval ? 'pending' : 'approved',
+        quoteMeta: { ...meta, quoteDiscount: { mode: pricing.quoteDiscountMode, value: pricing.quoteDiscountValue, allocatedInclusive: pricing.totals.quoteDiscountInclusive }, priceFill: { at: now.toISOString(), since } },
+        approval: {
+          requestedAt: now.toISOString(),
+          reason: pricing.requiresApproval ? approvalReason : 'missing_price_filled_from_product_master',
+          availabilityIssues, pricing: pricing.totals, discountPercent: pricing.quoteDiscountPercent, total,
+          requiresPriceApproval: pricing.requiresApproval, totalDiscountPercent: pricing.totalDiscountPercent, discountLimitPercent: pricing.discountLimitPercent,
+          pricingReadiness: pricing.pricingErrors,
+        },
+      } } as any);
+      await tx.quoteLine.deleteMany({ where: { quoteId: id } });
+      await this.syncQuoteLinesTx(tx, saved, nextLines);
+      await tx.auditEvent.create({ data: { id: ulid(), actorUserId: actorUserId || 'system', action: 'quote.price_filled', entityType: 'Quote', entityId: id,
+        summary: `${current.quoteNumber}: missing price filled for ${items}`,
+        metadata: { quoteNumber: current.quoteNumber, previousTotal: Number(current.commercialTotal || 0), total,
+          lines: filled.map((line) => ({ productId: line.productId, sku: line.sku, area: line.area, mrpInclusive: line.mrpInclusive, nrpMode: line.nrpMode, nrpInput: line.nrpInput })) } } });
+    }, { timeout: 15000 });
+    const left = pricing.pricingErrors.length;
+    await this.notifications.createMany([{
+      title: 'Price added to your quote',
+      message: `${current.quoteNumber}: ${items} now has a price. ${incomplete ? `${left} item${left === 1 ? ' is' : 's are'} still without one.` : pricing.requiresApproval ? 'It waits for price approval.' : 'Open it, check the total and press Confirm quote.'}`,
+      type: 'quote_ready', entityType: 'Quote', entityId: id, href: `/dashboard/quotes/${id}`, targetUserId: current.ownerId,
+    }]);
+    return true;
+  }
+
+  private async assertQuoteLines(linesInput: any, action: string, useProductPricing = false, allowMissingMrp = false, keptPrices?: Map<number, any>) {
     const lines = this.normalizeLines(linesInput);
     if (!lines.length) {
       throw new BadRequestException(`At least one Product Master SKU or tile row is required before ${action}`);
@@ -3362,6 +3500,14 @@ export class QuotesService {
       if (!product || product.status !== 'active') {
         throw new BadRequestException(`${line.name || line.sku || `Line ${index + 1}`} is not an active Product Master SKU`);
       }
+      // A line already priced on this quote keeps that price; only its quantity and pack details are read from Product Master.
+      const keptPrice = keptPrices?.get(index);
+      const priceFromMaster = useProductPricing && !keptPrice;
+      if (keptPrice) line = { ...line, ...Object.fromEntries(KEPT_PRICE_KEYS.map((key) => [key, keptPrice[key]])) };
+      const assertSameUnit = (basis: string, unit: string) => {
+        const quoted = String(keptPrice?.inventoryUom || '').trim().toUpperCase();
+        if (basis === 'BOX' && quoted && quoted !== unit) throw new BadRequestException(`${product.sku} is now sold by the ${unit} in Product Master, but its price on this quote is per ${quoted}. Remove the line and add the item again.`);
+      };
       if (line.cuts !== undefined) line = { ...line, cuts: this.lineCuts(line, product) };
       if (this.isTileLine(line) || String(product.category || '').toLowerCase() === 'tiles') {
         const inventoryUom = String((useProductPricing ? null : line.inventoryUom || line.unit) || product.purchaseUom || product.unit || 'BOX').trim().toUpperCase();
@@ -3371,7 +3517,7 @@ export class QuotesService {
         const stockPiecesPerUnit = inventoryUom === 'PC' ? 1 : productPiecesPerPack;
         const stockCoverageSqFt = inventoryUom === 'PC'
           ? productCoveragePerPack / productPiecesPerPack : productCoveragePerPack;
-        const productPricing = useProductPricing ? tilePricingChoice(product.priceRateBasis, product.priceUom) : null;
+        const productPricing = priceFromMaster ? tilePricingChoice(product.priceRateBasis, product.priceUom) : null;
         const historicalBasis = String(line.rateBasis || line.priceRateBasis || line.mrpRateBasis || product.priceRateBasis || 'AREA').trim().toUpperCase();
         const historicalUom = String(line.pricingUom || line.priceUom || (historicalBasis === 'PIECE' ? 'PC' : historicalBasis === 'BOX' ? inventoryUom : 'SQFT')).trim().toUpperCase();
         const rateBasis = productPricing ? productPricing.priceRateBasis : historicalBasis;
@@ -3386,16 +3532,17 @@ export class QuotesService {
             throw new BadRequestException(`${product.sku} price unit changed in Product Master. Refresh the quote and confirm requested quantities in ${pricingUom}.`);
           }
         }
-        if (rateBasis !== 'BOX' && !(!useProductPricing && rateBasis === 'AREA' && pricingUom === 'M2')) {
+        assertSameUnit(rateBasis, inventoryUom);
+        if (rateBasis !== 'BOX' && !(!priceFromMaster && rateBasis === 'AREA' && pricingUom === 'M2')) {
           tilePricingChoice(rateBasis, pricingUom);
         }
         const defaultMrp = product.defaultMrpInclusive != null ? Number(product.defaultMrpInclusive) : null;
         const defaultNrp = product.defaultNrpInclusive != null ? Number(product.defaultNrpInclusive) : null;
         const masterUnitMatches = String(product.priceRateBasis || 'AREA').toUpperCase() === rateBasis
           && String(product.priceUom || 'SQFT').toUpperCase() === pricingUom;
-        const fallbackMrp = useProductPricing || masterUnitMatches ? defaultMrp : null;
-        const fallbackNrp = useProductPricing || masterUnitMatches ? defaultNrp : null;
-        const tileMrpMissing = useProductPricing && (!Number.isFinite(defaultMrp) || Number(defaultMrp) <= 0);
+        const fallbackMrp = priceFromMaster || masterUnitMatches ? defaultMrp : null;
+        const fallbackNrp = priceFromMaster || masterUnitMatches ? defaultNrp : null;
+        const tileMrpMissing = priceFromMaster && (!Number.isFinite(defaultMrp) || Number(defaultMrp) <= 0);
         if (tileMrpMissing && !allowMissingMrp) {
           throw new BadRequestException(`${product.sku} needs a verified Product Master MRP per ${pricingUom} before ${action}. Add it in Product Master → MRP Readiness.`);
         }
@@ -3404,13 +3551,13 @@ export class QuotesService {
           tileSize: line.tileSize || product.dimensions, dimensions: product.dimensions,
           media: ProductsService.mediaHasImage(line.media) ? line.media : product.media || {},
           inventoryUom, pricingUom, rateBasis, sourceSalesUom: productSalesUom,
-          mrpInclusive: tileMrpMissing ? 0 : useProductPricing ? defaultMrp : line.mrpInclusive ?? line.mrp ?? fallbackMrp,
-          floorPriceInclusive: useProductPricing ? (product.floorPriceInclusive == null ? null : Number(product.floorPriceInclusive)) : line.floorPriceInclusive,
+          mrpInclusive: tileMrpMissing ? 0 : priceFromMaster ? defaultMrp : line.mrpInclusive ?? line.mrp ?? fallbackMrp,
+          floorPriceInclusive: priceFromMaster ? (product.floorPriceInclusive == null ? null : Number(product.floorPriceInclusive)) : line.floorPriceInclusive,
           nrpMode: tileMrpMissing ? 'PERCENT_OFF_MRP' : line.nrpMode || (fallbackNrp != null ? 'FIXED_NRP' : 'PERCENT_OFF_MRP'),
           nrpInput: tileMrpMissing ? 0 : line.nrpInput ?? (fallbackNrp != null ? fallbackNrp : 0),
           specialMode: tileMrpMissing ? 'NONE' : line.specialMode || 'NONE',
           specialInput: tileMrpMissing ? 0 : line.specialInput ?? 0,
-          mrpSource: useProductPricing ? 'PRODUCT_MASTER' : line.mrpSource || (fallbackMrp != null ? product.mrpSource || 'PRODUCT_DEFAULT' : 'QUOTE_ENTRY'),
+          mrpSource: priceFromMaster ? 'PRODUCT_MASTER' : line.mrpSource || (fallbackMrp != null ? product.mrpSource || 'PRODUCT_DEFAULT' : 'QUOTE_ENTRY'),
           piecesPerPack: useProductPricing ? stockPiecesPerUnit : line.piecesPerPack ?? stockPiecesPerUnit,
           coveragePerPack: useProductPricing ? stockCoverageSqFt : line.coveragePerPack ?? stockCoverageSqFt,
         }, index, useProductPricing);
@@ -3427,12 +3574,13 @@ export class QuotesService {
       // Product Master owns the MRP basis. Older imports saved an MRP without a
       // basis, so derive it from the master's own units instead of blocking.
       const masterBasis = productBasis || this.basisForQuoteUom(product.priceUom || product.salesUom || product.purchaseUom || product.unit);
-      const requestedBasis = String(isChemical ? 'BOX' : useProductPricing ? masterBasis : line.priceRateBasis || line.mrpRateBasis || line.rateBasis || masterBasis).toUpperCase();
+      const requestedBasis = String(isChemical ? 'BOX' : priceFromMaster ? masterBasis : line.priceRateBasis || line.mrpRateBasis || line.rateBasis || masterBasis).toUpperCase();
       const rateBasis = requestedBasis === 'PACK' ? 'BOX' : requestedBasis;
+      assertSameUnit(rateBasis, isChemical ? chemicalUnit(product.unit) : String(product.purchaseUom || product.unit || 'PC').trim().toUpperCase());
       const basisMatches = masterBasis === rateBasis;
       const defaultMrp = basisMatches && product.defaultMrpInclusive != null ? Number(product.defaultMrpInclusive) : null;
       const defaultNrp = basisMatches && product.defaultNrpInclusive != null ? Number(product.defaultNrpInclusive) : null;
-      const mrpMissing = useProductPricing && (!basisMatches || !Number.isFinite(defaultMrp) || Number(defaultMrp) <= 0);
+      const mrpMissing = priceFromMaster && (!basisMatches || !Number.isFinite(defaultMrp) || Number(defaultMrp) <= 0);
       if (mrpMissing && !allowMissingMrp) {
         throw new BadRequestException(`${product.sku} needs a verified Product Master MRP per ${rateBasis === 'PIECE' ? 'PC' : rateBasis === 'AREA' ? 'area unit' : 'BOX'} before ${action}. Add it in Product Master → MRP Readiness.`);
       }
@@ -3451,20 +3599,20 @@ export class QuotesService {
         // A stone line says so itself, so its sq ft are never read as a whole number later.
         ...(isAreaStock(product) ? { baseUom: product.baseUom, coveragePerPack: 1, piecesPerPack: 1, pricingQuantity: qty } : {}),
         inventoryUom: isChemical ? chemicalUnit(product.unit) : String((useProductPricing ? null : line.inventoryUom) || product.purchaseUom || product.unit || 'PC').trim().toUpperCase(),
-        pricingUom: isChemical ? chemicalUnit(product.unit) : String((useProductPricing ? null : line.pricingUom) || product.priceUom || (rateBasis === 'PIECE' ? 'PC' : product.salesUom || product.unit) || 'PC').trim().toUpperCase(),
+        pricingUom: isChemical ? chemicalUnit(product.unit) : String((priceFromMaster ? null : line.pricingUom) || product.priceUom || (rateBasis === 'PIECE' ? 'PC' : product.salesUom || product.unit) || 'PC').trim().toUpperCase(),
         qty,
         quantity: qty,
         pricingVersion: RETAIL_LADDER_VERSION,
         rateBasis,
         priceRateBasis: rateBasis,
         mrpRateBasis: rateBasis,
-        mrpInclusive: mrpMissing ? 0 : useProductPricing ? defaultMrp : line.mrpInclusive ?? line.mrp ?? defaultMrp,
-        floorPriceInclusive: useProductPricing ? (product.floorPriceInclusive == null ? null : Number(product.floorPriceInclusive)) : line.floorPriceInclusive,
+        mrpInclusive: mrpMissing ? 0 : priceFromMaster ? defaultMrp : line.mrpInclusive ?? line.mrp ?? defaultMrp,
+        floorPriceInclusive: priceFromMaster ? (product.floorPriceInclusive == null ? null : Number(product.floorPriceInclusive)) : line.floorPriceInclusive,
         nrpMode: mrpMissing ? 'PERCENT_OFF_MRP' : line.nrpMode || (defaultNrp != null ? 'FIXED_NRP' : 'PERCENT_OFF_MRP'),
         nrpInput: mrpMissing ? 0 : line.nrpInput ?? (defaultNrp != null ? defaultNrp : 0),
         specialMode: mrpMissing ? 'NONE' : line.specialMode || 'NONE',
         specialInput: mrpMissing ? 0 : line.specialInput ?? 0,
-        mrpSource: useProductPricing ? 'PRODUCT_MASTER' : line.mrpSource || product.mrpSource || (defaultMrp != null ? 'PRODUCT_DEFAULT' : 'QUOTE_ENTRY'),
+        mrpSource: priceFromMaster ? 'PRODUCT_MASTER' : line.mrpSource || product.mrpSource || (defaultMrp != null ? 'PRODUCT_DEFAULT' : 'QUOTE_ENTRY'),
         taxRate: lineGstRate(line),
         media,
         area: String(line.area || line.room || line.section || 'General Selection').trim() || 'General Selection',
