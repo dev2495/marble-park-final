@@ -75,12 +75,14 @@ www.marblepark.in {
 
 	handle {
 		root * /srv/website
-		file_server
+		file_server {
+			precompressed gzip
+		}
 	}
 
 	@hashed path /assets/*
 	header @hashed Cache-Control "public, max-age=31536000, immutable"
-	@media path /media/* /og.jpg /logo.png /favicon.svg
+	@media path /media/* /rooms/* /og.jpg /logo.png /favicon.svg
 	header @media Cache-Control "public, max-age=604800"
 	@page path / */ *.html
 	header @page Cache-Control "no-cache"

@@ -7,22 +7,25 @@ export const LOBBY_BACK = -3; // the gallery corridor begins here, behind the sh
 export const HALF = 3.6; // half-width of the corridor
 export const CEILING = 5.2;
 export const WING_END = -70; // gallery and bath wing share one corridor
-export const KITCHEN_END = -98;
-export const FEATURE = -116; // the closing wall
+// The kitchen and the last room are modelled in Blender; these say where they stand and how big they are.
+export const KITCHEN = { z: WING_END - 0.25, length: 14.6, half: 3.6, height: 3.9 };
+export const FINALE = { z: KITCHEN.z - KITCHEN.length - 0.51, length: 15.5, half: 5.4, height: 6.3 };
+export const KITCHEN_END = KITCHEN.z - KITCHEN.length - 0.25;
+export const FEATURE = FINALE.z - FINALE.length; // the closing wall
 export const ENTRY = LOBBY_BACK; // the gallery begins behind the shopfront lobby
 export const CORRIDOR_STRIP: Strip = { x: 0, y: 5.18, from: ENTRY, to: WING_END, colour: '#ffe4bd' };
-export const KITCHEN_STRIP: Strip = { x: 1.7, y: 5.38, from: WING_END - 0.5, to: KITCHEN_END, colour: '#ffffff' };
 
 // The three display bays: which wall, where along the corridor, how wide.
 export const RAIN = { side: -1 as const, centre: -46, width: 6.4, depth: 2.6, out: 1.25, height: 3.3 };
 export const VANITY = { side: 1 as const, centre: -54.5, width: 6.4, depth: 2.8 };
 export const FORM = { side: -1 as const, centre: -63, width: 6.4, depth: 1.8 };
 
-// Kitchen stations along the side walls: Waltz workstations on the right, cooking on the left.
-// Both rows stand alongside the island, inside the kitchen's original length.
-export const WORKSTATIONS = [-76.6, -80.6, -84.6];
-export const OVEN_Z = -75.5;
-export const COOKING = [-79.1, -82.9, -86.7];
+// Kitchen stations, as in blender/kitchen.py: cooking on the left, water on the right, sinks in the island.
+const inKitchen = (y: number) => KITCHEN.z - y;
+export const OVEN_Z = inKitchen(2.05);
+export const COOKING = [5.55, 8.55, 11.55].map(inKitchen);
+export const WORKSTATIONS = [4.1, 7.6, 11.1].map(inKitchen);
+export const ISLAND = [4.75, 6.65, 8.55, 10.45].map(inKitchen);
 
 /**
  * The walk is laid out on its own scale and then normalised, so a room can be
@@ -73,12 +76,14 @@ export function makeRail(tanH: number, tanV: number): number[][] {
   const wall = -(HALF + FORM.depth);
   // Close enough to each WC to read its glaze and form, its flush plate in frame.
   const wcX = Math.min(HALF - 0.6, wall + 0.2 + Math.min(3.2, Math.max(stand(1.5, 1.9, 3.2), 1.25 / (2 * tanV * 0.75))));
-  // Kitchen side walls: close enough to read a sink or a hob, back enough for the hood above it.
-  // Capped so the island's pendants never come between the visitor and the wall.
-  const workStand = Math.min(2.7, Math.max(stand(1.6, 1.7, 3), 1.3 / (2 * tanV * 0.7)));
-  const cookStand = Math.min(2.6, Math.max(stand(1.9, 2.1, 3.4), 2.3 / (2 * tanV * 0.85)));
+  // Kitchen side walls: from the aisle, never through the island.
+  const counter = KITCHEN.half - 0.65;
+  const aisle = (width: number, height: number) => Math.min(2.05, Math.max(1.25, width / (2 * tanH) - 0.35, height / (2 * tanV) - 0.45));
+  const cookX = -counter + aisle(1.5, 2.3);
+  const workX = counter - aisle(1.3, 1.7);
+  const islandX = Math.min(1.75, Math.max(1.15, 0.9 / (2 * tanH) + 0.5));
   // Closing wall: as close as still shows its full width.
-  const finish = FEATURE + Math.max(stand(14.6, 9, 13.5), 6.6 / (2 * tanV * 0.72));
+  const finish = FEATURE + Math.min(12.5, Math.max(stand(portrait ? 5.4 : 11, 8, 12.5), 6.4 / (2 * tanV * 0.92)));
   // A row of stations seen one at a time: a short pause at each, a smooth move between.
   const dwell = (from: number, to: number, zs: number[], view: (z: number) => number[]) => {
     const step = (to - from) / (zs.length - 0.45);
@@ -108,16 +113,20 @@ export function makeRail(tanH: number, tanV: number): number[][] {
     // The WC wall in a three-quarter view, drifting along it.
     [0.78, -0.3, 1.55, -58.6, wall, 0.8, -61.2],
     ...dwell(0.805, 0.875, [1.5, 0.5, -0.5, -1.5].map((k) => FORM.centre + k * 1.42), (z) => [wcX, 1.18, z + 0.45, wall + 0.2, 0.55, z - 0.05]),
-    [0.91, 0, 1.65, -67.6, 0, 1.6, -75],
-    // The cooking wall on the left, across to the Waltz workstations on the right, then over the island.
-    [0.932, -0.8, 1.7, -72.6, -4.8, 1.4, -75.2],
-    ...dwell(0.945, 1.018, [OVEN_Z, ...COOKING], (z) => [-4.55 + cookStand, 1.72, z + 0.7, -4.8, 1.45, z - 0.1]),
-    [1.032, 0, 1.75, -88, 0, 1.4, -96],
-    ...dwell(1.045, 1.11, WORKSTATIONS.slice().reverse(), (z) => [4.5 - workStand, 1.72, z - 0.7, 4.62, 0.95, z + 0.1]),
-    [1.135, 0, 2.3, -73.6, 0, 0.5, -77.2],
-    [1.165, 0, 2.3, -80.2, 0, 0.5, -83.8],
-    [1.2, 0, 1.7, KITCHEN_END - 3.2, 0, 2.5, KITCHEN_END - 12],
-    [TIMELINE, 0, 1.7, finish, 0, 2.75, FEATURE],
+    [0.905, 0, 1.6, -66.4, 0, 1.45, -74],
+    // Into the kitchen: the whole room first, then along the cooking wall.
+    [0.925, -0.15, 1.58, KITCHEN.z - 0.35, 0, 1.3, KITCHEN.z - 7],
+    ...dwell(0.945, 1.018, [OVEN_Z, ...COOKING], (z) => [cookX, 1.55, z + 0.5, -KITCHEN.half, 1.36, z - 0.12]),
+    // Round the far end of the island, and back along the sinks under the glass cabinets.
+    [1.032, 0, 1.6, inKitchen(12.95), 1.6, 1.4, inKitchen(12.6)],
+    ...dwell(1.045, 1.11, WORKSTATIONS.slice().reverse(), (z) => [workX, 1.6, z - 0.5, KITCHEN.half - 0.3, 1.12, z + 0.1]),
+    [1.128, islandX * 0.8, 1.75, inKitchen(2.2), 0.2, 1.1, inKitchen(4.6)],
+    // Down the island, looking into each sink.
+    [1.145, islandX, 1.85, ISLAND[0] + 1.35, 0, 0.88, ISLAND[0] - 0.1],
+    [1.172, islandX, 1.85, ISLAND[3] + 1.35, 0, 0.88, ISLAND[3] - 0.1],
+    // Through the walnut doorway, to the wall.
+    [1.19, 0.35, 1.7, KITCHEN_END + 1.6, 0, 1.95, KITCHEN_END - 6],
+    [TIMELINE, 0, 1.7, finish, 0, portrait ? 2.9 : 2.75, FEATURE],
   ];
   return raw.map(([at, ...rest]) => [at / TIMELINE, ...rest]);
 }
@@ -199,9 +208,9 @@ export class Walk {
       cost[i] = Math.max(flow / FASTEST, Math.min(RAW / N, flow / SLOWEST));
       last = next;
     }
-    // Changes of pace are themselves eased, over roughly a third of a screen either way.
+    // Changes of pace are themselves eased, over roughly a quarter of a screen either way.
     const eased = new Float64Array(N);
-    const reach = 60;
+    const reach = 36;
     for (let i = 0; i < N; i += 1) {
       let sum = 0;
       let weight = 0;

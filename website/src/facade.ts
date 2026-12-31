@@ -8,6 +8,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { lit, type Lamp } from './lit';
 import { DECAL, bandTexture, canvasTexture, flat, glow, glowTexture } from './kit';
+import { buildSign } from './logo';
 import { LOBBY_BACK } from './walk';
 
 export const STORE_Z = 0; // the glass line of the shopfront
@@ -52,13 +53,6 @@ const SLITS: Array<[number, number, number]> = [
   [-3.38, 12.31, 14.13], [-1.93, 8.34, 12.32], [-0.28, 11.25, 14.18], [-2.55, 5.66, 8.08], [-0.37, 5.66, 8.45], [1.96, 11.81, 14.25],
   [1.32, 8.14, 11.89], [2.21, 5.66, 8.06], [10.18, 11.38, 14.09], [10.23, 9.16, 9.56], [11.93, 9.18, 11.5], [11.94, 5.66, 8.08],
   [8.29, 5.66, 7.1],
-];
-
-/** The mark on the sign, as three folded bands. */
-const MARK: Array<Array<[number, number]>> = [
-  [[5.78, 11.11], [7, 9.98], [7.76, 10.71], [7.76, 9.3], [7.46, 9.3], [7.46, 10.06], [7, 9.59], [5.78, 10.74]],
-  [[5.56, 10.7], [6.91, 9.3], [6.55, 9.3], [5.56, 10.26]],
-  [[5.72, 9.97], [6, 9.67], [6, 9.3], [5.72, 9.3]],
 ];
 
 /** A small seeded generator, so the stone coursing is the same on every visit. */
@@ -500,40 +494,8 @@ export function buildFacade(scene: THREE.Scene, textures: Map<string, THREE.Text
   labels.anisotropy = 8;
   add(plane(1.66, 4.98, new THREE.MeshBasicMaterial({ map: labels, transparent: true, depthWrite: false, fog: false, ...DECAL })), (PYLON[0] + PYLON[1]) / 2 + 0.08, 7.3, pylonFace + 0.004, building);
 
-  // The sign: solid lit letters stood off the stone, their light spilling softly behind them.
-  const signFace = face(2);
-  const cream = new THREE.MeshBasicMaterial({ color: '#fff1d8', fog: false, toneMapped: false });
-  for (const points of MARK) {
-    const shape = new THREE.Shape(points.map(([x, y]) => new THREE.Vector2(x, y)));
-    const mark = new THREE.Mesh(new THREE.ExtrudeGeometry(shape, { depth: 0.05, bevelEnabled: false }), [cream, flat('#c99a5c')]);
-    add(mark, 0, 0, signFace + 0.05, building);
-  }
-  const lettering = (text: string, weight: number, spacing: number, width: number, height: number) => {
-    const texture = canvasTexture(2048, 256, (context) => {
-      context.clearRect(0, 0, 2048, 256);
-      // Set to fill the board exactly, whatever font the device ends up with.
-      context.textBaseline = 'alphabetic';
-      const measure = (size: number) => { context.font = `${weight} ${size}px "Manrope Variable", Manrope, sans-serif`; return [...text].reduce((sum, ch) => sum + context.measureText(ch).width, 0) + spacing * size * (text.length - 1); };
-      const size = 100 * (2028 / measure(100));
-      measure(size);
-      const cap = context.measureText('M').actualBoundingBoxAscent;
-      context.fillStyle = '#fff';
-      context.save();
-      context.scale(1, 236 / cap);
-      let x = 10;
-      for (const ch of text) { context.fillText(ch, x, (246 * cap) / 236); x += context.measureText(ch).width + spacing * size; }
-      context.restore();
-    });
-    texture.anisotropy = 8;
-    const material = new THREE.MeshBasicMaterial({ map: texture, color: '#fff1d8', transparent: true, depthWrite: false, fog: false, toneMapped: false, ...DECAL });
-    return plane(width, height, material);
-  };
-  const signX = 7.12;
-  add(lettering('MARBLE PARK', 700, 0.13, 8.25, 0.8), signX, 8.47, signFace + 0.07, building).renderOrder = 2;
-  add(lettering('TILES  |  STONE  |  SURFACES', 600, 0.16, 7.5, 0.33), signX, 7.54, signFace + 0.05, building).renderOrder = 2;
-  const spill = glowTexture('rgba(255,186,112,0.5)', 'rgba(255,186,112,0)');
-  add(plane(10.6, 2.6, glow(spill, 0.5)), signX, 8.35, signFace + 0.012, building);
-  add(plane(3.6, 3.2, glow(spill, 0.5)), 6.85, 10.55, signFace + 0.012, building);
+  // The sign: solid lit letters stood off the stone, the same sign as on the wall of the last room.
+  add(buildSign(8.25, 0.5).group, 7.12, 8.82, face(2) + 0.002, building);
   building.add(lightOver.mesh(THREE.AdditiveBlending));
 
   // ------------------------------------------------------- canopy & glass

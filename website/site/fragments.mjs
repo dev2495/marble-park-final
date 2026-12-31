@@ -31,49 +31,59 @@ export const rangeList = (skip = '') => CATEGORIES.filter((c) => c.slug !== skip
 
 export const footLinks = () => CATEGORIES.map((c) => `<a href="/${c.slug}/">${c.short}</a>`).join('\n        ');
 
-const tick = (name, value, label, type, checked = false) => `<label class="chip"><input type="${type}" name="${name}" value="${safe(value)}"${checked ? ' checked' : ''} /><span>${safe(label)}</span></label>`;
+const NEEDS = [...CATEGORIES.map((c) => ({ value: c.need, image: c.image })), { value: 'Full home or project', label: 'Full home', image: 'room-front' }];
+const need = ({ value, label = value, image }, chosen) => `<label class="pick"><input type="checkbox" name="needs" value="${safe(value)}"${value === chosen ? ' checked' : ''} /><span class="pick__face"><img src="/media/${image}-small.webp" alt="" width="320" height="240" loading="lazy" decoding="async" /><span class="pick__name">${safe(label)}</span></span></label>`;
 
-export const enquiry = (chosen = '') => `<section class="block enquiry" id="enquire" aria-labelledby="enquire-title">
-        <div class="enquiry__lead">
-          <p class="eyebrow reveal">Enquire</p>
-          <h2 class="headline reveal" id="enquire-title">Tell us what<br />you <em>need</em>.</h2>
-          <p class="lede reveal">Your name and number are enough. Someone from the showroom will contact you.</p>
-          <p class="enquiry__or reveal">Rather talk now? <a href="tel:+919427119271">Call 94271 19271</a> or <a href="https://wa.me/919427119271" target="_blank" rel="noopener">WhatsApp us</a>.</p>
+export const enquiry = (chosen = '') => `<section class="enquiry" id="enquire" aria-labelledby="enquire-title">
+        <div class="enquiry__view">
+          <img src="/media/enquire.webp" alt="Stepped arches with brass strips on a wall panel, a palm and a walnut bench beside it" width="1200" height="1500" loading="lazy" decoding="async" />
+          <div class="enquiry__lead">
+            <h2 class="headline" id="enquire-title">Tell us what<br />you are <em>building</em>.</h2>
+            <p class="lede">Leave your name and number. Someone from the showroom will contact you.</p>
+            <p class="enquiry__now"><a class="pill" href="tel:+919427119271">Call 94271 19271</a> <a class="pill" href="https://wa.me/919427119271" target="_blank" rel="noopener">WhatsApp</a></p>
+          </div>
         </div>
-        <div class="enquiry__card reveal">
+        <div class="enquiry__card">
           <form id="enquiry-form" action="/api/website/enquiry" method="post" novalidate>
             <p id="enquiry-product" hidden>About <b></b><button type="button" aria-label="Remove this product from the enquiry">Remove</button></p>
-            <div class="field">
-              <label for="enq-name">Your name</label>
-              <input id="enq-name" name="name" autocomplete="name" maxlength="80" required aria-describedby="name-error" />
-              <p class="field__error" id="name-error" aria-live="polite"></p>
-            </div>
-            <div class="field">
-              <label for="enq-mobile">Mobile number</label>
-              <input id="enq-mobile" name="mobile" type="tel" inputmode="tel" autocomplete="tel" maxlength="20" required aria-describedby="mobile-error" />
-              <p class="field__error" id="mobile-error" aria-live="polite"></p>
-            </div>
             <fieldset>
-              <legend>What are you looking for?</legend>
-              <div class="chips">${CATEGORIES.map((c) => tick('needs', c.need, c.need, 'checkbox', c.need === chosen)).join('')}${tick('needs', 'Full home or project', 'Full home or project', 'checkbox')}</div>
+              <legend>What do you need?</legend>
+              <div class="picks">${NEEDS.map((item) => need(item, chosen)).join('')}</div>
             </fieldset>
+            <div class="pair">
+              <div class="field">
+                <label for="enq-name">Your name</label>
+                <input id="enq-name" name="name" autocomplete="name" maxlength="80" required aria-describedby="name-error" />
+                <p class="field__error" id="name-error" aria-live="polite"></p>
+              </div>
+              <div class="field">
+                <label for="enq-mobile">Mobile number</label>
+                <input id="enq-mobile" name="mobile" type="tel" inputmode="tel" autocomplete="tel" maxlength="20" required aria-describedby="mobile-error" />
+                <p class="field__error" id="mobile-error" aria-live="polite"></p>
+              </div>
+            </div>
             <div class="field">
               <label for="enq-note">Anything we should know? <small>Optional</small></label>
-              <textarea id="enq-note" name="note" rows="2" maxlength="500" placeholder="Room size, city, when you need it"></textarea>
+              <textarea id="enq-note" name="note" rows="1" maxlength="500" placeholder="Room size, city, when you need it"></textarea>
             </div>
-            <fieldset>
+            <fieldset class="reach">
               <legend>Reach me by</legend>
-              <div class="chips">${tick('prefer', 'call', 'Phone call', 'radio', true)}${tick('prefer', 'whatsapp', 'WhatsApp', 'radio')}</div>
+              <div class="switch">
+                <label><input type="radio" name="prefer" value="call" checked /><span>Phone call</span></label>
+                <label><input type="radio" name="prefer" value="whatsapp" /><span>WhatsApp</span></label>
+              </div>
             </fieldset>
             <p class="enquiry__trap" aria-hidden="true"><label>Leave this empty <input name="hp_ref" tabindex="-1" autocomplete="off" /></label></p>
             <p class="enquiry__problem" role="alert" tabindex="-1" hidden><span></span> <a href="https://wa.me/919427119271" target="_blank" rel="noopener">Send it on WhatsApp instead</a></p>
-            <button class="pill pill--solid" type="submit">Send to the showroom</button>
-            <p class="enquiry__small">We use your number only to answer this enquiry.</p>
+            <div class="enquiry__send">
+              <button type="submit">Send to the showroom</button>
+              <p>We use your number only to answer this enquiry.</p>
+            </div>
           </form>
           <div id="enquiry-done" tabindex="-1" hidden>
             <p class="enquiry__thanks">Thank you, <b></b>.</p>
             <p class="lede">We have it. Someone from the showroom will <span>call you</span>.</p>
-            <p class="enquiry__or"><a href="https://www.google.com/maps/search/?api=1&amp;query=Marble+Park+Char+Rasta+Vapi" target="_blank" rel="noopener">Get directions to the showroom</a></p>
+            <p><a class="enquiry__directions" href="https://www.google.com/maps/search/?api=1&amp;query=Marble+Park+Char+Rasta+Vapi" target="_blank" rel="noopener">Get directions to the showroom</a></p>
           </div>
         </div>
       </section>`;

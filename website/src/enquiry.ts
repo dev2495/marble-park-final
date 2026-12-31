@@ -47,7 +47,11 @@ export function startEnquiry(form: HTMLFormElement | null) {
     event.preventDefault();
     problem.hidden = true;
     const wrong = Object.keys(checks).filter((name) => complain(name, checks[name]()));
-    if (wrong.length) { field(wrong[0]).focus(); return; }
+    if (wrong.length) {
+      field(wrong[0]).focus({ preventScroll: true });
+      field(wrong[0]).closest('.field')!.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      return;
+    }
     const data = new FormData(form);
     const needs = data.getAll('needs').map(String);
     const query = new URLSearchParams(location.search);

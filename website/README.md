@@ -24,7 +24,21 @@ npm run build        # static site in dist/
 
 - **The building front:** `src/facade.ts`. The stone panels, light strips and
   sign are tables of measurements at the top, taken off the elevation.
-- **The arched wall:** the `arch` relief in `src/lit.ts`.
+- **The arched wall of the gallery:** the `arch` relief in `src/lit.ts`.
+- **The sign:** `src/logo.ts`, one sign used on the building and in the last room.
+- **The kitchen and the last room:** modelled in Blender by `blender/kitchen.py`
+  and `blender/finale.py`. Their light is worked out there and stored in a
+  picture, so the page draws soft shadows without lighting anything itself.
+
+  ```bash
+  blender -b -P blender/kitchen.py -- look /tmp/k cook,wash   # pictures to judge it by
+  blender -b -P blender/kitchen.py -- bake /tmp/bake 4096 128
+  blender -b -P blender/finale.py  -- bake /tmp/bake 2048 256
+  node blender/pack.mjs /tmp/bake                              # writes public/rooms
+  ```
+
+  How each material looks on the page is the `looks` table in `src/world.ts`.
+  `scripts/textures.mjs` paints the walnut, quartz and plaster.
 - **Where the camera goes:** `src/walk.ts`. Keyframes are written by hand; the
   scrolling each piece gets is worked out from how fast the picture moves.
 - **Category pages, enquiry form, search data:** `site/`. The four pages and

@@ -5,3 +5,5 @@ dist
 /faucets-and-showers/
 /sanitaryware/
 /kitchen-sinks-and-appliances/
+
+blender/__pycache__/

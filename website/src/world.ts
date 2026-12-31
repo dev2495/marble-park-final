@@ -6,12 +6,14 @@ import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import media from './media.json';
-import { lit, setLevel, type Lamp, type Strip } from './lit';
+import { lit, setLevel, type Lamp } from './lit';
 import { buildFacade, type Facade } from './facade';
-import { CEILING, COOKING, CORRIDOR_STRIP, ENTRY, FEATURE, FORM, HALF, KITCHEN_END, KITCHEN_STRIP, mix, OVEN_Z, RAIN, smooth, VANITY, Walk, WING_END, WORKSTATIONS } from './walk';
+import { CEILING, CORRIDOR_STRIP, ENTRY, FEATURE, FINALE, FORM, HALF, KITCHEN, KITCHEN_END, mix, RAIN, smooth, VANITY, Walk, WING_END } from './walk';
 import { bandTexture, canvasTexture, flat, glow, glowTexture, shade } from './kit';
 import { Reflector } from 'three/examples/jsm/objects/Reflector.js';
-import { hob, hood, ovenTower, workstation, type HobSpec, type HoodKind, type WorkstationSpec } from './kitchen';
+import { flame } from './flame';
+import { buildSign, type Sign } from './logo';
+import { loadRoom, type Look, type Room as Built } from './room';
 import { armShower, basin, ceilingPanel, closet, controlPlate, flushPlate, handShower, metal, mixer, pedestal, wallSpout, type BasinSpec, type ClosetSpec, type PedestalKind } from './models';
 import { FINE_RAIN, NEEDLE, SOFT_DROPS, handSpray, rainShower, stream, waterfall, type Water } from './water';
 
@@ -87,6 +89,10 @@ const PRODUCTS: Record<string, Product> = {
 const byRole = (role: string) => items.filter((item) => item.role === role);
 const find = (id: string) => items.find((item) => item.id === id)!;
 
+/** How brightly each modelled room is exposed. */
+const KITCHEN_LIGHT = 0.9;
+const FINALE_LIGHT = 0.8;
+
 const INK = new THREE.Color('#0b0a09');
 const IVORY = new THREE.Color('#e9e2d6');
 const DUSK = new THREE.Color('#59607a');
@@ -143,10 +149,9 @@ export class World {
   private blob = glowTexture('rgba(0,0,0,0.85)', 'rgba(0,0,0,0)');
   /** One set of lights for the 3D models, moved to whichever bay the visitor is at. */
   private rig: { spots: THREE.SpotLight[]; fill: THREE.PointLight; bay: Bay | null } = { spots: [], fill: new THREE.PointLight('#fff1de', 0, 0, 2), bay: null };
-  private feature: THREE.ShaderMaterial[] = [];
-  private sign: THREE.MeshBasicMaterial[] = [];
-  private halo!: THREE.MeshBasicMaterial;
-  private wash!: THREE.MeshBasicMaterial;
+  private kitchen!: Built;
+  private finale!: Built;
+  private sign!: Sign;
   private sky!: THREE.Mesh;
   private inRain = false;
   // Adaptive resolution: drop the pixel ratio on devices that cannot hold the frame rate.
@@ -155,7 +160,6 @@ export class World {
   private ratio = this.ratioCap;
   private frameAverage = 1 / 60;
   private frameClock = 0;
-  private veilDark!: THREE.MeshBasicMaterial;
   /** The bright kitchen as seen from the far end of the building, before it is close enough to draw. */
   private farEnd!: THREE.Mesh;
 
@@ -213,7 +217,11 @@ export class World {
     };
     // The street sign and the pylon are lettered in the site's own typeface.
     await Promise.all(['700 100px "Manrope Variable"', '600 100px "Manrope Variable"'].map((font) => document.fonts.load(font).catch(() => []))).catch(() => undefined);
-    await Promise.all(items.flatMap((item) => [fetch(item.id, item.file), ...(item.shadow ? [fetch(`${item.id}-shadow`, item.shadow)] : [])]));
+    await Promise.all([
+      ...items.filter((item) => item.role !== 'sink' && item.role !== 'door' && item.role !== 'feature').map((item) => fetch(item.id, item.file)),
+      ...['tex-walnut', 'tex-quartz', 'tex-cast', 'tex-nero', 'tex-screen'].map((name) => fetch(name, `/media/${name}.webp`)),
+    ]);
+    await this.loadRooms(manager);
     this.build();
     await this.warm((ratio) => onProgress(0.7 + 0.3 * ratio));
     onProgress(1);
@@ -427,10 +435,9 @@ export class World {
 
     // End of the corridor: a wide opening into the kitchen hall.
     const end = WING_END;
-    this.add(this.box(2.1, CEILING, 0.5, plaster), -2.55, CEILING / 2, end);
-    this.add(this.box(2.1, CEILING, 0.5, plaster), 2.55, CEILING / 2, end);
-    this.add(this.box(3, 1.3, 0.5, plaster), 0, 4.55, end);
-    this.farEnd = this.add(this.plane(HALF * 2, CEILING, flat('#e9e2d6', { fog: false })), 0, CEILING / 2, end + 0.4);
+    for (const side of [-1, 1]) this.add(this.box(2.1, CEILING, 0.46, plaster), side * 2.55, CEILING / 2, end + 0.02);
+    this.add(this.box(3, CEILING - 3.3, 0.46, plaster), 0, (CEILING + 3.3) / 2, end + 0.02);
+    this.farEnd = this.add(this.plane(HALF * 2, CEILING, flat('#e9e2d6', { fog: false, transparent: true, depthWrite: false })), 0, CEILING / 2, end + 0.4);
   }
 
   /** Standing slabs, each one a real tile at close to real scale, spotlit on a bronze plinth. */
@@ -956,401 +963,136 @@ export class World {
 
   // ------------------------------------------------------ kitchen, finale
 
-  /**
-   * A sink as a real recess: rim, sloping walls and floor are separate
-   * surfaces at their true depths, all painted from the one top-down product
-   * photo, so the bowl has genuine depth as the visitor moves over it.
-   */
-  private recessedSink(id: string, width: number, z: number, y: number, hole: number[], floor: number[]) {
-    const item = find(id);
-    const depth = width / item.aspect;
-    const drop = 0.21;
-    const position: number[] = [];
-    const uv: number[] = [];
-    const colour: number[] = [];
-    const corner = (rect: number[], level: number, light: number) => [
-      [rect[0], rect[1], level, light], [rect[2], rect[1], level, light], [rect[2], rect[3], level, light], [rect[0], rect[3], level, light],
-    ];
-    const push = (p: number[]) => {
-      position.push((p[0] - 0.5) * width, p[2], (p[1] - 0.5) * depth);
-      uv.push(p[0], 1 - p[1]);
-      colour.push(p[3], p[3], p[3]);
+  /** The two rooms modelled in Blender: what each of their materials looks like here. */
+  private async loadRooms(manager: THREE.LoadingManager) {
+    const stone = (id: string) => {
+      const texture = this.textures.get(id)!.clone();
+      texture.wrapS = THREE.MirroredRepeatWrapping;
+      texture.wrapT = THREE.MirroredRepeatWrapping;
+      texture.needsUpdate = true;
+      return texture;
     };
-    const quad = (a: number[], b: number[], c: number[], d: number[]) => { for (const p of [a, d, c, a, c, b]) push(p); };
-    const outer = corner([0, 0, 1, 1], 0, 1);
-    const lip = corner(hole, 0, 1);
-    const lipInner = corner(hole, 0, 0.9);
-    const base = corner(floor, -drop, 0.72);
-    const bed = corner(floor, -drop, 0.84);
-    for (let i = 0; i < 4; i += 1) {
-      const j = (i + 1) % 4;
-      quad(outer[i], outer[j], lip[j], lip[i]);
-      quad(lipInner[i], lipInner[j], base[j], base[i]);
-    }
-    quad(bed[0], bed[1], bed[2], bed[3]);
-    const geometry = new THREE.BufferGeometry();
-    geometry.setAttribute('position', new THREE.Float32BufferAttribute(position, 3));
-    geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-    geometry.setAttribute('color', new THREE.Float32BufferAttribute(colour, 3));
-    this.add(new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ map: this.textures.get(id)!, vertexColors: true, side: THREE.DoubleSide })), 0, y, z);
-    return depth;
+    const screen = this.textures.get('tex-screen')!;
+    screen.flipY = false;
+    screen.needsUpdate = true;
+    const quartz = stone('tex-quartz');
+    const walnut: Look = { map: stone('tex-walnut'), colour: '#d8cdc4', rough: 0.45, shine: 0.6 };
+    const looks: Record<string, Look> = {
+      walnut,
+      'stone-statuario': { map: stone('slab-04'), rough: 0.2 },
+      'stone-nero': { map: stone('tex-nero'), rough: 0.28 },
+      floor: { map: stone('floor-01'), colour: '#e4ddd4', rough: 0.34, shine: 0.6 },
+      plaster: { colour: '#e9e2d6', rough: 0.95, shine: 0.3 },
+      trim: { colour: '#e9e2d6', rough: 0.95, shine: 0.3 },
+      bronze: { colour: '#8a6844', rough: 0.34, metal: 1 },
+      black: { colour: '#1a1a1c', rough: 0.42 },
+      blackglass: { colour: '#08080a', rough: 0.07 },
+      steel: { colour: '#c3c6ca', rough: 0.2, metal: 1, shine: 1.25 },
+      rosegold: { colour: '#dcb09b', rough: 0.16, metal: 1, shine: 1.2 },
+      brass: { colour: '#cbaa72', rough: 0.24, metal: 1 },
+      iron: { colour: '#1d1d20', rough: 0.6 },
+      'quartz-black': { map: quartz, colour: '#363638', rough: 0.5 },
+      'quartz-grey': { map: quartz, colour: '#a5a19c', rough: 0.45 },
+      'quartz-white': { map: quartz, colour: '#ffffff', rough: 0.45 },
+      'quartz-sand': { map: quartz, colour: '#d9c4a8', rough: 0.45 },
+      'quartz-brown': { map: quartz, colour: '#75594a', rough: 0.45 },
+      ceramic: { colour: '#f1ece2', rough: 0.3 },
+      clay: { colour: '#ad8a72', rough: 0.85, shine: 0.4 },
+      sage: { colour: '#7d8570', rough: 0.55 },
+      oak: { colour: '#b09272', rough: 0.6 },
+      red: { colour: '#8f2a20', rough: 0.22 },
+      green: { colour: '#5a7040', rough: 0.4 },
+      leaf: { colour: '#46663a', rough: 0.55 },
+      lemon: { colour: '#d6b657', rough: 0.42 },
+      bread: { colour: '#a87a4e', rough: 0.8 },
+      linen: { colour: '#d9cfbf', rough: 0.95, shine: 0.3 },
+      screen: { map: screen, glow: 1.1 },
+      led: { colour: '#ffdba8', glow: 2.6 },
+      ovenglow: { colour: '#ff9a48', glow: 2 },
+      lamp: { colour: '#ffeed2', glow: 3.4 },
+      clear: { colour: '#ffffff', rough: 0.04, glass: 0.12, shine: 1.4 },
+      reeded: { map: this.reeds(), colour: '#ffffff', rough: 0.22, glass: 1 },
+      smoked: { colour: '#2a211a', rough: 0.05, glass: 0.26 },
+    };
+    const cast = stone('tex-cast');
+    [this.kitchen, this.finale] = await Promise.all([
+      loadRoom({ name: 'kitchen', origin: new THREE.Vector3(0, 0, KITCHEN.z), size: [KITCHEN.half, KITCHEN.height, KITCHEN.length], eye: [0.9, 1.5, 7.6], exposure: KITCHEN_LIGHT, looks }, this.renderer, manager),
+      loadRoom({
+        name: 'finale', origin: new THREE.Vector3(0, 0, FINALE.z), size: [FINALE.half, FINALE.height, FINALE.length], eye: [0, 1.6, FINALE.length - 5], exposure: FINALE_LIGHT,
+        looks: {
+          cast: { map: cast, colour: '#bfab95', rough: 0.86, shine: 0.4 },
+          'stone-floor': { map: stone('slab-14'), colour: '#c9c2ba', rough: 0.36, shine: 0.8 },
+          walnut, dark: { colour: '#16130f', rough: 0.95, shine: 0.3 }, black: looks.black, brass: { colour: '#efd9a8', rough: 0.4, metal: 1, shine: 2.6 },
+          ember: { colour: '#ffa13c', glow: 2.6 }, lamp: looks.lamp, led: { colour: '#ffd39a', glow: 2 },
+          'stone-nero': looks['stone-nero'], pot: { map: cast, colour: '#8b8378', rough: 0.8 }, soil: { colour: '#2b2119', rough: 1 }, stem: { colour: '#5b6b35', rough: 0.6 }, leaf: { colour: '#4b6140', rough: 0.55 },
+        },
+      }, this.renderer, manager),
+    ]);
   }
 
-  /**
-   * A bright kitchen hall: an island of quartz sinks under brass pendants, a
-   * wall of Carysil Waltz workstations on the right with their taps running,
-   * and on the left the cooking wall: an oven tower, then three gas hobs, each
-   * under its own chimney hood, flames lit.
-   */
-  private buildKitchen() {
-    const start = WING_END - 0.25;
-    const end = KITCHEN_END;
-    const length = start - end;
-    const mid = (start + end) / 2;
-
-    const tile = lit({
-      map: this.textures.get('floor-01'), repeat: [10 / 1.8, length / 1.2], grout: 0.35, gloss: 0.5, ambient: 0.82,
-      strip: { ...KITCHEN_STRIP, fill: 0.5, shine: 0.55 },
-    });
-    this.level(10, length, tile, 0, 0, mid);
-    // Hey Concrete Billow above the cabinetry: soft drifting waves.
-    const wall = lit({ colour: '#ebe4d8', noise: 0.06, ambient: 0.6, strip: { ...KITCHEN_STRIP, fill: 1.5, shine: 0 }, relief: { kind: 'billow', size: [1.4, 0.32], depth: 0.035 } });
-    this.level(10, length, flat('#d9d1c4'), 0, 5.4, mid, true);
-
-    // Cabinetry down both walls: base units under a stone top, a slab splashback, wall units above.
-    const white = canvasTexture(4, 4, (context) => { context.fillStyle = '#fff'; context.fillRect(0, 0, 4, 4); });
-    const runFrom = start - 0.6;
-    const runTo = end + 0.6;
-    const run = runFrom - runTo;
-    const runMid = (runFrom + runTo) / 2;
-    const doors = (colour: string, along: number) => lit({ map: white, colour, repeat: [along / 0.6, 1], grout: 0.9, ambient: 0.62, strip: { ...KITCHEN_STRIP, fill: 1.3, shine: 0 } });
-    const worktop = lit({ map: this.textures.get('slab-08'), repeat: [1, run / 1.3], grout: 0.4, gloss: 0.6, ambient: 0.8, strip: { ...KITCHEN_STRIP, fill: 0.5, shine: 0.45 } });
-    const splash = lit({ map: this.textures.get('slab-04'), repeat: [run / 1.2, 1.42 / 2.4], grout: 0.5, gloss: 0.5, ambient: 0.74, strip: { ...KITCHEN_STRIP, fill: 0.9, shine: 0.2 } });
-    const underLight = glow(bandTexture('rgba(255,236,205,0.5)', true, 0), 1);
-    const brass = flat('#b9975f');
-    const topY = 0.92;
-    const cabinetColour = '#5b4332';
-    const wallColour = '#6a503c';
-    // Which stretches of each wall the wall units leave free (for the hoods and the oven tower).
-    const gaps: Record<string, Array<[number, number]>> = {
-      '-1': [[OVEN_Z + 0.33, OVEN_Z - 0.33], ...COOKING.map((z) => [z + 0.47, z - 0.47] as [number, number])],
-      '1': [],
-    };
-    const segments = (from: number, to: number, holes: Array<[number, number]>) => {
-      const out: Array<[number, number]> = [];
-      let cursor = from;
-      for (const [near, far] of holes.slice().sort((p, q) => q[0] - p[0])) {
-        if (near < cursor) out.push([cursor, near]);
-        cursor = far;
+  /** Reeded glass: upright ribs, each bright on one side and clear on the other. */
+  private reeds() {
+    const texture = canvasTexture(64, 4, (context) => {
+      for (let x = 0; x < 64; x += 1) {
+        const across = (x / 64) * Math.PI * 2;
+        const light = 0.5 + 0.5 * Math.cos(across);
+        context.fillStyle = `rgba(${Math.round(150 + 90 * light)},${Math.round(128 + 84 * light)},${Math.round(100 + 74 * light)},${(0.2 + 0.36 * light).toFixed(3)})`;
+        context.fillRect(x, 0, 1, 4);
       }
-      if (cursor > to) out.push([cursor, to]);
-      return out;
-    };
-    // Worktop holes for the Waltz sinks, filled in as the sinks are made.
-    const sinkHoles: Array<{ z0: number; z1: number; x0: number; x1: number }> = [];
-    const workstationSpecs: WorkstationSpec[] = [
-      { id: 'Waltz 560 FE', width: 0.56, depth: 0.51, bowlWidth: 0.5, bowlDepth: 0.36, finish: 'deep-black', deck: true, accessories: ['mat'] },
-      { id: 'Waltz 610', width: 0.61, depth: 0.508, bowlWidth: 0.572, bowlDepth: 0.387, finish: 'metallico', deck: false, accessories: ['colander'] },
-      { id: 'Waltz 780', width: 0.78, depth: 0.51, bowlWidth: 0.72, bowlDepth: 0.37, finish: 'snova', deck: false, accessories: ['board', 'mat'] },
-    ];
-    const products: Product[] = [
-      { id: 'waltz-560-fe', title: 'Waltz 560 FE workstation sink', brand: 'Carysil', meta: 'Deep Black quartz, rose gold kit · 560 × 510 mm' },
-      { id: 'waltz-610', title: 'Waltz 610 workstation sink', brand: 'Carysil', meta: 'Metallico quartz, rose gold kit · 610 × 508 mm' },
-      { id: 'waltz-780', title: 'Waltz 780 workstation sink', brand: 'Carysil', meta: 'Snova quartz, rose gold kit · 780 × 510 mm' },
-    ];
-    const depthOf = (side: number) => (side === 1 ? 0.74 : 0.66);
+    });
+    texture.wrapS = THREE.RepeatWrapping;
+    texture.wrapT = THREE.RepeatWrapping;
+    texture.repeat.set(58, 1);
+    texture.anisotropy = 8;
+    return texture;
+  }
 
-    // The two walls as bays of their own, so the model lights and running water follow the visitor here too.
-    const wallBay = (side: 1 | -1, zs: number[], lampY: number, targetY: number): Bay => {
+  /** The kitchen's running taps, flames and captions, on the points marked in the model. */
+  private buildKitchen() {
+    const { group, points } = this.kitchen;
+    this.scene.add(group);
+    // Two bays without surfaces of their own, so the water runs only while the visitor is there.
+    const near = (side: 1 | -1, x: number, z: number): Bay => {
       const anchor = new THREE.Group();
-      anchor.position.set(side * 5, 0, 0);
-      anchor.rotation.y = -side * Math.PI / 2;
       this.scene.add(anchor);
-      anchor.updateMatrixWorld();
-      const centre = (zs[0] + zs[zs.length - 1]) / 2;
-      // Bay lights aim 1.4 m in front of their targets (see the rig), so these sit behind the wall.
-      const lamps: Lamp[] = zs.slice(0, 3).map((z) => ({ position: [side * 3.6, lampY, z + 0.6], target: [side * 5.75, targetY / 0.6, z], intensity: 1, angle: 40 }));
       const bay: Bay = {
-        side, centre, wallX: side * 5, width: Math.abs(zs[0] - zs[zs.length - 1]) + 1.5, height: 5.4, lamps, anchor,
-        mouth: new THREE.Vector3(side * 2.6, 1.5, centre),
-        surfaces: [], shadows: [], glows: [], waters: [], programme: [], clock: 0,
-        place: (u, y, d) => new THREE.Vector3(side * (5 - d), y, side * u),
+        side, centre: z, wallX: x, width: 10, height: KITCHEN.height, anchor, mouth: new THREE.Vector3(x, 1.4, z), surfaces: [], shadows: [], glows: [], waters: [], programme: [], clock: 0,
+        lamps: [-3, 0, 3].map((d) => ({ position: [x, 2.7, z + d], target: [x, 0.9, z + d], intensity: 1, angle: 40 })),
+        place: (u, y, d) => new THREE.Vector3(x - side * d, y, z + side * u),
       };
       this.bays.push(bay);
       return bay;
     };
-    const sinkWall = wallBay(1, WORKSTATIONS, 3.4, 0.9);
-    const cookWall = wallBay(-1, [OVEN_Z, ...COOKING], 3.5, 1.2);
-    cookWall.lamps = COOKING.map((z) => ({ position: [-3.5, 3.5, z + 0.6], target: [-5.75, 2, z], intensity: 1, angle: 40 }));
-
-    workstationSpecs.forEach((spec, i) => {
-      const z = WORKSTATIONS[i];
-      const d = depthOf(1) / 2 + 0.035; // a little forward of the middle of the worktop
-      const sink = workstation(spec);
-      // Wall space of the right wall: u = z, d out from the wall.
-      sink.group.position.set(z, topY, d);
-      sink.group.rotation.y = 0;
-      sinkWall.anchor.add(sink.group);
-      sink.group.updateMatrixWorld(true);
-      const { a, b, z: bowlZ } = sink.opening;
-      sinkHoles.push({ z0: z + a, z1: z - a, x0: 5 - (d + bowlZ + b), x1: 5 - (d + bowlZ - b) });
-      const outlet = sink.group.localToWorld(sink.outlet.clone());
-      this.run(sinkWall, outlet, topY + sink.floorY, 0.012);
-      this.show('kitchen', products[i], sink.group.localToWorld(new THREE.Vector3(0, 0.05, 0)), 5 + i, 11, 22);
-    });
-
-    for (const side of [-1, 1] as const) {
-      const depth = depthOf(side);
-      const front = side * (5 - depth + 0.04);
-      // Base units: door fronts (no solid top, so sinks can drop into them), a recessed plinth, end panels.
-      const fronts = this.wall(side, front, runFrom, runTo, 0.78, doors(cabinetColour, run), 0.1);
-      fronts.userData.cabinet = true;
-      this.wall(side, side * (5 - depth + 0.1), runFrom, runTo, 0.1, flat('#2a211b'));
-      for (const zEnd of [runFrom, runTo]) {
-        const cap = this.plane(depth - 0.04, 0.88, flat('#4a3628'));
-        cap.rotation.y = zEnd === runFrom ? 0 : Math.PI;
-        this.add(cap, side * (5 - (depth - 0.04) / 2), 0.44, zEnd);
-      }
-      // Worktop: a top face with openings for any sinks, and its front edge.
-      const holes = side === 1 ? sinkHoles : [];
-      this.worktop(side * (5 - depth), side * 5, runFrom, runTo, topY, holes, worktop);
-      this.wall(side, side * (5 - depth), runFrom, runTo, 0.04, worktop, topY - 0.04);
-      this.wall(side, side * 4.985, runFrom, runTo, 1.42, splash, topY);
-      this.wall(side, side * 4.975, runFrom, runTo, 0.75, underLight, 1.59);
-      // Wall units, broken where the hoods and the oven tower need the wall.
-      for (const [from, to] of segments(runFrom, runTo, gaps[String(side)])) {
-        const along = from - to;
-        this.add(this.box(0.4, 1.12, along, doors(wallColour, along)), side * 4.8, 2.9, (from + to) / 2);
-        this.add(this.box(0.012, 0.012, along, brass), side * 4.595, 2.345, (from + to) / 2);
-      }
-      // A bulkhead over the wall units that the chimneys run up into.
-      this.add(this.box(0.46, 0.24, run, lit({ colour: '#ece6dc', noise: 0.06, ambient: 0.66, strip: { ...KITCHEN_STRIP, fill: 1.3, shine: 0 } })), side * 4.77, 3.58, runMid);
-      this.add(this.box(0.012, 0.012, run, brass), side * 4.535, 3.46, runMid);
-      this.add(this.box(0.12, 0.02, length, flat('#ffffff')), side * 1.7, 5.38, mid);
-      this.wall(side, side * 5, start, end, 5.4, wall);
+    const wash = near(1, 2.4, points.tap1.z);
+    for (let i = 0; i < 3; i += 1) this.run(wash, points[`tap${i}`], points[`pool${i}`].y, 0.011);
+    const island = near(1, 0.3, points.island1.z);
+    this.run(island, points.isletap0, points.islepool0.y, 0.011);
+    this.run(island, points.isletap2, points.islepool2.y, 0.011);
+    const radius = [0.058, 0.056, 0.056];
+    for (let i = 0; i < 3; i += 1) {
+      const fire = flame(radius[i]);
+      fire.position.copy(points[`flame${i}`]);
+      this.scene.add(fire);
+      this.flames.push(fire);
     }
-
-    // The cooking wall: the Bio-07 oven tower, then three hobs under their hoods.
-    const tower = ovenTower(doors(cabinetColour, 0.64), 3.46);
-    tower.position.set(-OVEN_Z, 0, 0);
-    cookWall.anchor.add(tower);
-    tower.updateMatrixWorld(true);
-    this.show('kitchen', { id: 'bio-07', title: 'Bio-07 built-in oven', brand: 'Carysil', meta: '75 L, 8.8" touch screen, with the MWO-1 microwave above' }, new THREE.Vector3(-4.4, 1.3, OVEN_Z), 1, 11, 22);
-    const stations: Array<{ hob: HobSpec; hood: HoodKind; product: Product }> = [
-      {
-        hob: { id: 'Bravo 90-5', width: 0.9, depth: 0.52, lit: [2], cookware: [{ burner: 2, kind: 'pan' }], burners: [{ x: -0.3, z: -0.11, size: 'dual' }, { x: -0.3, z: 0.1, size: 'mini' }, { x: 0, z: 0, size: 'big' }, { x: 0.3, z: -0.11, size: 'dual' }, { x: 0.3, z: 0.1, size: 'dual' }] },
-        hood: 'miracle',
-        product: { id: 'miracle-bravo', title: 'Miracle hood · Bravo 90-5 hob', brand: 'Carysil', meta: 'Black glass, touch, 1350 m³/h · five brass burners on 8 mm glass' },
-      },
-      {
-        hob: { id: 'Bravo 78-4', width: 0.78, depth: 0.52, lit: [3], burners: [{ x: -0.2, z: -0.11, size: 'dual' }, { x: 0.12, z: -0.12, size: 'dual' }, { x: -0.24, z: 0.08, size: 'mini' }, { x: 0.22, z: 0.06, size: 'big' }] },
-        hood: 'tune-t',
-        product: { id: 'tune-t-bravo', title: 'Tune T hood · Bravo 78-4 hob', brand: 'Carysil', meta: 'Matt black, BLDC motor, Bluetooth · four brass burners' },
-      },
-      {
-        hob: { id: 'Pro 75-3', width: 0.75, depth: 0.45, lit: [1], cookware: [{ burner: 1, kind: 'pot' }], burners: [{ x: -0.24, z: 0.03, size: 'mini' }, { x: 0, z: -0.08, size: 'big' }, { x: 0.24, z: 0.03, size: 'dual' }] },
-        hood: 'crysta-plus',
-        product: { id: 'crysta-pro', title: 'Crysta Plus hood · Pro 75-3 hob', brand: 'Carysil', meta: 'Filterless, motion sensor · three brass burners, auto ignition' },
-      },
-    ];
-    const hoodBottom = topY + 0.7;
-    stations.forEach(({ hob: spec, hood: kind, product }, i) => {
-      const z = COOKING[i];
-      // Wall space of the left wall: u = -z.
-      const cooktop = hob(spec);
-      cooktop.group.position.set(-z, topY, depthOf(-1) / 2 + 0.02);
-      cookWall.anchor.add(cooktop.group);
-      this.flames.push(...cooktop.flames);
-      const canopy = hood(kind, 3.46 - hoodBottom);
-      canopy.position.set(-z, hoodBottom, 0);
-      cookWall.anchor.add(canopy);
-      // The hood's lamps light the hob below it.
-      this.level(1.1, 0.7, glow(glowTexture('rgba(255,236,200,0.42)', 'rgba(255,236,200,0)'), 1), -4.67, topY + 0.012, z);
-      this.show('kitchen', product, new THREE.Vector3(-4.6, 1.35, z), 2 + i, 11, 22);
-    });
-
-    // The island: a stone top with openings cut for each sink.
-    const islandLength = 10.5;
-    const islandMid = -78.85;
-    const islandTop = 0.922;
-    const half = 0.9;
-    const body = lit({ colour: '#4f3a2c', noise: 0.1, ambient: 0.6, strip: { ...KITCHEN_STRIP, fill: 1.2, shine: 0 } });
-    // Sides only: the top is laid separately so the sinks can drop into it.
-    for (const side of [-1, 1]) this.wall(-side, side * half, islandMid + islandLength / 2, islandMid - islandLength / 2, islandTop, body);
-    for (const end2 of [1, -1]) {
-      const cap = this.plane(half * 2, islandTop, body);
-      cap.rotation.y = end2 === 1 ? 0 : Math.PI;
-      this.add(cap, 0, islandTop / 2, islandMid + end2 * islandLength / 2);
-    }
-
-    const sinks = ['sink-01', 'sink-02', 'sink-03', 'sink-05'].map(find);
-    const insets: Record<string, [number[], number[]]> = {
-      // Where the bowl opens, and where its floor begins, as fractions of each product photo.
-      bigBowl: [[0.05, 0.07, 0.95, 0.93], [0.11, 0.14, 0.89, 0.86]],
-      salsa: [[0.056, 0.065, 0.944, 0.94], [0.116, 0.136, 0.884, 0.864]],
-    };
-    const sinkWidth = 1.12;
-    const openings: Array<{ z0: number; z1: number; x0: number; x1: number }> = [];
-    sinks.forEach((item, index) => {
-      const z = -75.4 - index * 2.3;
-      const [hole, floor] = insets[item.title.startsWith('Salsa') ? 'salsa' : 'bigBowl'];
-      const depth = this.recessedSink(item.id, sinkWidth, z, islandTop + 0.004, hole, floor);
-      openings.push({ z0: z + depth / 2, z1: z - depth / 2, x0: -sinkWidth / 2, x1: sinkWidth / 2 });
-      this.exhibits.push({
-        id: item.id, room: 'kitchen', title: item.title, brand: item.brand, meta: item.meta, index: index + 8, total: 11,
-        position: new THREE.Vector3(0, 0.93, z), reach: 5.2, cone: 26,
-      });
-    });
-    // Worktop around the openings, with its stone pattern running continuously through them.
-    const top = lit({
-      map: this.textures.get('slab-02'), repeat: [1, islandLength / 3.6], grout: 0.6, gloss: 1, ambient: 0.78,
-      strip: { ...KITCHEN_STRIP, fill: 0.4, shine: 0 },
-    });
-    this.worktop(-half, half, islandMid + islandLength / 2, islandMid - islandLength / 2, islandTop, openings, top, [half * 2, islandLength]);
-
-    // Brass pendants over the island, one each side of every sink.
-    const shadeMetal = flat('#7d6238', { side: THREE.DoubleSide });
-    const bulb = flat('#fff3d6');
-    const cord = flat('#2b2622');
-    const bloom = glowTexture('rgba(255,226,180,0.55)', 'rgba(255,226,180,0)');
-    const pool = glowTexture('rgba(255,226,180,0.3)', 'rgba(255,226,180,0)');
-    for (let i = 0; i < 4; i += 1) {
-      for (const side of [-1, 1]) {
-        const x = side * 1.5;
-        const z = -75.4 - i * 2.3 - (side === 1 ? 1.15 : 0);
-        this.add(this.box(0.005, 5.4 - 1.96, 0.005, cord), x, (5.4 + 1.96) / 2, z);
-        this.add(new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.095, 0.16, 32, 1, true), shadeMetal), x, 1.88, z);
-        this.add(new THREE.Mesh(new THREE.CircleGeometry(0.085, 24), bulb), x, 1.803, z).rotation.x = Math.PI / 2;
-        this.add(this.plane(0.6, 0.6, glow(bloom, 0.6)), x, 1.8, z + 0.02);
-        this.level(2.6, 2.6, glow(pool, 0.7), x, 0.012, z);
-      }
-    }
-
-    // From the bright hall, the last room is a doorway of dark.
-    this.add(this.box(3.3, 5.4, 0.5, wall), -3.35, 2.7, end);
-    this.add(this.box(3.3, 5.4, 0.5, wall), 3.35, 2.7, end);
-    this.add(this.box(3.4, 1.2, 0.5, wall), 0, 4.8, end);
-    this.veilDark = new THREE.MeshBasicMaterial({ color: INK, transparent: true, opacity: 0, fog: false, depthWrite: false });
-    this.add(this.plane(3.4, 4.2, this.veilDark), 0, 2.1, end).renderOrder = 10;
+    const total = 11;
+    const show = (product: Product, position: THREE.Vector3, index: number, reach = 4.2, cone = 24) => this.exhibits.push({ id: product.id, room: 'kitchen', title: product.title, brand: product.brand, meta: product.meta, index, total, position, reach, cone });
+    show({ id: 'bio-07', title: 'Bio-07 built-in oven', brand: 'Carysil', meta: '75 L, 8.8" touch screen, with the MWO-1 microwave above' }, points.oven, 1);
+    show({ id: 'miracle-bravo', title: 'Miracle hood · Bravo 90-5 hob', brand: 'Carysil', meta: 'Black glass, touch, 1350 m³/h · five brass burners on 8 mm glass' }, points.hood0, 2);
+    show({ id: 'tune-t-bravo', title: 'Tune T hood · Bravo 78-4 hob', brand: 'Carysil', meta: 'Matt black, BLDC motor, Bluetooth · four brass burners' }, points.hood1, 3);
+    show({ id: 'crysta-pro', title: 'Crysta Plus hood · Pro 75-3 hob', brand: 'Carysil', meta: 'Filterless, motion sensor · three brass burners, auto ignition' }, points.hood2, 4);
+    show({ id: 'waltz-560-fe', title: 'Waltz 560 FE workstation sink', brand: 'Carysil', meta: 'Deep Black quartz, rose gold kit · 560 × 510 mm' }, points.waltz0, 5);
+    show({ id: 'waltz-610', title: 'Waltz 610 workstation sink', brand: 'Carysil', meta: 'Metallico quartz, rose gold kit · 610 × 508 mm' }, points.waltz1, 6);
+    show({ id: 'waltz-780', title: 'Waltz 780 workstation sink', brand: 'Carysil', meta: 'Snova quartz, rose gold kit · 780 × 510 mm' }, points.waltz2, 7);
+    ['sink-01', 'sink-02', 'sink-03', 'sink-05'].map(find).forEach((item, i) => show(item, points[`island${i}`], 8 + i, 3, 22));
   }
 
-  /**
-   * A horizontal worktop between x0..x1 and z from..to, with rectangular openings
-   * left for sinks. The stone runs continuously across the whole top.
-   */
-  private worktop(x0: number, x1: number, from: number, to: number, y: number, holes: Array<{ z0: number; z1: number; x0: number; x1: number }>, material: THREE.Material, size?: [number, number]) {
-    const [left, right] = [Math.min(x0, x1), Math.max(x0, x1)];
-    const span = size ?? [right - left, from - to];
-    const position: number[] = [];
-    const uv: number[] = [];
-    const normal: number[] = [];
-    const quad = (qa: number, qb: number, za: number, zb: number) => {
-      if (qb - qa < 1e-4 || za - zb < 1e-4) return;
-      for (const [x, z] of [[qa, za], [qb, zb], [qa, zb], [qa, za], [qb, za], [qb, zb]]) {
-        position.push(x, y, z);
-        uv.push((x - left) / span[0], (from - z) / span[1]);
-        normal.push(0, 1, 0);
-      }
-    };
-    let cursor = from;
-    for (const hole of holes.slice().sort((p, q) => q.z0 - p.z0)) {
-      quad(left, right, cursor, hole.z0);
-      quad(left, hole.x0, hole.z0, hole.z1);
-      quad(hole.x1, right, hole.z0, hole.z1);
-      cursor = hole.z1;
-    }
-    quad(left, right, cursor, to);
-    const geometry = new THREE.BufferGeometry();
-    geometry.setAttribute('position', new THREE.Float32BufferAttribute(position, 3));
-    geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-    geometry.setAttribute('normal', new THREE.Float32BufferAttribute(normal, 3));
-    const mesh = new THREE.Mesh(geometry, material);
-    this.scene.add(mesh);
-    return mesh;
-  }
-
-  /**
-   * The last room: a dark gallery whose whole far wall is book-matched Rosso
-   * Levanto, four slabs wide and full height, washed from a slot in the ceiling,
-   * over a polished Calacatta Nero floor that holds its reflection.
-   */
+  /** The last room: a wall of cast arches under the same sign that hangs on the building. */
   private buildFinale() {
-    const item = find('feature-01');
-    const map = this.textures.get('feature-01')!;
-    const columns = 4;
-    const rows = 1;
-    const slabWidth = 2.7;
-    const slabHeight = slabWidth / item.aspect;
-    const width = columns * slabWidth;
-    const height = rows * slabHeight;
-    const half = width / 2;
-    const start = KITCHEN_END - 0.25;
-    const length = start - FEATURE;
-    const mid = (start + FEATURE) / 2;
-    const lines: Strip = { x: 2.2, y: height - 0.02, from: start, to: FEATURE + 0.4, colour: '#ffe6c8' };
-
-    // The wall, grazed by a row of wall-washers in the ceiling slot just in front of it.
-    const lamps: Lamp[] = [-1.5, -0.5, 0.5, 1.5].map((k) => ({ position: [k * slabWidth, height - 0.05, FEATURE + 0.7], target: [k * slabWidth, height * 0.3, FEATURE], intensity: 1.05, angle: 40, colour: '#fff1e2' }));
-    const face = lit({ map, repeat: [columns, rows], book: true, grout: 0.4, gloss: 0.5, ambient: 0.52, lamps });
-    this.add(this.plane(width, height, face), 0, height / 2, FEATURE);
-    const image = lit({ map, repeat: [columns, rows], book: true, grout: 0.4, ambient: 0.9 });
-    const reflection = this.plane(width, height, image);
-    reflection.scale.y = -1;
-    this.add(reflection, 0, -height / 2, FEATURE);
-    this.feature = [face, image];
-
-    // Polished black marble floor, charcoal walls and ceiling, two lines of light leading to the wall.
-    const floor = lit({
-      map: this.textures.get('wall-01'), colour: '#9a948e', repeat: [width / 1.2, length / 2.4], book: true, grout: 0.5,
-      gloss: 1.4, ambient: 0.5, opacity: 0.8, strip: { ...lines, fill: 0.15, shine: 1.3 },
-    });
-    this.level(width, length, floor, 0, 0, mid).renderOrder = -1;
-    // The reflection fades as the floor runs away from the wall, the way a polished floor does.
-    const fade = canvasTexture(4, 256, (context) => {
-      const gradient = context.createLinearGradient(0, 0, 0, 256);
-      gradient.addColorStop(0, 'rgba(10,9,8,0)');
-      gradient.addColorStop(0.55, 'rgba(10,9,8,0.55)');
-      gradient.addColorStop(1, 'rgba(10,9,8,0.92)');
-      context.fillStyle = gradient;
-      context.fillRect(0, 0, 4, 256);
-    });
-    this.level(width, 7, new THREE.MeshBasicMaterial({ map: fade, transparent: true, depthWrite: false }), 0, 0.003, FEATURE + 3.5);
-    // Hey Concrete Prism in charcoal: the lines of light pick out every facet.
-    const walls = lit({ colour: '#34302c', noise: 0.15, ambient: 0.3, strip: { ...lines, fill: 1.3, shine: 0 }, relief: { kind: 'prism', size: [0.42, 0.42], depth: 0.09 } });
-    for (const side of [-1, 1]) {
-      this.wall(side, side * half, start, FEATURE, height, walls);
-      this.add(this.box(0.012, height, 0.03, flat('#b39363')), side * (half - 0.006), height / 2, FEATURE + 0.015);
-      this.add(this.box(0.06, 0.02, length - 0.6, flat('#fff1de')), side * lines.x, height - 0.012, mid + 0.3);
-    }
-    this.level(width, length, flat('#141110'), 0, height, mid, true);
-    // The slot the wall-washers sit in, and the warm wash they throw down the stone.
-    this.add(this.box(width, 0.03, 0.14, flat('#fff4e4')), 0, height - 0.016, FEATURE + 0.7);
-    this.wash = glow(bandTexture('rgba(255,214,170,0.3)', true, 0), 0);
-    this.add(this.plane(width, height * 0.75, this.wash), 0, height * 0.625, FEATURE + 0.02);
-
-    // The Marble Park monogram, drawn in brass rod and stood off the stone.
-    const scale = 4.1 / 1337;
-    const at = (x: number, y: number) => new THREE.Vector3((x - 668) * scale, (415 - y) * scale + height * 0.5, FEATURE + 0.16);
-    const line = (from: [number, number], to: [number, number]) => Array.from({ length: 13 }, (_, i) => at(mix(from[0], to[0], i / 12), mix(from[1], to[1], i / 12)));
-    const curve = new THREE.CubicBezierCurve(new THREE.Vector2(715, 180), new THREE.Vector2(790, 85), new THREE.Vector2(890, 22), new THREE.Vector2(990, 22));
-    const sweep = [
-      ...line([210, 830], [715, 180]),
-      ...curve.getPoints(14).map((p) => at(p.x, p.y)),
-      ...Array.from({ length: 40 }, (_, i) => {
-        const angle = THREE.MathUtils.degToRad(-90 + (192.9 * (i + 1)) / 40);
-        return at(990 + Math.cos(angle) * 325, 347 + Math.sin(angle) * 325);
-      }),
-    ];
-    const strokes = [[...line([24, 830], [24, 62]), ...line([24, 62], [367, 512])], sweep, line([818, 265], [818, 830])];
-    const rod = flat('#d9bb82');
-    const hot = flat('#f0d6a4');
-    strokes.forEach((points, index) => {
-      const path = new THREE.CatmullRomCurve3(points, false, 'catmullrom', 0);
-      this.scene.add(new THREE.Mesh(new THREE.TubeGeometry(path, points.length * 4, 0.042, 12), index === 1 ? hot : rod));
-    });
-    this.sign = [rod, hot];
-    this.halo = glow(glowTexture('rgba(255,170,110,0.28)', 'rgba(255,170,110,0)'), 0);
-    this.add(this.plane(9.5, 6, this.halo), 0, height * 0.5, FEATURE + 0.08);
+    this.scene.add(this.finale.group);
+    this.sign = buildSign(4.5, 0.3);
+    this.sign.group.position.set(0, 2.95, FEATURE + 0.102);
+    this.scene.add(this.sign.group);
   }
 
   // --------------------------------------------------------------- frame
@@ -1449,7 +1191,7 @@ export class World {
     this.camera.position.set(this.eye.x + rightX * this.pointerEase.x * 0.1, this.eye.y + this.pointerEase.y * 0.04, this.eye.z + rightZ * this.pointerEase.x * 0.1);
     // Out on the street the building is seen the way an architect would photograph it: the camera
     // held level and the lens shifted up, so walls stay upright. It becomes an ordinary view at the steps.
-    const shift = smooth(7, 17, z);
+    const shift = Math.max(smooth(7, 17, z), smooth(KITCHEN_END - 1, FEATURE + 12.5, z));
     const flat = Math.hypot(this.gaze.x - this.eye.x, this.gaze.z - this.eye.z);
     const rise = (this.gaze.y - this.eye.y) / flat;
     this.camera.lookAt(this.gaze.x + this.lookX + rightX * sway, mix(this.gaze.y, this.eye.y, shift) + this.pointerEase.y * 0.25, this.gaze.z + rightZ * sway);
@@ -1478,25 +1220,21 @@ export class World {
     const finale = smooth(KITCHEN_END + 0.5, KITCHEN_END - 2.5, z);
     this.fog.near = mix(mix(mix(4, 9, tone), 62, outside), 22, finale);
     this.fog.far = mix(mix(mix(27, 48, tone), 150, outside), 90, finale);
-    this.veilDark.opacity = smooth(0, 0.3, tone) * smooth(-74, -86, z);
-    this.farEnd.visible = z > -22;
-    // The page chrome turns dark-on-light inside the building, and back for the night outside and the finale.
+    this.farEnd.visible = z > -52;
+    (this.farEnd.material as THREE.MeshBasicMaterial).opacity = smooth(-52, -26, z);
+    // The page chrome turns dark-on-light in the bright gallery, and back for the night outside, the kitchen and the finale.
     // The rain room's dark stone takes light text, like the night outside.
     const rainLevel = this.bays.length > 0 ? smooth(13, 5.2, this.eye.distanceTo(this.bays[0].mouth)) : 0;
     this.inRain = this.inRain ? rainLevel > 0.5 : rainLevel > 0.64;
     const inRain = this.inRain;
-    const light = z < -1.5 && z > KITCHEN_END + 2.6 && !inRain;
+    const light = z < -1.5 && z > KITCHEN.z + 1.5 && !inRain;
     if (light !== this.light) { this.light = light; this.onTone(light); }
 
     // Spotlights come up as the visitor approaches each slab, and the closing wall.
     for (const slab of this.slabs) this.lightSlab(slab, smooth(14, 5, z - slab.z));
-    const arrival = smooth(KITCHEN_END - 0.5 - FEATURE, 11, z - FEATURE);
-    setLevel(this.feature[0], 0.06 + 0.94 * arrival);
-    setLevel(this.feature[1], (0.06 + 0.94 * arrival) * 0.5);
-    this.sign[0].color.set('#d9bb82').multiplyScalar(0.15 + 0.85 * arrival);
-    this.sign[1].color.set('#f0d6a4').multiplyScalar(0.15 + 0.85 * arrival);
-    this.halo.opacity = arrival * 0.7;
-    this.wash.opacity = arrival;
+    const arrival = smooth(FINALE.length + 6, 11, z - FEATURE);
+    this.finale.setLevel(0.8 + 0.2 * arrival);
+    this.sign.setLevel(0.4 + 0.6 * arrival);
 
     // Each bay lights up, and its water turns on, as the visitor arrives.
     const step = this.still ? 10 : delta;
