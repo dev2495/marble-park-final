@@ -137,7 +137,8 @@ export function DeliveredList({ rows, ticked, onTick }: { rows: any[]; ticked: R
       <div className={cn(HEAD, DONE_COLUMNS, "gap-x-3 pl-1.5")} aria-hidden="true"><span /><span>Slip</span><span>Customer</span><span>Goods</span><span>Delivered</span><span>Signed slip back</span><span /></div>
       <ul className="divide-y divide-[var(--line)]">
         {rows.map((slip) => {
-          const signed = [slip.proof?.partyChallanSigned && (slip.pickup ? "Customer" : "Party"), slip.proof?.driverChallanSigned && "driver"].filter(Boolean).join(" and ");
+          const party = slip.proof?.partyChallanSigned, driver = slip.proof?.driverChallanSigned;
+          const signed = party && driver ? "Customer and driver" : party ? "Customer" : driver ? "Driver" : "";
           const short = (slip.items || []).filter((item: any) => item.cameBackText);
           return (
             <li key={slip.id} className={cn("grid grid-cols-[2.75rem_minmax(0,1fr)] items-start gap-x-3 gap-y-1 py-2 pl-1.5 pr-4 text-sm", DONE_COLUMNS)}>

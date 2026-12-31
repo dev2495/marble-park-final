@@ -271,7 +271,7 @@ describe('stock and sales reports count each thing once', () => {
     expect(await unitsOut(w.product.sku, w.product.sku)).toBe(20);
     const [line] = await h.prisma.dispatchLine.findMany({ where: { challanId: challan.id } });
     await admin.gql(`mutation($id: ID!, $lines: [PartDeliveryLineInput!]!, $proof: ConfirmDeliveryInput!) { confirmPartDelivery(id: $id, lines: $lines, reason: "Broken on the way", proof: $proof) }`, {
-      id: challan.id, lines: [{ dispatchLineId: line.id, cameBackGood: 5, cameBackDamaged: 2 }], proof: { proofType: 'signed_challan', partyChallanSigned: true, driverChallanSigned: true },
+      id: challan.id, lines: [{ dispatchLineId: line.id, cameBackGood: 5, cameBackDamaged: 2 }], proof: { proofType: 'signed_challan', partyChallanSigned: true },
     });
     expect(await unitsOut(w.product.sku, w.product.sku)).toBe(13);
     const stock = (await h.as('admin').then((s) => s.gql(`query($id: ID!) { salesOrderDetail(id: $id) }`, { id: order.id }))).salesOrderDetail;
