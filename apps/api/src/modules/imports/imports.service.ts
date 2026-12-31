@@ -1,3 +1,4 @@
+import { openWorkbook } from './open-workbook';
 import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { ulid } from 'ulid';
@@ -404,9 +405,7 @@ export class ImportsService {
   }
 
   private async readExcelRows(filePath: string, mode: ImportMode, reviewRows: ProductImportReviewRow[] = []) {
-    const ExcelJS = require('exceljs');
-    const workbook = new ExcelJS.Workbook();
-    await workbook.xlsx.readFile(filePath);
+    const workbook = await openWorkbook(filePath);
 
     const allRows: any[] = [];
     const persistedFiles: string[] = [];
