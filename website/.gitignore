@@ -1,2 +1,9 @@
 node_modules
 dist
+# Written by site/pages.mjs
+/tiles-and-slabs/
+/faucets-and-showers/
+/sanitaryware/
+/kitchen-sinks-and-appliances/
+
+blender/__pycache__/

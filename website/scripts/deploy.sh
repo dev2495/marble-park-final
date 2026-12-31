@@ -26,6 +26,8 @@ ssh "$HOST" "set -e
   sudo mkdir -p '$TARGET'
   sudo rm -rf '$TARGET.previous'
   sudo cp -a '$TARGET' '$TARGET.previous'
+  # New files first, then the pages that name them, then clear out the old ones.
+  sudo rsync -a --exclude='*.html' '$STAGE/' '$TARGET/'
   sudo rsync -a --delete '$STAGE/' '$TARGET/'
   sudo chown -R root:root '$TARGET'
   sudo find '$TARGET' -type d -exec chmod 755 {} +
@@ -33,4 +35,10 @@ ssh "$HOST" "set -e
   rm -rf '$STAGE'"
 
 echo "Published. Previous build kept at $TARGET.previous"
+# The two modelled rooms must travel zipped (3.5 MB instead of 9): that is a Caddy rule in deploy/aws.
+if curl -sI -H 'Accept-Encoding: gzip' https://www.marblepark.in/rooms/kitchen.glb | grep -qi '^content-encoding: gzip'; then
+  echo "Rooms are served zipped."
+else
+  echo "WARNING: rooms are not served zipped. Is deploy/aws/Caddyfile live on the server?" >&2
+fi
 echo "Check: curl -sI https://www.marblepark.in | head -3"

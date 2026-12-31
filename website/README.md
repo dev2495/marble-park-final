@@ -22,8 +22,42 @@ npm run build        # static site in dist/
   of `src/world.ts`. Placement is in `buildRainBay`, `buildVanityBay` and
   `buildFormBay`.
 
-In development, `?p=0.42` freezes the walk at that point of the scroll, which
+- **The building front:** `src/facade.ts`. The stone panels, light strips and
+  sign are tables of measurements at the top, taken off the elevation.
+- **The arched wall of the gallery:** the `arch` relief in `src/lit.ts`.
+- **The sign:** `src/logo.ts`, one sign used on the building and in the last room.
+- **The kitchen and the last room:** modelled in Blender by `blender/kitchen.py`
+  and `blender/finale.py`. Their light is worked out there and stored in a
+  picture, so the page draws soft shadows without lighting anything itself.
+
+  ```bash
+  blender -b -P blender/kitchen.py -- look /tmp/k cook,wash   # pictures to judge it by
+  blender -b -P blender/kitchen.py -- bake /tmp/bake 4096 128
+  blender -b -P blender/finale.py  -- bake /tmp/bake 2048 256
+  node blender/pack.mjs /tmp/bake                              # writes public/rooms
+  ```
+
+  How each material looks on the page is the `looks` table in `src/world.ts`.
+  `scripts/textures.mjs` paints the walnut, quartz and plaster.
+- **Where the camera goes:** `src/walk.ts`. Keyframes are written by hand; the
+  scrolling each piece gets is worked out from how fast the picture moves.
+- **Category pages, enquiry form, search data:** `site/`. The four pages and
+  the sitemap are written by `site/pages.mjs` before every dev run and build.
+
+In development, `?p=0.42` freezes the walk at that point of the rail, which
 is handy for checking one room.
+
+## Enquiries
+
+The form posts to `/api/website/enquiry` on the site's own address. Caddy passes
+that one path to the ERP's API, which keeps it as a website lead (ERP: Website
+leads). In development the same path goes to `MP_API`, by default
+`http://localhost:4170`. If sending fails the visitor can send the same words by
+WhatsApp.
+
+Release order: whenever `deploy/aws/Caddyfile` or the ERP side of enquiries
+changed, release the ERP first (`deploy/aws/deploy.sh` also reloads Caddy), then
+the website.
 
 ## Going live at www.marblepark.in
 
@@ -46,4 +80,4 @@ website/scripts/deploy.sh
 
 It builds, uploads, swaps the new build in, and keeps the previous one at
 `/srv/marble-park/website.previous` for rollback. `marblepark.in` redirects to
-`www.marblepark.in`; unknown paths redirect to the home page.
+`www.marblepark.in`; unknown paths get a "not found" page with the way in.

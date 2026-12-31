@@ -34,29 +34,8 @@
 	redir https://{$APP_HOST}{uri} permanent
 }
 
-# Public website (static build of website/, synced to ${DATA_ROOT}/website).
-# Takes effect once marblepark.in and www.marblepark.in point at this server.
-marblepark.in {
-	redir https://www.marblepark.in{uri} permanent
-}
-
-www.marblepark.in {
-	encode zstd gzip
-	root * /srv/website
-	file_server
-
-	@hashed path /assets/*
-	header @hashed Cache-Control "public, max-age=31536000, immutable"
-	@media path /media/* /og.jpg /favicon.svg
-	header @media Cache-Control "public, max-age=604800"
-	@page path / /index.html
-	header @page Cache-Control "no-cache"
-
-	# Single-page site: unknown paths go back to the entrance.
-	handle_errors 404 {
-		redir * / 302
-	}
-
+# The website's security headers, for its pages and its error page.
+(website_headers) {
 	header {
 		Content-Security-Policy "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; worker-src 'self' blob:; upgrade-insecure-requests"
 		Strict-Transport-Security "max-age=31536000; includeSubDomains"
@@ -66,6 +45,62 @@ www.marblepark.in {
 		Permissions-Policy "camera=(), microphone=(), geolocation=()"
 		-Server
 	}
+}
+
+# Public website (static build of website/, synced to ${DATA_ROOT}/website).
+# Takes effect once marblepark.in and www.marblepark.in point at this server.
+marblepark.in {
+	redir https://www.marblepark.in{uri} permanent
+}
+
+www.marblepark.in {
+	encode zstd gzip
+
+	# The enquiry form. This one address reaches the ERP's API and nothing else does. The
+	# site's Origin is dropped so that the ERP never has to trust another site for its own calls.
+	@enquiry {
+		path /api/website/enquiry
+		method POST
+	}
+	handle @enquiry {
+		request_body {
+			max_size 16KB
+		}
+		reverse_proxy api:4000 {
+			header_up -Origin
+			header_up -Cookie
+			header_up -Authorization
+		}
+	}
+
+	handle {
+		root * /srv/website
+		file_server {
+			precompressed gzip
+		}
+	}
+
+	@hashed path /assets/*
+	header @hashed Cache-Control "public, max-age=31536000, immutable"
+	@media path /media/* /rooms/* /og.jpg /logo.png /favicon.svg
+	header @media Cache-Control "public, max-age=604800"
+	@page path / */ *.html
+	header @page Cache-Control "no-cache"
+
+	# An address that does not exist says so (search engines drop it) and shows the way in.
+	handle_errors 404 {
+		root * /srv/website
+		rewrite * /404.html
+		file_server {
+			status 404
+		}
+		# Said again: headers of the site itself are not applied to error pages. Never cached, so a
+		# file asked for in the middle of a release is not remembered as missing.
+		import website_headers
+		header Cache-Control "no-store"
+	}
+
+	import website_headers
 
 	log {
 		output stdout

@@ -12,7 +12,7 @@ import {
   Truck, Route, ShoppingBag, Undo2, UserCircle2, Users, UserCog, UserCheck, BadgeCheck, CreditCard, FileText, RotateCcw,
   Menu, X,
   ArrowLeftRight, QrCode, Scale, BarChart3, HelpCircle, BellRing, Store,
-  DoorOpen, Target, CalendarClock, BookmarkCheck, Coins, PackagePlus, Percent, Database, PanelLeftOpen, PanelLeftClose,
+  DoorOpen, Globe, Target, CalendarClock, BookmarkCheck, Coins, PackagePlus, Percent, Database, PanelLeftOpen, PanelLeftClose,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
@@ -70,6 +70,7 @@ const navSections: Array<{ title: string; items: Array<{ name: string; href: str
     title: 'Pipeline',
     items: [
       { name: 'Walk-ins', href: '/dashboard/walk-ins', icon: DoorOpen, roles: ['admin', 'owner', 'sales_manager', 'sales', 'office_staff'] },
+      { name: 'Website leads', href: '/dashboard/website-leads', icon: Globe, roles: ['admin', 'owner', 'sales_manager', 'sales', 'office_staff'] },
       { name: 'Leads', href: '/dashboard/leads', icon: Target, roles: ['admin', 'owner', 'sales_manager', 'sales', 'office_staff'] },
       { name: 'Intents', href: '/dashboard/intents', icon: ListChecks, roles: ['admin', 'owner', 'sales_manager', 'office_staff'], permission: 'quotes.manage' },
       { name: 'Quotes', href: '/dashboard/quotes', icon: FileSpreadsheet, roles: ['admin', 'owner', 'sales_manager', 'sales', 'office_staff'], permission: 'quotes.manage' },
@@ -169,6 +170,7 @@ const pageTitles: Record<string, string> = {
   '/dashboard/quotes/approvals': 'Approval Desk',
   '/dashboard/quotes/new': 'Quote Studio',
   '/dashboard/walk-ins': 'Showroom Walk-ins',
+  '/dashboard/website-leads': 'Website leads',
   '/dashboard/leads': 'CRM Pipeline',
   '/dashboard/leads/new': 'New Lead',
   '/dashboard/customers': 'Customers',

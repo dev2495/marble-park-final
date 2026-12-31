@@ -6,11 +6,14 @@ import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import media from './media.json';
-import { lit, setLevel, type Lamp, type Strip } from './lit';
-import { buildFacade, LOBBY_BACK, type Facade } from './facade';
+import { lit, setLevel, type Lamp } from './lit';
+import { buildFacade, type Facade } from './facade';
+import { CEILING, CORRIDOR_STRIP, ENTRY, FEATURE, FINALE, FORM, HALF, KITCHEN, KITCHEN_END, mix, RAIN, smooth, TIMELINE, VANITY, Walk, WING_END } from './walk';
 import { bandTexture, canvasTexture, flat, glow, glowTexture, shade } from './kit';
 import { Reflector } from 'three/examples/jsm/objects/Reflector.js';
-import { hob, hood, ovenTower, workstation, type HobSpec, type HoodKind, type WorkstationSpec } from './kitchen';
+import { flame } from './flame';
+import { buildSign, type Sign } from './logo';
+import { dressRoom, fetchRoom, type Downloaded, type Look, type Room as Built } from './room';
 import { armShower, basin, ceilingPanel, closet, controlPlate, flushPlate, handShower, metal, mixer, pedestal, wallSpout, type BasinSpec, type ClosetSpec, type PedestalKind } from './models';
 import { FINE_RAIN, NEEDLE, SOFT_DROPS, handSpray, rainShower, stream, waterfall, type Water } from './water';
 
@@ -86,147 +89,21 @@ const PRODUCTS: Record<string, Product> = {
 const byRole = (role: string) => items.filter((item) => item.role === role);
 const find = (id: string) => items.find((item) => item.id === id)!;
 
+/** How brightly each modelled room is exposed. */
+const KITCHEN_LIGHT = 0.9;
+const FINALE_LIGHT = 0.8;
+/** Milliseconds one frame may cost at the sharpness chosen: half of what a 60 Hz screen allows. */
+const FRAME_BUDGET = 8;
+/** Seconds the camera takes to settle after the page does. Longer is silkier, shorter is more direct. */
+const GLIDE = 0.34;
+/** Longest the doors stay shut for the two large rooms, in milliseconds. */
+const DOORS_OPEN_BY = 7000;
+/** On the rail: in front of the last WC, just before the turn toward the kitchen. */
+const KITCHEN_DOOR = 0.872 / TIMELINE;
+
 const INK = new THREE.Color('#0b0a09');
 const IVORY = new THREE.Color('#e9e2d6');
 const DUSK = new THREE.Color('#59607a');
-
-const HALF = 3.6; // half-width of the corridor
-const CEILING = 5.2;
-const WING_END = -70; // gallery and bath wing share one corridor
-const KITCHEN_END = -98;
-const FEATURE = -116; // the closing wall
-const ENTRY = LOBBY_BACK; // the gallery begins behind the shopfront lobby
-const CORRIDOR_STRIP: Strip = { x: 0, y: 5.18, from: ENTRY, to: WING_END, colour: '#ffe4bd' };
-const KITCHEN_STRIP: Strip = { x: 1.7, y: 5.38, from: WING_END - 0.5, to: KITCHEN_END, colour: '#ffffff' };
-
-// The three display bays: which wall, where along the corridor, how wide.
-const RAIN = { side: -1 as const, centre: -46, width: 6.4, depth: 2.6, out: 1.25, height: 3.3 };
-const VANITY = { side: 1 as const, centre: -54.5, width: 6.4, depth: 2.8 };
-const FORM = { side: -1 as const, centre: -63, width: 6.4, depth: 1.8 };
-
-// Kitchen stations along the side walls: Waltz workstations on the right, cooking on the left.
-// Both rows stand alongside the island, inside the kitchen's original length.
-const WORKSTATIONS = [-76.6, -80.6, -84.6];
-const OVEN_Z = -75.5;
-const COOKING = [-79.1, -82.9, -86.7];
-
-/**
- * The walk is laid out on its own scale and then normalised, so a room can be
- * given more time without retiming everything after it. TIMELINE is its length.
- */
-export const TIMELINE = 1.245;
-const RAW_STOPS = { arrival: 0, stone: 0.12, rain: 0.365, basin: 0.498, form: 0.775, kitchen: 0.918, visit: 1.2 };
-// Where each room begins on the rail, for the side navigation.
-export const STOPS = Object.fromEntries(Object.entries(RAW_STOPS).map(([key, value]) => [key, value / TIMELINE])) as typeof RAW_STOPS;
-
-const smooth = (a: number, b: number, x: number) => {
-  const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
-  return t * t * (3 - 2 * t);
-};
-const mix = (a: number, b: number, t: number) => a + (b - a) * t;
-
-/**
- * The camera rail: progress, eye x y z, look-at x y z. It is rebuilt for the
- * shape of the screen, so each display is framed whole on a wide monitor and
- * on a phone alike. `tanH` is the tangent of half the horizontal field of view.
- */
-function makeRail(tanH: number, tanV: number): number[][] {
-  const stand = (width: number, min: number, max: number) => Math.min(max, Math.max(min, width / (2 * tanH)));
-  // The street: far enough back to take in the whole frontage (on a phone, the doors and the sign).
-  const portrait = tanH < 0.62;
-  const startZ = 0.4 + Math.min(34, Math.max(15.5, (portrait ? 10.5 : 33) / (2 * tanH), 8.2 / tanV));
-  const sx = portrait ? 4.2 : 0;
-  // Rain room: stand back far enough to see all five showers, then drift across and in.
-  const rainPlane = -(HALF + RAIN.depth) + RAIN.out;
-  // On a tall screen that would leave the room small, so it closes in and pans a little instead.
-  const whole = 7 / (2 * tanH);
-  const tall = (RAIN.height + 0.3) / (2 * tanV * 0.62);
-  const rainStand = Math.min(7.9, Math.max(3.5, whole <= tall * 1.1 ? whole : tall));
-  const rainX = rainPlane + rainStand;
-  const rainPan = Math.max(0.4, (7 - 2 * rainStand * tanH) / 2 + 0.25);
-  // Vanity: a little above counter height, the way basins are seen when you walk up to them.
-  // Portrait screens stand closer (framed on height) and pan along the counter instead.
-  const vanityWall = HALF + VANITY.depth;
-  const basinStand = Math.min(stand(4.4, 2.3, 6), Math.max(2.3, 1.8 / (2 * tanV * 0.6)));
-  const basinX = vanityWall - 0.3 - basinStand;
-  const basinY = 0.86 + Math.min(0.85, basinStand * 0.32);
-  const basinPan = Math.max(1.2, (4.7 - 2 * basinStand * tanH) / 2);
-  // Standing basins on the side walls of the vanity: turn to one wall, then the other.
-  const cheekStand = Math.min(3.5, Math.max(stand(2.1, 2.3, 3.5), 2.3 / (2 * tanV * 0.8)));
-  const cheekX = vanityWall - 1.65;
-  const zL = VANITY.centre - VANITY.width / 2;
-  const zR = VANITY.centre + VANITY.width / 2;
-  const wall = -(HALF + FORM.depth);
-  // Close enough to each WC to read its glaze and form, its flush plate in frame.
-  const wcX = Math.min(HALF - 0.6, wall + 0.2 + Math.min(3.2, Math.max(stand(1.5, 1.9, 3.2), 1.25 / (2 * tanV * 0.75))));
-  // Kitchen side walls: close enough to read a sink or a hob, back enough for the hood above it.
-  // Capped so the island's pendants never come between the visitor and the wall.
-  const workStand = Math.min(2.7, Math.max(stand(1.6, 1.7, 3), 1.3 / (2 * tanV * 0.7)));
-  const cookStand = Math.min(2.6, Math.max(stand(1.9, 2.1, 3.4), 2.3 / (2 * tanV * 0.85)));
-  // Closing wall: as close as still shows its full width.
-  const finish = FEATURE + Math.max(stand(14.6, 9, 13.5), 6.6 / (2 * tanV * 0.72));
-  // A row of stations seen one at a time: a short pause at each, a smooth move between.
-  const dwell = (from: number, to: number, zs: number[], view: (z: number) => number[]) => {
-    const step = (to - from) / (zs.length - 0.45);
-    return zs.flatMap((z, i) => [
-      [from + step * i, ...view(z + 0.12)],
-      [from + step * (i + 0.55), ...view(z - 0.12)],
-    ]);
-  };
-  const raw = [
-    [0.0, sx, 1.65, startZ, sx, 5.9, 0],
-    [0.05, sx * 0.4, 1.7, 10.5, sx * 0.25, 3.6, 0],
-    [0.088, 0, 1.7, 3.6, 0, 2.1, -5],
-    [0.12, 0, 1.65, -3.6, 0, 1.7, -10.6],
-    [0.35, 0, 1.65, -38.6, 0, 1.65, -45.6],
-    [0.38, rainX * 0.5, 1.65, -42.4, -6.2, 1.7, -45.4],
-    [0.405, rainX, 1.62, RAIN.centre + rainPan, -6.2, 1.82, RAIN.centre + rainPan * 0.8],
-    [0.475, rainX - 0.5, 1.6, RAIN.centre - rainPan, -6.2, 1.72, RAIN.centre - rainPan * 0.8],
-    [0.505, mix(0.2, basinX, 0.35), 1.72, -50.4, vanityWall - 1.2, 1.25, -52.6],
-    [0.53, basinX, basinY, VANITY.centre + basinPan, vanityWall - 0.18, 1.12, VANITY.centre + basinPan * 0.92],
-    [0.605, basinX, basinY, VANITY.centre - basinPan, vanityWall - 0.18, 1.12, VANITY.centre - basinPan * 0.92],
-    [0.635, cheekX - 0.1, 1.45, zL + cheekStand + 0.2, cheekX + 0.1, 1.12, zL],
-    [0.668, cheekX + 0.1, 1.42, zL + cheekStand - 0.15, cheekX - 0.1, 1.08, zL],
-    [0.69, cheekX, 1.5, VANITY.centre - 0.3, vanityWall + 0.6, 1.3, VANITY.centre],
-    [0.712, cheekX - 0.1, 1.45, zR - cheekStand - 0.2, cheekX + 0.1, 1.12, zR],
-    [0.745, cheekX + 0.1, 1.42, zR - cheekStand + 0.15, cheekX - 0.1, 1.08, zR],
-    [0.765, 2.4, 1.6, -55.6, -1, 1.25, -61],
-    // The WC wall in a three-quarter view, drifting along it.
-    [0.78, -0.3, 1.55, -58.6, wall, 0.8, -61.2],
-    ...dwell(0.805, 0.875, [1.5, 0.5, -0.5, -1.5].map((k) => FORM.centre + k * 1.42), (z) => [wcX, 1.18, z + 0.45, wall + 0.2, 0.55, z - 0.05]),
-    [0.91, 0, 1.65, -67.6, 0, 1.6, -75],
-    // The cooking wall on the left, across to the Waltz workstations on the right, then over the island.
-    [0.932, -0.8, 1.7, -72.6, -4.8, 1.4, -75.2],
-    ...dwell(0.945, 1.018, [OVEN_Z, ...COOKING], (z) => [-4.55 + cookStand, 1.72, z + 0.7, -4.8, 1.45, z - 0.1]),
-    [1.032, 0, 1.75, -88, 0, 1.4, -96],
-    ...dwell(1.045, 1.11, WORKSTATIONS.slice().reverse(), (z) => [4.5 - workStand, 1.72, z - 0.7, 4.62, 0.95, z + 0.1]),
-    [1.135, 0, 2.3, -73.6, 0, 0.5, -77.2],
-    [1.165, 0, 2.3, -80.2, 0, 0.5, -83.8],
-    [1.2, 0, 1.7, KITCHEN_END - 3.2, 0, 2.5, KITCHEN_END - 12],
-    [TIMELINE, 0, 1.7, finish, 0, 2.75, FEATURE],
-  ];
-  return raw.map(([at, ...rest]) => [at / TIMELINE, ...rest]);
-}
-
-/** Smooth path through the rail's keyframes (non-uniform Catmull-Rom). */
-function sample(keys: number[][], progress: number, out: number[]) {
-  const p = Math.min(1, Math.max(0, progress));
-  let i = 0;
-  while (i < keys.length - 2 && p > keys[i + 1][0]) i += 1;
-  const a = keys[i];
-  const b = keys[i + 1];
-  const before = keys[i - 1];
-  const after = keys[i + 2];
-  const span = b[0] - a[0];
-  const t = (p - a[0]) / span;
-  const t2 = t * t;
-  const t3 = t2 * t;
-  for (let c = 1; c <= 6; c += 1) {
-    const ma = before ? (b[c] - before[c]) / (b[0] - before[0]) : (b[c] - a[c]) / span;
-    const mb = after ? (after[c] - a[c]) / (after[0] - a[0]) : (b[c] - a[c]) / span;
-    out[c - 1] = (2 * t3 - 3 * t2 + 1) * a[c] + (t3 - 2 * t2 + t) * span * ma + (-2 * t3 + 3 * t2) * b[c] + (t3 - t2) * span * mb;
-  }
-}
 
 /** 0 in the dark rooms, 1 in the bright kitchen hall. */
 const toneAt = (z: number) => smooth(2, -3, z) - smooth(KITCHEN_END + 0.7, KITCHEN_END - 0.9, z);
@@ -268,7 +145,7 @@ export class World {
   private camera = new THREE.PerspectiveCamera(54, 1, 0.2, 150);
   private fog = new THREE.Fog(INK.clone(), 4, 26);
   private textures = new Map<string, THREE.Texture>();
-  private keys = makeRail(0.8, 0.5);
+  private walk = new Walk(0.8, 0.5);
 
   private facade!: Facade;
   private slabs: Slab[] = [];
@@ -280,22 +157,31 @@ export class World {
   private blob = glowTexture('rgba(0,0,0,0.85)', 'rgba(0,0,0,0)');
   /** One set of lights for the 3D models, moved to whichever bay the visitor is at. */
   private rig: { spots: THREE.SpotLight[]; fill: THREE.PointLight; bay: Bay | null } = { spots: [], fill: new THREE.PointLight('#fff1de', 0, 0, 2), bay: null };
-  private feature: THREE.ShaderMaterial[] = [];
-  private sign: THREE.MeshBasicMaterial[] = [];
-  private halo!: THREE.MeshBasicMaterial;
-  private wash!: THREE.MeshBasicMaterial;
+  private kitchen: Built | null = null;
+  private finale: Built | null = null;
+  private sign: Sign | null = null;
   private sky!: THREE.Mesh;
   private inRain = false;
   // Adaptive resolution: drop the pixel ratio on devices that cannot hold the frame rate.
-  private ratioCap = Math.min(window.devicePixelRatio, 2);
-  private ratio = Math.min(window.devicePixelRatio, 2);
+  // Never more than about four million pixels: past that a large screen gains nothing but heat.
+  private ratioCap = Math.min(window.devicePixelRatio, 2, Math.max(1, Math.sqrt(4.2e6 / (window.innerWidth * window.innerHeight))));
+  private ratio = this.ratioCap;
   private frameAverage = 1 / 60;
   private frameClock = 0;
-  private veilDark!: THREE.MeshBasicMaterial;
+  /** The bright kitchen as seen from the far end of the building, before it is close enough to draw. */
+  private farEnd!: THREE.Mesh;
 
   private target = 0;
-  private goal = [0, 1.7, 15, 0, 2.3, 7];
-  private state = [0, 1.7, 15, 0, 2.3, 7];
+  /** How far along the scroll the visitor is now: it glides to the target on a spring, so every wheel, trackpad and thumb feels the same. */
+  private place = 0;
+  private placeSpeed = 0;
+  private beat = 1 / 60;
+  /** Eye x y z, heading, pitch, distance to what is looked at. */
+  private state = [0, 1.7, 15, 0, 0, 7];
+  private tanV = 0.5;
+  /** Everything standing in the scene, with the stretch of the building it occupies. */
+  private rooms: Array<{ object: THREE.Object3D; from: number; to: number; near: boolean }> = [];
+  private frame = 0;
   private lookX = 0;
   private pointer = new THREE.Vector2();
   private pointerEase = new THREE.Vector2();
@@ -308,6 +194,9 @@ export class World {
   private turn = 0.3;
   private still: boolean;
   private built = false;
+  private warmed = false;
+  /** The kitchen and the last room are in place. */
+  private roomsOpen = false;
 
   constructor(canvas: HTMLCanvasElement, reducedMotion: boolean) {
     this.still = reducedMotion;
@@ -328,7 +217,15 @@ export class World {
 
   async load(onProgress: (ratio: number) => void) {
     const manager = new THREE.LoadingManager();
-    manager.onProgress = (_url, loaded, total) => onProgress(loaded / total);
+    const share = { pictures: 0, rooms: 0, ready: 0 };
+    const report = () => onProgress(0.45 * share.pictures + 0.35 * share.rooms + 0.2 * share.ready);
+    manager.onProgress = (_url, loaded, total) => { share.pictures = Math.max(share.pictures, loaded / total); report(); };
+    const started = performance.now();
+    // The two large rooms download alongside the pictures of the first ones.
+    const roomManager = new THREE.LoadingManager();
+    roomManager.onProgress = (_url, loaded, total) => { share.rooms = Math.max(share.rooms, loaded / Math.max(6, total)); report(); };
+    const downloads = Promise.all([fetchRoom('kitchen', roomManager), fetchRoom('finale', roomManager)]);
+    downloads.catch(() => undefined); // answered below
     const loader = new THREE.TextureLoader(manager);
     const anisotropy = Math.min(8, this.renderer.capabilities.getMaxAnisotropy());
     const fetch = async (key: string, file: string) => {
@@ -339,14 +236,40 @@ export class World {
     };
     // The street sign and the pylon are lettered in the site's own typeface.
     await Promise.all(['700 100px "Manrope Variable"', '600 100px "Manrope Variable"'].map((font) => document.fonts.load(font).catch(() => []))).catch(() => undefined);
-    await Promise.all(items.flatMap((item) => [fetch(item.id, item.file), ...(item.shadow ? [fetch(`${item.id}-shadow`, item.shadow)] : [])]));
+    await Promise.all([
+      ...items.filter((item) => item.role !== 'sink' && item.role !== 'door' && item.role !== 'feature').map((item) => fetch(item.id, item.file)),
+      ...['tex-walnut', 'tex-quartz', 'tex-cast', 'tex-nero', 'tex-screen'].map((name) => fetch(name, `/media/${name}.webp?v=${__ROOMS__}`)),
+    ]);
     this.build();
-    // Compile every material up front so the first steps of the walk do not stutter.
-    this.renderer.compile(this.scene, this.camera);
+    // On a good line the whole building is ready before the doors open. On a slow one they open after a
+    // few seconds with the kitchen still on its way: the walk waits at the end of the bath wing until it
+    // is here, and if it never comes, that is where the walk ends.
+    const patience = Math.max(0, DOORS_OPEN_BY - (performance.now() - started));
+    const arrived = await Promise.race([downloads, new Promise<null>((done) => { window.setTimeout(() => done(null), patience); })]).catch(() => null);
+    if (arrived) this.openRooms(arrived);
+    await this.warm((ratio) => { share.ready = ratio; report(); });
+    if (!arrived) {
+      downloads.then((late) => { this.openRooms(late); return this.prepare(); }).then(() => { this.roomsOpen = true; })
+        .catch((problem) => { if (import.meta.env.DEV) console.error(problem); });
+    }
+    this.roomsOpen = Boolean(arrived);
     onProgress(1);
   }
 
+  /** Length of the walk, in screens of scrolling, for this shape of screen. */
+  get screens() { return this.walk.pace.screens; }
+
+  /** Scroll position (0 to 1) of a point on the rail, and the other way round. */
+  toScroll(rail: number) { return this.walk.pace.toScroll(rail); }
+  toRail(scroll: number) { return this.walk.pace.toRail(scroll); }
+
   setProgress(progress: number) { this.target = progress; }
+
+  /** Be there at once, for jumps between rooms behind a dark screen. */
+  snap() { this.place = this.goal(); this.placeSpeed = 0; }
+
+  /** Where the visitor is heading, but no further than the part of the building that is open. */
+  private goal() { return Math.min(this.target, this.roomsOpen || !this.warmed ? 1 : this.toScroll(KITCHEN_DOOR)); }
 
   setPointer(x: number, y: number) { this.pointer.set(x, y); }
 
@@ -359,7 +282,8 @@ export class World {
     this.camera.fov = aspect < 0.8 ? 70 : aspect < 1.25 ? 62 : 54;
     this.camera.updateProjectionMatrix();
     const tanV = Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2));
-    this.keys = makeRail(tanV * aspect, tanV);
+    this.tanV = tanV;
+    this.walk = new Walk(tanV * aspect, tanV);
     // Portrait screens see a narrow slice, so the gallery slabs move in toward the centre line.
     this.turn = aspect < 0.8 ? 0.75 : 0.3;
     this.applySpread(aspect < 0.8 ? 0.58 : aspect < 1.25 ? 0.8 : 1);
@@ -422,13 +346,73 @@ export class World {
     this.buildRainBay();
     this.buildVanityBay();
     this.buildFormBay();
-    this.buildKitchen();
-    this.buildFinale();
     // Objects are placed for a wide screen; pull them in if this one is narrow.
     const spread = this.spread;
     this.spread = 1;
     this.applySpread(spread);
+    this.note(this.scene.children);
+  }
+
+  /** Note where things stand, for `cull`. */
+  private note(objects: THREE.Object3D[]) {
+    this.scene.updateMatrixWorld(true);
+    const anchors = new Set<THREE.Object3D>(this.bays.slice(0, 3).map((bay) => bay.anchor));
+    const pouring = new Set<THREE.Object3D>(this.bays.slice(0, 3).flatMap((bay) => [...bay.waters, ...bay.programme.flatMap((entry) => entry.waters)]).map((water) => water.object));
+    const bounds = new THREE.Box3();
+    for (const object of objects) {
+      if (object === this.sky || object === this.farEnd || (object as THREE.Light).isLight || this.rig.spots.some((spot) => spot.target === object)) continue;
+      bounds.setFromObject(object);
+      if (bounds.isEmpty()) continue;
+      this.rooms.push({ object, from: bounds.min.z, to: bounds.max.z, near: anchors.has(object) || pouring.has(object) });
+    }
+  }
+
+  /**
+   * Everything the graphics card has to prepare is prepared here, while the
+   * loader is still up. The mirrors draw into a texture, which needs its own
+   * version of every material: left to the first frame at the basins, that work
+   * stopped the page dead for a second or more just after the rain room.
+   */
+  private async warm(onStep: (ratio: number) => void) {
+    const breath = () => new Promise<void>((done) => { window.setTimeout(done, 0); });
+    const renderer = this.renderer;
+    for (const texture of this.textures.values()) {
+      await (texture.image as HTMLImageElement).decode?.().catch(() => undefined);
+      renderer.initTexture(texture);
+      await breath();
+    }
+    onStep(0.3);
+    await renderer.compileAsync(this.scene, this.camera).catch(() => undefined);
+    onStep(0.6);
+    if (this.mirrors.length) {
+      const toneMapping = renderer.toneMapping;
+      renderer.setRenderTarget(this.mirrors[0].glass.getRenderTarget());
+      renderer.toneMapping = THREE.NoToneMapping;
+      const ready = renderer.compileAsync(this.scene, this.camera);
+      renderer.setRenderTarget(null);
+      renderer.toneMapping = toneMapping;
+      await ready.catch(() => undefined);
+    }
+    onStep(0.8);
+    // One frame in every room, so geometry and mirrors are on the card too.
     this.built = true;
+    const settled = this.still;
+    this.still = true;
+    const target = this.target;
+    const spots = Array.from({ length: 30 }, (_, i) => i / 29);
+    for (const [i, spot] of spots.entries()) {
+      this.target = spot;
+      this.draw(0, 0.016);
+      onStep(0.8 + 0.2 * (i / spots.length));
+      await breath();
+    }
+    this.calibrate();
+    this.target = target;
+    this.still = settled;
+    this.snap();
+    this.active = null;
+    this.onExhibit(null);
+    this.warmed = true;
   }
 
   /**
@@ -447,10 +431,12 @@ export class World {
     this.level(HALF * 2, length, floor, 0, 0, mid).renderOrder = -1;
     this.level(HALF * 2, length, flat('#f1ece4'), 0, CEILING, mid, true);
 
-    // Hey Concrete Drape: fine round flutes cast in a warm ivory, raked by the cove light.
-    const plaster = lit({ colour: '#e9e0d3', noise: 0.08, ambient: 0.62, strip: { ...CORRIDOR_STRIP, fill: 1.2, shine: 0 }, relief: { kind: 'drape', size: [0.075, 1], depth: 0.02 } });
+    // The showroom's feature wall: tall cast panels in warm sand, some with a raised arch, a few
+    // of those lit amber from the foot. Five courses to the ceiling.
+    const arches = lit({ colour: '#c6b096', noise: 0.14, ambient: 0.5, strip: { ...CORRIDOR_STRIP, fill: 0.95, shine: 0 }, relief: { kind: 'arch', size: [0.4, CEILING / 5], depth: 0.02 } });
+    const plaster = lit({ colour: '#dccbb3', noise: 0.08, ambient: 0.6, strip: { ...CORRIDOR_STRIP, fill: 1.0, shine: 0 } });
     const brass = flat('#b39363');
-    const wash = glow(bandTexture('rgba(255,228,190,0.32)', true, 0), 1);
+    const wash = glow(bandTexture('rgba(255,222,178,0.2)', true, 0), 1);
     // Solid wall wherever there is no bay opening.
     const opening = (bay: { centre: number; width: number }) => [bay.centre + bay.width / 2, bay.centre - bay.width / 2];
     const [rainFrom, rainTo] = opening(RAIN);
@@ -462,11 +448,10 @@ export class World {
     };
     for (const side of [-1, 1]) {
       for (const [from, to] of runs[String(side)]) {
-        this.wall(side, side * HALF, from, to, CEILING, plaster);
-        // Cove light washing down the wall, a brass shadow-gap skirting and picture rail.
+        this.wall(side, side * HALF, from, to, CEILING, arches);
+        // Cove light washing down the wall, and a brass shadow-gap skirting.
         this.wall(side, side * (HALF - 0.01), from, to, 2.2, wash, CEILING - 2.2);
         this.add(this.box(0.02, 0.018, from - to, brass), side * (HALF - 0.012), 0.07, (from + to) / 2);
-        this.add(this.box(0.016, 0.012, from - to, brass), side * (HALF - 0.01), 3.35, (from + to) / 2);
       }
       // The cove itself: a slim lit slot where wall meets ceiling.
       this.add(this.box(0.04, 0.03, length - 1, flat('#fff3df')), side * (HALF - 0.05), CEILING - 0.03, mid);
@@ -485,9 +470,9 @@ export class World {
 
     // End of the corridor: a wide opening into the kitchen hall.
     const end = WING_END;
-    this.add(this.box(2.1, CEILING, 0.5, plaster), -2.55, CEILING / 2, end);
-    this.add(this.box(2.1, CEILING, 0.5, plaster), 2.55, CEILING / 2, end);
-    this.add(this.box(3, 1.3, 0.5, plaster), 0, 4.55, end);
+    for (const side of [-1, 1]) this.add(this.box(2.1, CEILING, 0.46, plaster), side * 2.55, CEILING / 2, end + 0.02);
+    this.add(this.box(3, CEILING - 3.3, 0.46, plaster), 0, (CEILING + 3.3) / 2, end + 0.02);
+    this.farEnd = this.add(this.plane(HALF * 2, CEILING, flat('#e9e2d6', { fog: false, transparent: true, depthWrite: false })), 0, CEILING / 2, end + 0.4);
   }
 
   /** Standing slabs, each one a real tile at close to real scale, spotlit on a bronze plinth. */
@@ -906,6 +891,11 @@ export class World {
     const draw = glass.onBeforeRender.bind(glass);
     glass.onBeforeRender = (...args) => {
       if (World.reflecting) return;
+      // The mirrors take turns, one a frame: each reflection is at most a frame or two old, which cannot be seen.
+      const showing = this.mirrors.filter((entry) => entry.glass.visible);
+      const turn = showing.findIndex((entry) => entry.glass === glass);
+      if (this.warmed && glass.userData.drawn && (this.frame + turn) % showing.length !== 0) return;
+      glass.userData.drawn = true;
       World.reflecting = true;
       const others = this.mirrors.filter((entry) => entry.glass !== glass && entry.glass.visible);
       for (const entry of others) entry.glass.visible = false;
@@ -1008,436 +998,255 @@ export class World {
 
   // ------------------------------------------------------ kitchen, finale
 
-  /**
-   * A sink as a real recess: rim, sloping walls and floor are separate
-   * surfaces at their true depths, all painted from the one top-down product
-   * photo, so the bowl has genuine depth as the visitor moves over it.
-   */
-  private recessedSink(id: string, width: number, z: number, y: number, hole: number[], floor: number[]) {
-    const item = find(id);
-    const depth = width / item.aspect;
-    const drop = 0.21;
-    const position: number[] = [];
-    const uv: number[] = [];
-    const colour: number[] = [];
-    const corner = (rect: number[], level: number, light: number) => [
-      [rect[0], rect[1], level, light], [rect[2], rect[1], level, light], [rect[2], rect[3], level, light], [rect[0], rect[3], level, light],
-    ];
-    const push = (p: number[]) => {
-      position.push((p[0] - 0.5) * width, p[2], (p[1] - 0.5) * depth);
-      uv.push(p[0], 1 - p[1]);
-      colour.push(p[3], p[3], p[3]);
+  /** The two rooms modelled in Blender: what each of their materials looks like here. */
+  private openRooms([kitchen, finale]: Downloaded[]) {
+    const stone = (id: string) => {
+      const texture = this.textures.get(id)!.clone();
+      texture.wrapS = THREE.MirroredRepeatWrapping;
+      texture.wrapT = THREE.MirroredRepeatWrapping;
+      texture.needsUpdate = true;
+      return texture;
     };
-    const quad = (a: number[], b: number[], c: number[], d: number[]) => { for (const p of [a, d, c, a, c, b]) push(p); };
-    const outer = corner([0, 0, 1, 1], 0, 1);
-    const lip = corner(hole, 0, 1);
-    const lipInner = corner(hole, 0, 0.9);
-    const base = corner(floor, -drop, 0.72);
-    const bed = corner(floor, -drop, 0.84);
-    for (let i = 0; i < 4; i += 1) {
-      const j = (i + 1) % 4;
-      quad(outer[i], outer[j], lip[j], lip[i]);
-      quad(lipInner[i], lipInner[j], base[j], base[i]);
-    }
-    quad(bed[0], bed[1], bed[2], bed[3]);
-    const geometry = new THREE.BufferGeometry();
-    geometry.setAttribute('position', new THREE.Float32BufferAttribute(position, 3));
-    geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-    geometry.setAttribute('color', new THREE.Float32BufferAttribute(colour, 3));
-    this.add(new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ map: this.textures.get(id)!, vertexColors: true, side: THREE.DoubleSide })), 0, y, z);
-    return depth;
+    const screen = this.textures.get('tex-screen')!;
+    screen.flipY = false;
+    screen.needsUpdate = true;
+    const quartz = stone('tex-quartz');
+    const walnut: Look = { map: stone('tex-walnut'), colour: '#d8cdc4', rough: 0.45, shine: 0.6 };
+    const looks: Record<string, Look> = {
+      walnut,
+      'stone-statuario': { map: stone('slab-04'), rough: 0.2 },
+      'stone-nero': { map: stone('tex-nero'), rough: 0.28 },
+      floor: { map: stone('floor-01'), colour: '#e4ddd4', rough: 0.34, shine: 0.6 },
+      plaster: { colour: '#e9e2d6', rough: 0.95, shine: 0.3 },
+      trim: { colour: '#e9e2d6', rough: 0.95, shine: 0.3 },
+      bronze: { colour: '#8a6844', rough: 0.34, metal: 1 },
+      black: { colour: '#1a1a1c', rough: 0.42 },
+      blackglass: { colour: '#08080a', rough: 0.07 },
+      steel: { colour: '#c3c6ca', rough: 0.2, metal: 1, shine: 1.25 },
+      rosegold: { colour: '#dcb09b', rough: 0.16, metal: 1, shine: 1.2 },
+      brass: { colour: '#cbaa72', rough: 0.24, metal: 1 },
+      iron: { colour: '#1d1d20', rough: 0.6 },
+      'quartz-black': { map: quartz, colour: '#363638', rough: 0.5 },
+      'quartz-grey': { map: quartz, colour: '#a5a19c', rough: 0.45 },
+      'quartz-white': { map: quartz, colour: '#ffffff', rough: 0.45 },
+      'quartz-crater': { map: quartz, colour: '#eef6f1', rough: 0.45 },
+      'quartz-concrete': { map: quartz, colour: '#8f8f7f', rough: 0.45 },
+      'quartz-espresso': { map: quartz, colour: '#443b38', rough: 0.45 },
+      'quartz-croma': { map: quartz, colour: '#c6cac8', rough: 0.45 },
+      ceramic: { colour: '#f1ece2', rough: 0.3 },
+      clay: { colour: '#ad8a72', rough: 0.85, shine: 0.4 },
+      sage: { colour: '#7d8570', rough: 0.55 },
+      oak: { colour: '#b09272', rough: 0.6 },
+      red: { colour: '#8f2a20', rough: 0.22 },
+      green: { colour: '#5a7040', rough: 0.4 },
+      leaf: { colour: '#46663a', rough: 0.55 },
+      lemon: { colour: '#d6b657', rough: 0.42 },
+      bread: { colour: '#a87a4e', rough: 0.8 },
+      linen: { colour: '#d9cfbf', rough: 0.95, shine: 0.3 },
+      screen: { map: screen, glow: 1.1 },
+      led: { colour: '#ffdba8', glow: 2.6 },
+      ovenglow: { colour: '#ff9a48', glow: 2 },
+      lamp: { colour: '#ffeed2', glow: 3.4 },
+      clear: { colour: '#ffffff', rough: 0.04, glass: 0.12, shine: 1.4 },
+      reeded: { map: this.reeds(), colour: '#ffffff', rough: 0.22, glass: 1 },
+      smoked: { colour: '#2a211a', rough: 0.05, glass: 0.26 },
+    };
+    const cast = stone('tex-cast');
+    this.kitchen = dressRoom(kitchen, {
+      name: 'kitchen', origin: new THREE.Vector3(0, 0, KITCHEN.z), size: [KITCHEN.half, KITCHEN.height, KITCHEN.length], eye: [0.9, 1.5, 7.6], exposure: KITCHEN_LIGHT, looks,
+    }, this.renderer);
+    this.finale = dressRoom(finale, {
+        name: 'finale', origin: new THREE.Vector3(0, 0, FINALE.z), size: [FINALE.half, FINALE.height, FINALE.length], eye: [0, 1.6, FINALE.length - 5], exposure: FINALE_LIGHT,
+        looks: {
+          cast: { map: cast, colour: '#bfab95', rough: 0.86, shine: 0.4 },
+          'stone-floor': { map: stone('slab-14'), colour: '#c9c2ba', rough: 0.36, shine: 0.8 },
+          walnut, dark: { colour: '#16130f', rough: 0.95, shine: 0.3 }, black: looks.black, brass: { colour: '#efd9a8', rough: 0.4, metal: 1, shine: 2.6 },
+          ember: { colour: '#ffa13c', glow: 2.6 }, lamp: looks.lamp, led: { colour: '#ffd39a', glow: 2 },
+          'stone-nero': looks['stone-nero'], pot: { map: cast, colour: '#8b8378', rough: 0.8 }, soil: { colour: '#2b2119', rough: 1 }, stem: { colour: '#5b6b35', rough: 0.6 }, leaf: { colour: '#4b6140', rough: 0.55 },
+        },
+    }, this.renderer);
+    const before = new Set(this.scene.children);
+    this.buildKitchen(this.kitchen);
+    this.buildFinale(this.finale);
+    this.note(this.scene.children.filter((object) => !before.has(object)));
   }
 
-  /**
-   * A bright kitchen hall: an island of quartz sinks under brass pendants, a
-   * wall of Carysil Waltz workstations on the right with their taps running,
-   * and on the left the cooking wall: an oven tower, then three gas hobs, each
-   * under its own chimney hood, flames lit.
-   */
-  private buildKitchen() {
-    const start = WING_END - 0.25;
-    const end = KITCHEN_END;
-    const length = start - end;
-    const mid = (start + end) / 2;
+  /** For rooms that arrive after the doors are open: get them on to the graphics card in small steps, unseen. */
+  private async prepare() {
+    const breath = () => new Promise<void>((done) => { window.setTimeout(done, 30); });
+    for (const texture of [...(this.kitchen?.textures ?? []), ...(this.finale?.textures ?? [])]) { this.renderer.initTexture(texture); await breath(); }
+    await this.renderer.compileAsync(this.scene, this.camera).catch(() => undefined);
+  }
 
-    const tile = lit({
-      map: this.textures.get('floor-01'), repeat: [10 / 1.8, length / 1.2], grout: 0.35, gloss: 0.5, ambient: 0.82,
-      strip: { ...KITCHEN_STRIP, fill: 0.5, shine: 0.55 },
-    });
-    this.level(10, length, tile, 0, 0, mid);
-    // Hey Concrete Billow above the cabinetry: soft drifting waves.
-    const wall = lit({ colour: '#ebe4d8', noise: 0.06, ambient: 0.6, strip: { ...KITCHEN_STRIP, fill: 1.5, shine: 0 }, relief: { kind: 'billow', size: [1.4, 0.32], depth: 0.035 } });
-    this.level(10, length, flat('#d9d1c4'), 0, 5.4, mid, true);
-
-    // Cabinetry down both walls: base units under a stone top, a slab splashback, wall units above.
-    const white = canvasTexture(4, 4, (context) => { context.fillStyle = '#fff'; context.fillRect(0, 0, 4, 4); });
-    const runFrom = start - 0.6;
-    const runTo = end + 0.6;
-    const run = runFrom - runTo;
-    const runMid = (runFrom + runTo) / 2;
-    const doors = (colour: string, along: number) => lit({ map: white, colour, repeat: [along / 0.6, 1], grout: 0.9, ambient: 0.62, strip: { ...KITCHEN_STRIP, fill: 1.3, shine: 0 } });
-    const worktop = lit({ map: this.textures.get('slab-08'), repeat: [1, run / 1.3], grout: 0.4, gloss: 0.6, ambient: 0.8, strip: { ...KITCHEN_STRIP, fill: 0.5, shine: 0.45 } });
-    const splash = lit({ map: this.textures.get('slab-04'), repeat: [run / 1.2, 1.42 / 2.4], grout: 0.5, gloss: 0.5, ambient: 0.74, strip: { ...KITCHEN_STRIP, fill: 0.9, shine: 0.2 } });
-    const underLight = glow(bandTexture('rgba(255,236,205,0.5)', true, 0), 1);
-    const brass = flat('#b9975f');
-    const topY = 0.92;
-    const cabinetColour = '#5b4332';
-    const wallColour = '#6a503c';
-    // Which stretches of each wall the wall units leave free (for the hoods and the oven tower).
-    const gaps: Record<string, Array<[number, number]>> = {
-      '-1': [[OVEN_Z + 0.33, OVEN_Z - 0.33], ...COOKING.map((z) => [z + 0.47, z - 0.47] as [number, number])],
-      '1': [],
-    };
-    const segments = (from: number, to: number, holes: Array<[number, number]>) => {
-      const out: Array<[number, number]> = [];
-      let cursor = from;
-      for (const [near, far] of holes.slice().sort((p, q) => q[0] - p[0])) {
-        if (near < cursor) out.push([cursor, near]);
-        cursor = far;
+  /** Reeded glass: upright ribs, each bright on one side and clear on the other. */
+  private reeds() {
+    const texture = canvasTexture(64, 4, (context) => {
+      for (let x = 0; x < 64; x += 1) {
+        const across = (x / 64) * Math.PI * 2;
+        const light = 0.5 + 0.5 * Math.cos(across);
+        context.fillStyle = `rgba(${Math.round(150 + 90 * light)},${Math.round(128 + 84 * light)},${Math.round(100 + 74 * light)},${(0.2 + 0.36 * light).toFixed(3)})`;
+        context.fillRect(x, 0, 1, 4);
       }
-      if (cursor > to) out.push([cursor, to]);
-      return out;
-    };
-    // Worktop holes for the Waltz sinks, filled in as the sinks are made.
-    const sinkHoles: Array<{ z0: number; z1: number; x0: number; x1: number }> = [];
-    const workstationSpecs: WorkstationSpec[] = [
-      { id: 'Waltz 560 FE', width: 0.56, depth: 0.51, bowlWidth: 0.5, bowlDepth: 0.36, finish: 'deep-black', deck: true, accessories: ['mat'] },
-      { id: 'Waltz 610', width: 0.61, depth: 0.508, bowlWidth: 0.572, bowlDepth: 0.387, finish: 'metallico', deck: false, accessories: ['colander'] },
-      { id: 'Waltz 780', width: 0.78, depth: 0.51, bowlWidth: 0.72, bowlDepth: 0.37, finish: 'snova', deck: false, accessories: ['board', 'mat'] },
-    ];
-    const products: Product[] = [
-      { id: 'waltz-560-fe', title: 'Waltz 560 FE workstation sink', brand: 'Carysil', meta: 'Deep Black quartz, rose gold kit · 560 × 510 mm' },
-      { id: 'waltz-610', title: 'Waltz 610 workstation sink', brand: 'Carysil', meta: 'Metallico quartz, rose gold kit · 610 × 508 mm' },
-      { id: 'waltz-780', title: 'Waltz 780 workstation sink', brand: 'Carysil', meta: 'Snova quartz, rose gold kit · 780 × 510 mm' },
-    ];
-    const depthOf = (side: number) => (side === 1 ? 0.74 : 0.66);
+    });
+    texture.wrapS = THREE.RepeatWrapping;
+    texture.wrapT = THREE.RepeatWrapping;
+    texture.repeat.set(58, 1);
+    texture.anisotropy = 8;
+    return texture;
+  }
 
-    // The two walls as bays of their own, so the model lights and running water follow the visitor here too.
-    const wallBay = (side: 1 | -1, zs: number[], lampY: number, targetY: number): Bay => {
+  /** The kitchen's running taps, flames and captions, on the points marked in the model. */
+  private buildKitchen({ group, points }: Built) {
+    this.scene.add(group);
+    // Two bays without surfaces of their own, so the water runs only while the visitor is there.
+    const near = (side: 1 | -1, x: number, z: number): Bay => {
       const anchor = new THREE.Group();
-      anchor.position.set(side * 5, 0, 0);
-      anchor.rotation.y = -side * Math.PI / 2;
       this.scene.add(anchor);
-      anchor.updateMatrixWorld();
-      const centre = (zs[0] + zs[zs.length - 1]) / 2;
-      // Bay lights aim 1.4 m in front of their targets (see the rig), so these sit behind the wall.
-      const lamps: Lamp[] = zs.slice(0, 3).map((z) => ({ position: [side * 3.6, lampY, z + 0.6], target: [side * 5.75, targetY / 0.6, z], intensity: 1, angle: 40 }));
       const bay: Bay = {
-        side, centre, wallX: side * 5, width: Math.abs(zs[0] - zs[zs.length - 1]) + 1.5, height: 5.4, lamps, anchor,
-        mouth: new THREE.Vector3(side * 2.6, 1.5, centre),
-        surfaces: [], shadows: [], glows: [], waters: [], programme: [], clock: 0,
-        place: (u, y, d) => new THREE.Vector3(side * (5 - d), y, side * u),
+        side, centre: z, wallX: x, width: 10, height: KITCHEN.height, anchor, mouth: new THREE.Vector3(x, 1.4, z), surfaces: [], shadows: [], glows: [], waters: [], programme: [], clock: 0,
+        lamps: [-3, 0, 3].map((d) => ({ position: [x, 2.7, z + d], target: [x, 0.9, z + d], intensity: 1, angle: 40 })),
+        place: (u, y, d) => new THREE.Vector3(x - side * d, y, z + side * u),
       };
       this.bays.push(bay);
       return bay;
     };
-    const sinkWall = wallBay(1, WORKSTATIONS, 3.4, 0.9);
-    const cookWall = wallBay(-1, [OVEN_Z, ...COOKING], 3.5, 1.2);
-    cookWall.lamps = COOKING.map((z) => ({ position: [-3.5, 3.5, z + 0.6], target: [-5.75, 2, z], intensity: 1, angle: 40 }));
-
-    workstationSpecs.forEach((spec, i) => {
-      const z = WORKSTATIONS[i];
-      const d = depthOf(1) / 2 + 0.035; // a little forward of the middle of the worktop
-      const sink = workstation(spec);
-      // Wall space of the right wall: u = z, d out from the wall.
-      sink.group.position.set(z, topY, d);
-      sink.group.rotation.y = 0;
-      sinkWall.anchor.add(sink.group);
-      sink.group.updateMatrixWorld(true);
-      const { a, b, z: bowlZ } = sink.opening;
-      sinkHoles.push({ z0: z + a, z1: z - a, x0: 5 - (d + bowlZ + b), x1: 5 - (d + bowlZ - b) });
-      const outlet = sink.group.localToWorld(sink.outlet.clone());
-      this.run(sinkWall, outlet, topY + sink.floorY, 0.012);
-      this.show('kitchen', products[i], sink.group.localToWorld(new THREE.Vector3(0, 0.05, 0)), 5 + i, 11, 22);
-    });
-
-    for (const side of [-1, 1] as const) {
-      const depth = depthOf(side);
-      const front = side * (5 - depth + 0.04);
-      // Base units: door fronts (no solid top, so sinks can drop into them), a recessed plinth, end panels.
-      const fronts = this.wall(side, front, runFrom, runTo, 0.78, doors(cabinetColour, run), 0.1);
-      fronts.userData.cabinet = true;
-      this.wall(side, side * (5 - depth + 0.1), runFrom, runTo, 0.1, flat('#2a211b'));
-      for (const zEnd of [runFrom, runTo]) {
-        const cap = this.plane(depth - 0.04, 0.88, flat('#4a3628'));
-        cap.rotation.y = zEnd === runFrom ? 0 : Math.PI;
-        this.add(cap, side * (5 - (depth - 0.04) / 2), 0.44, zEnd);
-      }
-      // Worktop: a top face with openings for any sinks, and its front edge.
-      const holes = side === 1 ? sinkHoles : [];
-      this.worktop(side * (5 - depth), side * 5, runFrom, runTo, topY, holes, worktop);
-      this.wall(side, side * (5 - depth), runFrom, runTo, 0.04, worktop, topY - 0.04);
-      this.wall(side, side * 4.985, runFrom, runTo, 1.42, splash, topY);
-      this.wall(side, side * 4.975, runFrom, runTo, 0.75, underLight, 1.59);
-      // Wall units, broken where the hoods and the oven tower need the wall.
-      for (const [from, to] of segments(runFrom, runTo, gaps[String(side)])) {
-        const along = from - to;
-        this.add(this.box(0.4, 1.12, along, doors(wallColour, along)), side * 4.8, 2.9, (from + to) / 2);
-        this.add(this.box(0.012, 0.012, along, brass), side * 4.595, 2.345, (from + to) / 2);
-      }
-      // A bulkhead over the wall units that the chimneys run up into.
-      this.add(this.box(0.46, 0.24, run, lit({ colour: '#ece6dc', noise: 0.06, ambient: 0.66, strip: { ...KITCHEN_STRIP, fill: 1.3, shine: 0 } })), side * 4.77, 3.58, runMid);
-      this.add(this.box(0.012, 0.012, run, brass), side * 4.535, 3.46, runMid);
-      this.add(this.box(0.12, 0.02, length, flat('#ffffff')), side * 1.7, 5.38, mid);
-      this.wall(side, side * 5, start, end, 5.4, wall);
+    const wash = near(1, 2.4, points.tap1.z);
+    for (let i = 0; i < 3; i += 1) this.run(wash, points[`tap${i}`], points[`pool${i}`].y, 0.011);
+    const island = near(1, 0.3, points.island1.z);
+    this.run(island, points.isletap0, points.islepool0.y, 0.011);
+    this.run(island, points.isletap2, points.islepool2.y, 0.011);
+    const radius = [0.058, 0.056, 0.056];
+    for (let i = 0; i < 3; i += 1) {
+      const fire = flame(radius[i]);
+      fire.position.copy(points[`flame${i}`]);
+      this.scene.add(fire);
+      this.flames.push(fire);
     }
-
-    // The cooking wall: the Bio-07 oven tower, then three hobs under their hoods.
-    const tower = ovenTower(doors(cabinetColour, 0.64), 3.46);
-    tower.position.set(-OVEN_Z, 0, 0);
-    cookWall.anchor.add(tower);
-    tower.updateMatrixWorld(true);
-    this.show('kitchen', { id: 'bio-07', title: 'Bio-07 built-in oven', brand: 'Carysil', meta: '75 L, 8.8" touch screen, with the MWO-1 microwave above' }, new THREE.Vector3(-4.4, 1.3, OVEN_Z), 1, 11, 22);
-    const stations: Array<{ hob: HobSpec; hood: HoodKind; product: Product }> = [
-      {
-        hob: { id: 'Bravo 90-5', width: 0.9, depth: 0.52, lit: [2], cookware: [{ burner: 2, kind: 'pan' }], burners: [{ x: -0.3, z: -0.11, size: 'dual' }, { x: -0.3, z: 0.1, size: 'mini' }, { x: 0, z: 0, size: 'big' }, { x: 0.3, z: -0.11, size: 'dual' }, { x: 0.3, z: 0.1, size: 'dual' }] },
-        hood: 'miracle',
-        product: { id: 'miracle-bravo', title: 'Miracle hood · Bravo 90-5 hob', brand: 'Carysil', meta: 'Black glass, touch, 1350 m³/h · five brass burners on 8 mm glass' },
-      },
-      {
-        hob: { id: 'Bravo 78-4', width: 0.78, depth: 0.52, lit: [3], burners: [{ x: -0.2, z: -0.11, size: 'dual' }, { x: 0.12, z: -0.12, size: 'dual' }, { x: -0.24, z: 0.08, size: 'mini' }, { x: 0.22, z: 0.06, size: 'big' }] },
-        hood: 'tune-t',
-        product: { id: 'tune-t-bravo', title: 'Tune T hood · Bravo 78-4 hob', brand: 'Carysil', meta: 'Matt black, BLDC motor, Bluetooth · four brass burners' },
-      },
-      {
-        hob: { id: 'Pro 75-3', width: 0.75, depth: 0.45, lit: [1], cookware: [{ burner: 1, kind: 'pot' }], burners: [{ x: -0.24, z: 0.03, size: 'mini' }, { x: 0, z: -0.08, size: 'big' }, { x: 0.24, z: 0.03, size: 'dual' }] },
-        hood: 'crysta-plus',
-        product: { id: 'crysta-pro', title: 'Crysta Plus hood · Pro 75-3 hob', brand: 'Carysil', meta: 'Filterless, motion sensor · three brass burners, auto ignition' },
-      },
-    ];
-    const hoodBottom = topY + 0.7;
-    stations.forEach(({ hob: spec, hood: kind, product }, i) => {
-      const z = COOKING[i];
-      // Wall space of the left wall: u = -z.
-      const cooktop = hob(spec);
-      cooktop.group.position.set(-z, topY, depthOf(-1) / 2 + 0.02);
-      cookWall.anchor.add(cooktop.group);
-      this.flames.push(...cooktop.flames);
-      const canopy = hood(kind, 3.46 - hoodBottom);
-      canopy.position.set(-z, hoodBottom, 0);
-      cookWall.anchor.add(canopy);
-      // The hood's lamps light the hob below it.
-      this.level(1.1, 0.7, glow(glowTexture('rgba(255,236,200,0.42)', 'rgba(255,236,200,0)'), 1), -4.67, topY + 0.012, z);
-      this.show('kitchen', product, new THREE.Vector3(-4.6, 1.35, z), 2 + i, 11, 22);
-    });
-
-    // The island: a stone top with openings cut for each sink.
-    const islandLength = 10.5;
-    const islandMid = -78.85;
-    const islandTop = 0.922;
-    const half = 0.9;
-    const body = lit({ colour: '#4f3a2c', noise: 0.1, ambient: 0.6, strip: { ...KITCHEN_STRIP, fill: 1.2, shine: 0 } });
-    // Sides only: the top is laid separately so the sinks can drop into it.
-    for (const side of [-1, 1]) this.wall(-side, side * half, islandMid + islandLength / 2, islandMid - islandLength / 2, islandTop, body);
-    for (const end2 of [1, -1]) {
-      const cap = this.plane(half * 2, islandTop, body);
-      cap.rotation.y = end2 === 1 ? 0 : Math.PI;
-      this.add(cap, 0, islandTop / 2, islandMid + end2 * islandLength / 2);
-    }
-
-    const sinks = ['sink-01', 'sink-02', 'sink-03', 'sink-05'].map(find);
-    const insets: Record<string, [number[], number[]]> = {
-      // Where the bowl opens, and where its floor begins, as fractions of each product photo.
-      bigBowl: [[0.05, 0.07, 0.95, 0.93], [0.11, 0.14, 0.89, 0.86]],
-      salsa: [[0.056, 0.065, 0.944, 0.94], [0.116, 0.136, 0.884, 0.864]],
-    };
-    const sinkWidth = 1.12;
-    const openings: Array<{ z0: number; z1: number; x0: number; x1: number }> = [];
-    sinks.forEach((item, index) => {
-      const z = -75.4 - index * 2.3;
-      const [hole, floor] = insets[item.title.startsWith('Salsa') ? 'salsa' : 'bigBowl'];
-      const depth = this.recessedSink(item.id, sinkWidth, z, islandTop + 0.004, hole, floor);
-      openings.push({ z0: z + depth / 2, z1: z - depth / 2, x0: -sinkWidth / 2, x1: sinkWidth / 2 });
-      this.exhibits.push({
-        id: item.id, room: 'kitchen', title: item.title, brand: item.brand, meta: item.meta, index: index + 8, total: 11,
-        position: new THREE.Vector3(0, 0.93, z), reach: 5.2, cone: 26,
-      });
-    });
-    // Worktop around the openings, with its stone pattern running continuously through them.
-    const top = lit({
-      map: this.textures.get('slab-02'), repeat: [1, islandLength / 3.6], grout: 0.6, gloss: 1, ambient: 0.78,
-      strip: { ...KITCHEN_STRIP, fill: 0.4, shine: 0 },
-    });
-    this.worktop(-half, half, islandMid + islandLength / 2, islandMid - islandLength / 2, islandTop, openings, top, [half * 2, islandLength]);
-
-    // Brass pendants over the island, one each side of every sink.
-    const shadeMetal = flat('#7d6238', { side: THREE.DoubleSide });
-    const bulb = flat('#fff3d6');
-    const cord = flat('#2b2622');
-    const bloom = glowTexture('rgba(255,226,180,0.55)', 'rgba(255,226,180,0)');
-    const pool = glowTexture('rgba(255,226,180,0.3)', 'rgba(255,226,180,0)');
-    for (let i = 0; i < 4; i += 1) {
-      for (const side of [-1, 1]) {
-        const x = side * 1.5;
-        const z = -75.4 - i * 2.3 - (side === 1 ? 1.15 : 0);
-        this.add(this.box(0.005, 5.4 - 1.96, 0.005, cord), x, (5.4 + 1.96) / 2, z);
-        this.add(new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.095, 0.16, 32, 1, true), shadeMetal), x, 1.88, z);
-        this.add(new THREE.Mesh(new THREE.CircleGeometry(0.085, 24), bulb), x, 1.803, z).rotation.x = Math.PI / 2;
-        this.add(this.plane(0.6, 0.6, glow(bloom, 0.6)), x, 1.8, z + 0.02);
-        this.level(2.6, 2.6, glow(pool, 0.7), x, 0.012, z);
-      }
-    }
-
-    // From the bright hall, the last room is a doorway of dark.
-    this.add(this.box(3.3, 5.4, 0.5, wall), -3.35, 2.7, end);
-    this.add(this.box(3.3, 5.4, 0.5, wall), 3.35, 2.7, end);
-    this.add(this.box(3.4, 1.2, 0.5, wall), 0, 4.8, end);
-    this.veilDark = new THREE.MeshBasicMaterial({ color: INK, transparent: true, opacity: 0, fog: false, depthWrite: false });
-    this.add(this.plane(3.4, 4.2, this.veilDark), 0, 2.1, end).renderOrder = 10;
+    const total = 11;
+    const show = (product: Product, position: THREE.Vector3, index: number, reach = 4.2, cone = 24) => this.exhibits.push({ id: product.id, room: 'kitchen', title: product.title, brand: product.brand, meta: product.meta, index, total, position, reach, cone });
+    show({ id: 'bio-07', title: 'Bio-07 built-in oven', brand: 'Carysil', meta: '75 L, 8.8" touch screen, with the MWO-1 microwave above' }, points.oven, 1);
+    show({ id: 'miracle-bravo', title: 'Miracle hood · Bravo 90-5 hob', brand: 'Carysil', meta: 'Black glass, touch, 1350 m³/h · five brass burners on 8 mm glass' }, points.hood0, 2);
+    show({ id: 'tune-t-bravo', title: 'Tune T hood · Bravo 78-4 hob', brand: 'Carysil', meta: 'Matt black, BLDC motor, Bluetooth · four brass burners' }, points.hood1, 3);
+    show({ id: 'crysta-pro', title: 'Crysta Plus hood · Pro 75-3 hob', brand: 'Carysil', meta: 'Filterless, motion sensor · three brass burners, auto ignition' }, points.hood2, 4);
+    show({ id: 'waltz-560-fe', title: 'Waltz 560 FE workstation sink', brand: 'Carysil', meta: 'Deep Black quartz, rose gold kit · 560 × 510 mm' }, points.waltz0, 5);
+    show({ id: 'waltz-610', title: 'Waltz 610 workstation sink', brand: 'Carysil', meta: 'Metallico quartz, rose gold kit · 610 × 508 mm' }, points.waltz1, 6);
+    show({ id: 'waltz-780', title: 'Waltz 780 workstation sink', brand: 'Carysil', meta: 'Snova quartz, rose gold kit · 780 × 510 mm' }, points.waltz2, 7);
+    ['sink-01', 'sink-02', 'sink-03', 'sink-05'].map(find).forEach((item, i) => show(item, points[`island${i}`], 8 + i, 3, 22));
   }
 
-  /**
-   * A horizontal worktop between x0..x1 and z from..to, with rectangular openings
-   * left for sinks. The stone runs continuously across the whole top.
-   */
-  private worktop(x0: number, x1: number, from: number, to: number, y: number, holes: Array<{ z0: number; z1: number; x0: number; x1: number }>, material: THREE.Material, size?: [number, number]) {
-    const [left, right] = [Math.min(x0, x1), Math.max(x0, x1)];
-    const span = size ?? [right - left, from - to];
-    const position: number[] = [];
-    const uv: number[] = [];
-    const normal: number[] = [];
-    const quad = (qa: number, qb: number, za: number, zb: number) => {
-      if (qb - qa < 1e-4 || za - zb < 1e-4) return;
-      for (const [x, z] of [[qa, za], [qb, zb], [qa, zb], [qa, za], [qb, za], [qb, zb]]) {
-        position.push(x, y, z);
-        uv.push((x - left) / span[0], (from - z) / span[1]);
-        normal.push(0, 1, 0);
-      }
-    };
-    let cursor = from;
-    for (const hole of holes.slice().sort((p, q) => q.z0 - p.z0)) {
-      quad(left, right, cursor, hole.z0);
-      quad(left, hole.x0, hole.z0, hole.z1);
-      quad(hole.x1, right, hole.z0, hole.z1);
-      cursor = hole.z1;
-    }
-    quad(left, right, cursor, to);
-    const geometry = new THREE.BufferGeometry();
-    geometry.setAttribute('position', new THREE.Float32BufferAttribute(position, 3));
-    geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-    geometry.setAttribute('normal', new THREE.Float32BufferAttribute(normal, 3));
-    const mesh = new THREE.Mesh(geometry, material);
-    this.scene.add(mesh);
-    return mesh;
-  }
-
-  /**
-   * The last room: a dark gallery whose whole far wall is book-matched Rosso
-   * Levanto, four slabs wide and full height, washed from a slot in the ceiling,
-   * over a polished Calacatta Nero floor that holds its reflection.
-   */
-  private buildFinale() {
-    const item = find('feature-01');
-    const map = this.textures.get('feature-01')!;
-    const columns = 4;
-    const rows = 1;
-    const slabWidth = 2.7;
-    const slabHeight = slabWidth / item.aspect;
-    const width = columns * slabWidth;
-    const height = rows * slabHeight;
-    const half = width / 2;
-    const start = KITCHEN_END - 0.25;
-    const length = start - FEATURE;
-    const mid = (start + FEATURE) / 2;
-    const lines: Strip = { x: 2.2, y: height - 0.02, from: start, to: FEATURE + 0.4, colour: '#ffe6c8' };
-
-    // The wall, grazed by a row of wall-washers in the ceiling slot just in front of it.
-    const lamps: Lamp[] = [-1.5, -0.5, 0.5, 1.5].map((k) => ({ position: [k * slabWidth, height - 0.05, FEATURE + 0.7], target: [k * slabWidth, height * 0.3, FEATURE], intensity: 1.05, angle: 40, colour: '#fff1e2' }));
-    const face = lit({ map, repeat: [columns, rows], book: true, grout: 0.4, gloss: 0.5, ambient: 0.52, lamps });
-    this.add(this.plane(width, height, face), 0, height / 2, FEATURE);
-    const image = lit({ map, repeat: [columns, rows], book: true, grout: 0.4, ambient: 0.9 });
-    const reflection = this.plane(width, height, image);
-    reflection.scale.y = -1;
-    this.add(reflection, 0, -height / 2, FEATURE);
-    this.feature = [face, image];
-
-    // Polished black marble floor, charcoal walls and ceiling, two lines of light leading to the wall.
-    const floor = lit({
-      map: this.textures.get('wall-01'), colour: '#9a948e', repeat: [width / 1.2, length / 2.4], book: true, grout: 0.5,
-      gloss: 1.4, ambient: 0.5, opacity: 0.8, strip: { ...lines, fill: 0.15, shine: 1.3 },
-    });
-    this.level(width, length, floor, 0, 0, mid).renderOrder = -1;
-    // The reflection fades as the floor runs away from the wall, the way a polished floor does.
-    const fade = canvasTexture(4, 256, (context) => {
-      const gradient = context.createLinearGradient(0, 0, 0, 256);
-      gradient.addColorStop(0, 'rgba(10,9,8,0)');
-      gradient.addColorStop(0.55, 'rgba(10,9,8,0.55)');
-      gradient.addColorStop(1, 'rgba(10,9,8,0.92)');
-      context.fillStyle = gradient;
-      context.fillRect(0, 0, 4, 256);
-    });
-    this.level(width, 7, new THREE.MeshBasicMaterial({ map: fade, transparent: true, depthWrite: false }), 0, 0.003, FEATURE + 3.5);
-    // Hey Concrete Prism in charcoal: the lines of light pick out every facet.
-    const walls = lit({ colour: '#34302c', noise: 0.15, ambient: 0.3, strip: { ...lines, fill: 1.3, shine: 0 }, relief: { kind: 'prism', size: [0.42, 0.42], depth: 0.09 } });
-    for (const side of [-1, 1]) {
-      this.wall(side, side * half, start, FEATURE, height, walls);
-      this.add(this.box(0.012, height, 0.03, flat('#b39363')), side * (half - 0.006), height / 2, FEATURE + 0.015);
-      this.add(this.box(0.06, 0.02, length - 0.6, flat('#fff1de')), side * lines.x, height - 0.012, mid + 0.3);
-    }
-    this.level(width, length, flat('#141110'), 0, height, mid, true);
-    // The slot the wall-washers sit in, and the warm wash they throw down the stone.
-    this.add(this.box(width, 0.03, 0.14, flat('#fff4e4')), 0, height - 0.016, FEATURE + 0.7);
-    this.wash = glow(bandTexture('rgba(255,214,170,0.3)', true, 0), 0);
-    this.add(this.plane(width, height * 0.75, this.wash), 0, height * 0.625, FEATURE + 0.02);
-
-    // The Marble Park monogram, drawn in brass rod and stood off the stone.
-    const scale = 4.1 / 1337;
-    const at = (x: number, y: number) => new THREE.Vector3((x - 668) * scale, (415 - y) * scale + height * 0.5, FEATURE + 0.16);
-    const line = (from: [number, number], to: [number, number]) => Array.from({ length: 13 }, (_, i) => at(mix(from[0], to[0], i / 12), mix(from[1], to[1], i / 12)));
-    const curve = new THREE.CubicBezierCurve(new THREE.Vector2(715, 180), new THREE.Vector2(790, 85), new THREE.Vector2(890, 22), new THREE.Vector2(990, 22));
-    const sweep = [
-      ...line([210, 830], [715, 180]),
-      ...curve.getPoints(14).map((p) => at(p.x, p.y)),
-      ...Array.from({ length: 40 }, (_, i) => {
-        const angle = THREE.MathUtils.degToRad(-90 + (192.9 * (i + 1)) / 40);
-        return at(990 + Math.cos(angle) * 325, 347 + Math.sin(angle) * 325);
-      }),
-    ];
-    const strokes = [[...line([24, 830], [24, 62]), ...line([24, 62], [367, 512])], sweep, line([818, 265], [818, 830])];
-    const rod = flat('#d9bb82');
-    const hot = flat('#f0d6a4');
-    strokes.forEach((points, index) => {
-      const path = new THREE.CatmullRomCurve3(points, false, 'catmullrom', 0);
-      this.scene.add(new THREE.Mesh(new THREE.TubeGeometry(path, points.length * 4, 0.042, 12), index === 1 ? hot : rod));
-    });
-    this.sign = [rod, hot];
-    this.halo = glow(glowTexture('rgba(255,170,110,0.28)', 'rgba(255,170,110,0)'), 0);
-    this.add(this.plane(9.5, 6, this.halo), 0, height * 0.5, FEATURE + 0.08);
+  /** The last room: a wall of cast arches under the same sign that hangs on the building. */
+  private buildFinale({ group }: Built) {
+    this.scene.add(group);
+    this.sign = buildSign(4.5, 0.3);
+    this.sign.group.position.set(0, 2.95, FEATURE + 0.102);
+    this.scene.add(this.sign.group);
   }
 
   // --------------------------------------------------------------- frame
 
-  /** Keeps motion smooth: lower the render resolution when frames run long, raise it again when there is headroom. */
+  /**
+   * Before the doors open: draw the heaviest views and time them, then choose the sharpness this
+   * device can hold with room to spare. Finding out during the walk would mean stuttering first.
+   */
+  private calibrate() {
+    const context = this.renderer.getContext();
+    const pixel = new Uint8Array(4);
+    const settle = () => context.readPixels(0, 0, 1, 1, context.RGBA, context.UNSIGNED_BYTE, pixel); // waits for the card
+    const cost = () => {
+      let worst = 0;
+      for (const spot of [0, 0.42, 0.52, this.kitchen ? 0.72 : 0.25]) {
+        this.target = spot;
+        this.draw(0, 0.016);
+        settle();
+        const started = performance.now();
+        for (let i = 0; i < 3; i += 1) this.draw(0, 0.016);
+        settle();
+        worst = Math.max(worst, (performance.now() - started) / 3);
+      }
+      return worst;
+    };
+    const least = Math.min(this.ratioCap, window.devicePixelRatio > 1.5 ? 1 : 0.75);
+    for (let round = 0; round < 2; round += 1) {
+      const spent = cost();
+      if (spent <= FRAME_BUDGET || this.ratio <= least) break;
+      this.sharpen(Math.max(least, this.ratio * Math.sqrt(FRAME_BUDGET / spent)));
+    }
+    this.ratioCap = this.ratio;
+  }
+
+  private sharpen(ratio: number) {
+    this.ratio = ratio;
+    this.renderer.setPixelRatio(ratio);
+    this.renderer.setSize(window.innerWidth, window.innerHeight, false);
+  }
+
+  /**
+   * If a device slows down later (heat, a low battery), give up some sharpness. Changing it costs a
+   * frame, so it waits until the visitor pauses, unless frames are already badly late.
+   */
   private adapt(delta: number) {
     if (delta >= 0.1) return; // a throttled or backgrounded tab, not a slow device
-    this.frameAverage += (delta - this.frameAverage) * 0.05;
+    this.frameAverage += (delta - this.frameAverage) * 0.04;
     this.frameClock += delta;
-    if (this.frameClock < 2) return;
+    if (this.frameClock < 2.5) return;
+    const resting = Math.abs(this.placeSpeed) < 0.0004;
+    if (!resting && this.frameAverage < 1 / 34) return;
+    if (this.frameAverage > 1 / 50 && this.ratio > 0.75) this.sharpen(Math.max(0.75, this.ratio - 0.25));
+    else if (this.frameAverage < 1 / 57 && this.ratio < this.ratioCap) this.sharpen(Math.min(this.ratioCap, this.ratio + 0.25));
+    else return;
     this.frameClock = 0;
-    let next = this.ratio;
-    if (this.frameAverage > 1 / 46 && this.ratio > 1) next = Math.max(1, this.ratio - 0.25);
-    else if (this.frameAverage < 1 / 57 && this.ratio < this.ratioCap) next = Math.min(this.ratioCap, this.ratio + 0.25);
-    if (next !== this.ratio) {
-      this.ratio = next;
-      this.renderer.setPixelRatio(next);
-      this.renderer.setSize(window.innerWidth, window.innerHeight, false);
+  }
+
+  /**
+   * A critically damped spring toward the target: starts and stops softly, never overshoots.
+   * Browsers report frame times that wobble by a millisecond or two around the screen's real
+   * beat; followed literally, that wobble shows as a tremble. So the spring keeps to the beat.
+   */
+  private glide(delta: number) {
+    const goal = this.goal();
+    if (this.still) { this.place = goal; return; }
+    const steady = Math.abs(delta - this.beat) < this.beat * 0.4;
+    if (steady) this.beat += (delta - this.beat) * 0.06; else if (delta < 0.05) this.beat += (delta - this.beat) * 0.2;
+    const step = steady ? this.beat : delta;
+    const omega = 2 / GLIDE;
+    const change = this.place - goal;
+    const pull = (this.placeSpeed + omega * change) * step;
+    const decay = Math.exp(-omega * step);
+    this.placeSpeed = (this.placeSpeed - omega * pull) * decay;
+    this.place = goal + (change + pull) * decay;
+  }
+
+  /** Draw only the part of the building that can be seen from here; the rest costs nothing. */
+  private cull(z: number, sideways: boolean) {
+    // Past the end of the haze nothing shows, and from inside a bay there is only the bay and what it faces.
+    const ahead = z > 2 ? Math.max(52, z + 45) : sideways && this.camera.aspect < 2 ? 17 : Math.min(62, this.fog.far + 4);
+    const behind = z > 2 ? 60 : 17;
+    for (const room of this.rooms) {
+      const gap = Math.max(z - room.to, 0); // how far ahead it begins
+      const past = Math.max(room.from - z, 0); // how far behind it ends
+      room.object.visible = gap < (room.near ? Math.min(ahead, 24) : ahead) && past < behind;
     }
   }
 
   render(time: number, delta: number) {
-    if (!this.built) return;
+    if (!this.warmed) return;
     this.adapt(delta);
-    sample(this.keys, this.target, this.goal);
-    const ease = this.still ? 1 : 1 - Math.exp(-delta * 4.2);
-    const state = this.state;
-    for (let i = 0; i < 6; i += 1) state[i] = mix(state[i], this.goal[i], ease);
+    this.draw(time, delta);
+  }
+
+  private draw(time: number, delta: number) {
+    if (!this.built) return;
+    this.frame += 1;
+    this.glide(delta);
+    const state = this.walk.along(this.place, this.state);
     const z = state[2];
 
     this.pointerEase.lerp(this.pointer, this.still ? 0 : 1 - Math.exp(-delta * 3));
     const inGallery = smooth(-2, -6, z) * (1 - smooth(-35, -39, z));
     const drift = this.still ? 0 : Math.sin(z * 0.21) * 0.32 * this.spread * inGallery;
     this.eye.set(state[0] + drift, state[1], z);
-    this.gaze.set(state[3], state[4], state[5]);
+    const level = Math.cos(state[4]) * state[5];
+    this.gaze.set(this.eye.x - drift + Math.sin(state[3]) * level, state[1] + Math.sin(state[4]) * state[5], z - Math.cos(state[3]) * level);
 
     // What the visitor is looking at: the closest thing near the line of sight.
     const forward = this.scratch.copy(this.gaze).sub(this.eye).normalize();
@@ -1469,7 +1278,17 @@ export class World {
     const rightZ = forward.x;
     const sway = this.pointerEase.x * 0.5;
     this.camera.position.set(this.eye.x + rightX * this.pointerEase.x * 0.1, this.eye.y + this.pointerEase.y * 0.04, this.eye.z + rightZ * this.pointerEase.x * 0.1);
-    this.camera.lookAt(this.gaze.x + this.lookX + rightX * sway, this.gaze.y + this.pointerEase.y * 0.25, this.gaze.z + rightZ * sway);
+    // Out on the street the building is seen the way an architect would photograph it: the camera
+    // held level and the lens shifted up, so walls stay upright. It becomes an ordinary view at the steps.
+    const shift = Math.max(smooth(7, 17, z), smooth(KITCHEN_END - 1, FEATURE + 12.5, z));
+    const flat = Math.hypot(this.gaze.x - this.eye.x, this.gaze.z - this.eye.z);
+    const rise = (this.gaze.y - this.eye.y) / flat;
+    this.camera.lookAt(this.gaze.x + this.lookX + rightX * sway, mix(this.gaze.y, this.eye.y, shift) + this.pointerEase.y * 0.25, this.gaze.z + rightZ * sway);
+    const lens = (rise * shift) / this.tanV;
+    if (this.camera.projectionMatrix.elements[9] !== lens) {
+      this.camera.projectionMatrix.elements[9] = lens;
+      this.camera.projectionMatrixInverse.copy(this.camera.projectionMatrix).invert();
+    }
 
     // Each tap's stream is a flat ribbon, so it is kept turned toward the visitor.
     const yaw = Math.atan2(-forward.x, -forward.z);
@@ -1488,26 +1307,23 @@ export class World {
     this.sky.visible = z > -8;
     // The last room is seen whole: almost no haze between the visitor and the wall.
     const finale = smooth(KITCHEN_END + 0.5, KITCHEN_END - 2.5, z);
-    this.fog.near = mix(mix(mix(4, 9, tone), 34, outside), 22, finale);
+    this.fog.near = mix(mix(mix(4, 9, tone), 62, outside), 22, finale);
     this.fog.far = mix(mix(mix(27, 48, tone), 150, outside), 90, finale);
-    this.veilDark.opacity = smooth(0, 0.3, tone);
-    // The page chrome turns dark-on-light inside the building, and back for the night outside and the finale.
+    this.farEnd.visible = z > -52 || !this.kitchen;
+    (this.farEnd.material as THREE.MeshBasicMaterial).opacity = this.kitchen ? smooth(-52, -26, z) : 1;
+    // The page chrome turns dark-on-light in the bright gallery, and back for the night outside, the kitchen and the finale.
     // The rain room's dark stone takes light text, like the night outside.
     const rainLevel = this.bays.length > 0 ? smooth(13, 5.2, this.eye.distanceTo(this.bays[0].mouth)) : 0;
     this.inRain = this.inRain ? rainLevel > 0.5 : rainLevel > 0.64;
     const inRain = this.inRain;
-    const light = z < -1.5 && z > KITCHEN_END + 2.6 && !inRain;
+    const light = z < -1.5 && z > KITCHEN.z + 1.5 && !inRain;
     if (light !== this.light) { this.light = light; this.onTone(light); }
 
     // Spotlights come up as the visitor approaches each slab, and the closing wall.
     for (const slab of this.slabs) this.lightSlab(slab, smooth(14, 5, z - slab.z));
-    const arrival = smooth(KITCHEN_END - 0.5 - FEATURE, 11, z - FEATURE);
-    setLevel(this.feature[0], 0.06 + 0.94 * arrival);
-    setLevel(this.feature[1], (0.06 + 0.94 * arrival) * 0.5);
-    this.sign[0].color.set('#d9bb82').multiplyScalar(0.15 + 0.85 * arrival);
-    this.sign[1].color.set('#f0d6a4').multiplyScalar(0.15 + 0.85 * arrival);
-    this.halo.opacity = arrival * 0.7;
-    this.wash.opacity = arrival;
+    const arrival = smooth(FINALE.length + 6, 11, z - FEATURE);
+    this.finale?.setLevel(0.8 + 0.2 * arrival);
+    this.sign?.setLevel(0.4 + 0.6 * arrival);
 
     // Each bay lights up, and its water turns on, as the visitor arrives.
     const step = this.still ? 10 : delta;
@@ -1532,6 +1348,8 @@ export class World {
         }
       }
     }
+
+    this.cull(z, Math.abs(Math.sin(state[3])) > 0.75 && z > WING_END + 2);
 
     // The model lights follow the visitor to the bay they are at.
     if (atBay) {

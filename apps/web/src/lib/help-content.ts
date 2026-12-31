@@ -430,6 +430,25 @@ export const HELP_TOPICS: HelpTopic[] = [
     related: ['customer-product-pages', 'crm-quote', 'tile-pricing'],
   },
   {
+    id: 'website-leads', title: 'Website leads: answer people who write from the website', href: '/dashboard/website-leads',
+    roles: ['Sales', 'Sales Manager', 'Office', 'Owner'],
+    summary: 'A visitor to marblepark.in leaves a name, a mobile number and what they need. You call or message them from the ERP, and make a lead when they are buying.',
+    flow: ['Visitor sends the form', 'It appears under New', 'You call or WhatsApp', 'You press Make lead'],
+    steps: [
+      'Open Website leads. New enquiries come in by themselves, newest first, and the bell tells the team.',
+      'Press Call or WhatsApp. The way they asked for is the filled button. The WhatsApp message is already written; change it before you send it.',
+      'The enquiry moves to Contacted with your name on it, so nobody calls the same person twice.',
+      'Press Make lead when they want to buy. The customer and the lead are made with everything they wrote, and the lead opens.',
+      'Press Close when nothing more is needed. Reopen brings it back.',
+    ],
+    checks: [
+      'A known mobile number is marked Existing customer, so no second record is made.',
+      'The lead belongs to the person who pressed Make lead. A manager can give it to someone else on the lead page.',
+      'An enquiry marked Looks automatic goes straight to Closed. Reopen it if it was a real person.',
+    ],
+    related: ['crm-quote', 'walk-ins', 'follow-ups'],
+  },
+  {
     id: 'follow-ups', title: 'Follow-ups: complete what was added in a hurry', guide: 'setup/first', href: '/dashboard/follow-ups',
     roles: ['Owner', 'Office', 'Inventory', 'Sales Manager'],
     summary: 'Customers, items and suppliers added with Quick add wait here until their missing details are filled.',
@@ -1591,9 +1610,10 @@ export const HELP_TOPICS: HelpTopic[] = [
 /** What changed, newest first. `topic` is the written topic with the steps. */
 export const CHANGES: Array<{ date: string; text: string; items: Array<{ text: string; topic?: string }> }> = [
   {
-    date: '31 December 2026', text: 'One signed copy closes a delivery.',
+    date: '31 December 2026', text: 'One signed copy closes a delivery, and website enquiries come straight into the ERP.',
     items: [
       { text: 'Mark delivered needs one signed copy, the customer’s or the driver’s. It no longer needs both.', topic: 'dispatch-return' },
+      { text: 'People who leave their number on marblepark.in show in Website leads, with what they need. Call, WhatsApp or make a lead in one press.', topic: 'website-leads' },
     ],
   },
   {
@@ -1765,6 +1785,7 @@ export const PAGE_HELP: Record<string, string> = {
   '/dashboard/transport/trip/[id]': 'trips/lr',
   '/dashboard/users': 'setup/user',
   '/dashboard/walk-ins': 'visit/walkin',
+  '/dashboard/website-leads': '@website-leads',
 };
 
 export const guideLink = (screen: string) => `/guide/index.html#/${screen}`;

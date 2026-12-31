@@ -1,23 +1,26 @@
 <!doctype html>
-<html lang="en">
+<html lang="en-IN">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <title>Marble Park — Bath, tile and surface showroom, Vapi</title>
-  <meta name="description" content="Walk through Marble Park, Vapi: large-format tiles and slabs, faucets and showers, sanitaryware and kitchen sinks from Grohe, Hansgrohe, Jaquar, Hindware, Nexion and more." />
+  <title>Marble Park, Vapi | Tiles, Marble Slabs, Bathroom Fittings &amp; Kitchen Sinks</title>
+  <meta name="description" content="Marble Park is a tile, bath and kitchen showroom at Char Rasta, Vapi. See large slabs, Grohe, Hansgrohe and Jaquar fittings, sanitaryware and Carysil sinks. Ask for a call back." />
+  <meta name="robots" content="index, follow, max-image-preview:large" />
   <meta name="theme-color" content="#0b0a09" />
-  <meta property="og:title" content="Marble Park — a showroom you can walk through" />
-  <meta property="og:description" content="Premium bath, tile and surface selections for considered spaces. Char Rasta, Vapi." />
+  <meta property="og:title" content="Marble Park, Vapi: a showroom you can walk through" />
+  <meta property="og:description" content="Tiles, slabs, bathroom fittings, sanitaryware and kitchen sinks at Char Rasta, Vapi. Walk the rooms, then ask us for a call back." />
+  <meta property="og:site_name" content="Marble Park" />
+  <meta property="og:locale" content="en_IN" />
   <meta property="og:type" content="website" />
   <meta property="og:url" content="https://www.marblepark.in/" />
   <meta property="og:image" content="https://www.marblepark.in/og.jpg" />
   <meta property="og:image:width" content="1200" />
   <meta property="og:image:height" content="630" />
+  <meta property="og:image:alt" content="The Marble Park showroom front in Vapi at dusk" />
   <meta name="twitter:card" content="summary_large_image" />
   <link rel="canonical" href="https://www.marblepark.in/" />
-  <script type="application/ld+json">{"@context":"https://schema.org","@type":"HomeGoodsStore","name":"Marble Park","url":"https://www.marblepark.in/","image":"https://www.marblepark.in/og.jpg","telephone":"+91-260-2424498","email":"sales@marblepark.in","address":{"@type":"PostalAddress","streetAddress":"Near DCB Bank, Char Rasta","addressLocality":"Vapi","addressRegion":"Gujarat","postalCode":"396191","addressCountry":"IN"}}</script>
+  <!--schema-->
   <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
-  <link rel="stylesheet" href="/src/style.css" />
 </head>
 <body data-tone="dark" class="is-loading">
   <a class="skip" href="#visit">Skip the walk-through</a>
@@ -33,7 +36,7 @@
 
   <canvas id="stage" aria-hidden="true"></canvas>
   <div class="vignette" aria-hidden="true"></div>
-  <div class="grain" aria-hidden="true"></div>
+  <div id="curtain" aria-hidden="true"></div>
 
   <header class="hud">
     <a class="brand" href="#top" aria-label="Marble Park, back to the entrance">
@@ -44,7 +47,11 @@
       </svg>
       <span class="brand__name">Marble <b>Park</b></span>
     </a>
-    <a class="pill" href="#visit">Visit the showroom</a>
+    <nav class="hud__links" aria-label="Main">
+      <a class="hud__link" href="#range">What we keep</a>
+      <a class="hud__link" href="#visit">Visit</a>
+      <a class="pill" href="#enquire">Get a call back</a>
+    </nav>
   </header>
 
   <nav class="rail" aria-label="Rooms">
@@ -60,16 +67,17 @@
   <main id="top">
     <div id="journey">
       <section class="card card--hero" data-in="-1" data-out="0.05">
-        <p class="eyebrow">Vapi, Gujarat <i></i> Bath, tile &amp; surface</p>
-        <h1 class="display"><span>Marble</span> <span><em>Park</em></span></h1>
-        <p class="lede">Four thousand ways to finish a room.<br />Walk through them.</p>
-        <p class="cue"><span class="cue__line"></span>Scroll to enter</p>
+        <h1 class="hero">
+          <span class="eyebrow"><span>Marble Park</span> <i></i> <span>Tile, bath &amp; kitchen showroom in Vapi</span></span>
+          <span class="display">Four thousand ways to finish a <em>room</em>.</span>
+        </h1>
+        <p class="cue"><span class="cue__line"></span>Scroll to walk in</p>
       </section>
 
       <section class="card" data-in="0.114" data-out="0.16">
         <p class="eyebrow">Room one <i></i> The stone gallery</p>
         <h2 class="headline">Stone, stood up<br />to be <em>seen</em>.</h2>
-        <p class="lede">Slabs up to 1200 × 2400 mm from Nexion, Simero and Itaca, shown whole between walls of Hey Concrete Drape.</p>
+        <p class="lede">Slabs up to 1200 × 2400 mm from Nexion, Simero and Itaca, shown whole between walls of Hey Concrete Toran, some arches lit from the foot.</p>
       </section>
 
       <section class="card" data-in="0.353" data-out="0.403">
@@ -115,10 +123,9 @@
       </section>
 
       <section class="card card--finale" data-in="1.2" data-out="3">
-        <p class="eyebrow">The last room is the real one</p>
-        <h2 class="headline">Now come and<br />touch the <em>stone</em>.</h2>
-        <p class="lede">A screen flattens everything. The showroom does not.</p>
-        <a class="pill pill--solid" href="#visit">Plan your visit</a>
+        <h2 class="headline">Now come and touch the <em>stone</em>.</h2>
+        <p class="lede">The wall behind the sign is Hey Concrete Toran 2.0, with brass.</p>
+        <p class="card__actions"><a class="pill pill--solid" href="#enquire">Tell us what you need</a> <a class="pill" href="#visit">Plan your visit</a></p>
       </section>
     </div>
 
@@ -126,6 +133,7 @@
       <p class="caption__count"><span id="caption-index">01</span><i></i><span id="caption-total">14</span></p>
       <p class="caption__title" id="caption-title"></p>
       <p class="caption__meta" id="caption-meta"></p>
+      <a class="caption__ask" href="#enquire" data-ask>Ask about this</a>
     </aside>
 
     <div id="after">
@@ -148,7 +156,7 @@
           <li class="reveal"><b>Dimore</b><span>Surfaces</span></li>
           <li class="reveal"><b>Hey Concrete</b><span>3D wall panels</span></li>
           <li class="reveal"><b>Nirali</b><span>Kitchen sinks</span></li>
-                  </ul>
+        </ul>
       </section>
 
       <section class="block figures" aria-label="The catalogue in numbers">
@@ -157,6 +165,16 @@
         <div class="figure reveal"><b data-count="974">974</b><span>faucets and showers</span></div>
         <div class="figure reveal"><b data-count="332">332</b><span>sanitaryware pieces</span></div>
       </section>
+
+      <section class="block range" id="range" aria-labelledby="range-title">
+        <p class="eyebrow reveal">What we keep</p>
+        <h2 class="headline reveal" id="range-title">Four rooms,<br />one <em>roof</em>.</h2>
+        <ul class="range__list">
+          <!--range-->
+        </ul>
+      </section>
+
+      <!--enquiry-->
 
       <section class="block visit" id="visit" aria-labelledby="visit-title">
         <div class="visit__lead">
@@ -177,7 +195,7 @@
 
       <footer class="foot">
         <span>© 2026 Marble Park</span>
-        <span>Bath · Tile · Surface</span>
+        <!--footlinks-->
         <a href="#top">Back to the entrance ↑</a>
       </footer>
     </div>
