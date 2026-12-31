@@ -28,7 +28,7 @@ body[data-tone='light'] {
 
 *, *::before, *::after { box-sizing: border-box; }
 
-html { -webkit-text-size-adjust: 100%; }
+html { -webkit-text-size-adjust: 100%; overflow-x: clip; }
 html.lenis, html.lenis body { height: auto; }
 .lenis.lenis-smooth { scroll-behavior: auto !important; }
 
@@ -136,8 +136,8 @@ body.is-loading .hud, body.is-loading .rail { opacity: 0; }
 .pill:hover { background: var(--fg); color: var(--ink); border-color: var(--fg); }
 body[data-tone='light'] .pill { background: rgba(255, 252, 247, 0.45); }
 body[data-tone='light'] .pill:hover { color: var(--ivory); }
-.pill--solid { background: var(--oxblood); border-color: var(--oxblood); color: var(--ivory); }
-.pill--solid:hover { background: var(--ivory); border-color: var(--ivory); color: var(--ink); transform: translateY(-1px); }
+body .pill.pill--solid { background: var(--oxblood); border-color: var(--oxblood); color: var(--ivory); }
+body .pill.pill--solid:hover { background: var(--ivory); border-color: var(--ivory); color: var(--ink); transform: translateY(-1px); }
 
 .rail {
   position: fixed; right: var(--gutter); top: 50%; z-index: 8; transform: translateY(-50%);
@@ -192,14 +192,14 @@ body.is-loading .card > * { opacity: 0; transform: translateY(26px); }
 
 /* The building carries the name on its sign, so the opening line sits low, over the road. */
 .card--hero { left: 0; right: 0; bottom: clamp(18px, 2.6vh, 30px); top: auto; width: auto; text-align: center; display: grid; justify-items: center; }
-.card--hero::before { inset: -14% -10% -40%; border-radius: 0; background: linear-gradient(transparent, rgba(8, 8, 10, 0.6) 50%); }
+.card--hero::before { inset: -26% 0 -40%; border-radius: 0; background: linear-gradient(transparent, rgba(8, 8, 10, 0.66) 42%); }
 .hero { margin: 0; font: inherit; display: grid; justify-items: center; }
 .hero .eyebrow { color: rgba(239, 233, 223, 0.86); }
 .display { display: block; font-size: clamp(30px, 4.1vw, 64px); line-height: 1.04; margin: 14px 0 0; color: var(--ivory); text-wrap: balance; text-shadow: 0 2px 40px rgba(0, 0, 0, 0.6); }
 .display em { color: var(--ivory); }
 .card--hero .eyebrow, .cue { text-shadow: 0 1px 14px rgba(0, 0, 0, 0.9); }
-.cue { margin-top: 16px; display: grid; justify-items: center; gap: 10px; font-size: 10px; letter-spacing: 0.34em; text-transform: uppercase; color: rgba(239, 233, 223, 0.7); }
-.cue__line { width: 1px; height: 26px; background: linear-gradient(var(--ivory), transparent); transform-origin: top; animation: cue 2.4s var(--ease) infinite; }
+.cue { margin-top: 10px; display: grid; justify-items: center; gap: 7px; font-size: 10px; letter-spacing: 0.34em; text-transform: uppercase; color: rgba(239, 233, 223, 0.7); }
+.cue__line { width: 1px; height: 18px; background: linear-gradient(var(--ivory), transparent); transform-origin: top; animation: cue 2.4s var(--ease) infinite; }
 @keyframes cue { 0% { transform: scaleY(0); } 55% { transform: scaleY(1); } 100% { transform: scaleY(1); opacity: 0; } }
 
 .card--finale { left: 0; right: 0; width: auto; bottom: clamp(48px, 9vh, 110px); text-align: center; display: grid; justify-items: center; }
@@ -297,7 +297,7 @@ body.is-loading .card > * { opacity: 0; transform: translateY(26px); }
 #enquiry-product[hidden] { display: none; }
 #enquiry-product button { margin-left: auto; font-size: 14px; text-decoration: underline; text-underline-offset: 4px; padding: 6px 0; }
 .enquiry button[type='submit'] { justify-self: start; min-height: 52px; padding: 0 30px; font-size: 14px; letter-spacing: 0.04em; text-transform: none; font-weight: 600; }
-.enquiry button[type='submit']:hover { background: #171412; border-color: #171412; color: #efe9df; }
+body .enquiry button[type='submit']:hover { background: #171412; border-color: #171412; color: #efe9df; }
 .enquiry button[type='submit']:disabled { opacity: 0.6; cursor: progress; }
 .enquiry__small { font-size: 13px; color: var(--fg-soft); margin-top: -8px; }
 .enquiry__trap { position: absolute; left: -9999px; }

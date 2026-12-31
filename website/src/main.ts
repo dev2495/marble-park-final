@@ -190,6 +190,17 @@ async function openShowroom() {
   loaded = 1;
 }
 
+/** Where the visitor is: a point of the walk, or a section below it and how far into that section. */
+const seen: { section: HTMLElement | null; share: number; rail: number } = { section: null, share: 0, rail: 0 };
+const sections = [...document.querySelectorAll<HTMLElement>('#after > *')];
+function look(p: number) {
+  if (window.scrollY <= span()) { seen.section = null; seen.rail = world?.toRail(p) ?? p; return; }
+  const boxes = sections.map((element) => ({ element, box: element.getBoundingClientRect() }));
+  const { element, box } = boxes.findLast(({ box: { top } }) => top <= 1) ?? boxes[0];
+  seen.section = element;
+  seen.share = -box.top / box.height;
+}
+
 let width = window.innerWidth;
 let height = window.innerHeight;
 window.addEventListener('resize', () => {
@@ -198,13 +209,12 @@ window.addEventListener('resize', () => {
   if (!world || (!turned && window.matchMedia('(hover: none)').matches)) return;
   width = window.innerWidth;
   height = window.innerHeight;
-  const inWalk = window.scrollY < span();
-  const rail = world.toRail(progress());
+  // The page has already been laid out anew, so go by where the last frame saw the visitor.
+  const { section, share, rail } = seen;
   world.resize();
   layout();
-  if (!inWalk) return;
   lenis?.resize();
-  const top = world.toScroll(rail) * span();
+  const top = section ? topOf(section) + share * section.offsetHeight : world.toScroll(rail) * span();
   if (lenis) lenis.scrollTo(top, { immediate: true, force: true }); else window.scrollTo(0, top);
   world.setProgress(progress());
   world.snap();
@@ -233,6 +243,7 @@ function frame(now: number) {
   const p = progress();
   if (entered) updateOverlays(p);
   const past = window.scrollY > span() + window.innerHeight * 0.88;
+  look(p);
   if (past !== wasPast) { wasPast = past; document.body.classList.toggle('past-walk', past); }
   // Stop drawing once the closing sections fully cover the stage.
   if (world && window.scrollY < span() + window.innerHeight * 1.1) {
