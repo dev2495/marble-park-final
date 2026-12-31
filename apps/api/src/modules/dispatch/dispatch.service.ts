@@ -1216,15 +1216,15 @@ export class DispatchService {
   private readProof(input: any, pickup: boolean) {
     const proofType = String(input?.proofType || 'signed_challan').trim().toLowerCase();
     if (!['manual', 'otp', 'photo', 'signature', 'signed_challan'].includes(proofType)) throw new BadRequestException('Delivery proof type must be manual, OTP, photo, signature or signed challan');
-    // The dispatch team closes a delivery with the signed challan copies from the party and from the
-    // driver or transporter (client brief, 4 Dec 2026), whatever else is written about it (29 Dec 2026).
+    // One signed copy closes a delivery: the party's, or the driver's or transporter's (Devarsh,
+    // 31 Dec 2026). Which of them came back is kept.
     // A photo of the signed challan is optional.
     const partyChallanSigned = input?.partyChallanSigned === true;
     const driverChallanSigned = !pickup && input?.driverChallanSigned === true;
-    if (!partyChallanSigned || (!pickup && !driverChallanSigned)) {
+    if (!partyChallanSigned && !driverChallanSigned) {
       throw new BadRequestException(pickup
         ? 'Collect the slip signed by the customer before marking it handed over'
-        : 'Collect the signed challan from the party and from the driver or transporter before marking it delivered');
+        : 'Collect the slip signed by the customer, or by the driver or transporter, before marking it delivered');
     }
     const receivedByName = String(input?.receivedByName || '').trim().slice(0, 120) || (pickup ? 'Customer' : 'Party');
     const proofUrl = ownDeliveryPhoto(input?.proofUrl);

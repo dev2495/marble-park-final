@@ -1,3 +1,4 @@
+import { openWorkbook } from '../imports/open-workbook';
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { productWordsWhere } from '../common/product-search';
 import { PrismaService } from '../prisma/prisma.service';
@@ -232,9 +233,8 @@ export class OpeningStockWorkbookService {
       grid = this.parseCsv(content.toString('utf8').replace(/^\uFEFF/, ''));
     } else {
       if (content.subarray(0, 2).toString('ascii') !== 'PK') throw new BadRequestException('The upload is not a valid .xlsx file');
-      const ExcelJS = require('exceljs');
-      const workbook = new ExcelJS.Workbook();
-      try { await workbook.xlsx.load(content); } catch { throw new BadRequestException('The workbook could not be read. Save it again as .xlsx and retry.'); }
+      let workbook: any;
+      try { workbook = await openWorkbook(content); } catch { throw new BadRequestException('The workbook could not be read. Save it again as .xlsx and retry.'); }
       const sheet = workbook.getWorksheet(OPENING_SHEET) || workbook.getWorksheet(COUNT_SHEET) || workbook.worksheets[0];
       if (!sheet) throw new BadRequestException('The workbook has no sheets');
       sheet.eachRow({ includeEmpty: true }, (row: any, rowNumber: number) => {

@@ -46,8 +46,8 @@ describe('dispatch board: arrived goods, one-step slip, signed-challan delivery'
     expect(after.rows[0]).toMatchObject({ challanNumber: challan.challanNumber, status: 'dispatched', vehicleNumber: 'GJ 15 AT 4412' });
     expect(after.rows[0].items[0].quantityText).toMatch(/^4 /);
 
-    // One signed copy is not enough.
-    expect((await confirmRaw(challan.id, { proofType: 'signed_challan', partyChallanSigned: true })).errors?.length).toBeGreaterThan(0);
+    // No signed copy is refused.
+    expect((await confirmRaw(challan.id, { proofType: 'signed_challan', partyChallanSigned: false, driverChallanSigned: false })).errors?.[0]?.message).toMatch(/signed by the customer, or by the driver/);
     const ok = await confirmRaw(challan.id, { proofType: 'signed_challan', partyChallanSigned: true, driverChallanSigned: true });
     expect(ok.errors).toBeUndefined();
 

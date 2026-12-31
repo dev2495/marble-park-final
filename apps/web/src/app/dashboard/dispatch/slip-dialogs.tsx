@@ -72,7 +72,7 @@ const num = (value: unknown) => Number(value || 0);
 const toCollect = (slip: any) => num(slip.collect ?? slip.due);
 
 /**
- * Closes slips once the signed copies are in: one, or several of a vehicle, each with the money the
+ * Closes slips once a signed copy is in: one, or several of a vehicle, each with the money the
  * customer gave. A pickup is handed over, so only the customer signs.
  */
 export function CloseSlipsDialog({ slips, handover, moneyRule, onClose, onDone }: { slips: any[]; handover: boolean; moneyRule: MoneyRule; onClose: () => void; onDone: (message: string) => void }) {
@@ -171,11 +171,11 @@ export function TransportDialog({ trip, seesCost, onClose, onDone }: { trip: any
   );
 }
 
-/** The two signed copies that close a delivery. A pickup has no driver, so only the customer signs. */
+/** Either signed copy closes a delivery. A pickup has no driver, so only the customer signs. */
 function SignedCopies({ value, pickup, onChange }: { value: Signed; pickup?: boolean; onChange: (value: Signed) => void }) {
   return (
     <fieldset className="stack-2">
-      <legend className="mp-field-label">Signed copies</legend>
+      <legend className="mp-field-label">{pickup ? "Signed copy" : "Signed copy (one is enough)"}</legend>
       <CheckRow checked={value.party} onChange={(party) => onChange({ ...value, party })}>{pickup ? "The customer has signed the slip" : "Goods delivered, and the slip signed by the customer is here"}</CheckRow>
       {pickup ? null : <CheckRow checked={value.driver} onChange={(driver) => onChange({ ...value, driver })}>The slip signed by the driver or transporter is here</CheckRow>}
     </fieldset>
@@ -183,7 +183,7 @@ function SignedCopies({ value, pickup, onChange }: { value: Signed; pickup?: boo
 }
 type Signed = { party: boolean; driver: boolean };
 const NOT_SIGNED: Signed = { party: false, driver: false };
-const signedIssue = (value: Signed, pickup = false) => !value.party ? (pickup ? "Tick that the customer signed." : "Tick that the customer's signed copy is here.") : !pickup && !value.driver ? "Tick that the driver's signed copy is here." : "";
+const signedIssue = (value: Signed, pickup = false) => value.party || (!pickup && value.driver) ? "" : pickup ? "Tick that the customer signed." : "Tick the signed copy that is here.";
 
 /** What came back, item by item. The rest of the slip closes as delivered. */
 export function PartDeliveryDialog({ slip, moneyRule, onClose, onDone }: { slip: any; moneyRule: MoneyRule; onClose: () => void; onDone: (message: string) => void }) {

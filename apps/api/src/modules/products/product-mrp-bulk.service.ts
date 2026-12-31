@@ -1,3 +1,4 @@
+import { openWorkbook } from '../imports/open-workbook';
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { createHash, createHmac, timingSafeEqual } from 'crypto';
 import { PrismaService } from '../prisma/prisma.service';
@@ -255,9 +256,8 @@ export class ProductMrpBulkService {
 
   private async parse(filename: string, contentBase64: string) {
     const content = this.decode(filename, contentBase64);
-    const ExcelJS = require('exceljs');
-    const workbook = new ExcelJS.Workbook();
-    try { await workbook.xlsx.load(content); } catch { throw new BadRequestException('The MRP workbook could not be read. Download a fresh copy and retry.'); }
+    let workbook: any;
+    try { workbook = await openWorkbook(content); } catch { throw new BadRequestException('The MRP workbook could not be read. Download a fresh copy and retry.'); }
     const metadata = workbook.getWorksheet('_Marble Park');
     if (this.text(metadata?.getCell('B1'), 'Workbook type') !== 'MARBLE_PARK_MRP_UPDATE_V1') {
       throw new BadRequestException('This is not an MRP update workbook. Download it from MRP Readiness.');

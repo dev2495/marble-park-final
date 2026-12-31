@@ -77,10 +77,11 @@ describe('dispatch desk', () => {
     expect((await h.prisma.dispatchLoad.findUnique({ where: { id: made.id } }))!.leftAt).toBeTruthy();
     expect((await line(one.id)).dispatchedQuantity).toBe(4);
 
-    // Both signatures are needed, and one refusal delivers none.
-    expect((await deliver(ids, { proofType: 'signed_challan', partyChallanSigned: true })).errors?.length).toBe(1);
+    // With no signed copy nothing is delivered. The driver's copy alone is enough.
+    expect((await deliver(ids, { proofType: 'signed_challan', partyChallanSigned: false, driverChallanSigned: false })).errors?.length).toBe(1);
     expect((await h.prisma.dispatchChallan.findMany({ where: { id: { in: ids } } })).every((s) => s.status === 'dispatched')).toBe(true);
-    expect((await deliver(ids)).errors).toBeUndefined();
+    expect((await deliver(ids, { proofType: 'signed_challan', driverChallanSigned: true })).errors).toBeUndefined();
+    expect(((await h.prisma.dispatchChallan.findUnique({ where: { id: ids[0] } }))!.proof as any)).toMatchObject({ partyChallanSigned: false, driverChallanSigned: true });
     expect((await line(two.id)).deliveredQuantity).toBe(5);
     expect((await b.order(two.id))!.status).toBe('delivered');
     expect((await a.order(one.id))!.status).toBe('open');

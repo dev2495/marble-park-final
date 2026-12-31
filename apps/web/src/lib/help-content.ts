@@ -989,7 +989,7 @@ export const HELP_TOPICS: HelpTopic[] = [
       'Change vehicle: under Loading, press Change vehicle. It changes every slip of that load. Print the slips again. After the vehicle has left, it is fixed.',
       'Cancel slip: under Loading, press Cancel slip and pick why. The goods stay held for the order and show under Ready to send.',
       'Not all delivered: under On the road, enter for each item how many came back good and how many broken, and pick why.',
-      'Tick that both signed copies are here, the customer’s and the driver’s, and press Save what came back. Good pieces go back into stock, held for the same order. Broken ones are set aside. The order still owes the customer the rest.',
+      'Tick the signed copy that is here, the customer’s or the driver’s, and press Save what came back. Good pieces go back into stock, held for the same order. Broken ones are set aside. The order still owes the customer the rest.',
       'Delivery failed: use this when nothing was delivered. The slip stays under On the road. Press Send again when it goes out, or Goods are back once they are in the godown.',
       'Goods are back puts everything into stock again, held for the same order, and cancels the slip.',
       'When the last item of an order is delivered, the order closes. What the customer still has to pay does not change.',
@@ -1432,7 +1432,7 @@ export const HELP_TOPICS: HelpTopic[] = [
       'Driver phone, LR number, e-way bill number and a note are behind “Add phone, LR, e-way bill or note”.',
       'Press the button at the bottom, for example “Make 2 slips and print”. Leave “The vehicle leaves now” ticked, or untick it to keep the slips under Loading.',
       'Loading and On the road group the slips by vehicle. Tick several to print them, mark them left, or mark them delivered together.',
-      'Mark delivered needs two ticks: the copy signed by the customer, and the copy signed by the driver or transporter. Who closed it and when is kept. A photo is optional. For a pickup, press Handed over; only the customer signs.',
+      'Mark delivered needs one signed copy: the customer’s, or the driver’s or transporter’s. Tick both if both are here. Who closed it and when is kept. A photo is optional. For a pickup, press Handed over; only the customer signs.',
       'Use the search and filters for salesperson, area, goods, godown, days waiting, money due and complete orders. On a phone they are behind Filter. Download list saves what you see.',
       'Waiting for goods shows what is ordered but not here yet, and what is happening about it.',
       'What you tick is saved on this device until the slips are made. If you leave, open Dispatch again and press Carry on with it. The goods are checked again first.',
@@ -1610,8 +1610,9 @@ export const HELP_TOPICS: HelpTopic[] = [
 /** What changed, newest first. `topic` is the written topic with the steps. */
 export const CHANGES: Array<{ date: string; text: string; items: Array<{ text: string; topic?: string }> }> = [
   {
-    date: '31 December 2026', text: 'Website enquiries come straight into the ERP.',
+    date: '31 December 2026', text: 'One signed copy closes a delivery, and website enquiries come straight into the ERP.',
     items: [
+      { text: 'Mark delivered needs one signed copy, the customer’s or the driver’s. It no longer needs both.', topic: 'dispatch-return' },
       { text: 'People who leave their number on marblepark.in show in Website leads, with what they need. Call, WhatsApp or make a lead in one press.', topic: 'website-leads' },
     ],
   },

@@ -1,3 +1,4 @@
+import { openWorkbook } from './open-workbook';
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { createHmac } from 'crypto';
 import { ulid } from 'ulid';
@@ -140,9 +141,8 @@ export class TileDesignImportService {
   }
 
   private async plan(content: Buffer) {
-    const ExcelJS = require('exceljs');
-    const workbook = new ExcelJS.Workbook();
-    await workbook.xlsx.load(content);
+    let workbook: any;
+    try { workbook = await openWorkbook(content); } catch { throw new BadRequestException('The workbook could not be read. Open it in Excel, save it again as .xlsx and retry.'); }
     const sheet = workbook.getWorksheet('Tile Designs');
     if (!sheet) throw new BadRequestException('Workbook must contain a Tile Designs sheet. Download a fresh template.');
     const headers = new Map<string, number>();
