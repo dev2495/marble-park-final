@@ -5,7 +5,10 @@
   "type": "module",
   "description": "Marble Park public website: a scroll-driven walk through the showroom.",
   "scripts": {
+    "pages": "node site/pages.mjs",
+    "predev": "npm run pages",
     "dev": "vite",
+    "prebuild": "npm run pages",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "sync:media": "node scripts/sync-media.mjs"

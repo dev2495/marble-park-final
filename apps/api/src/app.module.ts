@@ -38,6 +38,7 @@ import { BillingPartiesModule } from './modules/billing-parties/billing-parties.
 import { SupplierReturnsModule } from './modules/supplier-returns/supplier-returns.module';
 import { ReasonsModule } from './modules/reasons/reasons.module';
 import { CounterSaleModule } from './modules/counter-sale/counter-sale.module';
+import { WebsiteModule } from './modules/website/website.module';
 import { WarehouseModule } from './modules/warehouse/warehouse.module';
 import { AccountsModule } from './modules/accounts/accounts.module';
 import { databaseErrorReply } from './modules/common/database-error';
@@ -143,6 +144,7 @@ export function isDatabaseError(error: any) {
     OwnerReportsModule,
     CustomersModule,
     LeadsModule,
+    WebsiteModule,
     QuotesModule,
     InventoryModule,
     DispatchModule,

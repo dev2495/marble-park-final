@@ -22,8 +22,27 @@ npm run build        # static site in dist/
   of `src/world.ts`. Placement is in `buildRainBay`, `buildVanityBay` and
   `buildFormBay`.
 
-In development, `?p=0.42` freezes the walk at that point of the scroll, which
+- **The building front:** `src/facade.ts`. The stone panels, light strips and
+  sign are tables of measurements at the top, taken off the elevation.
+- **The arched wall:** the `arch` relief in `src/lit.ts`.
+- **Where the camera goes:** `src/walk.ts`. Keyframes are written by hand; the
+  scrolling each piece gets is worked out from how fast the picture moves.
+- **Category pages, enquiry form, search data:** `site/`. The four pages and
+  the sitemap are written by `site/pages.mjs` before every dev run and build.
+
+In development, `?p=0.42` freezes the walk at that point of the rail, which
 is handy for checking one room.
+
+## Enquiries
+
+The form posts to `/api/website/enquiry` on the site's own address. Caddy passes
+that one path to the ERP's API, which keeps it as a website lead (ERP: Website
+leads). In development the same path goes to `MP_API`, by default
+`http://localhost:4170`. If sending fails the visitor can send the same words by
+WhatsApp.
+
+Release order: the ERP first (it adds the table, the address and the Caddy
+rule), then the website.
 
 ## Going live at www.marblepark.in
 
@@ -46,4 +65,4 @@ website/scripts/deploy.sh
 
 It builds, uploads, swaps the new build in, and keeps the previous one at
 `/srv/marble-park/website.previous` for rollback. `marblepark.in` redirects to
-`www.marblepark.in`; unknown paths redirect to the home page.
+`www.marblepark.in`; unknown paths get a "not found" page with the way in.

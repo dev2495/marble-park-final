@@ -1,11 +1,14 @@
 import '@fontsource-variable/fraunces/opsz.css';
 import '@fontsource-variable/fraunces/opsz-italic.css';
 import '@fontsource-variable/manrope';
+import './style.css';
 import Lenis from 'lenis';
-import { STOPS, TIMELINE, World, type Exhibit } from './world';
+import { startEnquiry, askAbout } from './enquiry';
+import { STOPS, TIMELINE } from './walk';
+import type { Exhibit, World } from './world';
 
 const $ = <T extends HTMLElement>(selector: string) => document.querySelector(selector) as T;
-// Dev only: ?p=0.42 freezes the walk at that point, for checking a single frame.
+// Dev only: ?p=0.42 freezes the walk at that point of the rail, for checking a single frame.
 const frozen = import.meta.env.DEV ? new URLSearchParams(location.search).get('p') : null;
 const reducedMotion = frozen !== null || window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
@@ -14,26 +17,56 @@ history.scrollRestoration = 'manual';
 window.scrollTo(0, 0);
 
 const journey = $('#journey');
-const cards = [...document.querySelectorAll<HTMLElement>('.card')].map((element) => ({
-  // Card timings are written on the walk's own scale (see TIMELINE in world.ts).
-  element, from: Number(element.dataset.in) / TIMELINE, to: Number(element.dataset.out) / TIMELINE,
-}));
+const curtain = $('#curtain');
+let world: World | null = null;
+
+// Card timings and room stops are written on the rail's own scale; the walk says
+// where on the page each of them falls, which depends on the shape of the screen.
+const toScroll = (rail: number) => (world ? world.toScroll(rail) : Math.min(1, Math.max(0, rail)));
+const cards = [...document.querySelectorAll<HTMLElement>('.card')].map((element) => ({ element, from: 0, to: 0 }));
 const railButtons = [...document.querySelectorAll<HTMLButtonElement>('.rail button')];
-const stops = Object.entries(STOPS) as Array<[keyof typeof STOPS, number]>;
+const stops = (Object.entries(STOPS) as Array<[keyof typeof STOPS, number]>).map(([name, rail]) => ({ name, rail, at: rail }));
+
+function layout() {
+  if (world) journey.style.height = `${Math.round((world.screens + 1) * 100)}vh`;
+  for (const card of cards) {
+    const from = Number(card.element.dataset.in) / TIMELINE;
+    const to = Number(card.element.dataset.out) / TIMELINE;
+    card.from = from < 0 ? -1 : toScroll(from);
+    card.to = to > 1 ? 3 : toScroll(to);
+  }
+  for (const stop of stops) stop.at = toScroll(stop.rail);
+}
+layout();
 
 const span = () => journey.offsetHeight - window.innerHeight;
-const progress = () => (frozen !== null ? Number(frozen) : Math.min(1, Math.max(0, window.scrollY / span())));
+const progress = () => (frozen !== null ? toScroll(Number(frozen)) : Math.min(1, Math.max(0, window.scrollY / span())));
 
 // ------------------------------------------------------------- scrolling
 
-const lenis = reducedMotion ? null : new Lenis({ lerp: 0.085, wheelMultiplier: 0.9 });
+const lenis = reducedMotion ? null : new Lenis({ lerp: 0.12, wheelMultiplier: 1 });
 lenis?.stop();
 if (import.meta.env.DEV) Object.assign(window, { __lenis: lenis });
 
-function scrollTo(target: number | HTMLElement) {
-  if (lenis) lenis.scrollTo(target, { duration: 2.4, easing: (t) => 1 - Math.pow(1 - t, 4) });
-  else if (typeof target === 'number') window.scrollTo({ top: target });
-  else target.scrollIntoView();
+const topOf = (target: number | HTMLElement) => (typeof target === 'number' ? target : target.getBoundingClientRect().top + window.scrollY);
+let jumping = false;
+
+/** Close by, glide there. Further off, dim the lights and be there: nobody wants to be flown through five rooms. */
+function goTo(target: number | HTMLElement) {
+  const top = topOf(target);
+  const far = Math.abs(top - window.scrollY) > window.innerHeight * 1.6;
+  const alongWalk = Math.min(top, window.scrollY) < span();
+  if (!lenis) { window.scrollTo({ top }); return; }
+  if (!far || !alongWalk) { lenis.scrollTo(top, { duration: 1.3, easing: (t) => 1 - Math.pow(1 - t, 4) }); return; }
+  if (jumping) return;
+  jumping = true;
+  curtain.classList.add('is-on');
+  window.setTimeout(() => {
+    lenis.scrollTo(topOf(target), { immediate: true, force: true });
+    world?.setProgress(progress());
+    world?.snap();
+    window.setTimeout(() => { curtain.classList.remove('is-on'); jumping = false; }, 90);
+  }, 420);
 }
 
 document.addEventListener('click', (event) => {
@@ -42,14 +75,19 @@ document.addEventListener('click', (event) => {
   const target = document.querySelector<HTMLElement>(link.getAttribute('href')!);
   if (!target) return;
   event.preventDefault();
-  scrollTo(target.id === 'top' ? 0 : target);
+  if (link.dataset.ask !== undefined) askAbout(captionTitle.textContent || '');
+  goTo(target.id === 'top' ? 0 : target);
+  if (target.id !== 'top') {
+    target.setAttribute('tabindex', '-1');
+    target.focus({ preventScroll: true });
+  }
 });
 
 for (const button of railButtons) {
   button.addEventListener('click', () => {
-    const stop = button.dataset.stop as keyof typeof STOPS;
-    if (stop === 'visit') scrollTo($('#visit'));
-    else scrollTo(Math.ceil((STOPS[stop] + (stop === 'arrival' ? 0 : 0.035)) * span()));
+    const name = button.dataset.stop as keyof typeof STOPS;
+    if (name === 'visit') goTo($('#visit'));
+    else goTo(name === 'arrival' ? 0 : Math.ceil(toScroll(STOPS[name] + 0.035) * span()));
   });
 }
 
@@ -75,17 +113,22 @@ function showExhibit(exhibit: Exhibit | null) {
   }, 260);
 }
 
+let shownStop = '';
+let hadCard: boolean | null = null;
 function updateOverlays(p: number) {
   let anyCard = false;
   for (const card of cards) {
     const on = p >= card.from && p < card.to;
-    card.element.classList.toggle('is-on', on);
+    if (on !== card.element.classList.contains('is-on')) card.element.classList.toggle('is-on', on);
     anyCard ||= on;
   }
-  document.body.classList.toggle('has-card', anyCard);
-  let current = stops[0][0];
-  for (const [name, at] of stops) if (p >= at - 0.012) current = name;
-  for (const button of railButtons) button.classList.toggle('is-active', button.dataset.stop === current);
+  if (anyCard !== hadCard) { hadCard = anyCard; document.body.classList.toggle('has-card', anyCard); }
+  let current: string = stops[0].name;
+  for (const stop of stops) if (p >= stop.at - 0.01) current = stop.name;
+  if (current !== shownStop) {
+    shownStop = current;
+    for (const button of railButtons) button.classList.toggle('is-active', button.dataset.stop === current);
+  }
 }
 
 // Sections after the walk fade up as they arrive; figures count up once.
@@ -98,7 +141,7 @@ const observer = new IntersectionObserver((entries) => {
     const figure = element.querySelector<HTMLElement>('[data-count]');
     if (figure && !reducedMotion) countUp(figure);
   }
-}, { rootMargin: '0px 0px -12% 0px' });
+}, { rootMargin: '0px 0px -8% 0px' });
 
 document.querySelectorAll<HTMLElement>('.reveal').forEach((element) => {
   const siblings = [...element.parentElement!.children].filter((child) => child.classList.contains('reveal'));
@@ -117,37 +160,63 @@ function countUp(element: HTMLElement) {
   requestAnimationFrame(tick);
 }
 
+startEnquiry($<HTMLFormElement>('#enquiry-form') as HTMLFormElement);
+
 // --------------------------------------------------------------- world
 
 const loaderPct = $('#loader-pct');
-let world: World | null = null;
-try {
-  world = new World($<HTMLCanvasElement>('#stage') as HTMLCanvasElement, reducedMotion);
-} catch {
-  // No WebGL: the story still reads as text over the dark page.
-  document.body.classList.add('no-webgl');
-}
-
-if (world) {
-  if (import.meta.env.DEV) Object.assign(window, { __world: world });
-  world.onExhibit = showExhibit;
-  world.onTone = (light) => { document.body.dataset.tone = light ? 'light' : 'dark'; };
-  window.addEventListener('resize', () => world!.resize());
-  window.addEventListener('pointermove', (event) => {
-    if (event.pointerType !== 'mouse') return;
-    world!.setPointer((event.clientX / window.innerWidth) * 2 - 1, -((event.clientY / window.innerHeight) * 2 - 1));
-  });
-}
-
 let loaded = 0;
 let shown = 0;
 const opened = performance.now();
-const ready = world
-  ? world.load((ratio) => { loaded = ratio; }).catch(() => { world = null; loaded = 1; })
-  : Promise.resolve().then(() => { loaded = 1; });
+
+async function openShowroom() {
+  try {
+    // The 3D code arrives on its own, so the page itself is readable without waiting for it.
+    const { World: Showroom } = await import('./world');
+    const made = new Showroom($<HTMLCanvasElement>('#stage') as HTMLCanvasElement, reducedMotion);
+    await made.load((ratio) => { loaded = ratio; });
+    made.onExhibit = showExhibit;
+    made.onTone = (light) => { document.body.dataset.tone = light ? 'light' : 'dark'; };
+    world = made;
+    if (import.meta.env.DEV) Object.assign(window, { __world: made });
+    layout();
+  } catch (problem) {
+    // No WebGL, or the pictures did not arrive: the story still reads as text over the dark page.
+    if (import.meta.env.DEV) console.error(problem);
+    document.body.classList.add('no-webgl');
+    journey.style.height = '';
+    layout();
+  }
+  loaded = 1;
+}
+
+let width = window.innerWidth;
+let height = window.innerHeight;
+window.addEventListener('resize', () => {
+  // A phone's address bar sliding away changes the height a little; that is not a new screen.
+  const turned = window.innerWidth !== width || Math.abs(window.innerHeight - height) > height * 0.25;
+  if (!world || (!turned && window.matchMedia('(hover: none)').matches)) return;
+  width = window.innerWidth;
+  height = window.innerHeight;
+  const inWalk = window.scrollY < span();
+  const rail = world.toRail(progress());
+  world.resize();
+  layout();
+  if (!inWalk) return;
+  lenis?.resize();
+  const top = world.toScroll(rail) * span();
+  if (lenis) lenis.scrollTo(top, { immediate: true, force: true }); else window.scrollTo(0, top);
+  world.setProgress(progress());
+  world.snap();
+});
+window.addEventListener('pointermove', (event) => {
+  if (event.pointerType !== 'mouse') return;
+  world?.setPointer((event.clientX / window.innerWidth) * 2 - 1, -((event.clientY / window.innerHeight) * 2 - 1));
+}, { passive: true });
 
 let last = performance.now();
 let entered = false;
+let wasPast = false;
 
 function frame(now: number) {
   const delta = Math.min(0.1, (now - last) / 1000);
@@ -156,13 +225,15 @@ function frame(now: number) {
 
   if (!entered) {
     // The count follows real loading but never outruns the logo drawing itself.
-    const ceiling = Math.min(1, (now - opened) / 2400);
+    const ceiling = Math.min(1, (now - opened) / 1900);
     shown += (Math.min(loaded, ceiling) - shown) * 0.12;
     loaderPct.textContent = String(Math.round(shown * 100));
   }
 
   const p = progress();
   if (entered) updateOverlays(p);
+  const past = window.scrollY > span() + window.innerHeight * 0.88;
+  if (past !== wasPast) { wasPast = past; document.body.classList.toggle('past-walk', past); }
   // Stop drawing once the closing sections fully cover the stage.
   if (world && window.scrollY < span() + window.innerHeight * 1.1) {
     world.setProgress(p);
@@ -172,12 +243,15 @@ function frame(now: number) {
 }
 requestAnimationFrame(frame);
 
-ready.then(() => {
-  const wait = Math.max(0, 2600 - (performance.now() - opened));
+openShowroom().then(() => {
+  const wait = Math.max(0, 2100 - (performance.now() - opened));
   window.setTimeout(() => {
     entered = true;
     loaderPct.textContent = '100';
     document.body.classList.remove('is-loading');
     lenis?.start();
+    // A link straight to a section (from another page, say) goes there once the doors are open.
+    const target = location.hash.length > 1 ? document.getElementById(location.hash.slice(1)) : null;
+    if (target && target.id !== 'top') goTo(target);
   }, reducedMotion ? 0 : wait);
 });

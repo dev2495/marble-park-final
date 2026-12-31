@@ -51,8 +51,9 @@ export type LitOptions = {
   relief?: { kind: ReliefKind; size: [number, number]; depth: number };
 };
 
-export type ReliefKind = 'drape' | 'ridge' | 'prism' | 'billow' | 'ivy';
-const RELIEF: Record<ReliefKind, number> = { drape: 1, ridge: 2, prism: 3, billow: 4, ivy: 5 };
+/** `arch` is the showroom's own wall: tall panels, some with a raised arch, a few of those lit from their foot. */
+export type ReliefKind = 'drape' | 'ridge' | 'prism' | 'billow' | 'ivy' | 'arch';
+const RELIEF: Record<ReliefKind, number> = { drape: 1, ridge: 2, prism: 3, billow: 4, ivy: 5, arch: 6 };
 
 const MAX_LAMPS = 4;
 const FALLOFF = 0.18;
@@ -117,8 +118,18 @@ const fragmentShader = /* glsl */ `
     return smoothstep(0.0, 0.12, c) * (1.0 - c);
   }
 
+  // Signed distance (metres) to the raised arch in a panel: a round top on a straight, flat-footed shaft.
+  float archEdge(vec2 q) {
+    vec2 p = (fract(q) - 0.5) * uReliefSize;
+    float halfWidth = uReliefSize.x * 0.34;
+    float shoulder = uReliefSize.y * 0.43 - halfWidth;
+    float foot = -uReliefSize.y * 0.44;
+    return p.y > shoulder ? length(vec2(p.x, p.y - shoulder)) - halfWidth : max(abs(p.x) - halfWidth, foot - p.y);
+  }
+
   void main() {
     vec3 albedo = uColour;
+    vec3 ember = vec3(0.0);
     if (uUseMap > 0.5) {
       vec2 uv = vUv * uRepeat;
       vec2 f = fract(uv);
@@ -146,7 +157,50 @@ const fragmentShader = /* glsl */ `
     // Geometry below the floor is a mirror image, so it is lit as the thing it reflects.
     vec3 P = vec3(vWorld.x, abs(vWorld.y), vWorld.z);
     vec3 N = normalize(vNormal);
-    if (uRelief > 0.5) {
+    if (uRelief > 5.5) {
+      vec2 q = vec2(abs(N.x) > abs(N.z) ? vWorld.z * sign(N.x) : -vWorld.x * sign(N.z), P.y) / uReliefSize;
+      vec2 cell = floor(q);
+      vec2 f = fract(q);
+      vec2 pixel = fwidth(vec2(abs(N.x) > abs(N.z) ? vWorld.z : vWorld.x, P.y));
+      float fine = max(pixel.x, pixel.y);
+      float pick = hash(cell + 3.7);
+      float raised = step(pick, 0.6);
+      float burning = step(pick, 0.2);
+      // Every panel is its own casting: a shade lighter or darker than its neighbours.
+      albedo *= 0.965 + 0.07 * hash(cell + 41.0);
+      // Hairline joints between panels.
+      vec2 toJoint = min(f, 1.0 - f) * uReliefSize;
+      vec2 line = 1.0 - smoothstep(vec2(0.0018), vec2(0.0018) + pixel + 0.001, toJoint);
+      albedo *= 1.0 - 0.45 * max(line.x, line.y) * clamp(0.0035 / fine, 0.1, 1.0);
+      if (raised > 0.5) {
+        float d = archEdge(q);
+        // The rounded edge of the raised arch: lean the surface outward across the bevel.
+        float bevel = 0.022 + fine;
+        float e = 0.002;
+        vec2 step2 = e / uReliefSize;
+        vec2 away = vec2(archEdge(q + vec2(step2.x, 0.0)) - archEdge(q - vec2(step2.x, 0.0)), archEdge(q + vec2(0.0, step2.y)) - archEdge(q - vec2(0.0, step2.y))) / (2.0 * e);
+        away /= max(1.0, length(away)); // the sample can straddle a joint
+        float rim = smoothstep(-bevel, -bevel * 0.35, d) * (1.0 - smoothstep(-0.002, fine, d));
+        vec3 along = abs(N.x) > abs(N.z) ? vec3(0.0, 0.0, sign(N.x)) : vec3(-sign(N.z), 0.0, 0.0);
+        vec3 out3 = along * away.x + vec3(0.0, away.y, 0.0);
+        // One side of the arch catches the light and the other falls away from it, as a cast edge does.
+        float facing = dot(away, normalize(vec2(0.75, 0.66)));
+        albedo *= 1.0 + rim * (facing > 0.0 ? 0.24 : 0.36) * facing;
+        N = normalize(N + out3 * rim * 0.55 * clamp(0.02 / fine, 0.0, 1.0));
+        // Its soft shadow on the panel, falling to the right and below.
+        float shadow = exp(-max(d, 0.0) / 0.018) * smoothstep(-fine, fine, d) * clamp(0.5 - 0.75 * facing, 0.12, 1.0);
+        albedo *= 1.0 - 0.5 * shadow * clamp(0.03 / fine, 0.3, 1.0);
+        if (burning > 0.5) {
+          // An amber lamp hidden in the foot of the arch, grazing up its face.
+          float up = (f.y - 0.06) * uReliefSize.y;
+          float inside = 1.0 - smoothstep(-0.002, 0.004 + fine, d);
+          float across = 1.0 - 0.35 * smoothstep(0.0, 0.34, abs(f.x - 0.5));
+          ember += inside * across * (vec3(1.0, 0.45, 0.13) * 0.95 * exp(-max(up, 0.0) / 0.075) + vec3(1.0, 0.55, 0.24) * 0.24 * exp(-max(up, 0.0) / 0.3));
+          ember += inside * vec3(1.0, 0.72, 0.3) * 1.3 * (1.0 - smoothstep(0.006, 0.014 + fine, up));
+          ember += (1.0 - inside) * vec3(1.0, 0.45, 0.12) * 0.3 * exp(-length(vec2(max(abs(f.x - 0.5) - 0.34, 0.0) * uReliefSize.x, up)) / 0.03);
+        }
+      }
+    } else if (uRelief > 0.5) {
       // Pattern coordinates run along the wall (whichever way it faces) and up it.
       vec2 q = vec2(abs(N.x) > abs(N.z) ? vWorld.z * sign(N.x) : -vWorld.x * sign(N.z), P.y) / uReliefSize;
       vec2 width = fwidth(q);
@@ -198,7 +252,7 @@ const fragmentShader = /* glsl */ `
       }
     }
 
-    gl_FragColor = vec4((albedo * light + shine) * uLevel, uOpacity);
+    gl_FragColor = vec4((albedo * light + shine + ember) * uLevel, uOpacity);
     #include <colorspace_fragment>
     #include <fog_fragment>
   }

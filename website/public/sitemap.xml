@@ -1,4 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
-  <url><loc>https://www.marblepark.in/</loc><changefreq>monthly</changefreq></url>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">
+  <url><loc>https://www.marblepark.in/</loc><lastmod>2026-12-31</lastmod><image:image><image:loc>https://www.marblepark.in/media/room-stone.webp</image:loc></image:image></url>
+  <url><loc>https://www.marblepark.in/tiles-and-slabs/</loc><lastmod>2026-12-31</lastmod><image:image><image:loc>https://www.marblepark.in/media/room-stone.webp</image:loc></image:image></url>
+  <url><loc>https://www.marblepark.in/faucets-and-showers/</loc><lastmod>2026-12-31</lastmod><image:image><image:loc>https://www.marblepark.in/media/room-rain.webp</image:loc></image:image></url>
+  <url><loc>https://www.marblepark.in/sanitaryware/</loc><lastmod>2026-12-31</lastmod><image:image><image:loc>https://www.marblepark.in/media/room-basin.webp</image:loc></image:image></url>
+  <url><loc>https://www.marblepark.in/kitchen-sinks-and-appliances/</loc><lastmod>2026-12-31</lastmod><image:image><image:loc>https://www.marblepark.in/media/room-kitchen.webp</image:loc></image:image></url>
 </urlset>

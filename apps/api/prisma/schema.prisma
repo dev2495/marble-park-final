@@ -177,6 +177,35 @@ model ShowroomVisit {
   @@index([quoteId])
 }
 
+/// An enquiry left on www.marblepark.in. Staff see it in Website leads and call or
+/// message the person; it becomes a customer and a lead only when they press Make lead.
+model WebsiteEnquiry {
+  id          String    @id
+  name        String
+  mobile      String
+  city        String    @default("")
+  needs       Json      @default("[]")
+  note        String    @default("")
+  /// The product they were looking at on the site, if they asked about one.
+  product     String    @default("")
+  /// How they asked to be reached: call or whatsapp.
+  prefer      String    @default("call")
+  page        String    @default("")
+  campaign    String    @default("")
+  /// new, contacted, converted or closed
+  status      String    @default("new")
+  handledBy   String?
+  contactedAt DateTime?
+  customerId  String?
+  leadId      String?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime
+
+  @@index([status, createdAt(sort: Desc)])
+  @@index([createdAt(sort: Desc)])
+  @@index([mobile])
+}
+
 /// One product a walk-in scanned during their visit.
 model ShowroomVisitScan {
   id        String        @id
