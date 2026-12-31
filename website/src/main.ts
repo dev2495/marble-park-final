@@ -169,6 +169,9 @@ let loaded = 0;
 let shown = 0;
 const opened = performance.now();
 
+let width = window.innerWidth;
+let height = window.innerHeight;
+
 async function openShowroom() {
   try {
     // The 3D code arrives on its own, so the page itself is readable without waiting for it.
@@ -179,6 +182,10 @@ async function openShowroom() {
     made.onTone = (light) => { document.body.dataset.tone = light ? 'light' : 'dark'; };
     world = made;
     if (import.meta.env.DEV) Object.assign(window, { __world: made });
+    // The window may have been turned or resized while the pictures were on their way.
+    if (window.innerWidth !== width || window.innerHeight !== height) made.resize();
+    width = window.innerWidth;
+    height = window.innerHeight;
     layout();
   } catch (problem) {
     // No WebGL, or the pictures did not arrive: the story still reads as text over the dark page.
@@ -196,13 +203,11 @@ const sections = [...document.querySelectorAll<HTMLElement>('#after > *')];
 function look(p: number) {
   if (window.scrollY <= span()) { seen.section = null; seen.rail = world?.toRail(p) ?? p; return; }
   const boxes = sections.map((element) => ({ element, box: element.getBoundingClientRect() }));
-  const { element, box } = boxes.findLast(({ box: { top } }) => top <= 1) ?? boxes[0];
+  const { element, box } = boxes.filter(({ box: { top } }) => top <= 1).pop() ?? boxes[0];
   seen.section = element;
   seen.share = -box.top / box.height;
 }
 
-let width = window.innerWidth;
-let height = window.innerHeight;
 window.addEventListener('resize', () => {
   // A phone's address bar sliding away changes the height a little; that is not a new screen.
   const turned = window.innerWidth !== width || Math.abs(window.innerHeight - height) > height * 0.25;

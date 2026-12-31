@@ -34,6 +34,19 @@
 	redir https://{$APP_HOST}{uri} permanent
 }
 
+# The website's security headers, for its pages and its error page.
+(website_headers) {
+	header {
+		Content-Security-Policy "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; worker-src 'self' blob:; upgrade-insecure-requests"
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		Permissions-Policy "camera=(), microphone=(), geolocation=()"
+		-Server
+	}
+}
+
 # Public website (static build of website/, synced to ${DATA_ROOT}/website).
 # Takes effect once marblepark.in and www.marblepark.in point at this server.
 marblepark.in {
@@ -79,17 +92,13 @@ www.marblepark.in {
 		file_server {
 			status 404
 		}
+		# Said again: headers of the site itself are not applied to error pages. Never cached, so a
+		# file asked for in the middle of a release is not remembered as missing.
+		import website_headers
+		header Cache-Control "no-store"
 	}
 
-	header {
-		Content-Security-Policy "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; worker-src 'self' blob:; upgrade-insecure-requests"
-		Strict-Transport-Security "max-age=31536000; includeSubDomains"
-		X-Content-Type-Options "nosniff"
-		X-Frame-Options "DENY"
-		Referrer-Policy "strict-origin-when-cross-origin"
-		Permissions-Policy "camera=(), microphone=(), geolocation=()"
-		-Server
-	}
+	import website_headers
 
 	log {
 		output stdout

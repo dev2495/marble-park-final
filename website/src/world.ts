@@ -1388,7 +1388,7 @@ export class World {
   /** Draw only the part of the building that can be seen from here; the rest costs nothing. */
   private cull(z: number, sideways: boolean) {
     // Past the end of the haze nothing shows, and from inside a bay there is only the bay and what it faces.
-    const ahead = z > 2 ? Math.max(52, z + 45) : sideways ? 17 : Math.min(62, this.fog.far + 4);
+    const ahead = z > 2 ? Math.max(52, z + 45) : sideways && this.camera.aspect < 2 ? 17 : Math.min(62, this.fog.far + 4);
     const behind = z > 2 ? 60 : 17;
     for (const room of this.rooms) {
       const gap = Math.max(z - room.to, 0); // how far ahead it begins

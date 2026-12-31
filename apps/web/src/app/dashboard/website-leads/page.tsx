@@ -38,7 +38,7 @@ function since(value: string) {
 }
 
 function greeting(row: any) {
-  const about = row.product || (row.needs || []).join(', ').toLowerCase();
+  const about = row.product || (row.needs || []).join(', ');
   return `https://wa.me/91${row.mobile}?text=${encodeURIComponent(`Hello ${row.name}, this is Marble Park, Vapi. Thank you for your enquiry on our website${about ? ` about ${about}` : ''}. How can we help you?`)}`;
 }
 
@@ -61,6 +61,9 @@ export default function WebsiteLeadsPage() {
   const result = data?.websiteEnquiries;
   const rows: any[] = result?.rows || [];
   const counts: Record<string, number> = result?.counts || {};
+  // The last row of the last page moved on: step back to the page that still has people on it.
+  const lastPage = Math.max(1, Math.ceil((result?.total || 0) / PAGE_SIZE));
+  useEffect(() => { if (result && page > lastPage) setPage(lastPage); }, [result, page, lastPage]);
 
   async function run(row: any, work: () => Promise<unknown>, done?: string) {
     setProblem('');
@@ -158,7 +161,7 @@ export default function WebsiteLeadsPage() {
                 <div className="flex flex-wrap gap-2 lg:justify-end">
                   {wantsWhatsApp ? [whatsapp, call] : [call, whatsapp]}
                   {row.status === 'converted'
-                    ? row.leadId ? <Button asChild variant="outline"><Link href={`/dashboard/leads/${row.leadId}`}>Open lead<ArrowRight className="ml-2 h-4 w-4" /></Link></Button> : null
+                    ? row.canOpenLead ? <Button asChild variant="outline"><Link href={`/dashboard/leads/${row.leadId}`}>Open lead<ArrowRight className="ml-2 h-4 w-4" /></Link></Button> : row.leadOwner ? <span className="self-center text-sm text-[var(--ink-3)]">Lead with {row.leadOwner}</span> : null
                     : row.status === 'closed'
                       ? <Button type="button" variant="ghost" disabled={working} onClick={() => run(row, () => changeStatus({ variables: { id: row.id, status: 'new' } }), `${row.name} is open again.`)}><RotateCcw className="mr-1.5 h-4 w-4" />Reopen</Button>
                       : <>

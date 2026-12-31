@@ -26,6 +26,8 @@ ssh "$HOST" "set -e
   sudo mkdir -p '$TARGET'
   sudo rm -rf '$TARGET.previous'
   sudo cp -a '$TARGET' '$TARGET.previous'
+  # New files first, then the pages that name them, then clear out the old ones.
+  sudo rsync -a --exclude='*.html' '$STAGE/' '$TARGET/'
   sudo rsync -a --delete '$STAGE/' '$TARGET/'
   sudo chown -R root:root '$TARGET'
   sudo find '$TARGET' -type d -exec chmod 755 {} +

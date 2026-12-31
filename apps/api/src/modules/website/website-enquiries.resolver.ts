@@ -1,6 +1,6 @@
 import { Args, Context, ID, Mutation, Query, Resolver } from '@nestjs/graphql';
 import { GraphQLJSON } from 'graphql-scalars';
-import { GraphqlRequestContext, requireRoles } from '../auth/session-context';
+import { GraphqlRequestContext, isPrivileged, requireRoles } from '../auth/session-context';
 import { PrismaService } from '../prisma/prisma.service';
 import { WebsiteEnquiriesService } from './website-enquiries.service';
 
@@ -21,8 +21,8 @@ export class WebsiteEnquiriesResolver {
     @Args('take', { type: () => Number, nullable: true }) take?: number,
     @Args('skip', { type: () => Number, nullable: true }) skip?: number,
   ) {
-    await this.staff(ctx);
-    return this.enquiries.list({ status, search, take, skip });
+    const user = await this.staff(ctx);
+    return this.enquiries.list({ status, search, take, skip }, isPrivileged(user) || user.role === 'office_staff' ? undefined : user.id);
   }
 
   @Mutation(() => GraphQLJSON)

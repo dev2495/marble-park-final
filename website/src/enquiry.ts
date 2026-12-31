@@ -65,13 +65,15 @@ export function startEnquiry(form: HTMLFormElement | null) {
     };
     button.disabled = true;
     button.textContent = 'Sending';
+    const line = new AbortController();
+    const patience = window.setTimeout(() => line.abort(), 15000);
     try {
       const reply = await fetch('/api/website/enquiry', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(enquiry), signal: AbortSignal.timeout(15000),
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(enquiry), signal: line.signal,
       });
       const body = await reply.json().catch(() => ({}));
       if (reply.status === 400 && body.error) throw new Error(body.error);
-      if (!reply.ok || !body.ok) throw new Error(reply.status === 429 ? 'We already have a few messages from you. Please try again in a little while.' : '');
+      if (!reply.ok || !body.ok) throw new Error(reply.status === 429 ? 'We are getting many messages just now. Please try again in a few minutes.' : '');
       done.querySelector('b')!.textContent = enquiry.name.split(/\s+/)[0];
       done.querySelector('span')!.textContent = enquiry.prefer === 'whatsapp' ? 'message you on WhatsApp' : 'call you';
       form.hidden = true;
@@ -86,6 +88,7 @@ export function startEnquiry(form: HTMLFormElement | null) {
       problem.hidden = false;
       problem.focus();
     } finally {
+      window.clearTimeout(patience);
       button.disabled = false;
       button.textContent = 'Send to the showroom';
     }

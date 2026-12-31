@@ -46,8 +46,8 @@ describe('website leads: from the form on marblepark.in to a lead', () => {
   it('takes a second tap as the same enquiry, and tells the team once about one number', async () => {
     const mobile = uniquePhone();
     const body = { name: 'Double Tap', mobile, needs: ['Kitchen'] };
-    await send(body); await send(body);
-    expect(await rowsOf(mobile)).toHaveLength(1);
+    await send(body); await send({ ...body, prefer: 'whatsapp' });
+    expect((await rowsOf(mobile)).map((row) => row.prefer)).toEqual(['whatsapp']);
     await send({ ...body, note: 'Also a chimney' });
     const rows = await rowsOf(mobile);
     expect(rows).toHaveLength(2);
@@ -94,6 +94,19 @@ describe('website leads: from the form on marblepark.in to a lead', () => {
     expect(story).toHaveLength(1); expect(story[0].message).toContain('Looking for Basins & WCs. Needs it by Diwali');
     expect(after).toMatchObject({ status: 'converted', leadId: leads[0].id, customerId: customers[0].id });
     expect((await sales.gql(CONVERT, { id: row.id })).convertWebsiteEnquiry).toEqual({ leadId: leads[0].id, created: false });
+  });
+
+  it('makes one customer from two enquiries of one person, turned into leads together', async () => {
+    const mobile = uniquePhone();
+    await send({ name: 'Two Notes', mobile, note: 'Tiles for the hall' }); await send({ name: 'Two Notes', mobile, note: 'And a kitchen sink' });
+    const rows = await rowsOf(mobile);
+    const made = await Promise.all([sales.gql(CONVERT, { id: rows[0].id }), office.gql(CONVERT, { id: rows[1].id })]);
+    expect(new Set(made.map((reply) => reply.convertWebsiteEnquiry.leadId)).size).toBe(2);
+    expect(await h.prisma.customer.count({ where: { mobile } })).toBe(1);
+    // A salesperson sees whose lead it is, and is offered only their own to open.
+    const seen = (await sales.gql(LIST, { status: 'converted', search: mobile })).websiteEnquiries.rows;
+    expect(seen.map((row: any) => [row.note, row.canOpenLead])).toEqual([['And a kitchen sink', false], ['Tiles for the hall', true]]);
+    expect(seen[0].leadOwner).toBeTruthy();
   });
 
   it('uses the customer already on file, and does not change their record', async () => {
