@@ -47,7 +47,7 @@ function build(sheet) {
       e(Text, { key: `g-${name}`, style: s.group, minPresenceAhead: 40 }, text(`Salesperson: ${name || 'Not known'}`)),
       ...rows.map((row) => e(View, { key: row.id, style: s.row, wrap: false },
         e(View, { style: s.tick }, e(View, { style: s.box })),
-        e(View, { style: s.item }, e(Text, { style: s.name }, text(row.itemName)), row.itemDetail ? e(Text, null, text(row.itemDetail)) : null, row.batchText ? e(Text, { style: s.muted }, text(row.batchText)) : null,
+        e(View, { style: s.item }, e(Text, { style: s.name }, text(row.itemName)), row.itemDetail ? e(Text, null, text(row.itemDetail)) : null, row.batchText ? e(Text, { style: s.muted }, text(row.batchText)) : null, row.remark ? e(Text, null, text(`Remark: ${row.remark}`)) : null,
           CHANGE[row.change] ? e(Text, { style: s.change }, text(`${CHANGE[row.change]}${row.reason ? `. ${row.reason}` : ''}`)) : null),
         e(View, { style: s.qty }, e(Text, null, text(row.quantityText)), row.oldQuantityText ? e(Text, { style: [s.change, { fontSize: 9 }] }, text(`was ${row.oldQuantityText}`)) : null),
         e(View, { style: s.order }, e(Text, { style: s.bold }, text(row.orderNumber)), e(Text, null, text(row.customerName))),

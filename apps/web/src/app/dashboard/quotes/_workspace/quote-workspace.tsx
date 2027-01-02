@@ -44,6 +44,7 @@ import { ReasonPicker } from '@/components/reasons/reason-picker';
 import { isStone, sqftText, tooPrecise } from '@/lib/stone';
 import { QuoteTerms } from './quote-terms';
 import { canSendQuote } from './can-send';
+import { remarkProblem } from '@marble-park/pricing-contract/line-remark';
 import { CutSizes, cutTexts } from '@/components/inventory/cut-sizes';
 import {
   AREA_SUGGESTIONS, DEFAULT_AREA, baseQuoteNumber, commercialFingerprint, draftNumber, isTileLine, lineChanges, lineFromProduct, lineIssues, lineKey, money, patchLine,
@@ -219,13 +220,15 @@ export function QuoteWorkspace({ quoteId }: { quoteId?: string }) {
   const [dialog, setDialog] = useState<'' | 'customer' | 'architect' | 'sku' | 'order' | 'cancel' | 'lost' | 'documents' | 'owner'>('');
   // Office staff, sales managers, owners and admins may hand a quote to another sales person.
   const [canReassign, setCanReassign] = useState(false);
-  // Sales build the quote; the office, a sales manager, owner or admin places the order. The same roles the server accepts.
+  // Everyone who builds quotes places the order too, a salesperson from their own quotes. The same roles the server accepts.
   const [canOrder, setCanOrder] = useState<boolean | null>(null); // null until known, so nothing flashes
   const [canCancel, setCanCancel] = useState(false);
+  const [canClose, setCanClose] = useState(false); // closing what is left cannot be undone: not for sales
   useEffect(() => {
     try {
       const me = JSON.parse(localStorage.getItem('user') || 'null');
-      setCanOrder(['admin', 'owner', 'sales_manager', 'office_staff'].includes(me?.role) && me?.permissionOverrides?.['quotes.manage'] !== false);
+      setCanOrder(['admin', 'owner', 'sales_manager', 'sales', 'office_staff'].includes(me?.role) && me?.permissionOverrides?.['quotes.manage'] !== false);
+      setCanClose(['admin', 'owner', 'sales_manager', 'office_staff'].includes(me?.role) && me?.permissionOverrides?.['quotes.manage'] !== false);
       setCanCancel(['admin', 'owner', 'sales_manager'].includes(me?.role) && me?.permissionOverrides?.['quotes.manage'] !== false);
       setCanReassign(['admin', 'owner', 'sales_manager', 'office_staff'].includes(me?.role) || (me?.effectivePermissions || []).includes('quotes.manage'));
     } catch { setCanReassign(false); setCanOrder(false); }
@@ -997,7 +1000,7 @@ export function QuoteWorkspace({ quoteId }: { quoteId?: string }) {
       {searchParams.get('pdfError') === 'commercial-pricing' && !persistedConfirmed ? <Banner tone="warning" title="The PDF needs a confirmed quote.">Fix the items listed on the right, then press Confirm quote.</Banner> : null}
       {mode === 'revising' ? <Banner tone="info" title={`You are editing ${nextRevisionName}.`}>{quote.quoteNumber} ({money(Number(quote.commercialTotal || 0))}) stays as it is until you save. Saving updates this same quote, its PDF, share link and architect bundle. No extra quote or file is made.</Banner> : null}
       {mode === 'locked' ? <Banner tone="violet" title="This quote has a sales order.">Prices and quantities are locked. Press Revise to prepare {nextRevisionName}; the ordered quote keeps its order history.</Banner> : null}
-      {canOrder === false && quote?.id && mode === 'confirmed' && !quote?.supersededByQuoteId ? <Banner tone="info" title="Ready to order.">When the customer agrees, ask the office or your sales manager to place the order from this quote.</Banner> : null}
+      {canOrder === false && quote?.id && mode === 'confirmed' && !quote?.supersededByQuoteId ? <Banner tone="info" title="Ready to order.">Your right to manage quotes is switched off, so ask the office or your sales manager to place the order from this quote.</Banner> : null}
       {mode === 'reviseOrdered' ? <Banner tone="info" title={`Preparing ${nextRevisionName}.`}>Saving creates {nextRevisionName} with these items and marks {quote.quoteNumber} as replaced. Its sales orders stay unchanged.</Banner> : null}
       {outdated.length ? (
         <Banner tone="info" title={`${outdated.length} item${outdated.length === 1 ? ' has' : 's have'} a new MRP since this quote was made.`}>The quote keeps its old prices unless you update them.{' '}
@@ -1319,7 +1322,7 @@ export function QuoteWorkspace({ quoteId }: { quoteId?: string }) {
       <ArchitectPicker open={dialog === 'architect'} onClose={() => setDialog('')} architects={architects} currentId={architect?.id} onAdded={() => setup.refetch()} onPick={(picked) => { setArchitect(picked); setDialog(''); }} />
       <QuickSkuDialog open={dialog === 'sku'} onClose={() => setDialog('')} initialName={search.trim()} family={quoteType} onCreated={(product) => { setDialog(''); setSearch(''); if (addProduct(product)) notify(`${product.sku} created in Product Master and added to ${targetArea}. It is listed in the Follow-up queue.`); }} />
       {quote ? <DocumentsDialog open={dialog === 'documents'} onClose={() => setDialog('')} quote={quote} pdfReady={pdfReady} hasArchitect={Boolean(architect?.id || quote.architectId)} /> : null}
-      {quote ? <OrderDrawer open={dialog === 'order'} onClose={() => setDialog('')} quote={quote} fulfillment={fulfillment} onDone={async (message) => { await Promise.all([quoteQuery.refetch(), fulfillmentQuery.refetch()]); reloadFromServer(); notify(message); }} /> : null}
+      {quote ? <OrderDrawer canClose={canClose} open={dialog === 'order'} onClose={() => setDialog('')} quote={quote} fulfillment={fulfillment} onDone={async (message) => { await Promise.all([quoteQuery.refetch(), fulfillmentQuery.refetch()]); reloadFromServer(); notify(message); }} /> : null}
       {quote ? <OwnerDialog open={dialog === 'owner'} onClose={() => setDialog('')} busy={busyAction.isBusy('ReassignQuoteOwner')} current={owner} assignees={assignees} onConfirm={(nextId, reason) => run('ReassignQuoteOwner', async () => {
         const result = (await reassignOwner({ variables: { quoteId: quote.id, ownerId: nextId, reason: reason || undefined } })).data?.reassignQuoteOwner;
         setDialog(''); loadedFor.current = ''; setReloadTick((tick) => tick + 1); await quoteQuery.refetch();
@@ -1402,6 +1405,21 @@ function TodayPrice({ today, name }: { today?: Today; name: string }) {
     {today.mrpChanged ? `Update to today’s MRP ${money(today.mrp || 0)}` : `Update to today’s NRP ${money(today.nrp || 0)}`}</button>;
 }
 
+/** What staff want everyone after them to read about this item. It prints under the item on every document. */
+function RemarkField({ line, disabled, large, onChange }: { line: Line; disabled: boolean; large?: boolean; onChange: (patch: Record<string, any>) => void }) {
+  const problem = remarkProblem(line.remark);
+  const text = String(line.remark || '');
+  if (disabled) return <p className="whitespace-pre-line text-[13px] text-[var(--ink-2)] [overflow-wrap:anywhere]"><b className="font-semibold">Remark:</b> {text}</p>;
+  return (
+    <>
+      <textarea aria-label={`Remark for ${line.name}`} aria-invalid={problem ? true : undefined} aria-describedby={problem ? `remark-reason-${line._k}` : undefined} rows={Math.min(4, Math.max(1, text.split('\n').length, Math.ceil(text.length / (large ? 40 : 110))))} value={text}
+        placeholder="Remark (prints on all documents)" onChange={(event) => onChange({ remark: event.target.value })}
+        className={cn('block w-full resize-y rounded-md border border-[var(--line)] bg-[var(--surface)] text-[var(--ink)] outline-hidden placeholder:text-[var(--ink-4)] focus:border-[var(--brand-500)] focus:ring-2 focus:ring-[var(--ring)]', large ? 'min-h-11 px-3 py-2.5 text-base sm:text-sm' : 'min-h-8 px-2 py-1.5 text-[13px]', problem && 'border-[var(--warning)] bg-[var(--warning-bg)]')} />
+      {problem ? <p id={`remark-reason-${line._k}`} role="alert" className="mt-1 text-[11.5px] font-semibold text-[var(--warning)]">{problem}</p> : null}
+    </>
+  );
+}
+
 function LineRow({ line, row, issues, editable, quoteType, change, ordered, brands, otherAreas, alsoIn, expanded, onToggle, onChange, onRemove, onUndo, onCopy, taxMode, onFocusRoom, total, today }: {
   today?: Today;
   onFocusRoom: () => void; total?: { qty: number; unit: string; rooms: Array<{ area: string; qty: number }> };
@@ -1438,7 +1456,7 @@ function LineRow({ line, row, issues, editable, quoteType, change, ordered, bran
             {line._removed ? <span className="rounded bg-[var(--danger-bg)] px-1.5 text-[10.5px] font-semibold text-[var(--danger)]">removed in this revision</span>
               : change?.kind === 'added' ? <span className="rounded bg-[var(--success-bg)] px-1.5 text-[10.5px] font-semibold text-[var(--success)]">added</span>
                 : change?.kind === 'changed' ? <span className="rounded bg-[var(--info-bg)] px-1.5 text-[10.5px] font-semibold text-[var(--info)]" title={change.detail.join(', ')}>changed: {change.detail.join(', ')}</span> : null}
-            {issues.map((issue) => <span key={issue.key} className={cn('rounded px-1.5 text-[10.5px] font-semibold', issue.blocking ? 'bg-[var(--warning-bg)] text-[var(--warning)]' : 'bg-[var(--bg-soft)] text-[var(--ink-3)]')}>{issue.message}</span>)}
+            {issues.filter((issue) => issue.key !== 'remark').map((issue) => <span key={issue.key} className={cn('rounded px-1.5 text-[10.5px] font-semibold', issue.blocking ? 'bg-[var(--warning-bg)] text-[var(--warning)]' : 'bg-[var(--bg-soft)] text-[var(--ink-3)]')}>{issue.message}</span>)}
           </div>
         </td>
         <td className="border-b border-[var(--line)] px-2 py-1.5 align-middle">
@@ -1480,6 +1498,12 @@ function LineRow({ line, row, issues, editable, quoteType, change, ordered, bran
           )}
         </td>
       </tr>
+      {!line._removed && (canEdit || line.remark) ? (
+        <tr className="bg-[var(--surface)]">
+          <td className="border-b border-[var(--line)]" />
+          <td colSpan={6} className="border-b border-[var(--line)] px-2 pb-2 pt-1"><RemarkField line={line} disabled={!canEdit} onChange={onChange} /></td>
+        </tr>
+      ) : null}
       {expanded && !line._removed ? (
         <tr className="bg-[var(--surface-2)]">
           <td className="border-b border-[var(--line)]" />
@@ -1611,7 +1635,8 @@ function LineCard({ line, row, issues, editable, quoteType, change, ordered, oth
           <div className="text-right"><span className="block text-xs text-[var(--ink-4)]">Amount</span><b className="font-display text-base font-bold tabular-nums">{row?.mrpMissing || row?.inputRejection ? '—' : money(Number(row?.grossBeforeQuoteDiscount || 0))}</b></div>
         </div>
       ) : null}
-      {issues.filter((issue) => !['qty', 'nrpInput', 'nrp', 'special'].includes(issue.key)).map((issue) => <p key={issue.key} className={cn('mt-1 rounded px-2 py-1 text-[11.5px] font-semibold', issue.blocking ? 'bg-[var(--warning-bg)] text-[var(--warning)]' : 'bg-[var(--bg-soft)] text-[var(--ink-3)]')}>{issue.message}</p>)}
+      {!line._removed && (canEdit || line.remark) ? <div className="mt-2"><RemarkField line={line} disabled={!canEdit} onChange={onChange} large /></div> : null}
+      {issues.filter((issue) => !['qty', 'nrpInput', 'nrp', 'special', 'remark'].includes(issue.key)).map((issue) => <p key={issue.key} className={cn('mt-1 rounded px-2 py-1 text-[11.5px] font-semibold', issue.blocking ? 'bg-[var(--warning-bg)] text-[var(--warning)]' : 'bg-[var(--bg-soft)] text-[var(--ink-3)]')}>{issue.message}</p>)}
       {isStone(line) && !line._removed && !expanded && (canEdit || cutTexts(line.cuts).length) ? <button type="button" onClick={onToggle} className="mt-1 min-h-11 text-left text-[13px] font-semibold text-[var(--brand-700)]">{cutTexts(line.cuts).length ? `Sizes: ${cutTexts(line.cuts).join('; ')}` : 'Enter sizes to cut'}</button> : null}
       {blockingKeys.has('special') && !expanded ? <p role="alert" className="mt-1 rounded bg-[var(--warning-bg)] px-2 py-1 text-[11.5px] font-semibold text-[var(--warning)]">{message('special')}</p> : null}
 
@@ -1715,7 +1740,7 @@ function ReasonDialog({ open, onClose, busy, onConfirm, title, subtitle, use, la
   );
 }
 
-function OrderDrawer({ open, onClose, quote, fulfillment, onDone }: { open: boolean; onClose: () => void; quote: any; fulfillment: any; onDone: (message: string) => Promise<void> }) {
+function OrderDrawer({ open, onClose, quote, fulfillment, canClose, onDone }: { canClose: boolean; open: boolean; onClose: () => void; quote: any; fulfillment: any; onDone: (message: string) => Promise<void> }) {
   const [quantities, setQuantities] = useState<Record<string, string>>({});
   const [paymentMode, setPaymentMode] = useState('cash');
   const [advancePaid, setAdvancePaid] = useState<PaymentDraft>(emptyPayment());
@@ -1874,7 +1899,7 @@ function OrderDrawer({ open, onClose, quote, fulfillment, onDone }: { open: bool
                   <button type="button" disabled={closeState.loading} onClick={() => { setConfirmClose(false); setCloseReason(''); }} className={secondaryButton}>Keep it open</button>
                 </div>
               </div>
-            ) : (
+            ) : !canClose ? null : (
               <button type="button" disabled={!lines.some((line: any) => Number(line.remaining || 0) > 0)} onClick={() => setConfirmClose(true)} className={cn(secondaryButton, 'mt-3')}>Close what is left…</button>
             )}
           </div>

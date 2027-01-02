@@ -22,6 +22,7 @@ import { readOptionalReason, readReason, saveReasonUse } from '../reasons/reason
 import { loadHeldMoney, loadSentDue } from './sent-due';
 import { creditOrdersWithoutMoney, refuseMoneyOnCancelledOrder, refuseMoneyOnCreditOrder } from './credit-tracking';
 import { PAYMENT_MODES, indiaDay, paymentDate, paymentMode as readPaymentMode, paymentReference } from './payment-date';
+import { withRemarks } from '../common/line-remarks';
 
 type InvoiceInput = {
   salesOrderId: string;
@@ -333,7 +334,7 @@ export class ReceivablesService {
     const factorByProduct = new Map((products as any[]).map((row) => [row.id, stockFactor(row)]));
     const invoiceProductById = new Map((products as any[]).map((row) => [row.id, row]));
     // piecesPerUnit / piecesPerBox / soldBy: a tile's line is billed in pieces; the invoice reads it in boxes like the order. Older lines billed in boxes stay as stored.
-    const lines = (invoice.lines || []).map((line: any) => {
+    const lines = (await withRemarks(this.prisma, invoice.lines || [])).map((line: any) => {
       const inPieces = Boolean(line.productId) && String(line.unit || '').toUpperCase() === 'PC';
       return {
         ...line,

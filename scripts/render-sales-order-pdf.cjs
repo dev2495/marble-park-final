@@ -7,6 +7,7 @@ const { assetMime, pdfReadyImage } = require('./lib/pdf-image.cjs');
 const { formatSellingQuantity, isAreaStock, areaText } = require('../packages/pricing-contract/box-quantity');
 const { documentParty } = require('../packages/pricing-contract/document-party');
 const { cutLines } = require('../packages/pricing-contract/stone-cuts');
+const { remarkOf } = require('../packages/pricing-contract/line-remark');
 
 // Long codes have no spaces; a hair-space break point after each separator
 // (and inside very long runs) lets them wrap inside their column.
@@ -66,6 +67,7 @@ const styles = StyleSheet.create({
   image: { width: 48, height: 48, objectFit: 'contain', borderRadius: 8, backgroundColor: '#f7eadb' },
   sku: { marginTop: 3, fontSize: 6.8, color: colors.tan, letterSpacing: 0.7 },
   meta: { marginTop: 2, fontSize: 7, color: colors.muted },
+  remark: { marginTop: 2, fontSize: 7.5, color: colors.ink },
   statusReady: { color: colors.green, fontWeight: 900 },
   statusBackorder: { color: colors.red, fontWeight: 900 },
   totalsWrap: { marginTop: 14, flexDirection: 'row', gap: 12, alignItems: 'flex-start' },
@@ -418,6 +420,7 @@ function buildDocument(payload, requestUrl) {
         e(Text, { style: styles.meta }, [line.finish || product?.finish, line.dimensions || product?.dimensions, boxInfo.isBoxed ? `${boxInfo.unitLabel} (${boxInfo.piecesPerBox} pc/box, ${boxInfo.piecesLabel})` : line.unit || product?.unit].filter(Boolean).join(' | ')),
         ...cutLines(line.cuts || line.metadata?.snapshot?.cuts).map((text) => e(Text, { key: text, style: styles.meta }, text)),
         pricing.modern && pricing.unit !== String(line.unit || '').toUpperCase() ? e(Text, { style: styles.meta }, `Billed: ${quantityText(pricing.billed)} ${pricing.unit}`) : null,
+        remarkOf(line) ? e(Text, { style: styles.remark }, `Remark: ${remarkOf(line)}`) : null,
       ),
       e(Text, { style: [styles.td, styles.qtyCol] }, boxInfo.isBoxed || boxInfo.isArea ? boxedQty(qty) : String(qty)),
       e(Text, { style: [styles.td, styles.moneyCol] }, pricing.modern

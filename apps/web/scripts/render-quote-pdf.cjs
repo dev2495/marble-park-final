@@ -32,6 +32,7 @@ const { formatBoxQuantity, isAreaStock, areaText } = require('@marble-park/prici
 const inTileFamily = (line) => isAreaStock(line) || ['tiles', 'chemicals'].includes(String(line.category || '').trim().toLowerCase());
 const { documentParty } = require('@marble-park/pricing-contract/document-party');
 const { cutLines } = require('@marble-park/pricing-contract/stone-cuts');
+const { remarkOf } = require('@marble-park/pricing-contract/line-remark');
 const { termsInForce } = require('@marble-park/pricing-contract/quote-terms');
 const { customerItemName } = require('@marble-park/pricing-contract/customer-name');
 
@@ -100,6 +101,7 @@ const styles = StyleSheet.create({
   selectionCard: { width: '47%', marginBottom: 22, padding: 4 },
   selectionCardCompact: { marginBottom: 8, padding: 2 },
   cardLabelRow: { fontSize: 10.5, color: colors.ink, marginBottom: 3 },
+  cardRemark: { fontSize: 8.5, color: colors.ink, marginBottom: 3 },
   cardLabelKey: { fontWeight: 800, textDecoration: 'underline' },
   cardLabelValue: { color: colors.redAccent, fontWeight: 700 },
   cardLabelValueBlack: { color: colors.ink, fontWeight: 700 },
@@ -160,6 +162,7 @@ const styles = StyleSheet.create({
   tileSellingCol: { width: '13%', textAlign: 'right' },
   tileAmountCol: { width: '11%', textAlign: 'right' },
   meta: { marginTop: 3, fontSize: 7.6, color: colors.muted },
+  remark: { marginTop: 3, fontSize: 8, color: colors.ink },
   totalsWrap: { marginTop: 9, flexDirection: 'row', gap: 12, alignItems: 'stretch' },
   totalsWrapCompact: { marginTop: 5, gap: 7 },
   notesBox: { flex: 1, minHeight: 72, backgroundColor: colors.cardBg, borderWidth: 1, borderColor: colors.line, borderRadius: 10, padding: 9 },
@@ -506,7 +509,7 @@ function customerName(line) {
   return customerItemName(line) || line.sku || line.tileCode || 'Selection item';
 }
 
-// On every quote, with or without prices. Never on the architect bundle (client, Dec 2026).
+// On every quote, with or without prices. Never on the architect bundle (client, Dec 2026); and the remark, which is on every document (client, Jan 2027).
 function BrandStrip({ payload, quoteMeta, requestUrl, dark = false, small = false }) {
   const e = React.createElement;
   const brands = selectedBrands(payload, quoteMeta);
@@ -720,6 +723,7 @@ function SelectionCard({ row, requestUrl, brands, compact = false, tight = false
       e(Text, { style: styles.cardLabelValueBlack, hyphenationCallback: codeBreaks }, breakable(designName)),
     ),
     ...cutLines(row.cuts).map((text) => e(Text, { key: text, style: styles.cardLabelRow }, text)),
+    remarkOf(row) ? e(Text, { style: styles.cardRemark }, `Remark: ${remarkOf(row)}`) : null,
     identityCodes ? e(Text, { style: styles.meta, hyphenationCallback: codeBreaks }, identityCodes) : null,
     e(View, { style: [styles.cardImageWrap, compact ? styles.cardImageWrapCompact : null, tight ? styles.cardImageWrapTight : null] },
       src
@@ -843,6 +847,7 @@ function PricedAreaTable({ group, showPrices, requestUrl, taxMode, brands, compa
           e(Text, { style: styles.td }, customerName(line)),
           ...cutLines(line.cuts).map((text) => e(Text, { key: text, style: styles.meta }, text)),
           identityCodes ? e(Text, { style: styles.meta, hyphenationCallback: codeBreaks }, identityCodes) : null,
+          remarkOf(line) ? e(Text, { style: styles.remark }, `Remark: ${remarkOf(line)}`) : null,
         ),
         e(Text, { style: [styles.td, styles.qtyCol] }, boxedLineQty(line)
           ? `${boxedHeadline(boxedLineQty(line))}\n${rate.pricingQuantity} ${rate.pricingUom}`
@@ -900,6 +905,7 @@ function TileAreaTable({ group, requestUrl, brands, compact = false }) {
           ...cutLines(line.cuts).map((text) => e(Text, { key: text, style: styles.meta }, text)),
           requestedQuantityLabel(line) ? e(Text, { style: styles.meta }, requestedQuantityLabel(line)) : null,
           identityCodes ? e(Text, { style: styles.meta, hyphenationCallback: codeBreaks }, identityCodes) : null,
+          remarkOf(line) ? e(Text, { style: styles.remark }, `Remark: ${remarkOf(line)}`) : null,
         ),
         e(Text, { style: [styles.td, styles.tileFulfilCol] }, fulfilment),
         e(Text, { style: [styles.td, styles.tileCoverageCol] }, isTile
@@ -1097,6 +1103,7 @@ const bundleStyles = StyleSheet.create({
   noImage: { fontSize: 8, color: colors.tan },
   body: { padding: 7 },
   code: { fontSize: 8.6, fontWeight: 800, lineHeight: 1.3, textAlign: 'center' },
+  remark: { marginTop: 3, fontSize: 7.5, textAlign: 'center' },
 });
 
 function ArchitectBundleDocument({ payload, requestUrl }) {
@@ -1124,11 +1131,12 @@ function ArchitectBundleDocument({ payload, requestUrl }) {
         e(View, { key: `${group.area}-grid`, style: bundleStyles.grid },
           ...group.rows.map((line, index) => {
             const src = imageSrc(line, requestUrl);
-            // Only the picture and the item's code: no name, brand, finish, size or quantity (client, Dec 2026).
+            // Only the picture and the item's code: no name, brand, finish, size or quantity (client, Dec 2026); and the remark, which is on every document (client, Jan 2027).
             return e(View, { key: `${line.sku || index}`, style: bundleStyles.card, wrap: false },
               e(View, { style: bundleStyles.imageWrap }, src ? e(Image, { src, style: bundleStyles.image }) : e(Text, { style: bundleStyles.noImage }, 'Image not available')),
               e(View, { style: bundleStyles.body },
                 e(Text, { style: bundleStyles.code, hyphenationCallback: codeBreaks }, breakable(productCodeFor(line) || line.name || 'Selected item')),
+                remarkOf(line) ? e(Text, { style: bundleStyles.remark }, remarkOf(line)) : null,
               ),
             );
           }),

@@ -4,6 +4,7 @@ import { indiaDayKey, parseDayKey, startOfIndiaDay } from '../common/india-time'
 import { heldBatchText } from '../common/stock-bookings';
 import { stockFactor } from '../common/stock-units';
 import { PrismaService } from '../prisma/prisma.service';
+import { withRemarks } from '../common/line-remarks';
 
 const DAY_MS = 86400000;
 const PAGE = 50;
@@ -41,7 +42,7 @@ export class StockBookingsService {
     const today = indiaDayKey();
     return {
       id: row.id, change: row.change, status: row.status, orderId: row.salesOrderId, orderNumber: row.orderNumber, customerName: row.customerName, salespersonName: row.salespersonName,
-      itemName: row.itemName, itemDetail: row.itemDetail, batchText: row.batchText, quantityText: row.quantityText, oldQuantityText: row.oldQuantityText, reason: row.reason,
+      itemName: row.itemName, itemDetail: row.itemDetail, remark: row.remark || '', batchText: row.batchText, quantityText: row.quantityText, oldQuantityText: row.oldQuantityText, reason: row.reason,
       at: row.createdAt, waitingSince: row.pendingSince, late: row.status === 'pending' && indiaDayKey(new Date(row.pendingSince)) < today,
       acknowledgedAt: row.acknowledgedAt, acknowledgedName: row.acknowledgedName,
     };
@@ -58,13 +59,13 @@ export class StockBookingsService {
       this.db.stockBooking.count({ where: { ...own, status: 'pending' } }),
       this.db.stockBooking.count({ where: { ...own, status: 'pending', pendingSince: { lt: startOfIndiaDay() } } }),
     ]);
-    return { rows: rows.map((row: any) => this.row(row)), rowCount: count, page, pageSize: PAGE, waiting, late };
+    return { rows: (await withRemarks(this.prisma, rows)).map((row: any) => this.row(row)), rowCount: count, page, pageSize: PAGE, waiting, late };
   }
 
   /** Everything still pending, for the printed 7 PM Reserve Sheet: salesperson by salesperson. */
   async sheet(filters: BookingFilters) {
     const rows: any[] = await this.db.stockBooking.findMany({ where: this.where({ ...filters, view: 'pending' }), orderBy: [{ salespersonName: 'asc' }, { orderNumber: 'asc' }, { createdAt: 'asc' }], take: 2000 });
-    return { madeAt: new Date(), rows: rows.map((row) => this.row(row)) };
+    return { madeAt: new Date(), rows: (await withRemarks(this.prisma, rows)).map((row) => this.row(row)) };
   }
 
   /** The team has set the goods aside with the order's name on them (or taken the name off again). */

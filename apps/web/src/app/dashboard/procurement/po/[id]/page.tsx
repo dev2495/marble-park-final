@@ -134,7 +134,7 @@ export default function PurchaseOrderPage() {
                 <tbody className="divide-y divide-[var(--line)]">
                   {(po.lines || []).map((line: any) => (
                     <tr key={line.id}>
-                      <td className="px-5 py-3.5"><b className="text-[var(--ink)]">{line.name}</b><p className="text-xs text-[var(--ink-4)]">{[line.product?.internalCode || line.sku, line.brand, line.finish].filter(Boolean).join(" · ")}</p></td>
+                      <td className="px-5 py-3.5"><b className="text-[var(--ink)]">{line.name}</b><p className="text-xs text-[var(--ink-4)]">{[line.product?.internalCode || line.sku, line.brand, line.finish].filter(Boolean).join(" · ")}</p>{line.remark ? <p className="whitespace-pre-line text-xs text-[var(--ink-2)]">Remark: {line.remark}</p> : null}</td>
                       <td className="px-3 py-3.5 text-xs">{line.forOrder ? <Link className="font-semibold text-[var(--brand-700)] hover:underline" href={`/dashboard/orders/${line.forOrder.id}`}>{line.forOrder.orderNumber}</Link> : <span className="text-[var(--ink-4)]">Godown stock</span>}{line.forOrder ? <p className="text-[var(--ink-4)]">{line.forOrder.customerName}</p> : null}</td>
                       <td className="px-3 py-3.5 tabular-nums">{qtyText(line.orderedQuantity, line)}</td>
                       <td className="px-3 py-3.5 font-semibold tabular-nums text-emerald-700 dark:text-emerald-300">{qtyText(line.receivedQuantity, line)}</td>

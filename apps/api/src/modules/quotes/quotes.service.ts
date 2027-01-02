@@ -42,6 +42,7 @@ import { assertCustomerCreditAvailableTx, customerCreditPositionTx } from '../re
 import { indiaDateWhere } from '../common/india-time';
 import { CUSTOMER_MOBILE_KEY_SQL, mobileKey } from '../common/phone';
 import { readCuts } from '@marble-park/pricing-contract/stone-cuts';
+import { cleanRemark, remarkOf, remarkProblem } from '@marble-park/pricing-contract/line-remark';
 
 export interface CreateQuoteInput {
   quoteType?: string;
@@ -201,7 +202,7 @@ export function revisionLetter(versionNumber: number) {
 const SERVER_META_KEYS = ['preparedById', 'preparedByName', 'preparedAt', 'confirmedById', 'confirmedByName', 'confirmedAt', 'confirmedTerms', 'baseQuoteNumber', 'revisedById', 'revisedByName', 'revisedAt', 'ownerHistory', 'priceFill'];
 // Fields that decide price or quantity. A change to any of them on a confirmed
 // quote is a new revision; presentation edits (images, room labels) are not.
-const COMMERCIAL_LINE_KEYS = ['productId', 'mrpInclusive', 'area', 'qty', 'quantity', 'requestedArea', 'requestedPieces', 'nrpMode', 'nrpInput', 'specialMode', 'specialInput', 'taxRate', 'cuts'];
+const COMMERCIAL_LINE_KEYS = ['productId', 'mrpInclusive', 'area', 'qty', 'quantity', 'requestedArea', 'requestedPieces', 'nrpMode', 'nrpInput', 'specialMode', 'specialInput', 'taxRate', 'cuts', 'remark'];
 
 const QUOTE_STATUSES = ['incomplete_pricing', 'draft', 'pending_approval', 'approved', 'sent', 'customer_followup', 'partially_ordered', 'confirmed', 'won', 'closed', 'lost', 'expired', 'superseded', 'cancelled'];
 /** GST % of a line. An empty box means the standard 18%, never 0%; a typed 0 stays 0. */
@@ -2509,6 +2510,7 @@ export class QuotesService {
           sku: line.sku,
           name: line.name,
           area: line.area,
+          remark: remarkOf(line),
           quantity,
           ordered,
           cancelled,
@@ -3509,6 +3511,11 @@ export class QuotesService {
         if (basis === 'BOX' && quoted && quoted !== unit) throw new BadRequestException(`${product.sku} is now sold by the ${unit} in Product Master, but its price on this quote is per ${quoted}. Remove the line and add the item again.`);
       };
       if (line.cuts !== undefined) line = { ...line, cuts: this.lineCuts(line, product) };
+      if (line.remark !== undefined) {
+        const problem = remarkProblem(line.remark);
+        if (problem) throw new BadRequestException(`${line.name || product.name}: ${problem}`);
+        line = { ...line, remark: cleanRemark(line.remark) };
+      }
       if (this.isTileLine(line) || String(product.category || '').toLowerCase() === 'tiles') {
         const inventoryUom = String((useProductPricing ? null : line.inventoryUom || line.unit) || product.purchaseUom || product.unit || 'BOX').trim().toUpperCase();
         const productSalesUom = String(product.salesUom || product.unit || inventoryUom).trim().toUpperCase();

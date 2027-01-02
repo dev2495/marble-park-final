@@ -136,7 +136,7 @@ function slipPage(challan, settings, requestUrl) {
     e(View, { style: s.table }, e(View, { style: [s.tr, s.th], fixed: true }, e(Text, { style: [s.c1, s.head] }, '#'), e(Text, { style: [s.c3, s.head] }, 'ITEM'), e(Text, { style: [s.c4, s.head] }, 'QUANTITY')),
       ...lines.map((line, index) => {
         const qty = quantities[index]; const item = itemText(line);
-        const notes = [...(Array.isArray(line.cutLines) ? line.cutLines : []).map((text) => `Cut ${text}`), cameBackText(line)].filter(Boolean);
+        const notes = [...(Array.isArray(line.cutLines) ? line.cutLines : []).map((text) => `Cut ${text}`), line.remark ? `Remark: ${line.remark}` : '', cameBackText(line)].filter(Boolean);
         const unit = qty.isArea ? 'Sq ft' : qty.isBoxed ? qty.unitLabel : (line.unit || 'PC');
         return e(View, { key: line.pickLineId || index, style: s.tr, wrap: false },
           e(Text, { style: s.c1 }, String(index + 1)),

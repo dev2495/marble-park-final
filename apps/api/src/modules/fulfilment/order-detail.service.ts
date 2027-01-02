@@ -9,6 +9,7 @@ import { stockFactor, tileBoxReading } from '../common/stock-units';
 import { UnitQuantity, formatCount, formatEta, unitLabel, unitsText, waitingDetail } from './order-readings';
 import { LineState, OrderState, fulfilmentStatusOf, lineReading, loadOrderStates, orderTotals } from './order-state';
 import { cutLines } from '@marble-park/pricing-contract/stone-cuts';
+import { remarkOf } from '@marble-park/pricing-contract/line-remark';
 
 const n = (value: unknown) => Number(value || 0);
 const round = (value: number) => Number(value.toFixed(3));
@@ -268,7 +269,7 @@ export class OrderDetailService {
     const waitingText = l.waiting > 0 ? (l.supply.length ? waitingDetail(l.supply) : 'no purchase order yet') : null;
     return {
       id: line.id, lineNo: line.lineNo, lineKey: line.lineKey, productId: line.productId, sku: line.sku, name: line.name, brand: line.brand,
-      category: line.category, finish: line.finish, area: line.area, status: line.status, isSpecialOrder: !line.productId, cuts: cutLines((line.metadata as any)?.snapshot?.cuts),
+      category: line.category, finish: line.finish, area: line.area, status: line.status, isSpecialOrder: !line.productId, cuts: cutLines((line.metadata as any)?.snapshot?.cuts), remark: remarkOf(line),
       ...lineReading(l),
       ordered: l.ordered, ready: l.ready, picked: l.picked, toPick: l.toPick, toChallan: l.toChallan, awaitingSend: l.awaitingSend, inTransit: l.inTransit,
       failedOut: l.failedOut, sent: l.sent, sentText: l.sentText, lowestQuantity: l.lowestQuantity, delivered: l.delivered, returned: l.returned, waiting: l.waiting,

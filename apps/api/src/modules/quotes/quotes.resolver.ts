@@ -654,7 +654,9 @@ export class QuotesResolver {
 
   @Mutation(() => GraphQLJSON)
   async createSalesOrderFromQuote(@Args('input') input: CreateSalesOrderInput, @Context() ctx: GraphqlRequestContext) {
-    const user = await requireRoles(this.prisma, ctx, ['admin', 'owner', 'sales_manager', 'office_staff'], 'quotes.manage');
+    const user = await requireRoles(this.prisma, ctx, QUOTE_ROLES, 'quotes.manage');
+    // A salesperson orders from their own quotes. The price still needs the owner when it is below the floor or above the discount limit.
+    if (!canManageQuotes(user) && (await this.quotes.findById(input.quoteId)).ownerId !== user.id) throw new ForbiddenException('This quote is restricted');
     if (hasTakeFrom(input.takeFrom)) await requirePermission(this.prisma, ctx, 'reservations.move');
     return this.quotes.createSalesOrderFromQuote(input as any, user.id);
   }
