@@ -19,6 +19,7 @@ import { createOneOffProductTx, normalizeOneOffInput, type OneOffInput, type One
 import { cleanShade } from '../common/shade';
 import { readOptionalReason, readReason, saveReasonUse, type Reason } from '../reasons/reasons';
 import { readReceiptFreightTx, spreadReceiptFreightTx, type ReceiptFreightInput } from '../transport/receipt-freight';
+import { remarksByOrderLine } from '../common/line-remarks';
 
 const SQFT_PER_SQM = 10.7639104;
 
@@ -2163,6 +2164,16 @@ export class ProcurementService {
     }));
   }
 
+  /** By demand id: the remark of the order line that asked for the goods. */
+  private async demandRemarks(demands: any[]): Promise<Map<string, string>> {
+    const ids = demands.map((demand) => demand.sourceReservationId).filter(Boolean) as string[];
+    if (!ids.length) return new Map();
+    const reservations = await this.prisma.reservation.findMany({ where: { id: { in: ids } }, select: { id: true, salesOrderLineId: true } });
+    const remarks = await remarksByOrderLine(this.prisma, reservations.map((row) => row.salesOrderLineId));
+    const lineOf = new Map(reservations.map((row) => [row.id, row.salesOrderLineId]));
+    return new Map(demands.map((demand): [string, string] => [demand.id, remarks.get(String(lineOf.get(demand.sourceReservationId))) || '']));
+  }
+
   private async attachPoLines(orders: any[]) {
     if (!orders.length) return [];
     const orderIds = orders.map((order) => order.id);
@@ -2176,6 +2187,7 @@ export class ProcurementService {
       vendorIds.length ? (this.prisma as any).vendor.findMany({ where: { id: { in: vendorIds } } }) : [],
     ]);
     const demandMap = new Map(demands.map((demand: any) => [demand.id, demand] as const));
+    const remarks = await this.demandRemarks(demands);
     const productMap = new Map(products.map((product: any) => [product.id, product] as const));
     const vendorMap = new Map(vendors.map((vendor: any) => [vendor.id, vendor] as const));
     const linesByPo = this.groupBy(lines.map((line: any) => {
@@ -2195,6 +2207,7 @@ export class ProcurementService {
         lineGross,
         lineDiscount: Number(line.metadata?.lineDiscount ?? 0),
         demand: line.purchaseDemandId ? demandMap.get(line.purchaseDemandId) || null : null,
+        remark: remarks.get(line.purchaseDemandId) || '',
       };
     }), 'purchaseOrderId');
     return orders.map((order) => {

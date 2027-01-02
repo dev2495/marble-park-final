@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { isStone, sqftText } from '@/lib/stone';
 import { Check, Layers3, PackageCheck, Search, Sparkles, X } from 'lucide-react';
+import { rateUnitLabel } from '@/lib/rate-units';
 import { Button } from '@/components/ui/button';
 import { ProductImageFrame } from '@/components/product-image-frame';
 import { compactTileSize } from '@marble-park/pricing-contract/tile-size';
@@ -14,6 +15,12 @@ function imageOf(product: any) {
     || media.images?.[0]?.url || media.images?.[0]
     || (typeof gallery[0] === 'string' ? gallery[0] : gallery[0]?.url)
     || '/catalogue-art/faucet.svg';
+}
+
+/** "MRP ₹85 / sqft", the price staff quote from. */
+function mrpText(product: any) {
+  const mrp = Number(product?.defaultMrpInclusive || 0);
+  return mrp > 0 ? `MRP ₹${mrp.toLocaleString('en-IN', { maximumFractionDigits: 2 })} / ${rateUnitLabel(product.priceUom || product.salesUom || product.unit).toLowerCase()}` : 'MRP missing';
 }
 
 function productSize(product: any) {
@@ -123,7 +130,7 @@ export function ScanProductSelector({
               const available = Number(product.available ?? product.balances?.available ?? 0);
               return <button key={product.id} type="button" aria-pressed={checked} onClick={() => toggle(product.id)} className={`group flex min-w-0 items-center gap-3 rounded-xl border p-3 text-left transition ${checked ? 'border-emerald-500 bg-emerald-50 ring-2 ring-emerald-500/10' : 'border-[var(--line)] hover:border-emerald-300 hover:bg-emerald-50/40'}`}>
                 <ProductImageFrame src={imageOf(product)} alt={product.name} className="h-14 w-14 shrink-0 rounded-lg"/>
-                <span className="min-w-0 flex-1"><span className="block truncate text-sm font-bold text-[var(--ink)]">{productSize(product)}</span><span className="mt-0.5 block truncate text-[11px] text-[var(--ink-4)]">{product.finish || 'Finish pending'} · {product.internalCode || product.sku}</span><span className={`mt-1 inline-flex items-center gap-1 text-xs font-bold ${available > 0 ? 'text-emerald-700' : 'text-amber-700'}`}><PackageCheck className="h-3 w-3"/>{available > 0 ? `${isStone(product) ? sqftText(available) : available} available` : 'Quoteable · no stock'}</span>{existing.has(product.id) ? <span className="ml-2 text-xs font-bold text-blue-700">Already added</span> : null}</span>
+                <span className="min-w-0 flex-1"><span className="block truncate text-sm font-bold text-[var(--ink)]">{productSize(product)}</span><span className="mt-0.5 block truncate text-[11px] text-[var(--ink-4)]">{product.finish || 'Finish pending'} · {product.internalCode || product.sku}</span><span className={`mt-1 block text-xs font-bold ${Number(product.defaultMrpInclusive || 0) > 0 ? 'text-[var(--ink)]' : 'text-[var(--warning)]'}`}>{mrpText(product)}</span><span className={`mt-0.5 inline-flex items-center gap-1 text-xs font-bold ${available > 0 ? 'text-emerald-700' : 'text-amber-700'}`}><PackageCheck className="h-3 w-3"/>{available > 0 ? `${isStone(product) ? sqftText(available) : available} available` : 'No stock'}</span>{existing.has(product.id) ? <span className="ml-2 text-xs font-bold text-blue-700">Already added</span> : null}</span>
                 <span className={`grid h-6 w-6 shrink-0 place-items-center rounded-full border ${checked ? 'border-emerald-600 bg-emerald-600 text-white' : 'border-[var(--line)] text-transparent'}`}><Check className="h-3.5 w-3.5"/></span>
               </button>;
             })}

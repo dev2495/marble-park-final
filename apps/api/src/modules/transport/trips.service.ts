@@ -14,6 +14,7 @@ import { OPEN_SLIP, ewayLimitPaise, ewayReading, readPapers, type PapersInput } 
 import { daysUntil, loadMasters, paperWarnings, type Masters } from './transport-links';
 import { loadSlipGoods, paidFor, type SlipGoods } from './trip-costs';
 import { rateAboutLoad, saveCostsTx, suggestFreight, type TripCostInput } from './trip-cost-entry';
+import { remarksByOrderLine } from '../common/line-remarks';
 
 const num = (value: unknown) => Number(value || 0);
 const has = (search: string) => ({ contains: search, mode: 'insensitive' as const });
@@ -191,6 +192,7 @@ export class TripsService {
       this.prisma.salesOrder.findMany({ where: { id: { in: slips.map((slip: any) => slip.salesOrderId).filter(Boolean) } }, select: { id: true, orderNumber: true } }),
       this.prisma.dispatchLine.findMany({ where: { challanId: { in: slips.map((slip: any) => slip.id) } }, select: { id: true, status: true, cameBackGood: true, cameBackDamaged: true, metadata: true, lot: { select: { shade: true, shadeNotMarked: true } } } }) as Promise<any[]>,
     ]);
+    const remarks = await remarksByOrderLine(this.prisma, Array.from(goods.values()).flat().map((row) => row.salesOrderLineId));
     const orderIds = withMoney ? orders.map((row) => row.id) : [];
     const [money, waiting] = await Promise.all([loadOrderMoney(this.prisma, orderIds), waitingByOrder(this.prisma, orderIds)]);
     const orderById = new Map(orders.map((row) => [row.id, row]));
@@ -207,7 +209,7 @@ export class TripsService {
         const line = lineById.get(row.dispatchLineId);
         const shade = line?.lot && (cleanShade(line.lot.shade) || line.lot.shadeNotMarked) ? shadeText(line.lot) : '';
         const key = `${row.salesOrderLineId || row.dispatchLineId}:${shade}`;
-        const item = items.get(key) || { name: row.name, productId: row.productId, product: row.product, shade, quantity: 0, back: 0 };
+        const item = items.get(key) || { name: row.name, productId: row.productId, product: row.product, shade, remark: remarks.get(String(row.salesOrderLineId)) || '', quantity: 0, back: 0 };
         item.quantity += row.quantity;
         item.back += num(line?.cameBackGood) + num(line?.cameBackDamaged);
         items.set(key, item);
@@ -224,7 +226,7 @@ export class TripsService {
         id: slip.id, challanNumber: slip.challanNumber, status: slip.status, salesOrderId: slip.salesOrderId, orderNumber: orderById.get(slip.salesOrderId)?.orderNumber || null, collect, waiting: waits,
         lrNumber: slip.lrNumber || '', ewayBillNumber: slip.ewayBillNumber || '', ewayBillDate: slip.ewayBillDate ? indiaDayKey(new Date(slip.ewayBillDate)) : '', ewayValidTill: slip.ewayValidTill ? indiaDayKey(new Date(slip.ewayValidTill)) : '', ewayText: reading?.text || '', ewayUrgent: reading?.state === 'expired' && slip.status === 'dispatched',
         weightText: weightText(slip.weightKg == null ? null : num(slip.weightKg), slip.weightEstimated), deliveredAt: slip.deliveredAt,
-        items: Array.from(items.values()).map((item) => ({ name: item.name, productId: item.productId, shade: item.shade, text: words(item, item.quantity), backText: item.back ? `${words(item, item.back)} came back` : '', weightText: this.itemWeightText(item) })),
+        items: Array.from(items.values()).map((item) => ({ name: item.name, productId: item.productId, shade: item.shade, remark: item.remark, text: words(item, item.quantity), backText: item.back ? `${words(item, item.back)} came back` : '', weightText: this.itemWeightText(item) })),
       });
       stops.set(slip.customerId, stop);
     }

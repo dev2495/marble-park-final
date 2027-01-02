@@ -26,6 +26,7 @@ import { readReason, saveReasonUse, type Reason } from '../reasons/reasons';
 import { PaymentRequestsService, type DoorMoney } from '../receivables/payment-requests.service';
 import { cancelSlipsTx } from './cancel-slips';
 import { cutLines } from '@marble-park/pricing-contract/stone-cuts';
+import { withRemarks } from '../common/line-remarks';
 
 export interface CreateDispatchJobInput {
   quoteId?: string;
@@ -1832,7 +1833,8 @@ export class DispatchService {
     const salesOrder = challan.salesOrderId
       ? await this.prisma.salesOrder.findUnique({ where: { id: challan.salesOrderId } }).catch(() => null)
       : null;
-    return { ...challan, lines: await this.withShades(await this.withPiecesPerUnit(challan.lines)), salesOrder };
+    const lines = await this.withShades(await this.withPiecesPerUnit(challan.lines));
+    return { ...challan, lines: Array.isArray(lines) ? await withRemarks(this.prisma, lines) : lines, salesOrder };
   }
 
   /** The shade of each line's batch as it is written now (it may be filled in after the slip was made). */

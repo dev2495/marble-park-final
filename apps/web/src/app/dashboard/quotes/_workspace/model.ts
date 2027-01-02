@@ -4,6 +4,7 @@
 // quote discount -> GST on top. Only the screen around it changed.
 import { draftNumber, priceQuoteDraft, retailLadder, type DiscountMode } from '@/lib/quote-pricing';
 import { isStone, tooPrecise } from '@/lib/stone';
+import { cleanRemark, remarkProblem } from '@marble-park/pricing-contract/line-remark';
 import { tilePriceBasis, tilePriceUom, tilePricingCoverage, tilePricingQuantity, tileStockUnitGeometry } from '@/lib/tile-rate';
 
 export type QuoteType = 'tile' | 'cp_sanitary';
@@ -299,6 +300,7 @@ export function lineIssues(line: Line, row: any, quoteType: QuoteType): LineIssu
   else if (!tileArea && !Number.isInteger(draftNumber(isTileLine(line) && pricingBasis(line) === 'PIECE' && line.requestedPieces ? line.requestedPieces : line.qty ?? line.quantity))) {
     issues.push({ key: 'qty', message: `Whole numbers only. This item is counted in whole ${wholeUnitWord(isTileLine(line) && pricingBasis(line) === 'PIECE' ? 'PC' : line.inventoryUom || line.unit)}.`, blocking: true });
   }
+  if (remarkProblem(line.remark)) issues.push({ key: 'remark', message: remarkProblem(line.remark), blocking: true });
   const rejection = row?.inputRejection;
   if (row?.mrpMissing) issues.push({ key: 'mrp', message: 'MRP missing', blocking: true });
   else if (!rejection && row && Number(row.nrpInclusive || 0) <= 0 && draftNumber(line.qty ?? line.quantity) > 0) issues.push({ key: 'nrp', message: 'NRP missing', blocking: true });
@@ -366,7 +368,7 @@ export function commercialFingerprint(lines: Line[], taxMode: TaxMode, discountT
     discount: [discountType, draftNumber(discountValue)],
     lines: lines.filter((line) => !line._removed).map((line) => [
       line.productId, draftNumber(line.mrpInclusive ?? line.mrp), String(line.area || DEFAULT_AREA).trim(), draftNumber(line.qty ?? line.quantity), draftNumber(line.requestedArea), draftNumber(line.requestedPieces),
-      line.nrpMode || 'PERCENT_OFF_MRP', draftNumber(line.nrpInput), line.specialMode || 'NONE', draftNumber(line.specialInput), taxMode === 'non_gst' ? 0 : gstRateOf(line), ...(Array.isArray(line.cuts) && line.cuts.length ? [JSON.stringify(line.cuts)] : []),
+      line.nrpMode || 'PERCENT_OFF_MRP', draftNumber(line.nrpInput), line.specialMode || 'NONE', draftNumber(line.specialInput), taxMode === 'non_gst' ? 0 : gstRateOf(line), ...(Array.isArray(line.cuts) && line.cuts.length ? [JSON.stringify(line.cuts)] : []), ...(cleanRemark(line.remark) ? [`remark:${cleanRemark(line.remark)}`] : []),
     ]),
   });
 }
@@ -381,6 +383,7 @@ export function lineChanges(line: Line, base: Line | undefined) {
   if ((base.nrpMode || 'PERCENT_OFF_MRP') !== (line.nrpMode || 'PERCENT_OFF_MRP') || draftNumber(base.nrpInput) !== draftNumber(line.nrpInput)) out.push('NRP changed');
   if ((base.specialMode || 'NONE') !== (line.specialMode || 'NONE') || draftNumber(base.specialInput) !== draftNumber(line.specialInput)) out.push('special changed');
   if (draftNumber(base.taxRate ?? 18) !== draftNumber(line.taxRate ?? 18)) out.push('GST changed');
+  if (cleanRemark(base.remark) !== cleanRemark(line.remark)) out.push('remark changed');
   if (String(base.area || '') !== String(line.area || '')) out.push(`moved from ${base.area}`);
   return out;
 }

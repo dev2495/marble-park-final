@@ -126,7 +126,7 @@ function build({ order, settings }, requestUrl) {
         return e(View, { key: line.id || index, style: [s.tr, compact ? s.trCompact : null], wrap: false },
           e(Text, { style: s.c1 }, String(index + 1)),
           e(Text, { style: s.c2, hyphenationCallback: codeBreaks }, breakable(line.metadata?.internalCode || line.sku || '')),
-          e(Text, { style: s.c3, hyphenationCallback: codeBreaks }, breakable([line.name, line.brand, line.finish].filter(Boolean).join(' · '))),
+          e(View, { style: s.c3 }, e(Text, { hyphenationCallback: codeBreaks }, breakable([line.name, line.brand, line.finish].filter(Boolean).join(' · '))), line.remark ? e(Text, { style: { marginTop: 3, fontSize: 7.5 } }, `Remark: ${line.remark}`) : null),
           e(Text, { style: s.c4 }, stone ? `${areaText(baseQuantity)} sq ft` : `${displayQuantity} ${displayUom}`),
           e(Text, { style: s.c5 }, known ? `${money(displayRate)} / ${stone ? 'sq ft' : areaRate || displayUom}` : 'Pending supplier rate'),
           e(Text, { style: s.c6 }, known ? money(lineValue) : 'Pending'),
